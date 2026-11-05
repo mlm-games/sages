@@ -1,0 +1,20 @@
+[package]
+name = "mages"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Mages Matrix client (Repose)"
+default-run = "mages"
+
+[dependencies]
+repose-core.workspace = true
+repose-ui.workspace = true
+repose-material.workspace = true
+repose-navigation.workspace = true
+repose-platform.workspace = true
+repose-render-wgpu.workspace = true
+repame-l10n.workspace = true
+log = "0.4"
+env_logger = "0.11"

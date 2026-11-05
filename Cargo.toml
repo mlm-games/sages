@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/mages"]
+
+[workspace.package]
+edition = "2024"
+rust-version = "1.85"
+license = "AGPL-3.0-only"
+repository = "https://github.com/mlm-games/mages-re"
+
+[workspace.dependencies]
+repose-core = { path = "../repose/crates/repose-core" }
+repose-ui = { path = "../repose/crates/repose-ui" }
+repose-material = { path = "../repose/crates/repose-material" }
+repose-navigation = { path = "../repose/crates/repose-navigation" }
+repose-platform = { path = "../repose/crates/repose-platform" }
+repose-render-wgpu = { path = "../repose/crates/repose-render-wgpu" }
+repame-l10n = { path = "../repame/crates/repame-l10n" }
