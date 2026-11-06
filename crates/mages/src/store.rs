@@ -1,17 +1,18 @@
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crossbeam_channel::{Receiver, Sender};
 use repose_core::prelude::*;
 use repose_core::signal::signal;
 
-use mages_core::driver::{RoomListUpdate, SyncStateUpdate, TimelineUpdate, run_room_list, run_sync_state, run_timeline, SessionGuard};
+use mages_core::driver::{RoomListUpdate, SyncStateUpdate, TimelineUpdate, TypingUpdate, run_room_list, run_sync_state, run_timeline, run_typing, SessionGuard};
 use mages_core::{ConnectionState, RoomHeroInfo, SpaceParentInfo};
 use mages_core::qr_login::{QrLoginEvent, QrLoginSession, QrMatrix};
 use mages_core::{HomeserverLoginDetails, MessageEvent, RoomListEntry};
 use mages_core::{CoreClient, TimelineDiffKind};
+use mages_core::{AttachmentInfo, SeenByEntry};
 use repose_core::{ImageHandle, RenderContext};
 
 use crate::accounts::{self, StoredAccount};
@@ -127,6 +128,88 @@ pub enum Command {
         is_public: bool,
         room_alias: Option<String>,
     },
+    React {
+        room_id: String,
+        event_id: String,
+        key: String,
+    },
+    RedactEvent {
+        room_id: String,
+        event_id: String,
+    },
+    EditMessage {
+        room_id: String,
+        event_id: String,
+        body: String,
+    },
+    SendReply {
+        room_id: String,
+        body: String,
+        formatted_body: Option<String>,
+        reply_to_event_id: String,
+    },
+    SendMarkdownMessage {
+        room_id: String,
+        body: String,
+        formatted_body: Option<String>,
+    },
+    SendThreadText {
+        room_id: String,
+        root_event_id: String,
+        body: String,
+    },
+    PaginateBack {
+        room_id: String,
+    },
+    SeenBy {
+        room_id: String,
+        event_id: String,
+    },
+    RetrySend {
+        room_id: String,
+        txn_id: String,
+    },
+    SetTyping {
+        room_id: String,
+        typing: bool,
+    },
+    ReportContent {
+        room_id: String,
+        event_id: String,
+        reason: String,
+    },
+    PinEvent {
+        room_id: String,
+        event_id: String,
+        pin: bool,
+    },
+    LoadPinned {
+        room_id: String,
+    },
+    FetchEventDetails {
+        room_id: String,
+        event_id: String,
+        key: String,
+    },
+    DownloadAttachment {
+        key: String,
+        attachment: AttachmentInfo,
+        open_when_ready: bool,
+    },
+    PlayVoice {
+        event_id: String,
+        path: String,
+    },
+    StopVoice,
+    VotePoll {
+        room_id: String,
+        event_id: String,
+        answers: Vec<String>,
+    },
+    EndPoll {
+        room_id: String,
+        event_id: String,
+    },
 }
 
 pub enum Event {
@@ -156,6 +239,47 @@ pub enum Event {
     RoomCreated { room_id: String },
     RoomCreateFailed(String),
     AccountsChanged,
+    SeenByReady {
+        event_id: String,
+        entries: Vec<SeenByEntry>,
+    },
+    SeenByFailed {
+        event_id: String,
+    },
+    TypingUsers {
+        room_id: String,
+        users: Vec<String>,
+    },
+    PinnedReady {
+        room_id: String,
+        ids: Vec<String>,
+    },
+    PinnedFailed(String),
+    PinFailed(String),
+    EventDetailsReady {
+        key: String,
+        event: Option<MessageEvent>,
+    },
+    AttachmentDownloaded {
+        key: String,
+        path: String,
+        open_when_ready: bool,
+    },
+    AttachmentDownloadFailed {
+        key: String,
+    },
+    VoiceTick {
+        event_id: String,
+        position_ms: u64,
+    },
+    VoiceEnded,
+    MutationDone,
+}
+
+#[derive(Clone)]
+pub struct ReadReceiptsUi {
+    pub event_id: String,
+    pub entries: Vec<SeenByEntry>,
 }
 
 #[derive(Clone)]
@@ -216,6 +340,20 @@ pub struct Store {
     pub active_room: Signal<Option<String>>,
     pub active_room_name: Signal<String>,
     pub message_text: Signal<String>,
+    pub typing_users: Signal<Vec<String>>,
+    pub reply_to: Signal<Option<MessageEvent>>,
+    pub editing: Signal<Option<MessageEvent>>,
+    pub message_actions: Signal<Option<MessageEvent>>,
+    pub read_receipts: Signal<Option<ReadReceiptsUi>>,
+    pub pinned_ids: Signal<Vec<String>>,
+    pub pinned_open: Signal<bool>,
+    pub pinned_details: Signal<std::collections::HashMap<String, Option<MessageEvent>>>,
+    pub report_target: Signal<Option<MessageEvent>>,
+    pub voice_playing: Signal<Option<String>>,
+    pub voice_position: Signal<u64>,
+    pub attachment_busy: Signal<Option<String>>,
+    voice_pending: std::cell::RefCell<Option<String>>,
+    seen_by_fetched: std::cell::RefCell<std::collections::HashSet<String>>,
     pub data_dir: PathBuf,
     render_cx: std::cell::OnceCell<RenderContext>,
     images: Signal<std::collections::HashMap<String, ImageHandle>>,
@@ -289,6 +427,20 @@ impl Store {
             active_room: signal(None),
             active_room_name: signal(String::new()),
             message_text: signal(String::new()),
+            typing_users: signal(Vec::new()),
+            reply_to: signal(None),
+            editing: signal(None),
+            message_actions: signal(None),
+            read_receipts: signal(None),
+            pinned_ids: signal(Vec::new()),
+            pinned_open: signal(false),
+            pinned_details: signal(std::collections::HashMap::new()),
+            report_target: signal(None),
+            voice_playing: signal(None),
+            voice_position: signal(0),
+            attachment_busy: signal(None),
+            voice_pending: std::cell::RefCell::new(None),
+            seen_by_fetched: std::cell::RefCell::new(std::collections::HashSet::new()),
             data_dir,
             render_cx: std::cell::OnceCell::new(),
             images: signal(std::collections::HashMap::new()),
@@ -509,6 +661,17 @@ impl Store {
         self.active_room_name.set(name.clone());
         self.messages.set(Vec::new());
         self.active_room.set(Some(room_id.to_string()));
+        self.typing_users.set(Vec::new());
+        self.reply_to.set(None);
+        self.editing.set(None);
+        self.message_actions.set(None);
+        self.read_receipts.set(None);
+        self.pinned_ids.set(Vec::new());
+        self.pinned_open.set(false);
+        self.pinned_details.set(std::collections::HashMap::new());
+        self.report_target.set(None);
+        self.stop_voice_playback();
+        self.seen_by_fetched.borrow_mut().clear();
         let route = Route::Room {
             room_id: room_id.to_string(),
             name,
@@ -526,6 +689,71 @@ impl Store {
         let _ = self.commands.send(Command::OpenRoom {
             room_id: room_id.to_string(),
         });
+        let _ = self.commands.send(Command::LoadPinned {
+            room_id: room_id.to_string(),
+        });
+        if self.settings.get().send_read_receipts {
+            let _ = self.commands.send(Command::MarkRead {
+                room_id: room_id.to_string(),
+                send_public_receipt: true,
+            });
+        }
+    }
+
+    pub fn clear_seen_by_fetched(&self, event_id: &str) {
+        self.seen_by_fetched.borrow_mut().remove(event_id);
+    }
+
+    /// Fetch the seen-by list for a sent message at most once per session.
+    pub fn maybe_fetch_seen_by(&self, room_id: &str, event_id: &str) {
+        if event_id.is_empty() {
+            return;
+        }
+        let mut fetched = self.seen_by_fetched.borrow_mut();
+        if fetched.contains(event_id) {
+            return;
+        }
+        fetched.insert(event_id.to_string());
+        let _ = self.commands.send(Command::SeenBy {
+            room_id: room_id.to_string(),
+            event_id: event_id.to_string(),
+        });
+    }
+
+    /// Toggle play/pause for a voice message, downloading it first when needed.
+    pub fn toggle_voice(&self, event_id: &str, path: Option<&str>, attachment: Option<AttachmentInfo>) {
+        if self.voice_playing.get().as_deref() == Some(event_id) {
+            self.stop_voice_playback();
+            return;
+        }
+        if let Some(path) = path {
+            let _ = self.commands.send(Command::PlayVoice {
+                event_id: event_id.to_string(),
+                path: path.to_string(),
+            });
+            return;
+        }
+        let Some(attachment) = attachment else {
+            return;
+        };
+        *self.voice_pending.borrow_mut() = Some(event_id.to_string());
+        let _ = self.commands.send(Command::DownloadAttachment {
+            key: event_id.to_string(),
+            attachment,
+            open_when_ready: false,
+        });
+    }
+
+    pub fn stop_voice_playback(&self) {
+        if self.voice_playing.get().is_some() {
+            let _ = self.commands.send(Command::StopVoice);
+        }
+        self.voice_playing.set(None);
+        self.voice_position.set(0);
+    }
+
+    pub fn take_voice_pending(&self) -> Option<String> {
+        self.voice_pending.borrow_mut().take()
     }
 }
 
@@ -666,6 +894,23 @@ fn start_room_list(core: &Arc<CoreClient>, store_dir: PathBuf, tx: &Sender<Event
         |upd| match upd {
             RoomListUpdate::Reset(items) => Event::RoomsReset(items),
             RoomListUpdate::Error(msg) => Event::RoomListFailed(msg),
+        },
+        tx.clone(),
+        guard,
+    );
+}
+
+fn start_typing(core: &Arc<CoreClient>, room_id: String, tx: &Sender<Event>, guard: SessionGuard) {
+    let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<TypingUpdate>();
+    let core2 = core.clone();
+    let spawn_guard = guard.clone();
+    tokio::spawn(async move {
+        run_typing(core2, room_id, upd_tx, spawn_guard).await;
+    });
+    start_forwarder(
+        upd_rx,
+        |upd| match upd {
+            TypingUpdate::Users(room_id, users) => Event::TypingUsers { room_id, users },
         },
         tx.clone(),
         guard,
@@ -905,6 +1150,7 @@ async fn background(rx: Receiver<Command>, tx: Sender<Event>, probe_generation: 
     let mut session_guard: Option<SessionGuard> = restored.as_ref().map(|(_, _, g)| g.clone());
     let mut session: Option<(String, Arc<CoreClient>)> = restored.map(|(id, core, _)| (id, core));
     let mut qr_session: Option<(String, QrLoginSession)> = None;
+    let mut voice_stop: Option<Arc<std::sync::atomic::AtomicBool>> = None;
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
@@ -1275,7 +1521,8 @@ async fn background(rx: Receiver<Command>, tx: Sender<Event>, probe_generation: 
             }
             Command::OpenRoom { room_id } => {
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
-                    start_timeline(core, room_id, &tx, guard.clone());
+                    start_timeline(core, room_id.clone(), &tx, guard.clone());
+                    start_typing(core, room_id, &tx, guard.clone());
                 } else {
                     let _ = tx.send(Event::TimelineFailed(
                         "not signed in".to_string(),
@@ -1310,6 +1557,323 @@ async fn background(rx: Receiver<Command>, tx: Sender<Event>, probe_generation: 
                     tokio::spawn(async move {
                         if let Err(e) = core.send_message(room_id, body, None).await {
                             log::error!("send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::React { room_id, event_id, key } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.react(room_id, event_id, key, None).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::RedactEvent { room_id, event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.redact(room_id, event_id, None).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::EditMessage { room_id, event_id, body } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    let formatted = crate::components::markdown::parse_composer_markdown(&body)
+                        .map(|parsed| parsed.formatted_body);
+                    tokio::spawn(async move {
+                        if let Err(e) = core.edit(room_id, event_id, body, formatted).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::SendReply { room_id, body, formatted_body, reply_to_event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.reply(room_id, reply_to_event_id, body, formatted_body).await {
+                            log::error!("reply send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::SendMarkdownMessage { room_id, body, formatted_body } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.send_message(room_id, body, formatted_body).await {
+                            log::error!("send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::SendThreadText { room_id, root_event_id, body } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let formatted = crate::components::markdown::parse_composer_markdown(&body)
+                        .map(|parsed| parsed.formatted_body);
+                    tokio::spawn(async move {
+                        if let Err(e) = core
+                            .send_thread_text(room_id, root_event_id, body, None, None, formatted)
+                            .await
+                        {
+                            log::error!("thread send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::PaginateBack { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        let _ = core.paginate_backwards(room_id, 20).await;
+                    });
+                }
+            }
+            Command::SeenBy { room_id, event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.seen_by_for_event(room_id, event_id.clone(), 20).await {
+                            Ok(entries) => {
+                                let _ = tx2.send(Event::SeenByReady { event_id, entries });
+                            }
+                            Err(_) => {
+                                let _ = tx2.send(Event::SeenByFailed { event_id });
+                            }
+                        }
+                    });
+                }
+            }
+            Command::RetrySend { room_id, txn_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if !core.retry_by_txn(room_id, txn_id).await {
+                            let _ = tx2.send(Event::RoomActionFailed(
+                                "could not retry the message".to_string(),
+                            ));
+                        }
+                    });
+                }
+            }
+            Command::SetTyping { room_id, typing } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        let _ = core.set_typing(room_id, typing).await;
+                    });
+                }
+            }
+            Command::ReportContent { room_id, event_id, reason } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let reason = reason.trim();
+                        let reason = if reason.is_empty() {
+                            None
+                        } else {
+                            Some(reason.to_string())
+                        };
+                        match core.report_content(room_id, event_id, None, reason).await {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::MutationDone);
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::PinEvent { room_id, event_id, pin } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let current = core.get_pinned_events(room_id.clone()).await.unwrap_or_default();
+                        let mut next = current.clone();
+                        if pin {
+                            if !next.contains(&event_id) {
+                                next.push(event_id.clone());
+                            }
+                        } else {
+                            next.retain(|id| id != &event_id);
+                        }
+                        if next != current {
+                            if let Err(e) = core.set_pinned_events(room_id.clone(), next).await {
+                                let _ = tx2.send(Event::PinFailed(format!("{e}")));
+                                return;
+                            }
+                        }
+                        let ids = core.get_pinned_events(room_id.clone()).await.unwrap_or_default();
+                        let _ = tx2.send(Event::PinnedReady { room_id, ids });
+                    });
+                }
+            }
+            Command::LoadPinned { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.get_pinned_events(room_id.clone()).await {
+                            Some(ids) => {
+                                let _ = tx2.send(Event::PinnedReady { room_id, ids });
+                            }
+                            None => {
+                                let _ = tx2.send(Event::PinnedFailed(
+                                    "could not load pinned messages".to_string(),
+                                ));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::FetchEventDetails { room_id, event_id, key } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let event = core.event_details(room_id, event_id).await.ok().flatten();
+                        let _ = tx2.send(Event::EventDetailsReady { key, event });
+                    });
+                }
+            }
+            Command::DownloadAttachment { key, attachment, open_when_ready } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let base2 = base.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.download_attachment(&attachment).await {
+                            Ok(bytes) => {
+                                let dir = base2.join("cache").join("attachments");
+                                if let Err(e) = std::fs::create_dir_all(&dir) {
+                                    let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                                    log::error!("attachment cache dir failed: {e}");
+                                    return;
+                                }
+                                let ext = attachment_extension(&attachment);
+                                let path = dir.join(format!("{}.{}", sanitize_filename(&key), ext));
+                                if !path.exists() {
+                                    if let Err(e) = std::fs::write(&path, &bytes) {
+                                        log::error!("attachment write failed: {e}");
+                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                                        return;
+                                    }
+                                }
+                                let _ = tx2.send(Event::AttachmentDownloaded {
+                                    key,
+                                    path: path.to_string_lossy().into_owned(),
+                                    open_when_ready,
+                                });
+                            }
+                            Err(e) => {
+                                log::warn!("attachment download failed: {e}");
+                                let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                            }
+                        }
+                    });
+                } else {
+                    let _ = tx.send(Event::AttachmentDownloadFailed { key });
+                }
+            }
+            Command::PlayVoice { event_id, path } => {
+                if let Some(flag) = voice_stop.take() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+                let tx2 = tx.clone();
+                let flag = Arc::new(AtomicBool::new(false));
+                voice_stop = Some(flag.clone());
+                std::thread::spawn(move || {
+                    let Ok(file) = std::fs::File::open(&path) else {
+                        let _ = tx2.send(Event::RoomActionFailed(
+                            "could not open the audio file".to_string(),
+                        ));
+                        return;
+                    };
+                    let Ok(stream) = rodio::DeviceSinkBuilder::open_default_sink() else {
+                        let _ = tx2.send(Event::RoomActionFailed(
+                            "audio output is unavailable".to_string(),
+                        ));
+                        return;
+                    };
+                    let player = rodio::Player::connect_new(stream.mixer());
+                    let decoder = match rodio::Decoder::try_from(file) {
+                        Ok(decoder) => decoder,
+                        Err(_) => {
+                            let _ = tx2.send(Event::RoomActionFailed(
+                                "this audio format cannot be played".to_string(),
+                            ));
+                            return;
+                        }
+                    };
+                    player.append(decoder);
+                    let _ = tx2.send(Event::VoiceTick {
+                        event_id: event_id.clone(),
+                        position_ms: 0,
+                    });
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        if flag.load(Ordering::SeqCst) {
+                            player.stop();
+                            break;
+                        }
+                        if player.empty() {
+                            break;
+                        }
+                        let position_ms = player.get_pos().as_millis() as u64;
+                        if tx2
+                            .send(Event::VoiceTick {
+                                event_id: event_id.clone(),
+                                position_ms,
+                            })
+                            .is_err()
+                        {
+                            player.stop();
+                            return;
+                        }
+                    }
+                    player.stop();
+                    drop(stream);
+                    let _ = tx2.send(Event::VoiceEnded);
+                });
+            }
+            Command::StopVoice => {
+                if let Some(flag) = voice_stop.take() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+            Command::VotePoll { room_id, event_id, answers } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.send_poll_response(room_id, event_id, answers).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::EndPoll { room_id, event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.send_poll_end(room_id, event_id).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
                     });
                 }
@@ -1428,4 +1992,40 @@ fn remove_account_data(base: &Path, account_id: &str) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn sanitize_filename(key: &str) -> String {
+    key.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn attachment_extension(attachment: &AttachmentInfo) -> String {
+    if let Some(name) = &attachment.file_name {
+        if let Some(ext) = name.rsplit('.').next() {
+            if ext.len() <= 10 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return ext.to_ascii_lowercase();
+            }
+        }
+    }
+    match attachment.mime.as_deref() {
+        Some("image/png") => "png".to_string(),
+        Some("image/jpeg") => "jpg".to_string(),
+        Some("image/gif") => "gif".to_string(),
+        Some("image/webp") => "webp".to_string(),
+        Some("image/apng") => "apng".to_string(),
+        Some("video/mp4") => "mp4".to_string(),
+        Some("audio/ogg") | Some("application/ogg") => "ogg".to_string(),
+        Some("audio/mpeg") => "mp3".to_string(),
+        Some("audio/mp4") | Some("audio/x-m4a") => "m4a".to_string(),
+        Some("audio/wav") | Some("audio/x-wav") => "wav".to_string(),
+        Some("application/pdf") => "pdf".to_string(),
+        _ => "bin".to_string(),
+    }
 }

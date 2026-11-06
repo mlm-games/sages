@@ -30,3 +30,8 @@ crossbeam-channel = "0.5"
 dirs = "6"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 open = "5"
+scraper = "0.29.0"
+ego-tree = "0.11.1"
+pulldown-cmark = "0.13.6"
+regex = "1.13.1"
+rodio = "0.22.2"

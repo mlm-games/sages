@@ -183,3 +183,33 @@ pub async fn run_timeline(core: Arc<CoreClient>, room_id: String, tx: Sender<Tim
     let rid = room_id.as_str().to_owned();
     drive_timeline(tl, &room_id, &me, Arc::new(ChannelObserver(tx, rid, guard))).await;
 }
+pub enum TypingUpdate {
+    Users(String, Vec<String>),
+}
+
+/// Subscribe to the room's typing notifications and forward display names.
+/// Mirrors the old `observeTypingUsers` observer; ends when the subscription
+/// stream closes or the session is replaced.
+pub async fn run_typing(
+    core: Arc<CoreClient>,
+    room_id: String,
+    tx: Sender<TypingUpdate>,
+    guard: SessionGuard,
+) {
+    let Ok(room_id_parsed) = OwnedRoomId::try_from(room_id.as_str()) else {
+        return;
+    };
+    let Some((subscription_guard, stream)) = core.typing_stream(&room_id_parsed).await else {
+        return;
+    };
+    tokio::pin!(stream);
+    while let Some(users) = stream.next().await {
+        if !guard.is_current() {
+            return;
+        }
+        if tx.send(TypingUpdate::Users(room_id.clone(), users)).is_err() {
+            return;
+        }
+    }
+    drop(subscription_guard);
+}

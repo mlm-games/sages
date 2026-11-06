@@ -1,0 +1,512 @@
+use std::collections::HashSet;
+
+use repose_core::prelude::*;
+use repose_core::text::TextDecoration;
+use repose_core::FontWeight;
+use scraper::{Html, Node};
+use ego_tree::NodeRef;
+
+use crate::theme;
+
+const DROPPED_TAGS: &[&str] = &["head", "script", "style", "template", "svg", "math"];
+const BREAK_TAGS: &[&str] = &["br"];
+const BOLD_TAGS: &[&str] = &["b", "strong"];
+const ITALIC_TAGS: &[&str] = &["i", "em"];
+const UNDERLINE_TAGS: &[&str] = &["u", "ins"];
+const STRIKE_TAGS: &[&str] = &["s", "del", "strike"];
+const BLOCK_TAGS: &[&str] = &["p", "div"];
+const BLOCKQUOTE_TAGS: &[&str] = &["blockquote"];
+const CODE_TAGS: &[&str] = &["code", "tt"];
+const PRE_TAGS: &[&str] = &["pre"];
+const SUB_TAGS: &[&str] = &["sub"];
+const SUP_TAGS: &[&str] = &["sup"];
+const TABLE_CONTAINER_TAGS: &[&str] = &["thead", "tbody", "tfoot"];
+const SPOILER_ATTR: &str = "data-mx-spoiler";
+const MAX_QUOTE_DEPTH: u32 = 3;
+const SCRIPT_SCALE: f32 = 0.75;
+const HEADING_LINE_HEIGHT: f32 = 1.15;
+const QUOTE_RAIL: &str = "▏";
+const TABLE_CELL_SEPARATOR: &str = " · ";
+const MONO_FAMILY: &str = "monospace";
+
+fn heading_scale(tag: &str) -> Option<f32> {
+    match tag {
+        "h1" => Some(2.0),
+        "h2" => Some(1.8),
+        "h3" => Some(1.6),
+        "h4" => Some(1.4),
+        "h5" => Some(1.2),
+        "h6" => Some(1.1),
+        _ => None,
+    }
+}
+
+fn blocked_scheme(url: &str) -> bool {
+    let lower = url.trim_start().to_ascii_lowercase();
+    ["javascript:", "data:", "vbscript:", "file:"]
+        .iter()
+        .any(|s| lower.starts_with(s))
+}
+
+fn absolute_url(url: &str) -> String {
+    if url.len() >= 4 && url[..4].eq_ignore_ascii_case("www.") {
+        format!("http://{url}")
+    } else {
+        url.to_string()
+    }
+}
+
+#[derive(Clone, Copy)]
+pub struct FormatRequest<'a> {
+    pub html: &'a str,
+    pub link_color: Color,
+    pub conceal: Option<Color>,
+    pub quote_rail_color: Option<Color>,
+    pub base_font_size: Option<Sp>,
+    pub revealed: &'a HashSet<u32>,
+}
+
+enum ListContext {
+    Unordered,
+    Ordered { next: u32 },
+}
+
+pub fn parse_formatted_body(req: &FormatRequest) -> AnnotatedString {
+    let mut builder = Builder::new(req);
+    let fragment = Html::parse_fragment(req.html);
+    for child in fragment.root_element().children() {
+        builder.walk(&child);
+    }
+    builder.finish()
+}
+
+struct Builder<'a> {
+    out: AnnotatedStringBuilder,
+    len: usize,
+    link_color: Color,
+    conceal: Option<Color>,
+    quote_rail_color: Option<Color>,
+    base_font_size: Option<Sp>,
+    revealed: &'a HashSet<u32>,
+    spoiler_index: u32,
+    at_line_start: bool,
+    quote_depth: u32,
+    list_stack: Vec<ListContext>,
+    in_table_cell: bool,
+    in_pre: bool,
+}
+
+impl<'a> Builder<'a> {
+    fn new(req: &'a FormatRequest<'a>) -> Self {
+        Self {
+            out: AnnotatedStringBuilder::new(),
+            len: 0,
+            link_color: req.link_color,
+            conceal: req.conceal,
+            quote_rail_color: req.quote_rail_color,
+            base_font_size: req.base_font_size,
+            revealed: req.revealed,
+            spoiler_index: 0,
+            at_line_start: true,
+            quote_depth: 0,
+            list_stack: Vec::new(),
+            in_table_cell: false,
+            in_pre: false,
+        }
+    }
+
+    fn finish(mut self) -> AnnotatedString {
+        self.out.build()
+    }
+
+    fn text_len(&self) -> usize {
+        self.len
+    }
+
+    fn push_raw(&mut self, text: &str) {
+        self.out.push(text);
+        self.len += text.len();
+        self.at_line_start = text.ends_with('\n');
+    }
+
+    fn push_newline(&mut self) {
+        if self.at_line_start {
+            return;
+        }
+        self.out.push("\n");
+        self.len += 1;
+        self.at_line_start = true;
+    }
+
+    fn quote_prefix_pending(&mut self) {
+        for _ in 0..self.quote_depth.min(MAX_QUOTE_DEPTH) {
+            let color = self
+                .quote_rail_color
+                .unwrap_or(Color::from_rgba(0x88, 0x88, 0x88, 0xFF));
+            let rail = format!("{QUOTE_RAIL} ");
+            self.out.push_with_style(&rail, SpanStyle::default().color(color));
+            self.len += rail.len();
+        }
+        self.at_line_start = false;
+    }
+
+    fn ensure_line_start(&mut self) {
+        if self.at_line_start {
+            self.quote_prefix_pending();
+        }
+    }
+
+    fn push_text(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.ensure_line_start();
+        self.push_raw(text);
+    }
+
+    fn push_styled(&mut self, text: &str, style: SpanStyle) {
+        if text.is_empty() {
+            return;
+        }
+        self.ensure_line_start();
+        self.out.push_with_style(text, style);
+        self.len += text.len();
+        self.at_line_start = false;
+    }
+
+    fn walk(&mut self, node: &NodeRef<'_, Node>) {
+        match node.value() {
+            Node::Text(text) => {
+                if self.in_table_cell {
+                    let collapsed = text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    self.push_text(&collapsed);
+                } else if self.in_pre {
+                    self.push_text(text);
+                } else {
+                    self.push_text(&collapse_ws(text));
+                }
+            }
+            Node::Element(element) => {
+                let tag = element.name().to_ascii_lowercase();
+                if DROPPED_TAGS.contains(&tag.as_str()) {
+                    return;
+                }
+                if BREAK_TAGS.contains(&tag.as_str()) {
+                    self.out.push("\n");
+                    self.len += 1;
+                    self.at_line_start = true;
+                    return;
+                }
+                if TABLE_CONTAINER_TAGS.contains(&tag.as_str()) || tag == "table" {
+                    self.walk_children(node);
+                    return;
+                }
+                if tag == "tr" {
+                    self.walk_table_row(node);
+                    return;
+                }
+                if tag == "td" || tag == "th" {
+                    // Handled by walk_table_row; tolerate stray cells.
+                    self.walk_children(node);
+                    return;
+                }
+                if tag == "ul" {
+                    self.list_stack.push(ListContext::Unordered);
+                    self.walk_children(node);
+                    self.list_stack.pop();
+                    return;
+                }
+                if tag == "ol" {
+                    self.list_stack.push(ListContext::Ordered { next: 1 });
+                    self.walk_children(node);
+                    self.list_stack.pop();
+                    return;
+                }
+                if tag == "li" {
+                    self.push_list_item_prefix();
+                    self.walk_children(node);
+                    self.push_newline();
+                    return;
+                }
+                if BLOCKQUOTE_TAGS.contains(&tag.as_str()) {
+                    self.push_newline();
+                    self.quote_depth += 1;
+                    self.walk_children(node);
+                    self.quote_depth = self.quote_depth.saturating_sub(1);
+                    self.push_newline();
+                    return;
+                }
+                if PRE_TAGS.contains(&tag.as_str()) {
+                    self.push_newline();
+                    let was_pre = self.in_pre;
+                    self.in_pre = true;
+                    self.walk_mono_block(node);
+                    self.in_pre = was_pre;
+                    self.push_newline();
+                    return;
+                }
+                if BLOCK_TAGS.contains(&tag.as_str()) || heading_scale(&tag).is_some() {
+                    self.push_newline();
+                    if let Some(scale) = heading_scale(&tag) {
+                        self.walk_heading(node, scale);
+                    } else {
+                        self.walk_children(node);
+                    }
+                    self.push_newline();
+                    return;
+                }
+                if tag == "a" {
+                    self.walk_anchor(node, element);
+                    return;
+                }
+                if tag == "img" {
+                    self.walk_image(element);
+                    return;
+                }
+                if BOLD_TAGS.contains(&tag.as_str()) {
+                    self.walk_inline_styled(node, SpanStyle::default().font_weight(FontWeight::BOLD.0));
+                    return;
+                }
+                if ITALIC_TAGS.contains(&tag.as_str()) {
+                    self.walk_inline_styled(node, SpanStyle::default().font_style(1));
+                    return;
+                }
+                if UNDERLINE_TAGS.contains(&tag.as_str()) {
+                    self.walk_inline_styled(
+                        node,
+                        SpanStyle::default().text_decoration(TextDecoration::UNDERLINE),
+                    );
+                    return;
+                }
+                if STRIKE_TAGS.contains(&tag.as_str()) {
+                    self.walk_inline_styled(
+                        node,
+                        SpanStyle::default().text_decoration(TextDecoration::STRIKETHROUGH),
+                    );
+                    return;
+                }
+                if CODE_TAGS.contains(&tag.as_str()) {
+                    self.walk_inline_styled(
+                        node,
+                        SpanStyle::default()
+                            .font_family(MONO_FAMILY)
+                            .background(theme::code_background()),
+                    );
+                    return;
+                }
+                if SUB_TAGS.contains(&tag.as_str()) {
+                    self.walk_inline_styled(
+                        node,
+                        SpanStyle::default()
+                            .baseline_shift(BaselineShift::Subscript)
+                            .font_size(self.scaled_base(SCRIPT_SCALE)),
+                    );
+                    return;
+                }
+                if SUP_TAGS.contains(&tag.as_str()) {
+                    self.walk_inline_styled(
+                        node,
+                        SpanStyle::default()
+                            .baseline_shift(BaselineShift::Superscript)
+                            .font_size(self.scaled_base(SCRIPT_SCALE)),
+                    );
+                    return;
+                }
+                if element.attr(SPOILER_ATTR).is_some() {
+                    self.walk_spoiler(node);
+                    return;
+                }
+                self.walk_children(node);
+            }
+            _ => {}
+        }
+    }
+
+    fn walk_children(&mut self, node: &NodeRef<'_, Node>) {
+        for child in node.children() {
+            self.walk(&child);
+        }
+    }
+
+    fn walk_inline_styled(&mut self, node: &NodeRef<'_, Node>, style: SpanStyle) {
+        let start = self.text_len();
+        for child in node.children() {
+            self.walk(&child);
+        }
+        let end = self.text_len();
+        if start < end {
+            self.out.add_style(start, end, style);
+        }
+    }
+
+    fn walk_heading(&mut self, node: &NodeRef<'_, Node>, scale: f32) {
+        let start = self.text_len();
+        for child in node.children() {
+            self.walk(&child);
+        }
+        let end = self.text_len();
+        if start < end {
+            let size = self.scaled_base(scale);
+            self.out.add_style(
+                start,
+                end,
+                SpanStyle::default()
+                    .font_weight(FontWeight::BOLD.0)
+                    .font_size(size)
+                    .line_height(Sp(size.0 * HEADING_LINE_HEIGHT)),
+            );
+        }
+    }
+
+    fn walk_mono_block(&mut self, node: &NodeRef<'_, Node>) {
+        let start = self.text_len();
+        for child in node.children() {
+            self.walk(&child);
+        }
+        let end = self.text_len();
+        if start < end {
+            self.out.add_style(
+                start,
+                end,
+                SpanStyle::default()
+                    .font_family(MONO_FAMILY)
+                    .background(theme::code_background()),
+            );
+        }
+    }
+
+    fn walk_anchor(&mut self, node: &NodeRef<'_, Node>, element: &scraper::node::Element) {
+        let raw = element.attr("href").unwrap_or_default().trim().to_string();
+        let href = absolute_url(&raw);
+        let start = self.text_len();
+        for child in node.children() {
+            self.walk(&child);
+        }
+        let end = self.text_len();
+        if href.is_empty() || blocked_scheme(&href) || start == end {
+            return;
+        }
+        self.out.add_link(
+            start,
+            end,
+            href.as_str(),
+            SpanStyle::default()
+                .color(self.link_color)
+                .text_decoration(TextDecoration::UNDERLINE),
+        );
+    }
+
+    fn walk_image(&mut self, element: &scraper::node::Element) {
+        let src = element.attr("src").unwrap_or_default();
+        if !src.starts_with("mxc://") {
+            return;
+        }
+        let label = element
+            .attr("alt")
+            .or_else(|| element.attr("title"))
+            .unwrap_or_default();
+        if label.is_empty() {
+            self.push_text(":emote:");
+        } else {
+            self.push_text(label);
+        }
+    }
+
+    fn walk_spoiler(&mut self, node: &NodeRef<'_, Node>) {
+        let index = self.spoiler_index;
+        self.spoiler_index += 1;
+        let start = self.text_len();
+        for child in node.children() {
+            self.walk(&child);
+        }
+        let end = self.text_len();
+        if start >= end || self.revealed.contains(&index) {
+            return;
+        }
+        let conceal = self.conceal.unwrap_or(Color::from_rgba(0x3A, 0x3A, 0x3A, 0xFF));
+        self.out.add_style(
+            start,
+            end,
+            SpanStyle::default().background(conceal).color(conceal),
+        );
+    }
+
+    fn walk_table_row(&mut self, node: &NodeRef<'_, Node>) {
+        let previous = self.in_table_cell;
+        self.in_table_cell = true;
+        let mut cells = 0u32;
+        for child in node.children() {
+            let Node::Element(el) = child.value() else {
+                continue;
+            };
+            let tag = el.name().to_ascii_lowercase();
+            if tag != "td" && tag != "th" {
+                continue;
+            }
+            if cells > 0 {
+                self.push_text(TABLE_CELL_SEPARATOR);
+            }
+            for cell_child in child.children() {
+                self.walk(&cell_child);
+            }
+            cells += 1;
+        }
+        self.in_table_cell = previous;
+        if cells > 0 {
+            self.push_newline();
+        }
+    }
+
+    fn push_list_item_prefix(&mut self) {
+        let depth = self.list_stack.len().saturating_sub(1);
+        if self.at_line_start {
+            self.quote_prefix_pending();
+        } else {
+            self.out.push("\n");
+            self.len += 1;
+            self.at_line_start = true;
+            self.quote_prefix_pending();
+        }
+        for _ in 0..depth {
+            self.out.push("  ");
+            self.len += 2;
+        }
+        let prefix = match self.list_stack.last_mut() {
+            Some(ListContext::Unordered) => "• ".to_string(),
+            Some(ListContext::Ordered { next }) => {
+                let n = *next;
+                *next += 1;
+                format!("{n}. ")
+            }
+            None => "• ".to_string(),
+        };
+        self.out.push(&prefix);
+        self.len += prefix.len();
+        self.at_line_start = false;
+    }
+
+    fn scaled_base(&self, scale: f32) -> Sp {
+        match self.base_font_size {
+            Some(base) => Sp(base.0 * scale),
+            None => Sp(16.0 * scale),
+        }
+    }
+}
+
+fn collapse_ws(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut last_space = false;
+    for ch in text.chars() {
+        let is_ws = matches!(ch, ' ' | '\t' | '\u{000B}' | '\u{000C}' | '\r' | '\n');
+        if is_ws {
+            if !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+        } else {
+            out.push(ch);
+            last_space = false;
+        }
+    }
+    out
+}

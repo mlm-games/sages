@@ -116,6 +116,13 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::TimelineDiff { room_id, diff } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
                     apply_timeline_diff(&store.messages, diff);
+                    let me = store.active_user_id();
+                    if let Some(me) = me {
+                        let snapshot = store.messages.get();
+                        if let Some(last_own) = snapshot.iter().rev().find(|m| m.sender == me && matches!(m.send_state, Some(mages_core::SendState::Sent))) {
+                            store.maybe_fetch_seen_by(&room_id, &last_own.event_id);
+                        }
+                    }
                 }
             }
             Event::TimelineFailed(msg) => {
@@ -221,6 +228,80 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         show_snackbar(msg);
                     }
                 }
+            }
+            Event::SeenByReady { event_id, entries } => {
+                if store
+                    .read_receipts
+                    .get()
+                    .as_ref()
+                    .is_some_and(|r| r.event_id == event_id)
+                {
+                    store.read_receipts.set(Some(crate::store::ReadReceiptsUi { event_id, entries }));
+                }
+            }
+            Event::SeenByFailed { event_id } => {
+                store.clear_seen_by_fetched(&event_id);
+                if store
+                    .read_receipts
+                    .get()
+                    .as_ref()
+                    .is_some_and(|r| r.event_id == event_id)
+                {
+                    store.read_receipts.set(None);
+                }
+            }
+            Event::TypingUsers { room_id, users } => {
+                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    store.typing_users.set(users);
+                }
+            }
+            Event::PinnedReady { room_id, ids } => {
+                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    store.pinned_ids.set(ids.clone());
+                }
+                let known = store.pinned_details.get();
+                for id in ids {
+                    if !known.contains_key(&id) {
+                        let _ = store.commands.send(crate::store::Command::FetchEventDetails {
+                            room_id: room_id.clone(),
+                            event_id: id.clone(),
+                            key: id,
+                        });
+                    }
+                }
+            }
+            Event::PinnedFailed(_) => {}
+            Event::PinFailed(msg) => show_snackbar(msg),
+            Event::EventDetailsReady { key, event } => {
+                let mut map = store.pinned_details.get();
+                map.insert(key, event);
+                store.pinned_details.set(map);
+            }
+            Event::AttachmentDownloaded { key, path, open_when_ready } => {
+                store.attachment_busy.set(None);
+                if open_when_ready {
+                    let _ = open::that_detached(&path);
+                } else if store.take_voice_pending().as_deref() == Some(key.as_str()) {
+                    let _ = store.commands.send(crate::store::Command::PlayVoice {
+                        event_id: key,
+                        path,
+                    });
+                }
+            }
+            Event::AttachmentDownloadFailed { .. } => {
+                store.attachment_busy.set(None);
+                show_snackbar(crate::l10n::text("download_failed"));
+            }
+            Event::VoiceTick { event_id, position_ms } => {
+                store.voice_playing.set(Some(event_id));
+                store.voice_position.set(position_ms);
+            }
+            Event::VoiceEnded => {
+                store.voice_playing.set(None);
+                store.voice_position.set(0);
+            }
+            Event::MutationDone => {
+                show_snackbar(crate::l10n::text("content_reported"));
             }
         }
     }

@@ -3512,6 +3512,39 @@ impl CoreClient {
             .map_err(|e| FfiError::Msg(format!("media load failed: {e}")))
     }
 
+    /// Download an attachment's full bytes, handling both plain mxc and
+    /// encrypted sources (the SDK decrypts transparently).
+    pub async fn download_attachment(
+        &self,
+        attachment: &crate::types::AttachmentInfo,
+    ) -> Result<Vec<u8>, FfiError> {
+        use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+        use matrix_sdk::ruma::events::room::{EncryptedFile, MediaSource};
+        use matrix_sdk::ruma::OwnedMxcUri;
+
+        let source = match &attachment.encrypted {
+            Some(enc) => {
+                let file: EncryptedFile = serde_json::from_str(&enc.json).map_err(|e| {
+                    FfiError::Msg(format!("invalid encrypted file: {e}"))
+                })?;
+                MediaSource::Encrypted(Box::new(file))
+            }
+            None => MediaSource::Plain(
+                OwnedMxcUri::try_from(attachment.mxc_uri.as_str())
+                    .map_err(|_| FfiError::Msg("invalid mxc uri".into()))?,
+            ),
+        };
+        let request = MediaRequestParameters {
+            source,
+            format: MediaFormat::File,
+        };
+        self.sdk
+            .media()
+            .get_media_content(&request, true)
+            .await
+            .map_err(|e| FfiError::Msg(format!("attachment download failed: {e}")))
+    }
+
     /// Send a pack image as a sticker. `info_json` is the pack's own `info`
     /// object, forwarded verbatim; it is never re-derived from a download, so
     /// the dimensions stay what the pack author declared.

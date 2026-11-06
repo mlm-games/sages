@@ -1201,7 +1201,7 @@ pub enum TimelineDiffKind {
     },
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PollKind {
     Disclosed,
     Undisclosed,

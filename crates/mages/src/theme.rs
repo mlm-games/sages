@@ -35,6 +35,42 @@ pub mod limits {
 
 pub const VERIFIED: Color = Color(0x4C, 0xAF, 0x50, 0xFF);
 
+pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
+    let c = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t).round().clamp(0.0, 255.0) as u8;
+    Color(c(a.0, b.0), c(a.1, b.1), c(a.2, b.2), c(a.3, b.3))
+}
+
+#[derive(Clone, Copy)]
+pub struct BubbleColors {
+    pub container: Color,
+    pub content: Color,
+}
+
+const SENT_SURFACE_MIX: f32 = 0.45;
+
+pub fn message_bubble_colors(colors: &repose_core::ColorScheme, is_mine: bool, redacted: bool) -> BubbleColors {
+    if redacted {
+        BubbleColors {
+            container: colors.surface_variant.with_alpha_f32(0.6),
+            content: colors.on_surface_variant,
+        }
+    } else if is_mine {
+        BubbleColors {
+            container: lerp_color(colors.primary_container, colors.surface, SENT_SURFACE_MIX),
+            content: colors.on_primary_container,
+        }
+    } else {
+        BubbleColors {
+            container: colors.surface_container_high,
+            content: colors.on_surface,
+        }
+    }
+}
+
+pub fn code_background() -> Color {
+    Color::from_hex("#808080").with_alpha_f32(0.18)
+}
+
 pub const FONT_GOOGLE_SANS_FLEX: &str = "Google Sans Flex";
 
 const GOOGLE_SANS_FLEX: &[u8] = include_bytes!("../assets/fonts/google_sans_flex.ttf");
