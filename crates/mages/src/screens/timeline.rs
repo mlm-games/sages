@@ -11,7 +11,7 @@ use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 
 use mages_core::MessageEvent;
 
-use crate::store::{Command, Screen, Store};
+use crate::store::{Command, Store};
 
 fn stable_u64(s: &str) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -66,7 +66,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             Some(
                 IconButton(
                     Text("<"),
-                    move || back.screen.set(Screen::Rooms),
+                     move || back.pop_route(),
                     IconButtonConfig::default(),
                 )
             ),

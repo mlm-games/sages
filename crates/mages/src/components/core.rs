@@ -1,0 +1,278 @@
+use std::time::Duration;
+
+use repose_core::prelude::*;
+use repose_core::animation::{Easing, RepeatableSpec};
+use repose_core::{FontWeight, TextAlign};
+use repose_material::Icon;
+use repose_material::material3::{
+    Badge, BadgeConfig, DividerConfig, HorizontalDivider, Surface, SurfaceConfig,
+};
+use repose_ui::*;
+use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
+
+use crate::symbols::Symbols;
+use crate::theme;
+
+use repose_core::PaddingValues;
+
+pub fn pad_h(d: Dp) -> PaddingValues {
+    PaddingValues { left: d, right: d, top: Dp::ZERO, bottom: Dp::ZERO }
+}
+
+pub fn pad_v(d: Dp) -> PaddingValues {
+    PaddingValues { left: Dp::ZERO, right: Dp::ZERO, top: d, bottom: d }
+}
+
+pub fn pad_hv(h: Dp, v: Dp) -> PaddingValues {
+    PaddingValues { left: h, right: h, top: v, bottom: v }
+}
+
+pub fn gap_spacer(w: Dp) -> View {
+    Box(Modifier::new().width(w))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BannerType {
+    Error,
+    Loading,
+    Offline,
+}
+
+pub fn empty_state(icon: View, title: String, subtitle: Option<String>, action: Option<View>) -> View {
+    let th = theme();
+    let mut children: Vec<View> = vec![
+        Box(Modifier::new().size(theme::sizes::AVATAR_LARGE, theme::sizes::AVATAR_LARGE)
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER))
+            .child(icon),
+        Box(Modifier::new().height(theme::spacing::LG)),
+        Text(title)
+            .size(th.typography.title_medium)
+            .text_align(TextAlign::Center),
+    ];
+    if let Some(subtitle) = subtitle {
+        children.push(Box(Modifier::new().height(theme::spacing::SM)));
+        children.push(
+            Text(subtitle)
+                .size(th.typography.body_medium)
+                .color(th.on_surface_variant)
+                .text_align(TextAlign::Center),
+        );
+    }
+    if let Some(action) = action {
+        children.push(Box(Modifier::new().height(theme::spacing::XL)));
+        children.push(action);
+    }
+    Box(Modifier::new().fill_max_size().align_items(AlignItems::CENTER).justify_content(JustifyContent::CENTER))
+        .child(Column(Modifier::new().align_items(AlignItems::CENTER)).with_children(children))
+}
+
+pub fn section_header(title: String, count: Option<usize>, icon: Option<View>) -> View {
+    let th = theme();
+    let mut children: Vec<View> = Vec::with_capacity(3 + count.is_some() as usize);
+    if let Some(icon) = icon {
+        children.push(icon);
+    }
+    children.push(
+        Text(title)
+            .size(th.typography.label_large)
+            .color(th.primary)
+            .font_weight(FontWeight::MEDIUM),
+    );
+    if let Some(count) = count {
+        children.push(
+            Text(format!("({count})"))
+                .size(th.typography.label_medium)
+                .color(th.on_surface_variant),
+        );
+    }
+    Row(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM))
+            .gap(Dp(8.0))
+            .align_items(AlignItems::CENTER),
+    )
+    .with_children(children)
+}
+
+pub fn status_banner(message: Option<String>, banner_type: BannerType) -> View {
+    let th = theme();
+    let (container, content) = match banner_type {
+        BannerType::Error | BannerType::Offline => (th.error_container, th.on_error_container),
+        BannerType::Loading => (th.secondary_container, th.on_secondary_container),
+    };
+    let visible = message.is_some();
+    let banner_text = message.unwrap_or_default();
+    let content_view = Surface(
+        SurfaceConfig {
+            color: container,
+            shape_radius: Dp(0.0),
+            modifier: Modifier::new().fill_max_width(),
+            ..Default::default()
+        },
+        move || {
+            let mut row: Vec<View> = Vec::new();
+            match banner_type {
+                BannerType::Loading => {
+                    row.push(
+                        repose_material::material3::CircularProgressIndicator(
+                            None,
+                            repose_material::material3::CircularProgressIndicatorConfig {
+                                modifier: Modifier::new().size(Dp(12.0), Dp(12.0)),
+                                color: content,
+                                stroke_width: Dp(1.6),
+                                ..Default::default()
+                            },
+                        ),
+                    )
+                }
+                BannerType::Error => {
+                    row.push(Icon(Symbols::error).size(Sp(16.0)).color(content))
+                }
+                BannerType::Offline => {
+                    row.push(Icon(Symbols::cloud_off).size(Sp(16.0)).color(content))
+                }
+            }
+            row.push(Box(Modifier::new().width(theme::spacing::SM)));
+            row.push(
+                Text(banner_text.clone())
+                    .size(th.typography.label_small)
+                    .color(content)
+                    .single_line(),
+            );
+            Row(
+                Modifier::new()
+                    .padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM))
+                    .gap(Dp(8.0))
+                    .align_items(AlignItems::CENTER),
+            )
+            .with_children(row)
+        },
+    );
+    AnimatedVisibility(
+        visible,
+        content_view,
+        AnimatedVisibilityConfig::with_key("status_banner"),
+    )
+}
+
+pub fn unread_badge_count(unread: u64) -> View {
+    let th = theme();
+    Badge(
+        Some(
+            Text(
+                if unread > theme::limits::UNREAD_BADGE_CAP {
+                    format!("{}+", theme::limits::UNREAD_BADGE_CAP)
+                } else {
+                    unread.to_string()
+                },
+            )
+            .size(th.typography.label_small),
+        ),
+        BadgeConfig::default(),
+    )
+}
+
+pub fn silent_unread_dot() -> View {
+    let th = theme();
+    Badge(
+        Some(Text("•").size(th.typography.label_small)),
+        BadgeConfig {
+            container_color: th.surface_variant,
+            content_color: th.on_surface_variant,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn shimmer_list(item_count: usize) -> View {
+    Column(Modifier::new().fill_max_width()).with_children(
+        (0..item_count).map(|_| shimmer_list_item()).collect::<Vec<_>>(),
+    )
+}
+
+fn shimmer_list_item() -> View {
+    let th = theme();
+    let base = th.on_surface;
+    let alpha = repose_ui::anim::animate_f32_from(
+        "shimmer_pulse",
+        0.08,
+        0.18,
+        repose_core::animation::AnimationSpec::tween(
+            Duration::from_millis(1000),
+            Easing::EaseInOut,
+        )
+        .repeated(RepeatableSpec::infinite().reverse()),
+    );
+    let fill = base.with_alpha_f32(alpha);
+    Row(Modifier::new().fill_max_width().padding(theme::spacing::LG).gap(theme::spacing::MD).align_items(AlignItems::CENTER)).child((
+        Box(Modifier::new().size(Dp(48.0), Dp(48.0)).background(fill).clip_rounded(Dp(12.0))),
+        Column(Modifier::new().gap(theme::spacing::SM)).child((
+            Box(Modifier::new().width(Dp(120.0)).height(Dp(16.0)).background(fill).clip_rounded(Dp(4.0))),
+            Box(Modifier::new().width(Dp(200.0)).height(Dp(12.0)).background(fill).clip_rounded(Dp(4.0))),
+        )),
+    ))
+}
+
+pub fn day_divider(text: String) -> View {
+    let th = theme();
+    Row(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(pad_v(theme::spacing::SM))
+            .align_items(AlignItems::CENTER)
+            .gap(theme::spacing::SM),
+    )
+    .child((
+        Box(Modifier::new().flex_grow(1.0).height(Dp(1.0)).background(th.outline_variant)),
+        Text(text).size(th.typography.label_small).color(th.on_surface_variant),
+        Box(Modifier::new().flex_grow(1.0).height(Dp(1.0)).background(th.outline_variant)),
+    ))
+}
+
+pub fn unread_divider() -> View {
+    let th = theme();
+    Row(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(pad_hv(theme::spacing::XL, theme::spacing::SM))
+            .gap(theme::spacing::MD)
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER),
+    )
+    .child((
+        Box(Modifier::new().flex_grow(1.0).height(Dp(1.0)).background(th.outline_variant)),
+        Surface(
+            SurfaceConfig {
+                color: th.primary.with_alpha(20),
+                shape_radius: th.shapes.small,
+                ..Default::default()
+            },
+            || {
+                Text(crate::l10n::text("unread_messages"))
+                    .size(th.typography.label_small)
+                    .color(th.primary)
+                    .modifier(Modifier::new().padding_values(pad_hv(Dp(10.0), Dp(3.0))))
+            },
+        ),
+        Box(Modifier::new().flex_grow(1.0).height(Dp(1.0)).background(th.outline_variant)),
+    ))
+}
+
+pub fn list_item_divider() -> View {
+    let th = theme();
+    HorizontalDivider(DividerConfig {
+        color: th.outline_variant,
+        thickness: Dp(1.0),
+        modifier: Modifier::new().padding_values(pad_h(theme::spacing::LG)),
+    })
+}
+
+pub fn icon_button(symbol: repose_material::Symbol, on_click: impl Fn() + 'static) -> View {
+    repose_material::material3::IconButton(
+        Icon(symbol).size(Sp(24.0)),
+        on_click,
+        repose_material::material3::IconButtonConfig::default(),
+    )
+}

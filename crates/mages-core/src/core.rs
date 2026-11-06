@@ -4485,9 +4485,14 @@ impl CoreClient {
         &self,
         room_id: String,
     ) -> Result<Vec<SpaceParentInfo>, FfiError> {
-        let rid = Self::parse_rid(&room_id)?;
         self.space_service.top_level_joined_spaces().await;
+        Ok(self.parent_spaces_of(&room_id).await)
+    }
 
+    async fn parent_spaces_of(&self, room_id: &str) -> Vec<SpaceParentInfo> {
+        let Ok(rid) = Self::parse_rid(room_id) else {
+            return Vec::new();
+        };
         let mut out = Vec::new();
         for space in self
             .space_service
@@ -4504,7 +4509,22 @@ impl CoreClient {
                     .map(|m| m.to_string()),
             });
         }
-        Ok(out)
+        out
+    }
+
+    pub async fn rooms_parent_spaces(
+        &self,
+        room_ids: Vec<String>,
+    ) -> std::collections::HashMap<String, Vec<SpaceParentInfo>> {
+        self.space_service.top_level_joined_spaces().await;
+        let mut out = std::collections::HashMap::new();
+        for room_id in room_ids {
+            let parents = self.parent_spaces_of(&room_id).await;
+            if !parents.is_empty() {
+                out.insert(room_id, parents);
+            }
+        }
+        out
     }
 
     pub async fn space_remove_child(

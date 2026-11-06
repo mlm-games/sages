@@ -19,6 +19,8 @@ repose-text = { path = "../repose/crates/repose-text" }
 repose-canvas = { path = "../repose/crates/repose-canvas" }
 repame-l10n = { path = "../repame/crates/repame-l10n" }
 mages-core = { path = "crates/mages-core" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+arboard = "3"
 
 [patch.crates-io]
 matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }

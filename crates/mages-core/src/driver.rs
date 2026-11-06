@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk_ui::eyeball_im::Vector;
 use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::observe::drive_timeline;
 use crate::platform;
@@ -22,6 +22,24 @@ pub enum RoomListUpdate {
     Error(String),
 }
 
+/// Invalidates all drivers of a previous session; checked before forwarding
+/// each update so a stale session's events never reach the UI.
+#[derive(Clone)]
+pub struct SessionGuard {
+    generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    id: u64,
+}
+
+impl SessionGuard {
+    pub fn new(generation: std::sync::Arc<std::sync::atomic::AtomicU64>, id: u64) -> Self {
+        Self { generation, id }
+    }
+
+    pub fn is_current(&self) -> bool {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst) == self.id
+    }
+}
+
 /// Subscribe to the sliding-sync room list and forward full snapshots.
 ///
 /// Mirrors the old FFI `observe_room_list` loop, with the Kotlin observer
@@ -30,6 +48,7 @@ pub async fn run_room_list(
     core: Arc<CoreClient>,
     store_dir: std::path::PathBuf,
     tx: Sender<RoomListUpdate>,
+    guard: SessionGuard,
 ) {
     core.ensure_sync_service().await;
     let svc = loop {
@@ -55,6 +74,9 @@ pub async fn run_room_list(
     controller.set_filter(Box::new(filters::new_filter_non_left()));
     let mut items = Vector::<RoomListItem>::new();
     while let Some(diffs) = stream.next().await {
+        if !guard.is_current() {
+            return;
+        }
         if CoreClient::apply_vector_diff(&mut items, diffs) {
             let snapshot = core.build_room_list_snapshot(&items).await;
             let _ = platform::write_room_list_cache(&store_dir, &snapshot).await;
@@ -70,15 +92,62 @@ pub enum TimelineUpdate {
     Error(String),
 }
 
-struct ChannelObserver(Sender<TimelineUpdate>, String);
+pub enum SyncStateUpdate {
+    State(crate::types::ConnectionState),
+}
+
+/// Subscribe to the sync service state and forward changes for the
+/// connection banner. Mirrors the old `observeConnection` observer.
+pub async fn run_sync_state(core: Arc<CoreClient>, tx: Sender<SyncStateUpdate>, guard: SessionGuard) {
+    core.ensure_sync_service().await;
+    let svc = loop {
+        if let Some(s) = core
+            .sync_service
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .cloned()
+        {
+            break s;
+        }
+        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
+    };
+
+    let mut sub = svc.state();
+    while let Some(state) = sub.next().await {
+        if !guard.is_current() {
+            return;
+        }
+        use matrix_sdk_ui::sync_service::State;
+        let mapped = match state {
+            State::Idle => crate::types::ConnectionState::Connecting,
+            State::Running => crate::types::ConnectionState::Connected,
+            State::Terminated => crate::types::ConnectionState::Disconnected,
+            State::Error(e) => {
+                warn!("sync service error: {e}");
+                crate::types::ConnectionState::Disconnected
+            }
+            State::Offline => crate::types::ConnectionState::Disconnected,
+        };
+        if tx.send(SyncStateUpdate::State(mapped)).is_err() {
+            return;
+        }
+    }
+}
+
+struct ChannelObserver(Sender<TimelineUpdate>, String, SessionGuard);
 
 impl TimelineObserver for ChannelObserver {
     fn on_diff(&self, diff: TimelineDiffKind) {
-        let _ = self.0.send(TimelineUpdate::Diff(self.1.clone(), diff));
+        if self.2.is_current() {
+            let _ = self.0.send(TimelineUpdate::Diff(self.1.clone(), diff));
+        }
     }
 
     fn on_error(&self, message: String) {
-        let _ = self.0.send(TimelineUpdate::Error(message));
+        if self.2.is_current() {
+            let _ = self.0.send(TimelineUpdate::Error(message));
+        }
     }
 }
 
@@ -86,7 +155,7 @@ impl TimelineObserver for ChannelObserver {
 ///
 /// Seeds pagination so at least 20 events are present, then streams updates
 /// for as long as the peer keeps the channel open.
-pub async fn run_timeline(core: Arc<CoreClient>, room_id: String, tx: Sender<TimelineUpdate>) {
+pub async fn run_timeline(core: Arc<CoreClient>, room_id: String, tx: Sender<TimelineUpdate>, guard: SessionGuard) {
     let Ok(room_id) = OwnedRoomId::try_from(room_id) else {
         let _ = tx.send(TimelineUpdate::Error("invalid room id".into()));
         return;
@@ -112,5 +181,5 @@ pub async fn run_timeline(core: Arc<CoreClient>, room_id: String, tx: Sender<Tim
 
     info!(room_id = %room_id, "timeline subscription starting");
     let rid = room_id.as_str().to_owned();
-    drive_timeline(tl, &room_id, &me, Arc::new(ChannelObserver(tx, rid))).await;
+    drive_timeline(tl, &room_id, &me, Arc::new(ChannelObserver(tx, rid, guard))).await;
 }

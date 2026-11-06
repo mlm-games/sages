@@ -1,4 +1,7 @@
 use repose_core::{Color, ColorScheme, Dp, Shapes, Theme, set_theme_default};
+use repose_text::register_font_as;
+
+use crate::settings::ThemeMode;
 
 pub mod spacing {
     use repose_core::Dp;
@@ -11,20 +14,72 @@ pub mod spacing {
     pub const XXL: Dp = Dp(32.0);
 }
 
-#[allow(dead_code)]
+pub mod sizes {
+    use repose_core::Dp;
+
+    pub const AVATAR_SMALL: Dp = Dp(36.0);
+    pub const AVATAR_MEDIUM: Dp = Dp(48.0);
+    pub const AVATAR_LARGE: Dp = Dp(64.0);
+    pub const ICON_SMALL: Dp = Dp(16.0);
+    pub const ICON_MEDIUM: Dp = Dp(24.0);
+    pub const ICON_LARGE: Dp = Dp(40.0);
+    pub const TOUCH_TARGET: Dp = Dp(48.0);
+}
+
+pub mod limits {
+    pub const PREVIEW_CHARS_LONG: usize = 150;
+    pub const PREVIEW_CHARS_MEDIUM: usize = 100;
+    pub const PREVIEW_CHARS_SHORT: usize = 80;
+    pub const UNREAD_BADGE_CAP: u64 = 99;
+}
+
 pub const VERIFIED: Color = Color(0x4C, 0xAF, 0x50, 0xFF);
 
 pub const FONT_GOOGLE_SANS_FLEX: &str = "Google Sans Flex";
 
 const GOOGLE_SANS_FLEX: &[u8] = include_bytes!("../assets/fonts/google_sans_flex.ttf");
 
-pub fn install() {
+pub fn install(theme_mode: ThemeMode, oled_black: bool, app_font_google_sans: bool) {
     repose_text::register_font_data(GOOGLE_SANS_FLEX);
-    set_theme_default(theme(true));
+    if app_font_google_sans {
+        let _ = register_font_as(GOOGLE_SANS_FLEX, "Open Sans");
+    }
+    let dark = resolve_dark(theme_mode, system_is_dark());
+    set_theme_default(theme_for(dark, oled_black));
 }
 
-pub fn theme(dark: bool) -> Theme {
-    themed(if dark { mage_dark_scheme() } else { mage_light_scheme() })
+pub fn apply(settings: &crate::settings::Settings) {
+    crate::l10n::set_locale_tag(settings.language);
+    let dark = resolve_dark(settings.theme_mode, system_is_dark());
+    set_theme_default(theme_for(dark, settings.oled_black));
+}
+
+pub fn resolve_dark(mode: ThemeMode, system_dark: bool) -> bool {
+    match mode {
+        ThemeMode::System => system_dark,
+        ThemeMode::Light => false,
+        ThemeMode::Dark => true,
+    }
+}
+
+pub fn theme_for(dark: bool, oled_black: bool) -> Theme {
+    let mut colors = if dark { mage_dark_scheme() } else { mage_light_scheme() };
+    if dark && oled_black {
+        colors.background = Color::BLACK;
+        colors.surface = Color::BLACK;
+        colors.surface_dim = Color::BLACK;
+        colors.surface_bright = Color(0x1A, 0x1A, 0x1A, 0xFF);
+        colors.surface_container_lowest = Color::BLACK;
+        colors.surface_container_low = Color(0x0A, 0x0A, 0x0A, 0xFF);
+        colors.surface_container = Color(0x12, 0x12, 0x12, 0xFF);
+        colors.surface_container_high = Color(0x1A, 0x1A, 0x1A, 0xFF);
+        colors.surface_container_highest = Color(0x22, 0x22, 0x22, 0xFF);
+        colors.surface_variant = Color(0x12, 0x12, 0x12, 0xFF);
+        colors.outline = Color(0x2E, 0x2E, 0x2E, 0xFF);
+        colors.outline_variant = Color(0x1A, 0x1A, 0x1A, 0xFF);
+        colors.scrim = Color::BLACK;
+    }
+    themed(colors)
 }
 
 fn themed(colors: ColorScheme) -> Theme {
@@ -42,6 +97,51 @@ fn themed(colors: ColorScheme) -> Theme {
         colors,
         ..Default::default()
     }
+}
+
+pub fn system_is_dark() -> bool {
+    fn out_is_dark(cmd: &mut std::process::Command) -> Option<bool> {
+        let out = cmd.output().ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        Some(text.contains("prefer-dark") || text.contains("breeze-dark") || text.contains("dark"))
+    }
+
+    if let Ok(gtk) = std::env::var("GTK_THEME") {
+        let lower = gtk.to_lowercase();
+        if lower.contains("dark") {
+            return true;
+        }
+    }
+    if let Some(dark) = out_is_dark(
+        std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"]),
+    ) {
+        return dark;
+    }
+    if let Some(dark) = out_is_dark(
+        std::process::Command::new("kreadconfig5").args([
+            "--group",
+            "Colors:General",
+            "--key",
+            "ColorScheme",
+        ]),
+    ) {
+        return dark;
+    }
+    if let Some(dark) = out_is_dark(
+        std::process::Command::new("kreadconfig6").args([
+            "--group",
+            "Colors:General",
+            "--key",
+            "ColorScheme",
+        ]),
+    ) {
+        return dark;
+    }
+    true
 }
 
 fn mage_dark_scheme() -> ColorScheme {
