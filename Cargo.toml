@@ -16,6 +16,7 @@ repose-navigation = { path = "../repose/crates/repose-navigation" }
 repose-platform = { path = "../repose/crates/repose-platform" }
 repose-render-wgpu = { path = "../repose/crates/repose-render-wgpu" }
 repose-text = { path = "../repose/crates/repose-text" }
+repose-canvas = { path = "../repose/crates/repose-canvas" }
 repame-l10n = { path = "../repame/crates/repame-l10n" }
 mages-core = { path = "crates/mages-core" }
 

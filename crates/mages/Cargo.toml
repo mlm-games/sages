@@ -17,8 +17,12 @@ repose-navigation.workspace = true
 repose-platform.workspace = true
 repose-render-wgpu.workspace = true
 repose-text.workspace = true
+repose-canvas.workspace = true
 repame-l10n.workspace = true
 log = "0.4"
+uuid = { version = "1.26", features = ["v4"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 env_logger = "0.11"
 crossbeam-channel = "0.5"
 dirs = "6"

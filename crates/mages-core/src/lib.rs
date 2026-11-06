@@ -45,6 +45,7 @@ mod errors;
 mod image_packs;
 mod observe;
 mod platform;
+pub mod qr_login;
 mod sections;
 mod types;
 mod verification_flow;
@@ -52,7 +53,7 @@ mod verification_flow;
 pub use core::{CoreClient, TimelineManager};
 pub use types::*;
 
-use errors::IntoFfi;
+use errors::{IntoFfi, OptionFfi};
 
 
 use matrix_sdk::{
@@ -3330,6 +3331,290 @@ pub async fn post_login_setup(core: &CoreClient, store_dir: &std::path::Path) {
 }
 
 pub use platform::{StoredSession, has_session_file, read_stored_session};
+
+/// Outcome of a session restore attempt at startup.
+#[derive(Clone)]
+pub enum RestoreOutcome {
+    /// A session was found and activated. `user_id` comes from the stored
+    /// session file, not the SDK.
+    Restored { user_id: String },
+    /// No usable session file exists; the user must sign in.
+    NoSession,
+    /// The stored session is invalid (expired/revoked token). The session
+    /// file was removed so the next launch starts at the sign-in screen.
+    Invalidated { message: String },
+}
+
+/// Reactivate the stored session for `store_dir`, mirroring the old FFI
+/// restore path: load the session file, activate it on the SDK, then restart
+/// e2ee/sync/event-cache. Non-auth failures (e.g. no network) keep the
+/// session and proceed so sync can recover when connectivity returns.
+#[cfg(not(target_family = "wasm"))]
+pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> RestoreOutcome {
+    use matrix_sdk::authentication::matrix::MatrixSession;
+    use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
+    use matrix_sdk::ruma::OwnedUserId;
+    use matrix_sdk::{SessionMeta, SessionTokens};
+
+    let Some(info) = platform::load_session(store_dir).await else {
+        return RestoreOutcome::NoSession;
+    };
+    let Ok(user_id) = info.user_id.parse::<OwnedUserId>() else {
+        platform::remove_session_file(store_dir);
+        return RestoreOutcome::Invalidated {
+            message: "stored session is corrupt; sign in again".to_string(),
+        };
+    };
+    let meta = SessionMeta {
+        user_id,
+        device_id: info.device_id.clone().into(),
+    };
+    let tokens = SessionTokens {
+        access_token: info.access_token.clone(),
+        refresh_token: info.refresh_token.clone(),
+    };
+
+    let result = if info.auth_api == "oauth" {
+        match info.client_id.clone() {
+            Some(cid) => {
+                core.sdk
+                    .restore_session(OAuthSession {
+                        client_id: ClientId::new(cid),
+                        user: UserSession { meta, tokens },
+                    })
+                    .await
+            }
+            None => {
+                warn!(
+                    "stored OAuth session for {} is missing client_id; removing it",
+                    info.user_id
+                );
+                platform::remove_session_file(store_dir);
+                return RestoreOutcome::Invalidated {
+                    message: "stored OAuth session is invalid; sign in again".to_string(),
+                };
+            }
+        }
+    } else {
+        core.sdk.restore_session(MatrixSession { meta, tokens }).await
+    };
+
+    match result {
+        Ok(()) => {
+            tracing::info!("restore_session succeeded");
+            core.sdk
+                .encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+            core.ensure_sync_service().await;
+            if let Err(e) = core.sdk.event_cache().subscribe() {
+                warn!("event_cache.subscribe() failed after restore: {e:?}");
+            }
+            core.sdk
+                .send_queue()
+                .respawn_tasks_for_rooms_with_unsent_requests()
+                .await;
+            RestoreOutcome::Restored {
+                user_id: info.user_id,
+            }
+        }
+        Err(e) => {
+            if is_hard_auth_error(&e) {
+                warn!("restore_session failed with a hard auth error: {e:?}; removing session file");
+                platform::remove_session_file(store_dir);
+                return RestoreOutcome::Invalidated {
+                    message: format!("session expired; sign in again"),
+                };
+            }
+            // Network or server problem: keep the session, start sync anyway;
+            // the SDK retries and the room list fills in when reachable.
+            warn!("restore_session failed transiently: {e:?}; continuing offline");
+            core.ensure_sync_service().await;
+            RestoreOutcome::Restored {
+                user_id: info.user_id,
+            }
+        }
+    }
+}
+
+/// Keep the stored session file fresh: persist on token refresh, drop the
+/// session file on hard token invalidation. Runs until the SDK's session
+/// stream closes. Mirrors the old FFI supervision task.
+#[cfg(not(target_family = "wasm"))]
+pub fn spawn_session_supervision(core: std::sync::Arc<CoreClient>, store_dir: std::path::PathBuf) {
+    tokio::spawn(async move {
+        let mut rx = core.sdk.subscribe_to_session_changes();
+        loop {
+            match rx.recv().await {
+                Ok(matrix_sdk::SessionChange::TokensRefreshed) => {
+                    platform::build_and_persist_session(&core.sdk, &store_dir).await;
+                }
+                Ok(matrix_sdk::SessionChange::UnknownToken(info)) => {
+                    if !info.soft_logout {
+                        warn!(
+                            "hard token invalidation for {}; removing session file",
+                            core.sdk.user_id().map(|u| u.to_string()).unwrap_or_default()
+                        );
+                        platform::remove_session_file(&store_dir);
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    warn!(skipped, "session-change updates lagged; a token refresh may have been missed");
+                }
+                Err(e) => {
+                    warn!("session-change subscription ended: {e:?}");
+                    break;
+                }
+            }
+        }
+    });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PasswordLoginKind {
+    Username,
+    Email,
+    Phone,
+}
+
+/// Sign in with username/email/phone + password. Returns the login error from
+/// the server on failure (already includes the SDK's message).
+pub async fn password_login(
+    core: &CoreClient,
+    kind: PasswordLoginKind,
+    identifier: &str,
+    country: Option<&str>,
+    password: &str,
+) -> Result<(), FfiError> {
+    use matrix_sdk::ruma::api::client::uiaa::{
+        EmailUserIdentifier, MatrixUserIdentifier, PhoneNumberUserIdentifier, UserIdentifier,
+    };
+
+    let trimmed = identifier.trim();
+    let builder = match kind {
+        PasswordLoginKind::Username => {
+            core.sdk
+                .matrix_auth()
+                .login_username(trimmed, password)
+                .initial_device_display_name("Mages")
+        }
+        PasswordLoginKind::Email => core
+            .sdk
+            .matrix_auth()
+            .login_identifier(
+                UserIdentifier::Email(EmailUserIdentifier::new(trimmed.to_string())),
+                password,
+            )
+            .initial_device_display_name("Mages"),
+        PasswordLoginKind::Phone => {
+            let country = country
+                .map(str::trim)
+                .map(str::to_uppercase)
+                .filter(|c| c.len() == 2)
+                .ok_or_else(|| FfiError::Msg("enter a 2-letter country code".to_string()))?;
+            core.sdk
+                .matrix_auth()
+                .login_identifier(
+                    UserIdentifier::PhoneNumber(PhoneNumberUserIdentifier::new(
+                        country,
+                        trimmed.to_string(),
+                    )),
+                    password,
+                )
+                .initial_device_display_name("Mages")
+        }
+    };
+    let _ = MatrixUserIdentifier::new; // keep import honest
+    builder.send().await.ffi()?;
+    Ok(())
+}
+
+/// Probe a homeserver for supported login methods without creating a session.
+///
+/// Opens a throwaway probe account (wiped on the next `open_account`), asks
+/// the server for its login flows and OAuth metadata, and reports what it
+/// found. Mirrors the old `RustMatrixPort(isProbe = true)` probe the login
+/// screen used.
+#[cfg(not(target_family = "wasm"))]
+pub async fn probe_homeserver(
+    homeserver_url: &str,
+    base_store_dir: &str,
+    proxy: Option<&str>,
+) -> Result<HomeserverLoginDetails, FfiError> {
+    let probe_id = format!("{PROBE_ACCOUNT_PREFIX}{}", uuid::Uuid::new_v4().simple());
+    let probe = open_account(homeserver_url, base_store_dir, Some(&probe_id), proxy, None).await?;
+    let core = probe.core;
+
+    let (supports_sso, supports_password) =
+        match core.sdk.matrix_auth().get_login_types().await {
+            Ok(resp) => {
+                use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
+                (
+                    resp.flows.iter().any(|f| matches!(f, LoginType::Sso(_))),
+                    resp.flows.iter().any(|f| matches!(f, LoginType::Password(_))),
+                )
+            }
+            Err(e) => {
+                warn!("get_login_types failed: {e:?}");
+                (false, false)
+            }
+        };
+
+    let supports_oauth = match core.sdk.oauth().server_metadata().await {
+        Ok(_) => true,
+        Err(e) => {
+            if !e.is_not_supported() {
+                warn!("OAuth discovery failed, treating as unsupported: {e:?}");
+            }
+            false
+        }
+    };
+
+    let homeserver = core.sdk.homeserver().to_string();
+    Ok(HomeserverLoginDetails {
+        homeserver_url: homeserver,
+        supports_oauth,
+        supports_sso,
+        supports_password,
+    })
+}
+
+/// Sign in with the homeserver's OAuth 2.0 flow via a loopback redirect.
+///
+/// Spawns a localhost HTTP server for the callback, opens the browser with
+/// the authorization URL, and returns once the server receives the callback.
+/// The caller must then run [`post_login_setup`].
+#[cfg(not(target_family = "wasm"))]
+pub async fn login_oauth_loopback(
+    core: &CoreClient,
+    device_name: Option<String>,
+    open_url: impl FnOnce(String) + Send + 'static,
+) -> Result<(), FfiError> {
+    use matrix_sdk::utils::local_server::{LocalServerBuilder, LocalServerIpAddress};
+    use matrix_sdk::utils::UrlOrQuery;
+    use matrix_sdk::authentication::oauth::ClientRegistrationData;
+
+    let oauth = core.sdk.oauth();
+    let (redirect_uri, server_handle) = LocalServerBuilder::new()
+        .ip_address(LocalServerIpAddress::Localhostv4)
+        .spawn()
+        .await
+        .ffi()?;
+    let registration: ClientRegistrationData = mages_client_metadata(&redirect_uri).into();
+    let auth_data = oauth
+        .login(redirect_uri, None, Some(registration), None)
+        .build()
+        .await
+        .ffi()?;
+    open_url(auth_data.url.to_string());
+    let callback_query = server_handle.await.or_ffi("No OAuth callback received")?;
+    oauth
+        .finish_login(UrlOrQuery::Query(callback_query.0))
+        .await
+        .ffi()?;
+    update_device_name(core, device_name).await;
+    Ok(())
+}
 
 /// Sign in with the homeserver's SSO flow.
 ///

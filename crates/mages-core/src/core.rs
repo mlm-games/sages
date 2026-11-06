@@ -3463,6 +3463,55 @@ impl CoreClient {
         Ok((media_id.to_string(), data))
     }
 
+    /// Download an mxc media thumbnail. `use_cache` serves the SDK's media
+    /// cache when possible.
+    pub async fn media_thumbnail_bytes(
+        &self,
+        mxc_url: &str,
+        width: u32,
+        height: u32,
+        animated: bool,
+    ) -> Result<Vec<u8>, FfiError> {
+        use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
+        use matrix_sdk::ruma::events::room::MediaSource;
+        use matrix_sdk::ruma::OwnedMxcUri;
+
+        let uri = OwnedMxcUri::try_from(mxc_url)
+            .map_err(|_| FfiError::Msg("invalid mxc uri".into()))?;
+        let settings = MediaThumbnailSettings {
+            animated,
+            ..MediaThumbnailSettings::new(width.into(), height.into())
+        };
+        let request = MediaRequestParameters {
+            source: MediaSource::Plain(uri),
+            format: MediaFormat::Thumbnail(settings),
+        };
+        self.sdk
+            .media()
+            .get_media_content(&request, true)
+            .await
+            .map_err(|e| FfiError::Msg(format!("media load failed: {e}")))
+    }
+
+    /// Download full mxc media content (cached by the SDK when present).
+    pub async fn media_bytes(&self, mxc_url: &str) -> Result<Vec<u8>, FfiError> {
+        use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+        use matrix_sdk::ruma::events::room::MediaSource;
+        use matrix_sdk::ruma::OwnedMxcUri;
+
+        let uri = OwnedMxcUri::try_from(mxc_url)
+            .map_err(|_| FfiError::Msg("invalid mxc uri".into()))?;
+        let request = MediaRequestParameters {
+            source: MediaSource::Plain(uri),
+            format: MediaFormat::File,
+        };
+        self.sdk
+            .media()
+            .get_media_content(&request, true)
+            .await
+            .map_err(|e| FfiError::Msg(format!("media load failed: {e}")))
+    }
+
     /// Send a pack image as a sticker. `info_json` is the pack's own `info`
     /// object, forwarded verbatim; it is never re-derived from a download, so
     /// the dimensions stay what the pack author declared.

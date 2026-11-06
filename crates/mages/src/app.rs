@@ -5,8 +5,10 @@ use repose_core::prelude::*;
 use mages_core::TimelineDiffKind;
 use mages_core::MessageEvent;
 
+use repose_core::RenderContext;
+
 use crate::screens::{connect, rooms, timeline};
-use crate::store::{Event, Screen, Store};
+use crate::store::{Event, QrPhase, Screen, Store};
 
 fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffKind) {
     let mut items = messages.get();
@@ -40,17 +42,41 @@ fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffK
     messages.set(items);
 }
 
-pub fn root_view(store: Rc<Store>) -> View {
+fn clear_login_flow(store: &Store) {
+    store.busy.set(false);
+    store.sso_in_progress.set(false);
+    store.oauth_in_progress.set(false);
+    store.qr_phase.set(QrPhase::Idle);
+    store.qr_matrix.set(None);
+    store.qr_user_code.set(None);
+    store.qr_check_code.set(String::new());
+}
+
+pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
+    store.set_render_cx(render_cx.clone());
     while let Ok(evt) = store.events.try_recv() {
         match evt {
-            Event::Connected { .. } => {
-                store.busy.set(false);
-                store.status.set(None);
+            Event::Connected { user_id, restored } => {
+                log::info!("connected as {user_id} (restored={restored})");
+                clear_login_flow(&store);
                 store.password.set(String::new());
+                store.status.set(None);
+                store.adding_account.set(false);
+                store.reload_accounts();
                 store.screen.set(Screen::Rooms);
             }
             Event::LoginFailed(msg) => {
-                store.busy.set(false);
+                clear_login_flow(&store);
+                store.reload_accounts();
+                store.status.set(Some(msg));
+            }
+            Event::HomeserverDetails(details) => {
+                store.checking_server.set(false);
+                store.homeserver_details.set(Some(details));
+            }
+            Event::HomeserverProbeFailed(msg) => {
+                store.checking_server.set(false);
+                store.homeserver_details.set(None);
                 store.status.set(Some(msg));
             }
             Event::RoomsReset(items) => store.rooms.set(items),
@@ -62,6 +88,8 @@ pub fn root_view(store: Rc<Store>) -> View {
             }
             Event::TimelineFailed(msg) => store.status.set(Some(msg)),
             Event::LoggedOut => {
+                clear_login_flow(&store);
+                store.reload_accounts();
                 store.screen.set(Screen::Connect);
                 store.rooms.set(Vec::new());
                 store.messages.set(Vec::new());
@@ -69,6 +97,32 @@ pub fn root_view(store: Rc<Store>) -> View {
                 store.message_text.set(String::new());
                 store.status.set(None);
                 store.busy.set(false);
+            }
+            Event::QrReady(matrix) => {
+                store.qr_phase.set(QrPhase::Ready);
+                store.qr_matrix.set(Some(matrix));
+            }
+            Event::QrScanned => {
+                store.qr_phase.set(QrPhase::Scanned);
+                store.qr_matrix.set(None);
+            }
+            Event::QrWaitingForToken { user_code } => {
+                store.qr_phase.set(QrPhase::WaitingForToken);
+                store.qr_user_code.set(Some(user_code));
+            }
+            Event::QrSyncingSecrets => {
+                store.qr_phase.set(QrPhase::SyncingSecrets);
+            }
+            Event::ImageLoaded { key, bytes } => {
+                let handle = render_cx.image_from_encoded(bytes, true);
+                store.image_loaded(key, handle);
+            }
+            Event::ImageFailed { key } => {
+                store.finish_image(key);
+            }
+            Event::QrFailed(msg) => {
+                clear_login_flow(&store);
+                store.status.set(Some(msg));
             }
         }
     }

@@ -24,3 +24,10 @@ pub fn text(key: &str) -> String {
         .map(|c| c.into_owned())
         .unwrap_or_else(|_| key.to_string())
 }
+
+pub fn text_with(key: &str, args: &[&str]) -> String {
+    translator()
+        .tr(key, &Args::positional(args))
+        .map(|c| c.into_owned())
+        .unwrap_or_else(|_| key.to_string())
+}

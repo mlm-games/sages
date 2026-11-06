@@ -67,6 +67,8 @@ tracing-subscriber = { version = "0.3", default-features = false, features = [
 tracing-log = { version = "0.2", default-features = false, features = ["log-tracer", "std"] }
 async-stream = "0.3.6"
 crossbeam-channel = "0.5"
+qrcode = "0.14"
+rqrr = "0.10"
 log-panics = { version = "2", features = ["with-backtrace"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]

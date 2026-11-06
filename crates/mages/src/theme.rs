@@ -11,6 +11,7 @@ pub mod spacing {
     pub const XXL: Dp = Dp(32.0);
 }
 
+#[allow(dead_code)]
 pub const VERIFIED: Color = Color(0x4C, 0xAF, 0x50, 0xFF);
 
 pub const FONT_GOOGLE_SANS_FLEX: &str = "Google Sans Flex";
