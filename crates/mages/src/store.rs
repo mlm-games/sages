@@ -23,6 +23,9 @@ pub enum Command {
         username: String,
         password: String,
     },
+    LoginSso {
+        homeserver: String,
+    },
     OpenRoom {
         room_id: String,
     },
@@ -243,6 +246,46 @@ async fn login(
     }
 }
 
+async fn login_sso(
+    homeserver: String,
+    base: &Path,
+    tx: &Sender<Event>,
+) -> Option<Arc<CoreClient>> {
+    let (core, store_dir) = match open_core(&homeserver, base).await {
+        Ok(pair) => pair,
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("could not connect: {e}")));
+            return None;
+        }
+    };
+    match mages_core::login_sso_loopback(&core, |url| {
+        if let Err(e) = open::that_detached(&url) {
+            log::error!("failed to open browser: {e}");
+        }
+    })
+    .await
+    {
+        Ok(()) => {
+            mages_core::post_login_setup(&core, &store_dir).await;
+            start_room_list(&core, store_dir, tx);
+            let user_id = core
+                .sdk
+                .user_id()
+                .map(|u| u.to_string())
+                .unwrap_or_default();
+            let _ = tx.send(Event::Connected {
+                user_id,
+                restored: false,
+            });
+            Some(core)
+        }
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("SSO sign-in failed: {e}")));
+            None
+        }
+    }
+}
+
 async fn background(rx: Receiver<Command>, tx: Sender<Event>) {
     let base = base_store_dir();
     let mut session: Option<Arc<CoreClient>> = None;
@@ -270,6 +313,9 @@ async fn background(rx: Receiver<Command>, tx: Sender<Event>) {
                 password,
             } => {
                 session = login(homeserver, username, password, &base, &tx).await;
+            }
+            Command::LoginSso { homeserver } => {
+                session = login_sso(homeserver, &base, &tx).await;
             }
             Command::OpenRoom { room_id } => {
                 if let Some(core) = &session {

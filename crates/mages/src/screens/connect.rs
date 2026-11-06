@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use repose_core::prelude::*;
-use repose_material::material3::{Button, ButtonConfig, SecureTextField, TextField, TextFieldConfig};
+use repose_material::material3::{Button, ButtonConfig, OutlinedButton, SecureTextField, TextField, TextFieldConfig};
 use repose_ui::*;
 
 use crate::store::{Command, Store};
@@ -41,6 +41,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     let user_set = store.clone();
     let pass_set = store.clone();
     let button_store = store.clone();
+    let button_store2 = store.clone();
     let submit_store = store.clone();
     let on_submit = Some(Rc::new(move |_: String| try_login(&submit_store)) as Rc<dyn Fn(String)>);
 
@@ -95,6 +96,31 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                     ..Default::default()
                 },
                 || Text(crate::l10n::text("sign_in")),
+            ),
+            OutlinedButton(
+                Modifier::new().fill_max_width().height(Dp(48.0)),
+                {
+                    let store = button_store2.clone();
+                    move || {
+                        if store.busy.get() {
+                            return;
+                        }
+                        let hs = store.homeserver.get();
+                        if hs.trim().is_empty() {
+                            return;
+                        }
+                        store.busy.set(true);
+                        store.status.set(None);
+                        let _ = store.commands.send(Command::LoginSso {
+                            homeserver: hs.trim().to_string(),
+                        });
+                    }
+                },
+                ButtonConfig {
+                    enabled: !busy && !store.homeserver.get().trim().is_empty(),
+                    ..Default::default()
+                },
+                || Text("Sign in with browser"),
             ),
             Text(error.unwrap_or_default()),
         )),

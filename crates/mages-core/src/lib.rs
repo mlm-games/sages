@@ -3330,3 +3330,29 @@ pub async fn post_login_setup(core: &CoreClient, store_dir: &std::path::Path) {
 }
 
 pub use platform::{StoredSession, has_session_file, read_stored_session};
+
+/// Sign in with the homeserver's SSO flow.
+///
+/// Spawns a localhost HTTP server for the callback, opens `open_url` with the
+/// authorization URL, and returns once the server receives the callback. The
+/// caller must then run [`post_login_setup`] and persist the session.
+#[cfg(not(target_family = "wasm"))]
+pub async fn login_sso_loopback(
+    core: &CoreClient,
+    open_url: impl FnOnce(String) + Send + 'static,
+) -> Result<(), FfiError> {
+    use matrix_sdk::utils::local_server::{LocalServerBuilder, LocalServerIpAddress};
+
+    core.sdk
+        .matrix_auth()
+        .login_sso(move |sso_url: String| async move {
+            open_url(sso_url);
+            Ok::<(), matrix_sdk::Error>(())
+        })
+        .server_builder(LocalServerBuilder::new().ip_address(LocalServerIpAddress::Localhostv4))
+        .initial_device_display_name("Mages")
+        .send()
+        .await
+        .ffi()?;
+    Ok(())
+}
