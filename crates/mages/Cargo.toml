@@ -16,6 +16,7 @@ repose-material.workspace = true
 repose-navigation.workspace = true
 repose-platform.workspace = true
 repose-render-wgpu.workspace = true
+repose-text.workspace = true
 repame-l10n.workspace = true
 log = "0.4"
 env_logger = "0.11"

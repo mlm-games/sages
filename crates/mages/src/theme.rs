@@ -1,0 +1,104 @@
+use repose_core::{Color, ColorScheme, Dp, Shapes, Theme, set_theme_default};
+
+pub mod spacing {
+    use repose_core::Dp;
+
+    pub const XS: Dp = Dp(4.0);
+    pub const SM: Dp = Dp(8.0);
+    pub const MD: Dp = Dp(12.0);
+    pub const LG: Dp = Dp(16.0);
+    pub const XL: Dp = Dp(24.0);
+    pub const XXL: Dp = Dp(32.0);
+}
+
+pub const VERIFIED: Color = Color(0x4C, 0xAF, 0x50, 0xFF);
+
+pub const FONT_GOOGLE_SANS_FLEX: &str = "Google Sans Flex";
+
+const GOOGLE_SANS_FLEX: &[u8] = include_bytes!("../assets/fonts/google_sans_flex.ttf");
+
+pub fn install() {
+    repose_text::register_font_data(GOOGLE_SANS_FLEX);
+    set_theme_default(theme(true));
+}
+
+pub fn theme(dark: bool) -> Theme {
+    themed(if dark { mage_dark_scheme() } else { mage_light_scheme() })
+}
+
+fn themed(colors: ColorScheme) -> Theme {
+    Theme {
+        focus: colors.focus,
+        scrollbar_track: Color::TRANSPARENT,
+        scrollbar_thumb: colors.outline.with_alpha(179),
+        button_bg: colors.primary,
+        button_bg_hover: colors.primary_container,
+        button_bg_pressed: colors.secondary_container,
+        shapes: Shapes {
+            extra_large: Dp(24.0),
+            ..Default::default()
+        },
+        colors,
+        ..Default::default()
+    }
+}
+
+fn mage_dark_scheme() -> ColorScheme {
+    let mut scheme = ColorScheme::dark();
+    scheme.primary = Color::from_hex("#D0BCFF");
+    scheme.secondary = Color::from_hex("#CCC2DC");
+    scheme.tertiary = Color::from_hex("#EFB8C8");
+
+    scheme.surface = Color::from_hex("#1A1C1E");
+    scheme.on_surface = Color::from_hex("#E2E2E6");
+    scheme.surface_variant = Color::from_hex("#44474E");
+    scheme.on_surface_variant = Color::from_hex("#C4C6D0");
+
+    scheme.surface_bright = Color::from_hex("#38393E");
+    scheme.surface_dim = Color::from_hex("#121318");
+    scheme.surface_container_lowest = Color::from_hex("#0C0E13");
+    scheme.surface_container_low = Color::from_hex("#1A1C22");
+    scheme.surface_container = Color::from_hex("#1E2025");
+    scheme.surface_container_high = Color::from_hex("#282A2F");
+    scheme.surface_container_highest = Color::from_hex("#33353A");
+
+    scheme.background = Color::from_hex("#0F1114");
+    scheme.on_background = Color::from_hex("#E2E2E6");
+    scheme.primary_container = Color::from_hex("#4F378B");
+    scheme.on_primary_container = Color::from_hex("#EADDFF");
+    scheme.secondary_container = Color::from_hex("#36424C");
+    scheme.on_secondary_container = Color::from_hex("#DCE7F1");
+    scheme.tertiary_container = Color::from_hex("#633B48");
+    scheme.on_tertiary_container = Color::from_hex("#FFD8E4");
+    scheme
+}
+
+fn mage_light_scheme() -> ColorScheme {
+    let mut scheme = ColorScheme::light();
+    scheme.primary = Color::from_hex("#6650A4");
+    scheme.secondary = Color::from_hex("#625B71");
+    scheme.tertiary = Color::from_hex("#7D5260");
+
+    scheme.surface = Color::from_hex("#FDF8FF");
+    scheme.on_surface = Color::from_hex("#1C1B1F");
+    scheme.surface_variant = Color::from_hex("#E7E0EB");
+    scheme.on_surface_variant = Color::from_hex("#49454E");
+
+    scheme.surface_bright = Color::from_hex("#FDF8FF");
+    scheme.surface_dim = Color::from_hex("#DDD8E0");
+    scheme.surface_container_lowest = Color::from_hex("#FFFFFF");
+    scheme.surface_container_low = Color::from_hex("#F7F2FA");
+    scheme.surface_container = Color::from_hex("#F3EDF7");
+    scheme.surface_container_high = Color::from_hex("#ECE6F0");
+    scheme.surface_container_highest = Color::from_hex("#E6E0E9");
+
+    scheme.background = Color::from_hex("#FAFAFC");
+    scheme.on_background = Color::from_hex("#1C1B1F");
+    scheme.primary_container = Color::from_hex("#EADDFF");
+    scheme.on_primary_container = Color::from_hex("#21005D");
+    scheme.secondary_container = Color::from_hex("#DDE6EE");
+    scheme.on_secondary_container = Color::from_hex("#1B2732");
+    scheme.tertiary_container = Color::from_hex("#FFD8E4");
+    scheme.on_tertiary_container = Color::from_hex("#31111D");
+    scheme
+}

@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use repose_core::prelude::*;
-use repose_core::set_theme_default;
 
 use mages_core::TimelineDiffKind;
 use mages_core::MessageEvent;
@@ -42,8 +41,6 @@ fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffK
 }
 
 pub fn root_view(store: Rc<Store>) -> View {
-    set_theme_default(Theme::default());
-
     while let Ok(evt) = store.events.try_recv() {
         match evt {
             Event::Connected { .. } => {

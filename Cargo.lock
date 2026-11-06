@@ -3914,6 +3914,7 @@ dependencies = [
  "repose-navigation",
  "repose-platform",
  "repose-render-wgpu",
+ "repose-text",
  "repose-ui",
  "tokio",
 ]
