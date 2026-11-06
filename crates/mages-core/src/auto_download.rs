@@ -11,7 +11,7 @@ use matrix_sdk::Client as SdkClient;
 use crate::types::{AutoDownloadNetwork, MediaAutoDownloadRules};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum MediaKind {
+pub enum MediaKind {
     Photo,
     Audio,
     Video,
@@ -31,7 +31,7 @@ struct Job {
 }
 
 #[derive(Clone)]
-pub(crate) struct AutoDownload {
+pub struct AutoDownload {
     shared: Arc<Shared>,
     tx: tokio::sync::mpsc::UnboundedSender<Job>,
 }
@@ -108,7 +108,7 @@ async fn run_worker(
     }
 }
 
-pub(crate) fn spawn(sdk: SdkClient) -> AutoDownload {
+pub fn spawn(sdk: SdkClient) -> AutoDownload {
     let shared = Arc::new(Shared {
         rules: RwLock::new(MediaAutoDownloadRules::default()),
         metered: AtomicBool::new(false),
@@ -149,11 +149,11 @@ pub(crate) fn spawn(sdk: SdkClient) -> AutoDownload {
 }
 
 impl AutoDownload {
-    pub(crate) fn set_rules(&self, rules: MediaAutoDownloadRules) {
+    pub fn set_rules(&self, rules: MediaAutoDownloadRules) {
         *self.shared.rules.write().unwrap_or_else(|error| error.into_inner()) = rules;
     }
 
-    pub(crate) fn set_network(&self, metered: bool, roaming: bool) {
+    pub fn set_network(&self, metered: bool, roaming: bool) {
         self.shared.metered.store(metered, Ordering::Relaxed);
         self.shared.roaming.store(metered && roaming, Ordering::Relaxed);
     }

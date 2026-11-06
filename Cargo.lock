@@ -3883,6 +3883,8 @@ dependencies = [
 name = "mages"
 version = "0.1.0"
 dependencies = [
+ "crossbeam-channel",
+ "dirs",
  "env_logger",
  "log",
  "mages-core",
@@ -3893,6 +3895,7 @@ dependencies = [
  "repose-platform",
  "repose-render-wgpu",
  "repose-ui",
+ "tokio",
 ]
 
 [[package]]

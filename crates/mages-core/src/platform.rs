@@ -7,7 +7,7 @@ use tracing_subscriber::EnvFilter;
 #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
 use tracing_subscriber::{EnvFilter, fmt};
 
-pub(crate) fn ensure_dir(path: &Path) {
+pub fn ensure_dir(path: &Path) {
     #[cfg(not(target_family = "wasm"))]
     {
         let _ = std::fs::create_dir_all(path);
@@ -168,7 +168,7 @@ fn init_logging_once(config: &TracingConfiguration) {
     info!(filter = filter_string.as_str(), "logging initialised");
 }
 
-pub(crate) fn init_tracing() {
+pub fn init_tracing() {
     #[cfg(not(target_family = "wasm"))]
     {
         init_logging(TracingConfiguration::default());
@@ -185,7 +185,7 @@ pub fn init_logging(config: TracingConfiguration) {
     init_logging_once(&config);
 }
 
-pub(crate) fn reset_store_dir(path: &Path) {
+pub fn reset_store_dir(path: &Path) {
     #[cfg(not(target_family = "wasm"))]
     {
         info!("resetting store dir {:?}", path);
@@ -199,7 +199,7 @@ pub(crate) fn reset_store_dir(path: &Path) {
     }
 }
 
-pub(crate) fn trash_store_dir(path: &Path) {
+pub fn trash_store_dir(path: &Path) {
     #[cfg(not(target_family = "wasm"))]
     {
         let trash_name = format!(
@@ -302,7 +302,7 @@ pub(crate) async fn load_session(store_dir: &Path) -> Option<SessionInfo> {
     }
 }
 
-pub(crate) fn remove_session_file(store_dir: &Path) {
+pub fn remove_session_file(store_dir: &Path) {
     #[cfg(not(target_family = "wasm"))]
     {
         let _ = std::fs::remove_file(session_file(store_dir));
@@ -348,12 +348,12 @@ pub(crate) async fn write_room_list_cache(
     }
 }
 
-pub(crate) struct SearchIndexConfig {
+pub struct SearchIndexConfig {
     pub(crate) dir: PathBuf,
     pub(crate) key: String,
 }
 
-pub(crate) fn search_index_config(store_dir: &Path) -> Option<SearchIndexConfig> {
+pub fn search_index_config(store_dir: &Path) -> Option<SearchIndexConfig> {
     #[cfg(not(target_family = "wasm"))]
     {
         let dir = store_dir.join("search_index");
@@ -405,6 +405,28 @@ fn session_file(store_dir: &Path) -> PathBuf {
 /// Restores (session file already should be available /
 /// present, holding the resolved base URL) return `true` ->
 /// `homeserver_url` with zero network at build (matrix-rust-sdk#3699).
+/// Summary of a stored session for the app to decide whether to restore.
+/// The access token is deliberately not exposed.
+pub struct StoredSession {
+    pub homeserver: String,
+    pub user_id: String,
+}
+
+/// Read the stored session summary (sibling `<dir-name>.session.json`).
+pub fn read_stored_session(base_store_dir: &Path) -> Option<StoredSession> {
+    let name = format!("{}.session.json", base_store_dir.file_name()?.to_str()?);
+    let path = base_store_dir
+        .parent()
+        .unwrap_or(Path::new("."))
+        .join(name);
+    let text = std::fs::read_to_string(path).ok()?;
+    let info: SessionInfo = serde_json::from_str(&text).ok()?;
+    Some(StoredSession {
+        homeserver: info.homeserver,
+        user_id: info.user_id,
+    })
+}
+
 pub fn has_session_file(store_dir: &Path) -> bool {
     #[cfg(not(target_family = "wasm"))]
     {
@@ -427,7 +449,7 @@ pub fn has_session_file(store_dir: &Path) -> bool {
 /// only removes directories. Real accounts and `<id>.session.json` siblings are
 /// never touched. Probes no longer create any of this, so the sweep only ever
 /// has to catch leftovers.
-pub(crate) fn sweep_probe_dirs(store_dir: &Path) {
+pub fn sweep_probe_dirs(store_dir: &Path) {
     #[cfg(not(target_family = "wasm"))]
     {
         let Some(accounts) = store_dir

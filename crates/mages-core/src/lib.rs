@@ -1,12 +1,9 @@
 #![recursion_limit = "256"]
 
-use futures_util::StreamExt;
 use js_int::UInt;
 use matrix_sdk::live_locations_observer::LiveLocationShare;
 use matrix_sdk::ruma::events::rtc::notification::CallIntent;
-use matrix_sdk::utils::UrlOrQuery;
 
-use matrix_sdk::authentication::oauth::registration::language_tags::LanguageTag;
 use matrix_sdk::authentication::oauth::registration::{
     ApplicationType, ClientMetadata, Localized, OAuthGrantType,
 };
@@ -17,12 +14,8 @@ use matrix_sdk::ruma::room_version_rules::RoomVersionRules;
 use matrix_sdk::ruma::serde::Raw;
 #[cfg(not(target_family = "wasm"))]
 use matrix_sdk::search_index::SearchIndexStoreKind;
-use matrix_sdk::sleep::sleep;
 #[cfg(not(target_family = "wasm"))]
-use matrix_sdk::utils::local_server::LocalServerBuilder;
 #[cfg(not(target_family = "wasm"))]
-use matrix_sdk::utils::local_server::LocalServerIpAddress;
-use matrix_sdk::widget::{VirtualElementCallWidgetConfig, VirtualElementCallWidgetProperties};
 use matrix_sdk_ui::notification_client::NotificationItem;
 use matrix_sdk_ui::timeline::default_event_filter;
 use matrix_sdk_ui::{
@@ -30,18 +23,16 @@ use matrix_sdk_ui::{
     timeline::{TimelineDetails, TimelineEventItemId},
 };
 use mime::Mime;
-use once_cell::sync::Lazy;
-use std::sync::atomic::{AtomicBool, AtomicUsize};
 use std::{
     collections::HashMap,
     path::PathBuf,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tracing::{info, trace, warn};
+use tracing::{trace, warn};
 
 #[cfg(target_os = "android")]
 mod android_tls;
@@ -61,37 +52,25 @@ mod verification_flow;
 pub use core::{CoreClient, TimelineManager};
 pub use types::*;
 
-use errors::{IntoFfi, OptionFfi, ffi_err};
+use errors::IntoFfi;
 
 
-#[cfg(not(target_family = "wasm"))]
-use matrix_sdk::ruma::OwnedUserId;
 use matrix_sdk::{
-    Client as SdkClient, Room, SessionMeta, SessionTokens,
-    authentication::matrix::MatrixSession,
-    authentication::oauth::{ClientId, OAuthSession, UserSession},
-    media::{MediaFormat, MediaRequestParameters, MediaRetentionPolicy},
-    ruma::{
-        api::client::push::{Pusher, PusherIds, PusherInit, PusherKind},
-        events::room::{EncryptedFile, MediaSource},
-        push::HttpPusherData,
-    },
+    Client as SdkClient, Room,
+    media::MediaRetentionPolicy,
+    ruma::events::room::{EncryptedFile, MediaSource},
 };
 use matrix_sdk::{
     encryption::BackupDownloadStrategy,
-    ruma::{OwnedEventId, OwnedMxcUri, OwnedRoomId, RoomId},
+    ruma::{OwnedMxcUri, OwnedRoomId, RoomId},
 };
 use matrix_sdk::{encryption::EncryptionSettings, ruma};
 use matrix_sdk_base::event_cache::store::{DynEventCacheStore, EventCacheStoreLockState};
 use matrix_sdk_ui::{
     eyeball_im::VectorDiff,
-    notification_client::{
-        NotificationClient, NotificationEvent, NotificationProcessSetup, NotificationStatus,
-    },
-    room_list_service::filters,
-    sync_service::State,
+    notification_client::NotificationEvent,
     timeline::{
-        EventSendState, EventTimelineItem, MsgLikeContent, MsgLikeKind, RoomExt as _, Timeline,
+        EventSendState, EventTimelineItem, MsgLikeContent, MsgLikeKind, Timeline,
         TimelineItem, TimelineItemContent,
     },
 };
@@ -103,10 +82,7 @@ use matrix_sdk::ruma::events::poll::{
         UnstablePollStartContentBlock,
     },
 };
-use matrix_sdk::widget::{
-    Capabilities, CapabilitiesProvider, ClientProperties, Intent as WidgetIntent, WidgetDriver,
-    WidgetDriverHandle, WidgetSettings,
-};
+use matrix_sdk::widget::{Capabilities, CapabilitiesProvider};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 fn mages_client_metadata(redirect_uri: &Url) -> Raw<ClientMetadata> {
@@ -168,7 +144,7 @@ fn mages_client_metadata(redirect_uri: &Url) -> Raw<ClientMetadata> {
     Raw::new(&metadata).expect("Couldn't serialize client metadata")
 }
 
-pub(crate) fn with_uploaded_image_info(
+pub fn with_uploaded_image_info(
     config: matrix_sdk::attachment::AttachmentConfig,
     data: &[u8],
     mime_type: &Mime,
@@ -299,7 +275,7 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
-pub(crate) fn strip_matrix_path(mut u: Url) -> Url {
+pub fn strip_matrix_path(mut u: Url) -> Url {
     if let Some(idx) = u.path().find("/_matrix/") {
         let new_path = u.path()[..idx].to_string();
         u.set_path(&new_path);
@@ -311,7 +287,7 @@ pub(crate) fn strip_matrix_path(mut u: Url) -> Url {
 
 /// True for hard authentication failures (revoked/unknown token), false for
 /// transport problems.
-pub(crate) fn is_hard_auth_error(e: &matrix_sdk::Error) -> bool {
+pub fn is_hard_auth_error(e: &matrix_sdk::Error) -> bool {
     use matrix_sdk::ruma::api::error::ErrorKind;
     matches!(e, matrix_sdk::Error::AuthenticationRequired)
         || matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(_)))
@@ -404,7 +380,7 @@ pub(crate) async fn expire_media_cache(
     .await
 }
 
-pub(crate) fn sanitize_filename(name: &str) -> String {
+pub fn sanitize_filename(name: &str) -> String {
     let mut s = String::with_capacity(name.len());
     for ch in name.chars() {
         if ch.is_ascii_alphanumeric() || "-_.".contains(ch) {
@@ -419,7 +395,7 @@ pub(crate) fn sanitize_filename(name: &str) -> String {
 /// Cache path for a media download. The name is content-addressed: two
 /// downloads that start in the same millisecond must not write to one file,
 /// which a clock-derived name cannot guarantee.
-pub(crate) fn download_cache_file(
+pub fn download_cache_file(
     dir: &std::path::Path,
     identity: &str,
     hint: Option<&str>,
@@ -435,7 +411,7 @@ pub(crate) fn download_cache_file(
 
 /// Writes through a sibling temp file so a crash mid-write cannot leave a
 /// truncated file under the name the cache reuses.
-pub(crate) fn write_cache_file(
+pub fn write_cache_file(
     dir: &std::path::Path,
     out: &std::path::Path,
     data: &[u8],
@@ -451,31 +427,19 @@ pub(crate) fn write_cache_file(
     Ok(())
 }
 
-pub(crate) fn safe_call<F: FnOnce()>(f: F) {
+pub fn safe_call<F: FnOnce()>(f: F) {
     let _ = catch_unwind(AssertUnwindSafe(f));
 }
 
-/// Refuses calls made from a tokio runtime worker thread (e.g. from inside
-/// observer/listener callbacks, which run on the shared runtime).
-#[track_caller]
-pub(crate) fn check_not_on_runtime(caller: &'static str) -> Result<(), FfiError> {
-    if tokio::runtime::Handle::try_current().is_ok() {
-        return Err(FfiError::Msg(format!(
-            "{caller}: must not be called from inside a client callback"
-        )));
-    }
-    Ok(())
-}
-
 /// Account id prefix the login screen probes homeservers under.
-pub(crate) const PROBE_ACCOUNT_PREFIX: &str = "probe_";
+pub const PROBE_ACCOUNT_PREFIX: &str = "probe_";
 
-pub(crate) const HOMESERVER_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(20);
+pub const HOMESERVER_DISCOVERY_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// [`matrix_sdk::timeout::timeout`], re-exported for the wasm bridge.
-pub(crate) use matrix_sdk::timeout::timeout;
+pub use matrix_sdk::timeout::timeout;
 
-pub(crate) fn request_config(is_probe: bool) -> RequestConfig {
+pub fn request_config(is_probe: bool) -> RequestConfig {
     let config = RequestConfig::new().timeout(if is_probe {
         Duration::from_secs(10)
     } else {
@@ -510,7 +474,7 @@ async fn build_client(
     }
 }
 
-pub(crate) fn build_unstable_poll_content(
+pub fn build_unstable_poll_content(
     def: &PollDefinition,
 ) -> Result<NewUnstablePollStartEventContent, FfiError> {
     let kind = match def.kind {
@@ -1440,7 +1404,7 @@ fn search_hit_from_event(
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum MediaKind {
+pub enum MediaKind {
     Image,
     Video,
     Audio,
@@ -1449,7 +1413,7 @@ pub(crate) enum MediaKind {
 }
 
 impl MediaKind {
-    pub(crate) fn as_str(self) -> &'static str {
+    pub fn as_str(self) -> &'static str {
         match self {
             MediaKind::Image => "image",
             MediaKind::Video => "video",
@@ -1459,7 +1423,7 @@ impl MediaKind {
         }
     }
 
-    pub(crate) fn from_str(value: &str) -> Option<Self> {
+    pub fn from_str(value: &str) -> Option<Self> {
         match value {
             "image" => Some(MediaKind::Image),
             "video" => Some(MediaKind::Video),
@@ -1471,13 +1435,13 @@ impl MediaKind {
     }
 }
 
-pub(crate) struct RoomMedia {
+pub struct RoomMedia {
     pub(crate) messages: u64,
     pub(crate) files: u64,
     pub(crate) uris: Vec<(String, MediaKind)>,
 }
 
-pub(crate) struct MediaItemSource {
+pub struct MediaItemSource {
     uri: String,
     thumbnail_uri: Option<String>,
     kind: MediaKind,
@@ -1628,7 +1592,7 @@ pub(crate) async fn clear_media_above_size_for(
     clear_media_uris(sdk, &uris).await
 }
 
-pub(crate) fn media_store_uris<'a>(uris: impl IntoIterator<Item = &'a str>) -> Vec<OwnedMxcUri> {
+pub fn media_store_uris<'a>(uris: impl IntoIterator<Item = &'a str>) -> Vec<OwnedMxcUri> {
     let mut uris: Vec<&str> = uris.into_iter().collect();
     uris.sort_unstable();
     uris.dedup();
@@ -1870,7 +1834,7 @@ fn is_call_noise(event: &AnySyncTimelineEvent) -> bool {
         || (ty.starts_with("m.call.") && !ty.contains("notify") && !ty.contains("hangup"))
 }
 
-pub(crate) fn timeline_event_filter(
+pub fn timeline_event_filter(
     event: &AnySyncTimelineEvent,
     rules: &RoomVersionRules,
 ) -> bool {
@@ -2478,7 +2442,7 @@ fn _mxc_from_media_source(src: &matrix_sdk::ruma::events::room::MediaSource) -> 
     }
 }
 
-pub(crate) fn missing_reply_event_id(
+pub fn missing_reply_event_id(
     ev: &EventTimelineItem,
 ) -> Option<matrix_sdk::ruma::OwnedEventId> {
     if !ev.is_remote_event() {
@@ -2495,7 +2459,7 @@ pub(crate) fn missing_reply_event_id(
     None
 }
 
-pub(crate) fn map_vec_diff(
+pub fn map_vec_diff(
     diff: VectorDiff<Arc<TimelineItem>>,
     room_id: &OwnedRoomId,
     tl: &Arc<Timeline>,
@@ -2606,7 +2570,7 @@ pub(crate) fn map_vec_diff(
     }
 }
 
-pub(crate) fn map_live_location_share(s: &LiveLocationShare) -> LiveLocationShareInfo {
+pub fn map_live_location_share(s: &LiveLocationShare) -> LiveLocationShareInfo {
     let end_ms: u64 = s.beacon_info.ts.0.into();
     let timeout_ms: u64 = s
         .beacon_info
@@ -2628,7 +2592,7 @@ pub(crate) fn map_live_location_share(s: &LiveLocationShare) -> LiveLocationShar
     }
 }
 
-pub(crate) fn map_live_location_vec_diff(
+pub fn map_live_location_vec_diff(
     diff: VectorDiff<LiveLocationShare>,
 ) -> Option<VectorDiff<LiveLocationShareInfo>> {
     Some(match diff {
@@ -2768,7 +2732,7 @@ async fn count_visible_room_view(tl: &Arc<Timeline>, rid: &OwnedRoomId, me: &str
         .count()
 }
 
-pub(crate) fn map_timeline_items_to_events(
+pub fn map_timeline_items_to_events(
     items: &Vector<Arc<TimelineItem>>,
     rid: &OwnedRoomId,
     tl: &Arc<Timeline>,
@@ -3365,4 +3329,4 @@ pub async fn post_login_setup(core: &CoreClient, store_dir: &std::path::Path) {
     platform::build_and_persist_session(&core.sdk, store_dir).await;
 }
 
-pub use platform::has_session_file;
+pub use platform::{StoredSession, has_session_file, read_stored_session};

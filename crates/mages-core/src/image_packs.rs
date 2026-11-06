@@ -117,7 +117,7 @@ fn suffixed(base: &str, taken: impl Fn(&str) -> bool) -> String {
 /// Assign a collision-free state key to a brand-new pack. The spec only asks
 /// for "a unique identifier for the pack itself", so the display name is
 /// reused when free and suffixed otherwise.
-pub(crate) fn assign_state_key(existing: &BTreeSet<String>, display_name: &str) -> String {
+pub fn assign_state_key(existing: &BTreeSet<String>, display_name: &str) -> String {
     let base = if display_name.trim().is_empty() {
         "pack"
     } else {
@@ -137,7 +137,7 @@ pub(crate) fn assign_state_key(existing: &BTreeSet<String>, display_name: &str) 
 /// collapse all but the last into a single map entry. Bases that do not fit
 /// the grammar are slugified; a base that is already valid is kept verbatim so
 /// a user's explicit shortcode is never rewritten behind their back.
-pub(crate) fn suggest_image_shortcodes(bases: &[String], taken: &[String]) -> Vec<String> {
+pub fn suggest_image_shortcodes(bases: &[String], taken: &[String]) -> Vec<String> {
     let mut used: HashSet<String> = taken.iter().cloned().collect();
     let mut out = Vec::with_capacity(bases.len());
     for base in bases {
@@ -194,7 +194,7 @@ pub(crate) async fn can_edit_room_packs(client: &Client, room: &Room) -> bool {
 
 /// One image of a pack, as the editor stages it.
 #[derive(Clone, serde::Deserialize)]
-pub(crate) struct PackImageDraft {
+pub struct PackImageDraft {
     pub shortcode: String,
     pub mxc_url: String,
     #[serde(default)]
@@ -209,7 +209,7 @@ pub(crate) struct PackImageDraft {
 /// removed from the pack. `state_key` empty means a new pack, and the assigned
 /// key is returned by [`save_image_pack`].
 #[derive(Clone, serde::Deserialize)]
-pub(crate) struct PackWrite {
+pub struct PackWrite {
     #[serde(default)]
     pub state_key: String,
     pub display_name: String,
@@ -328,7 +328,7 @@ pub struct UploadedPackImage {
     pub info_json: String,
 }
 
-pub(crate) fn parse_image_mime(mime: &str) -> Result<mime::Mime, FfiError> {
+pub fn parse_image_mime(mime: &str) -> Result<mime::Mime, FfiError> {
     let parsed: mime::Mime = mime
         .parse()
         .map_err(|_| FfiError::Msg(format!("unsupported image type {mime:?}")))?;
@@ -338,7 +338,7 @@ pub(crate) fn parse_image_mime(mime: &str) -> Result<mime::Mime, FfiError> {
     Ok(parsed)
 }
 
-pub(crate) fn parse_avatar_mime(mime: &str) -> Result<mime::Mime, FfiError> {
+pub fn parse_avatar_mime(mime: &str) -> Result<mime::Mime, FfiError> {
     let parsed = parse_image_mime(mime)?;
     if !matches!(
         parsed.subtype().as_str(),
@@ -351,7 +351,7 @@ pub(crate) fn parse_avatar_mime(mime: &str) -> Result<mime::Mime, FfiError> {
     Ok(parsed)
 }
 
-pub(crate) fn is_tgs_mime(parsed: &mime::Mime) -> bool {
+pub fn is_tgs_mime(parsed: &mime::Mime) -> bool {
     (parsed.type_().as_str() == "application"
         && parsed.subtype().as_str() == "x-tgsticker")
         || (parsed.type_().as_str() == "image" && parsed.subtype().as_str() == "tgs")

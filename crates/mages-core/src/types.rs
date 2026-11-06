@@ -1457,7 +1457,7 @@ impl From<PredecessorRoom> for PredecessorRoomInfo {
     }
 }
 
-pub(crate) enum RoomListCmd {
+pub enum RoomListCmd {
     SetUnreadOnly(bool),
     UpdateVisibleRange((Vec<u64>, usize)),
 }
@@ -1467,7 +1467,7 @@ fn default_auth_api() -> String {
 }
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
-pub(crate) struct SessionInfo {
+pub struct SessionInfo {
     pub user_id: String,
     pub device_id: String,
     pub access_token: String,

@@ -9,7 +9,7 @@ static ANDROID_JVM: once_cell::sync::OnceCell<jni::JavaVM> = once_cell::sync::On
 
 static TLS_INIT_ERROR: once_cell::sync::OnceCell<String> = once_cell::sync::OnceCell::new();
 
-pub(crate) fn init() {
+pub fn init() {
     debug!("Initializing Android platform support");
 
     // A failed lookup leaves the cell empty so a later call can still succeed, and makes
@@ -35,7 +35,7 @@ pub(crate) fn init() {
     }
 }
 
-pub(crate) fn check_tls() -> Result<(), FfiError> {
+pub fn check_tls() -> Result<(), FfiError> {
     if let Some(err) = TLS_INIT_ERROR.get() {
         return Err(FfiError::TlsUnavailable(err.clone()));
     }
@@ -90,7 +90,7 @@ fn init_rustls_platform_verifier(env: &mut jni::Env<'_>) -> jni::errors::Result<
 }
 
 #[allow(dead_code)]
-pub(crate) fn attach_current_thread<T>(
+pub fn attach_current_thread<T>(
     callback: impl FnOnce(&mut jni::Env<'_>) -> jni::errors::Result<T>,
 ) -> jni::errors::Result<T> {
     let jvm = ANDROID_JVM

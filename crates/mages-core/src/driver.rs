@@ -10,7 +10,7 @@ use futures_util::StreamExt;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk_ui::eyeball_im::Vector;
 use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::observe::drive_timeline;
 use crate::platform;
@@ -66,15 +66,15 @@ pub async fn run_room_list(
 }
 
 pub enum TimelineUpdate {
-    Diff(TimelineDiffKind),
+    Diff(String, TimelineDiffKind),
     Error(String),
 }
 
-struct ChannelObserver(Sender<TimelineUpdate>);
+struct ChannelObserver(Sender<TimelineUpdate>, String);
 
 impl TimelineObserver for ChannelObserver {
     fn on_diff(&self, diff: TimelineDiffKind) {
-        let _ = self.0.send(TimelineUpdate::Diff(diff));
+        let _ = self.0.send(TimelineUpdate::Diff(self.1.clone(), diff));
     }
 
     fn on_error(&self, message: String) {
@@ -111,5 +111,6 @@ pub async fn run_timeline(core: Arc<CoreClient>, room_id: String, tx: Sender<Tim
     }
 
     info!(room_id = %room_id, "timeline subscription starting");
-    drive_timeline(tl, &room_id, &me, Arc::new(ChannelObserver(tx))).await;
+    let rid = room_id.as_str().to_owned();
+    drive_timeline(tl, &room_id, &me, Arc::new(ChannelObserver(tx, rid))).await;
 }

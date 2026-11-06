@@ -1,7 +1,7 @@
 use crate::FfiError;
 
 /// Convert `Result<T, E: Display>` to `Result<T, FfiError>` via `.ffi()`
-pub(crate) trait IntoFfi<T> {
+pub trait IntoFfi<T> {
     fn ffi(self) -> Result<T, FfiError>;
 }
 
@@ -12,7 +12,7 @@ impl<T, E: std::fmt::Display> IntoFfi<T> for Result<T, E> {
 }
 
 /// Convert `Option<T>` to `Result<T, FfiError>` via `.or_ffi("msg")`
-pub(crate) trait OptionFfi<T> {
+pub trait OptionFfi<T> {
     fn or_ffi(self, msg: &str) -> Result<T, FfiError>;
 }
 

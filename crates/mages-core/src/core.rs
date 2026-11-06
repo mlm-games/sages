@@ -160,7 +160,7 @@ where
     }
 }
 
-pub(crate) const INFINITE_POWER_LEVEL: i64 = i32::MAX as i64;
+pub const INFINITE_POWER_LEVEL: i64 = i32::MAX as i64;
 
 fn ui_power_level(level: i64) -> i64 {
     level.clamp(i32::MIN as i64, INFINITE_POWER_LEVEL)
@@ -170,7 +170,7 @@ fn ui_power_level(level: i64) -> i64 {
 ///
 /// From room version 12 the creator is given infinite power and must not appear in the
 /// `users` map, so a plain lookup there reports 0 for the creator of a modern room.
-pub(crate) fn effective_user_level(
+pub fn effective_user_level(
     room: &matrix_sdk::Room,
     power_levels: &matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels,
     user_id: &matrix_sdk::ruma::UserId,
@@ -280,7 +280,7 @@ fn endpoint_unavailable(error: &matrix_sdk::HttpError) -> bool {
 }
 
 /// MSC4171. Only valid for rooms we are in, since the server summary has no member hints.
-pub(crate) fn human_member_count(room: &Room, joined: u64) -> u64 {
+pub fn human_member_count(room: &Room, joined: u64) -> u64 {
     let service_members = room
         .service_members()
         .map(|members| members.len())
@@ -389,7 +389,7 @@ fn map_invite_result(result: Result<(), matrix_sdk::Error>) -> Result<(), FfiErr
     })
 }
 
-pub(crate) fn call_member_min_level(
+pub fn call_member_min_level(
     levels: &matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels,
 ) -> i64 {
     use matrix_sdk::ruma::events::TimelineEventType;
@@ -401,7 +401,7 @@ pub(crate) fn call_member_min_level(
         .unwrap_or(state_default)
 }
 
-pub(crate) fn map_power_levels(
+pub fn map_power_levels(
     levels: &matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels,
 ) -> RoomPowerLevels {
     let users: HashMap<String, i64> = levels
@@ -456,7 +456,7 @@ pub(crate) fn map_power_levels(
 ///
 /// Room version 12+ keeps creators out of the `users` map (they hold infinite power), so a plain
 /// read of that map reports 0 for the creator and UIs built on it call the room owner a member.
-pub(crate) fn map_room_power_levels(
+pub fn map_room_power_levels(
     room: &matrix_sdk::Room,
     levels: &matrix_sdk::ruma::events::room::power_levels::RoomPowerLevels,
 ) -> RoomPowerLevels {
@@ -608,25 +608,25 @@ impl CoreClient {
         }
     }
 
-    pub(crate) fn parse_rid(room_id: &str) -> Result<OwnedRoomId, FfiError> {
+    pub fn parse_rid(room_id: &str) -> Result<OwnedRoomId, FfiError> {
         OwnedRoomId::try_from(room_id).ffi()
     }
 
-    pub(crate) fn parse_eid(event_id: &str) -> Result<OwnedEventId, FfiError> {
+    pub fn parse_eid(event_id: &str) -> Result<OwnedEventId, FfiError> {
         OwnedEventId::try_from(event_id).ffi()
     }
 
-    pub(crate) fn parse_via_servers(via: Vec<String>) -> Result<Vec<OwnedServerName>, FfiError> {
+    pub fn parse_via_servers(via: Vec<String>) -> Result<Vec<OwnedServerName>, FfiError> {
         via.into_iter()
             .map(|s| OwnedServerName::try_from(s.as_str()).ffi())
             .collect()
     }
 
-    pub(crate) fn parse_uid(user_id: &str) -> Result<OwnedUserId, FfiError> {
+    pub fn parse_uid(user_id: &str) -> Result<OwnedUserId, FfiError> {
         user_id.parse::<OwnedUserId>().ffi()
     }
 
-    pub(crate) fn require_room(&self, room_id: &str) -> Result<Room, FfiError> {
+    pub fn require_room(&self, room_id: &str) -> Result<Room, FfiError> {
         let rid = Self::parse_rid(room_id)?;
         self.sdk.get_room(&rid).or_ffi("room not found")
     }
@@ -2204,7 +2204,7 @@ impl CoreClient {
         }))
     }
 
-    pub(crate) fn snapshot_room_call_state(room: &matrix_sdk::Room) -> RoomCallState {
+    pub fn snapshot_room_call_state(room: &matrix_sdk::Room) -> RoomCallState {
         RoomCallState {
             has_active_call: room.has_active_room_call(),
             active_participants: room
@@ -2229,7 +2229,7 @@ impl CoreClient {
         Ok(Some(Self::snapshot_room_call_state(&room)))
     }
 
-    pub(crate) fn snapshot_join_rule(room: &matrix_sdk::Room) -> Option<RoomJoinRule> {
+    pub fn snapshot_join_rule(room: &matrix_sdk::Room) -> Option<RoomJoinRule> {
         use matrix_sdk::ruma::events::room::join_rules::JoinRule;
         match room.join_rule() {
             Some(JoinRule::Public) => Some(RoomJoinRule::Public),
@@ -2241,7 +2241,7 @@ impl CoreClient {
         }
     }
 
-    pub(crate) fn snapshot_history_visibility(
+    pub fn snapshot_history_visibility(
         room: &matrix_sdk::Room,
     ) -> Option<RoomHistoryVisibility> {
         use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
@@ -3420,7 +3420,7 @@ impl CoreClient {
     ) -> Result<(), FfiError> {
         let event_type = GlobalAccountDataEventType::from(event_type.as_str());
         let content: Raw<AnyGlobalAccountDataEventContent> = Raw::from_json_string(content_json)
-            .map_err(|e| ffi_err!("account data content is not valid JSON: {e}"))?;
+            .map_err(|e| ffi_err!("account data content is not valid JSON: {}", e))?;
         self.sdk
             .account()
             .set_account_data_raw(event_type, content)
@@ -5473,7 +5473,7 @@ impl CoreClient {
     }
 }
 
-pub(crate) fn map_send_queue_update(
+pub fn map_send_queue_update(
     room_id: &str,
     update: matrix_sdk::send_queue::RoomSendQueueUpdate,
     attempts: &mut HashMap<String, u32>,
@@ -5545,7 +5545,7 @@ pub(crate) fn map_send_queue_update(
     }
 }
 
-pub(crate) fn room_call_is_audio(room: &matrix_sdk::Room) -> Option<bool> {
+pub fn room_call_is_audio(room: &matrix_sdk::Room) -> Option<bool> {
     match room.active_room_call_consensus_intent() {
         matrix_sdk::CallIntentConsensus::Full(intent)
         | matrix_sdk::CallIntentConsensus::Partial { intent, .. } => Some(matches!(
