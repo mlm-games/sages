@@ -9,6 +9,7 @@ description = "Mages Matrix client (Repose)"
 default-run = "mages"
 
 [dependencies]
+mages-core.workspace = true
 repose-core.workspace = true
 repose-ui.workspace = true
 repose-material.workspace = true

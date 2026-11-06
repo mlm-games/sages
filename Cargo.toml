@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/mages"]
+members = ["crates/mages", "crates/mages-core"]
 
 [workspace.package]
 edition = "2024"
@@ -16,3 +16,15 @@ repose-navigation = { path = "../repose/crates/repose-navigation" }
 repose-platform = { path = "../repose/crates/repose-platform" }
 repose-render-wgpu = { path = "../repose/crates/repose-render-wgpu" }
 repame-l10n = { path = "../repame/crates/repame-l10n" }
+mages-core = { path = "crates/mages-core" }
+
+[patch.crates-io]
+matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk-common = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk-crypto = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk-sqlite = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk-store-encryption = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk-search = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk-indexeddb = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
