@@ -4,9 +4,10 @@ use repose_core::{FontWeight, PaddingValues, prelude::*};
 use repose_material::{
     Icon,
     material3::{
-        ButtonConfig, CircularProgressIndicator, CircularProgressIndicatorConfig, Dialog,
-        DialogProperties, DialogState, ListItem, OutlinedButton, Surface, SurfaceConfig,
-        TextButton,
+        ButtonConfig, Checkbox, CheckboxConfig, CircularProgressIndicator,
+        CircularProgressIndicatorConfig, Dialog, DialogProperties, DialogState, IconButton,
+        IconButtonConfig, ListItem, OutlinedButton, Surface, SurfaceConfig, TextButton, TopAppBar,
+        TopAppBarConfig,
     },
 };
 use repose_ui::*;
@@ -21,6 +22,237 @@ use crate::{
     store::{Command, Store},
     symbols::Symbols,
 };
+
+#[derive(Clone)]
+enum MediaFilter {
+    Kind(String),
+    Room(String),
+}
+
+fn media_kind_label(kind: &str) -> String {
+    match kind {
+        "image" => l10n::text("media_cache_images"),
+        "video" => l10n::text("media_cache_videos"),
+        "audio" => l10n::text("media_cache_audio"),
+        "file" => l10n::text("files"),
+        _ => l10n::text("media_cache_other"),
+    }
+}
+
+fn media_items_dialog(
+    store: Rc<Store>,
+    state: Rc<DialogState>,
+    filter: Option<MediaFilter>,
+    selected: Rc<repose_core::Signal<Vec<String>>>,
+    confirm_state: Rc<DialogState>,
+) -> View {
+    let th = theme();
+    let media = store.media_items.get();
+    let rooms = store.rooms.get();
+    let filtered: Vec<_> = media
+        .iter()
+        .filter(|item| match &filter {
+            Some(MediaFilter::Kind(kind)) => &item.kind == kind,
+            Some(MediaFilter::Room(room)) => &item.room_id == room,
+            None => true,
+        })
+        .cloned()
+        .collect();
+    let title = match &filter {
+        Some(MediaFilter::Kind(kind)) => {
+            l10n::text_with("media_cache_media_list_type", &[&media_kind_label(kind)])
+        }
+        Some(MediaFilter::Room(room)) => l10n::text_with(
+            "media_cache_media_list_in_chat",
+            &[&rooms
+                .iter()
+                .find(|entry| &entry.room_id == room)
+                .map(|entry| entry.name.clone())
+                .unwrap_or_else(|| room.clone())],
+        ),
+        None => l10n::text("media_cache_media_list"),
+    };
+    let selected_list = selected.get();
+    let selected_bytes: u64 = filtered
+        .iter()
+        .filter(|item| selected_list.contains(&item.uri))
+        .map(|item| item.size)
+        .sum();
+
+    let mut rows: Vec<View> = Vec::new();
+    for item in &filtered {
+        let selection = selected.clone();
+        let uri = item.uri.clone();
+        let is_selected = selected_list.contains(&uri);
+        let room_name = if matches!(filter, Some(MediaFilter::Room(_))) {
+            None
+        } else {
+            rooms
+                .iter()
+                .find(|entry| entry.room_id == item.room_id)
+                .map(|entry| entry.name.clone())
+        };
+        let mut detail = media_kind_label(&item.kind);
+        if let Some(name) = room_name {
+            detail.push_str(" · ");
+            detail.push_str(&name);
+        }
+        let body = if item.body.trim().is_empty() {
+            media_kind_label(&item.kind)
+        } else {
+            item.body.clone()
+        };
+        let size = format::format_bytes(item.size);
+        let click_store = selection.clone();
+        let click_uri = uri.clone();
+        rows.push(
+            Column(Modifier::new().fill_max_width()).child((
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                    .gap(Dp(8.0))
+                    .align_items(AlignItems::CENTER)
+                    .on_click({
+                        let selection = click_store.clone();
+                        let uri = click_uri.clone();
+                        move || {
+                            let mut ids = selection.get();
+                            if ids.contains(&uri) {
+                                ids.retain(|value| value != &uri);
+                            } else {
+                                ids.push(uri.clone());
+                            }
+                            selection.set(ids);
+                        }
+                    }))
+                .child((
+                    Checkbox(
+                        is_selected,
+                        move |_| {
+                            let mut ids = selection.get();
+                            if ids.contains(&uri) {
+                                ids.retain(|value| value != &uri);
+                            } else {
+                                ids.push(uri.clone());
+                            }
+                            selection.set(ids);
+                        },
+                        CheckboxConfig::default(),
+                    ),
+                    Column(Modifier::new().weight(1.0)).child((
+                        Text(body)
+                            .size(th.typography.body_large)
+                            .single_line()
+                            .overflow_ellipsize(),
+                        Text(detail)
+                            .size(th.typography.body_small)
+                            .color(th.on_surface_variant)
+                            .single_line()
+                            .overflow_ellipsize(),
+                    )),
+                    Text(size)
+                        .size(th.typography.label_large)
+                        .font_weight(FontWeight::MEDIUM),
+                )),
+                list_item_divider(),
+            )),
+        );
+    }
+
+    let bar = TopAppBar(
+        Text(title),
+        None,
+        Some(IconButton(
+            Icon(Symbols::close).size(Sp(24.0)),
+            {
+                let dialog = state.clone();
+                move || dialog.dismiss()
+            },
+            IconButtonConfig::default(),
+        )),
+        vec![],
+        TopAppBarConfig::default(),
+    );
+    let select_all = selected.clone();
+    let all_uris: Vec<String> = filtered.iter().map(|item| item.uri.clone()).collect();
+    let bottom = Surface(
+        SurfaceConfig {
+            shadow_elevation: Dp(3.0),
+            modifier: Modifier::new().fill_max_width(),
+            ..Default::default()
+        },
+        move || {
+            Row(Modifier::new()
+                .fill_max_width()
+                .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                .align_items(AlignItems::CENTER))
+            .child((
+                TextButton(
+                    Modifier::new(),
+                    {
+                        let selection = select_all.clone();
+                        let uris = all_uris.clone();
+                        move || selection.set(uris.clone())
+                    },
+                    ButtonConfig::default(),
+                    || Text(l10n::text("media_cache_select_all")),
+                ),
+                Box(Modifier::new().weight(1.0)),
+                TextButton(
+                    Modifier::new(),
+                    {
+                        let confirm = confirm_state.clone();
+                        move || confirm.show()
+                    },
+                    ButtonConfig {
+                        enabled: !selected_list.is_empty(),
+                        ..Default::default()
+                    },
+                    move || {
+                        Text(l10n::text_with(
+                            "media_cache_delete_selected",
+                            &[&format::format_bytes(selected_bytes)],
+                        ))
+                    },
+                ),
+            ))
+        },
+    );
+
+    Dialog(
+        state,
+        Modifier::new(),
+        DialogProperties {
+            use_platform_default_width: false,
+            ..Default::default()
+        },
+        Surface(
+            SurfaceConfig {
+                modifier: Modifier::new().fill_max_size(),
+                color: th.surface,
+                ..Default::default()
+            },
+            move || {
+                super::layout::page(
+                    bar,
+                    if filtered.is_empty() {
+                        Box(Modifier::new().fill_max_size()).child(
+                            Text(l10n::text("media_cache_no_media"))
+                                .size(th.typography.body_large)
+                                .color(th.on_surface_variant),
+                        )
+                    } else {
+                        super::layout::scrolling(
+                            "media:items",
+                            Column(Modifier::new().fill_max_width()).with_children(rows),
+                        )
+                    },
+                    Some(bottom),
+                )
+            },
+        ),
+    )
+}
 
 fn share_bar(bytes: u64, total: u64) -> View {
     let fraction = if total == 0 {
@@ -193,6 +425,10 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     let above_state = remember_with_key("media:clear-above-dialog", DialogState::new);
     let older_days = remember_with_key("media:clear-older-days", || signal(30u64));
     let above_mb = remember_with_key("media:clear-above-mb", || signal(25u64));
+    let media_list_state = remember_with_key("media:list-dialog", DialogState::new);
+    let media_filter = remember_with_key("media:list-filter", || signal(None::<MediaFilter>));
+    let selected_uris = remember_with_key("media:list-selected", || signal(Vec::<String>::new()));
+    let delete_confirm = remember_with_key("media:list-delete-confirm", DialogState::new);
 
     let mut body: Vec<View> = vec![summary_card(
         total,
@@ -227,6 +463,9 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
         let detail = l10n::text_with("media_cache_items", &[&count.to_string()]);
         let clear = store.clone();
         let clear_kind = kind.clone();
+        let open_filter = media_filter.clone();
+        let open_list = media_list_state.clone();
+        let open_kind = kind.clone();
         type_rows.push(
             Row(Modifier::new()
                 .fill_max_width()
@@ -234,7 +473,11 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                 .gap(Dp(12.0))
                 .align_items(AlignItems::CENTER))
             .child((
-                Column(Modifier::new().weight(1.0).gap(Dp(4.0))).child((
+                Column(Modifier::new().weight(1.0).gap(Dp(4.0)).on_click(move || {
+                    open_filter.set(Some(MediaFilter::Kind(open_kind.clone())));
+                    open_list.show();
+                }))
+                .child((
                     Text(label).size(theme().typography.body_large),
                     share_bar(*bytes, total),
                     Text(format!("{} · {}", format::format_bytes(*bytes), detail))
@@ -279,6 +522,9 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
         for (id, bytes, count) in &usage {
             let clear = store.clone();
             let room = id.clone();
+            let open_filter = media_filter.clone();
+            let open_list = media_list_state.clone();
+            let open_room = id.clone();
             chat_rows.push(ListItem(
                 room_name(id),
                 Some(format!(
@@ -293,7 +539,10 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                         room_id: Some(room.clone()),
                     });
                 })),
-                None,
+                Some(Rc::new(move || {
+                    open_filter.set(Some(MediaFilter::Room(open_room.clone())));
+                    open_list.show();
+                })),
                 None,
                 Default::default(),
             ));
@@ -466,6 +715,26 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
         ));
     }
 
+    let media_list = media_items_dialog(
+        store.clone(),
+        media_list_state.clone(),
+        media_filter.get(),
+        selected_uris.clone(),
+        delete_confirm.clone(),
+    );
+    let delete_store = store.clone();
+    let selected_for_delete = selected_uris.clone();
+    let delete_dialog = confirm_dialog(
+        delete_confirm,
+        l10n::text("media_cache_delete_selected_title"),
+        l10n::text("media_cache_delete_selected_body"),
+        l10n::text("delete"),
+        Rc::new(move || {
+            clear_uris(&delete_store, selected_for_delete.get());
+            selected_for_delete.set(Vec::new());
+        }),
+    );
+
     let clear_all = store.clone();
     stacked(
         page(
@@ -486,6 +755,11 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                 )),
             ),
         ),
-        ZStack(Modifier::new().fill_max_size()).child((older_dialog, above_dialog)),
+        ZStack(Modifier::new().fill_max_size()).child((
+            older_dialog,
+            above_dialog,
+            media_list,
+            delete_dialog,
+        )),
     )
 }

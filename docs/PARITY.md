@@ -22,7 +22,7 @@ screen; `screens/placeholders.rs` has been removed.
 | ThreadScreen.kt | 1561 | `screens/thread.rs` | ported (root card, measured replies, paging, focus, mark-read, composer and shared sheets; root card reserves its full height so replies no longer overlap it) |
 | Security.kt | 1440 | `screens/security.rs` | ported (3 tabs, devices, profile, full preferences, SAS/recovery) |
 | RoomInfoScreen.kt | 1287 | `screens/room_info.rs` | ported (details, privacy, members, notifications, permissions section, advanced and danger rows; granular permissions sheet is read-only) |
-| MediaCacheScreen.kt | 1071 | `screens/media_cache.rs` | ported (storage summary ring, per-type and by-chat share bars, policy rows, clear dialogs) |
+| MediaCacheScreen.kt | 1071 | `screens/media_cache.rs` | ported (summary ring, share bars, policy rows, clear dialogs, multi-select media list) |
 | MediaGalleryScreen.kt | 982 | `screens/media_gallery.rs` | ported (tabs, thumbnail grid, selection, forward/download) |
 | SpaceSettingsScreen.kt | 722 | `screens/space_settings.rs` | ported (details, members, roles, notifications, join-rule dropdown and rooms-in-space section) |
 | ImagePackEditorScreen.kt | 674 | `screens/image_pack_editor.rs` | partial (room-scoped draft editing, image and ZIP import, usage and save implemented; no server writes exercised in the harness) |
@@ -79,9 +79,10 @@ Two passes against the Compose sources closed the small look differences and
 then the structural look gaps in Rooms, Security, NotificationRules, Search,
 Bookmarks, Wallpaper, Thread, and the invite row. The second pass also ported:
 
-- MediaCacheScreen: summary ring, per-type and by-chat share bars, policy rows
-  and clear-older/above dialogs, derived from cached items (with a timestamp
-  added to `MediaItem`). The multi-select media list dialog is still not ported.
+- MediaCacheScreen: summary ring, per-type and by-chat share bars, policy rows,
+  clear-older/above dialogs and the multi-select media list (opened from a type
+  or chat row, with select-all and delete-selected confirmation), derived from
+  cached items with a timestamp added to `MediaItem`.
 - RoomInfoScreen: Advanced header, danger styling, upgrade banners and the
   Permissions section (role, permissions, roles, addresses) are now rendered.
   The granular permissions sheet is still read-only, and inline editable
@@ -99,7 +100,6 @@ Bookmarks, Wallpaper, Thread, and the invite row. The second pass also ported:
 
 Remaining structural gaps:
 
-- MediaCacheScreen: multi-select media list dialog.
 - RoomInfoScreen: editable granular permissions sheet and inline editable
   setting rows.
 - Room list swipe actions are not available in Repose.
