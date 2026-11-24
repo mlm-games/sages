@@ -148,14 +148,18 @@ The two earlier deltas are now closed in code and confirmed visually
   system sans-serif face is static. Probe: weight 400 = 1555 opaque pixels,
   weight 700 = 2350; the captured dialog title is visibly bold.
 
-Not verified visually: the emoji and done phases. A real SAS exchange needs two
-distinct devices. Token check: `@cantbbebord:matrix.org` (device
-`qxjdiDQsLQ`) and `@mlmgames:federated.nexus` (device `rrwex0oK0d`) both return
-HTTP 401; only `@ragebreaker:matrix.org` device `sCtRJIgYiM` is usable, and both
-harness clients use it. I cannot create a second device without credentials.
-Their layout follows `SasDialog.kt` (`EmojiGrid` chunks of four, `Done`
-check-circle) in code only. Please provide a second logged-in device or
-credentials to capture those two phases.
+The emoji and done phases were also compared visually
+(`/tmp/opencode/sas-emojis-pair.png`, `/tmp/opencode/sas-done-pair.png`). A real
+SAS exchange needs two distinct devices and the only usable local session is
+`@ragebreaker:matrix.org` device `sCtRJIgYiM` (the other two sessions return
+HTTP 401), so the phases were fed synthetically: a temporary debug hook in
+`main.rs` injected `VerifEvent::KeysExchanged` with eight emoji entries and
+`VerifEvent::Done`, and a temporary Kotlin `ImageComposeScene` harness rendered
+Compose's `SasDialog` at the same phases. Both show the same structure —
+shield icon, user • device chip, four-per-row emoji grid with "They don't
+match" / "They match" actions, and the done check-circle with "Verification
+Complete!" and Close. The row gap in the emoji grid was fixed from the capture.
+Both temporary hooks were removed after capture; neither project retains them.
 - RoomInfo: header, profile card, editable name/topic rows, Security & Access
   section, Permissions section and the tabbed permissions sheet were compared
   directly against the Compose window. This surfaced and fixed four real

@@ -1497,7 +1497,7 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String]) -> View {
                     Text(l10n::text("compare_these_emojis"))
                         .size(th.typography.body_large)
                         .font_weight(FontWeight::MEDIUM),
-                    Column(Modifier::new().fill_max_width()).with_children(rows),
+                    Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(rows),
                     Text(l10n::text("do_these_match_on_the_other_device"))
                         .size(th.typography.body_medium)
                         .color(th.on_surface_variant),
