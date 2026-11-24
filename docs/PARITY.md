@@ -111,6 +111,14 @@ Both clients were launched together on an isolated Xwayland harness (`:73`,
 800x600 each) with the same Matrix account and captured with ImageMagick
 `import -window`. Captures are in `/tmp/opencode/*-pair.png`.
 
+- Security: the SAS verification dialog now mirrors `SasDialog.kt` — shield
+  icon, "Verify Device" title, user • device chip, `AnimatedContent` phase
+  content (preparing / request / waiting / emoji grid / confirmed / done /
+  failed / cancelled) and phase-specific actions. The Settings search bar uses
+  `AnimatedContent` for the title, `AnimatedVisibility` for the tabs and action
+  icons, and a borderless `BasicTextField` with a clear button, matching
+  `Security.kt`. Note the Repose `Dialog` wrapper caps width at 560dp, so the
+  verification card is narrower than Compose's 90%-of-screen card.
 - RoomInfo: header, profile card, editable name/topic rows, Security & Access
   section, Permissions section and the tabbed permissions sheet were compared
   directly against the Compose window. This surfaced and fixed four real

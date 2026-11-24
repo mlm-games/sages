@@ -9,6 +9,10 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, PaddingValues, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::*;
+use repose_ui::anim_ext::{
+    AnimatedContent, AnimatedContentConfig, AnimatedVisibility, AnimatedVisibilityConfig,
+    EnterTransition, ExitTransition,
+};
 use repose_ui::*;
 
 use super::layout::*;
@@ -930,36 +934,50 @@ pub fn security_screen(store: Rc<Store>) -> View {
         },
     );
     let mut actions = Vec::new();
-    if !searching && !store.settings.get().show_switch_account_button {
+    if !store.settings.get().show_switch_account_button {
         let store = store.clone();
-        actions.push(icon_button(Symbols::switch_account, move || {
-            store.account_switcher_open.set(true)
-        }));
+        actions.push(AnimatedVisibility(
+            !searching,
+            icon_button(Symbols::switch_account, move || {
+                store.account_switcher_open.set(true)
+            }),
+            AnimatedVisibilityConfig::with_key("security_account_action"),
+        ));
     }
-    if selected == 2 && !searching {
-        let search_open = search_open.clone();
-        actions.push(icon_button(Symbols::search, move || search_open.set(true)));
-    }
-    let title = if searching {
-        OutlinedTextField(
-            Modifier::new().fill_max_width(),
-            query.clone(),
-            {
-                let search = search.clone();
-                move |value| search.set(value)
-            },
-            OutlinedTextFieldConfig {
-                placeholder: Some(l10n::text("search_settings")),
-                ..Default::default()
-            },
-        )
-    } else {
-        Text(l10n::text("security_settings"))
-            .size(theme().typography.title_large)
-            .font_weight(FontWeight::SEMI_BOLD)
-            .max_lines(1)
-            .overflow_ellipsize()
-    };
+    let search_open_icon = search_open.clone();
+    actions.push(AnimatedVisibility(
+        selected == 2 && !searching,
+        icon_button(Symbols::search, move || search_open_icon.set(true)),
+        AnimatedVisibilityConfig {
+            key: "security_search_action".into(),
+            enter: EnterTransition::fade_in()
+                .and(EnterTransition::scale_in(0.6))
+                .and(EnterTransition::expand_horizontally()),
+            exit: ExitTransition::fade_out()
+                .and(ExitTransition::scale_out(0.6))
+                .and(ExitTransition::shrink_horizontally()),
+            ..Default::default()
+        },
+    ));
+    let title_search = search.clone();
+    let title = AnimatedContent(
+        searching,
+        move |searching| {
+            if searching {
+                settings_search_field(title_search.clone())
+            } else {
+                Text(l10n::text("security_settings"))
+                    .size(theme().typography.title_large)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .max_lines(1)
+                    .overflow_ellipsize()
+            }
+        },
+        AnimatedContentConfig {
+            key: "security_search_title".into(),
+            ..Default::default()
+        },
+    );
     let back_store = store.clone();
     let bar = TopAppBar(
         title,
@@ -975,16 +993,32 @@ pub fn security_screen(store: Rc<Store>) -> View {
         actions,
         TopAppBarConfig::default(),
     );
-    let header = if searching {
-        bar
-    } else {
-        Column(Modifier::new().fill_max_width()).child((bar, tabs))
-    };
-    let content = match selected {
-        0 => devices_tab(&store, open_verify.clone(), grant.clone()),
-        1 => profile_tab(&store),
-        _ => super::settings::settings_content(store.clone(), query),
-    };
+    let tabs = AnimatedVisibility(
+        !searching,
+        tabs,
+        AnimatedVisibilityConfig::with_key("security_tabs"),
+    );
+    let header = Column(Modifier::new().fill_max_width()).child((bar, tabs));
+    let content_store = store.clone();
+    let content_verify = open_verify.clone();
+    let content_grant = grant.clone();
+    let content_query = query.clone();
+    let content = AnimatedContent(
+        selected,
+        move |selected| match selected {
+            0 => devices_tab(
+                &content_store,
+                content_verify.clone(),
+                content_grant.clone(),
+            ),
+            1 => profile_tab(&content_store),
+            _ => super::settings::settings_content(content_store.clone(), content_query.clone()),
+        },
+        AnimatedContentConfig {
+            key: "security_tab_content".into(),
+            ..Default::default()
+        },
+    );
     let id = verify_id.get();
     let valid = id.starts_with('@') && id.contains(':');
     let confirm = {
@@ -1049,83 +1083,470 @@ pub fn security_screen(store: Rc<Store>) -> View {
     )
 }
 
+fn settings_search_field(query: Rc<Signal<String>>) -> View {
+    let state = remember_with_key("security:search-field-state", || {
+        RefCell::new(TextFieldState::new())
+    });
+    let value = query.get();
+    state.borrow_mut().text = value.clone();
+    let clear_query = query.clone();
+    let clear = AnimatedVisibility(
+        !value.is_empty(),
+        icon_button(Symbols::close, move || clear_query.set(String::new())),
+        AnimatedVisibilityConfig::with_key("security_search_clear"),
+    );
+    let change_query = query.clone();
+    Row(Modifier::new()
+        .fill_max_width()
+        .align_items(AlignItems::CENTER))
+    .child((
+        Box(Modifier::new().weight(1.0)).child(
+            BasicTextField(
+                state,
+                Modifier::new().fill_max_width(),
+                l10n::text("search_settings"),
+                repose_ui::TextFieldConfig {
+                    on_change: Some(Rc::new(move |text| change_query.set(text))),
+                    line_limits: repose_core::TextFieldLineLimits::SingleLine,
+                    keyboard_options: repose_core::KeyboardOptions {
+                        ime_action: repose_core::ImeAction::Search,
+                        ..repose_core::KeyboardOptions::DEFAULT
+                    },
+                    ..Default::default()
+                },
+            )
+            .size(theme().typography.title_medium)
+            .color(if value.is_empty() {
+                theme().on_surface_variant
+            } else {
+                theme().on_surface
+            }),
+        ),
+        clear,
+    ))
+}
+
+#[derive(Clone, PartialEq)]
+enum VerifyPhase {
+    Preparing,
+    Requested,
+    Waiting,
+    Emojis,
+    Confirmed,
+    Done,
+    Failed,
+    Cancelled,
+}
+
 fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
     let state = remember_with_key("security:verification-dialog", DialogState::new);
     state.show();
-    let phase = match &v.phase {
-        Some(VerifEvent::KeysExchanged { emojis, .. }) => emojis
-            .iter()
-            .map(|e| e.symbol.as_str())
-            .collect::<Vec<_>>()
-            .join(" "),
-        Some(
-            VerifEvent::Requested { .. }
-            | VerifEvent::Ready
-            | VerifEvent::SasStarted
-            | VerifEvent::Confirmed,
-        ) => l10n::text("waiting_for_the_other_device"),
-        Some(VerifEvent::Done) => l10n::text("verified"),
-        Some(VerifEvent::Cancelled { reason } | VerifEvent::Error { message: reason }) => {
-            reason.clone()
-        }
-        None => l10n::text("accept_to_continue_with_emoji_verification"),
+
+    let (phase, emojis, other_user, other_device, error) = match &v.phase {
+        Some(VerifEvent::KeysExchanged {
+            emojis,
+            other_user,
+            other_device,
+        }) => (
+            VerifyPhase::Emojis,
+            emojis.iter().map(|e| e.symbol.clone()).collect::<Vec<_>>(),
+            other_user.clone(),
+            other_device.clone(),
+            None,
+        ),
+        Some(VerifEvent::Requested { .. }) => (
+            VerifyPhase::Requested,
+            Vec::new(),
+            String::new(),
+            String::new(),
+            None,
+        ),
+        Some(VerifEvent::Ready | VerifEvent::SasStarted) => (
+            VerifyPhase::Waiting,
+            Vec::new(),
+            String::new(),
+            String::new(),
+            None,
+        ),
+        Some(VerifEvent::Confirmed) => (
+            VerifyPhase::Confirmed,
+            Vec::new(),
+            String::new(),
+            String::new(),
+            None,
+        ),
+        Some(VerifEvent::Done) => (
+            VerifyPhase::Done,
+            Vec::new(),
+            String::new(),
+            String::new(),
+            None,
+        ),
+        Some(VerifEvent::Cancelled { reason }) => (
+            VerifyPhase::Cancelled,
+            Vec::new(),
+            String::new(),
+            String::new(),
+            Some(reason.clone()),
+        ),
+        Some(VerifEvent::Error { message }) => (
+            VerifyPhase::Failed,
+            Vec::new(),
+            String::new(),
+            String::new(),
+            Some(message.clone()),
+        ),
+        None => (
+            VerifyPhase::Preparing,
+            Vec::new(),
+            String::new(),
+            String::new(),
+            None,
+        ),
     };
-    let (store, user, flow) = (s.clone(), v.user.clone(), v.flow.clone());
-    let dismiss = {
-        let st = store.clone();
-        let (u, f) = (user.clone(), flow.clone());
+
+    let respond = {
+        let st = s.clone();
+        let (user, flow) = (v.user.clone(), v.flow.clone());
+        Rc::new(move |matches: bool| {
+            let _ = st.commands.send(Command::RespondSas {
+                user: user.clone(),
+                flow: flow.clone(),
+                matches,
+            });
+            st.verification.set(None);
+        })
+    };
+    let dismissable = matches!(
+        phase,
+        VerifyPhase::Done | VerifyPhase::Failed | VerifyPhase::Cancelled
+    );
+    let on_dismiss = {
+        let respond = respond.clone();
+        Rc::new(move || respond(false))
+    };
+
+    let phase_content = AnimatedContent(
+        phase.clone(),
+        move |current| verification_phase_content(&current, &emojis),
+        AnimatedContentConfig {
+            key: "verification_phase".into(),
+            ..Default::default()
+        },
+    );
+
+    let accept = {
+        let respond = respond.clone();
         Button(
-            Modifier::new(),
-            move || {
-                let _ = st.commands.send(Command::RespondSas {
-                    user: u.clone(),
-                    flow: f.clone(),
-                    matches: false,
-                });
-                st.verification.set(None);
-            },
+            Modifier::new().weight(1.0),
+            move || respond(false),
             ButtonConfig::default(),
-            || Text(l10n::text("cancel")),
+            || Text(l10n::text("reject")),
         )
     };
     let confirm = {
-        let st = store.clone();
-        let (u, f) = (user, flow);
+        let respond = respond.clone();
         Button(
-            Modifier::new(),
-            move || {
-                let _ = st.commands.send(Command::RespondSas {
-                    user: u.clone(),
-                    flow: f.clone(),
-                    matches: true,
-                });
-                st.verification.set(None);
-            },
+            Modifier::new().weight(1.0),
+            move || respond(true),
+            ButtonConfig::default(),
+            || Text(l10n::text("accept")),
+        )
+    };
+    let no_match = {
+        let respond = respond.clone();
+        OutlinedButton(
+            Modifier::new().weight(1.0),
+            move || respond(false),
+            ButtonConfig::default(),
+            || Text(l10n::text("they_dont_match")),
+        )
+    };
+    let they_match = {
+        let respond = respond.clone();
+        Button(
+            Modifier::new().weight(1.0),
+            move || respond(true),
             ButtonConfig::default(),
             || Text(l10n::text("they_match")),
         )
     };
-    let body = Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding(Dp(12.0))
-            .gap(Dp(10.0)),
-    )
-    .child((
-        Text(v.user.clone()).size(theme().typography.body_medium),
-        Text(phase).size(theme().typography.title_large),
-    ));
+    let action = |label: &str, filled: bool, click: Rc<dyn Fn()>| {
+        let modifier = Modifier::new().fill_max_width();
+        if filled {
+            Button(
+                modifier,
+                move || click(),
+                ButtonConfig::default(),
+                move || Text(l10n::text(label)),
+            )
+        } else {
+            OutlinedButton(
+                modifier,
+                move || click(),
+                ButtonConfig::default(),
+                move || Text(l10n::text(label)),
+            )
+        }
+    };
+    let cancel = {
+        let respond = respond.clone();
+        Rc::new(move || respond(false))
+    };
+    let actions = match phase {
+        VerifyPhase::Requested => {
+            Row(Modifier::new().fill_max_width().gap(Dp(8.0))).child((accept, confirm))
+        }
+        VerifyPhase::Emojis => {
+            Row(Modifier::new().fill_max_width().gap(Dp(8.0))).child((no_match, they_match))
+        }
+        VerifyPhase::Done => action("close", true, cancel),
+        VerifyPhase::Failed | VerifyPhase::Cancelled => action("close", false, cancel),
+        _ => action("cancel", false, cancel),
+    };
+
+    let identity_user = if other_user.is_empty() {
+        v.user.clone()
+    } else {
+        other_user
+    };
+    let identity_device = if other_device.is_empty() {
+        v.device.clone().unwrap_or_default()
+    } else {
+        other_device
+    };
+    let identity = if !identity_user.is_empty() || !identity_device.is_empty() {
+        Surface(
+            SurfaceConfig {
+                color: theme().secondary_container,
+                shape_radius: theme().shapes.small,
+                ..Default::default()
+            },
+            move || {
+                Text(format!("{} • {}", identity_user, identity_device))
+                    .size(theme().typography.label_medium)
+                    .modifier(Modifier::new().padding_values(PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(16.0),
+                        top: Dp(6.0),
+                        bottom: Dp(6.0),
+                    }))
+            },
+        )
+    } else {
+        // KeysExchanged carries the other user/device; fall back to the flow's user.
+        Surface(
+            SurfaceConfig {
+                color: theme().secondary_container,
+                shape_radius: theme().shapes.small,
+                ..Default::default()
+            },
+            move || {
+                Text(v.user.clone())
+                    .size(theme().typography.label_medium)
+                    .modifier(Modifier::new().padding_values(PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(16.0),
+                        top: Dp(6.0),
+                        bottom: Dp(6.0),
+                    }))
+            },
+        )
+    };
+
+    let error_banner = error.as_ref().map(|message| {
+        let message = message.clone();
+        Surface(
+            SurfaceConfig {
+                color: theme().error_container,
+                shape_radius: theme().shapes.small,
+                ..Default::default()
+            },
+            move || {
+                Text(message.clone())
+                    .size(theme().typography.body_medium)
+                    .color(theme().on_error_container)
+                    .text_align(TextAlign::Center)
+                    .modifier(Modifier::new().padding(Dp(16.0)))
+            },
+        )
+    });
+
     Dialog(
-        state.clone(),
-        Modifier::new(),
-        DialogProperties::default(),
-        Box(Modifier::new()
-            .background(theme().surface_container_high)
-            .clip_rounded(Dp(24.0))
-            .padding(Dp(20.0)))
-        .child(Column(Modifier::new().gap(Dp(16.0))).child((
-            body,
-            Row(Modifier::new().gap(Dp(8.0))).child((dismiss, confirm)),
-        ))),
+        state,
+        Modifier::new().min_width(Dp(720.0)).max_width(Dp(720.0)),
+        DialogProperties {
+            use_platform_default_width: false,
+            dismiss_on_click_outside: dismissable,
+            dismiss_on_back_press: dismissable,
+            on_dismiss_request: Some(on_dismiss),
+            ..Default::default()
+        },
+        Surface(
+            SurfaceConfig {
+                modifier: Modifier::new().width(Dp(560.0)),
+                color: theme().surface,
+                shape_radius: theme().shapes.extra_large,
+                ..Default::default()
+            },
+            move || {
+                let mut children: Vec<View> = vec![
+                    Icon(Symbols::verified_user)
+                        .size(Sp(48.0))
+                        .color(theme().primary),
+                    Text(l10n::text("verify_device"))
+                        .size(theme().typography.headline_small)
+                        .font_weight(FontWeight::BOLD),
+                    identity.clone(),
+                    phase_content.clone(),
+                ];
+                if let Some(banner) = &error_banner {
+                    children.push(banner.clone());
+                }
+                children.push(actions.clone());
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding(Dp(24.0))
+                        .gap(Dp(16.0))
+                        .align_items(AlignItems::CENTER),
+                )
+                .with_children(children)
+            },
+        ),
     )
+}
+
+fn verification_phase_content(phase: &VerifyPhase, emojis: &[String]) -> View {
+    let th = theme();
+    let centered = |content: View| {
+        Column(
+            Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(8.0)),
+        )
+        .child(content)
+    };
+    match phase {
+        VerifyPhase::Preparing => centered(
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                CircularProgressIndicator(None, Default::default()),
+                Text(l10n::text("preparing_verification")),
+            )),
+        ),
+        VerifyPhase::Requested => centered(
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                Text(l10n::text("verification_request_received"))
+                    .size(th.typography.body_large)
+                    .text_align(TextAlign::Center),
+                Text(l10n::text("accept_to_continue_with_emoji_verification"))
+                    .size(th.typography.body_medium)
+                    .color(th.on_surface_variant)
+                    .text_align(TextAlign::Center),
+            )),
+        ),
+        VerifyPhase::Waiting => centered(
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                CircularProgressIndicator(None, Default::default()),
+                Text(l10n::text("waiting_for_the_other_device")).text_align(TextAlign::Center),
+            )),
+        ),
+        VerifyPhase::Confirmed => centered(
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                CircularProgressIndicator(None, Default::default()),
+                Text(l10n::text("confirmed_finishing")).text_align(TextAlign::Center),
+            )),
+        ),
+        VerifyPhase::Emojis => {
+            let mut rows = Vec::new();
+            for chunk in emojis.chunks(4) {
+                let mut tiles = Vec::new();
+                for emoji in chunk {
+                    tiles.push(Surface(
+                        SurfaceConfig {
+                            color: th.primary_container,
+                            shape_radius: th.shapes.medium,
+                            modifier: Modifier::new().padding(Dp(4.0)),
+                            ..Default::default()
+                        },
+                        move || {
+                            Text(emoji.clone())
+                                .size(th.typography.headline_medium)
+                                .modifier(Modifier::new().padding(Dp(16.0)))
+                        },
+                    ));
+                }
+                rows.push(
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .justify_content(JustifyContent::SPACE_EVENLY))
+                    .with_children(tiles),
+                );
+            }
+            centered(
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .align_items(AlignItems::CENTER)
+                        .gap(Dp(16.0)),
+                )
+                .child((
+                    Text(l10n::text("compare_these_emojis"))
+                        .size(th.typography.body_large)
+                        .font_weight(FontWeight::MEDIUM),
+                    Column(Modifier::new().fill_max_width()).with_children(rows),
+                    Text(l10n::text("do_these_match_on_the_other_device"))
+                        .size(th.typography.body_medium)
+                        .color(th.on_surface_variant),
+                )),
+            )
+        }
+        VerifyPhase::Done => centered(
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                Surface(
+                    SurfaceConfig {
+                        color: th.primary_container,
+                        shape_radius: Dp(500.0),
+                        modifier: Modifier::new().size(
+                            crate::theme::sizes::AVATAR_LARGE,
+                            crate::theme::sizes::AVATAR_LARGE,
+                        ),
+                        ..Default::default()
+                    },
+                    move || {
+                        Box(Modifier::new()
+                            .fill_max_size()
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER))
+                        .child(
+                            Icon(Symbols::check_circle)
+                                .size(Sp(40.0))
+                                .color(th.on_primary_container),
+                        )
+                    },
+                ),
+                Text(l10n::text("verification_complete"))
+                    .size(th.typography.title_large)
+                    .font_weight(FontWeight::BOLD)
+                    .color(th.primary),
+            )),
+        ),
+        VerifyPhase::Failed => centered(
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                Text(l10n::text("verification_failed"))
+                    .size(th.typography.body_large)
+                    .text_align(TextAlign::Center),
+                Text(l10n::text("you_can_cancel_and_try_again"))
+                    .size(th.typography.body_medium)
+                    .color(th.on_surface_variant)
+                    .text_align(TextAlign::Center),
+            )),
+        ),
+        VerifyPhase::Cancelled => centered(
+            Text(l10n::text("verification_cancelled"))
+                .size(th.typography.body_large)
+                .text_align(TextAlign::Center),
+        ),
+    }
 }
