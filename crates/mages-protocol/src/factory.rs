@@ -1,0 +1,41 @@
+use crate::backend::BackendRef;
+use crate::error::ProtocolError;
+use crate::types::ProtocolKind;
+use async_trait::async_trait;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoginOptions {
+    pub password: bool,
+    pub token: bool,
+    pub sso: bool,
+    pub qr: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Credentials {
+    Password { user: String, password: String },
+    Token { user: String, token: String },
+    Sso { endpoint: String },
+    Qr { payload: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Session {
+    pub protocol: ProtocolKind,
+    pub user_id: String,
+    pub display_name: Option<String>,
+}
+
+#[async_trait]
+pub trait BackendFactory: Send + Sync + 'static {
+    fn protocol(&self) -> ProtocolKind;
+    async fn probe(&self, endpoint: &str) -> Result<LoginOptions, ProtocolError>;
+    async fn login(
+        &self,
+        credentials: Credentials,
+        store_dir: &Path,
+    ) -> Result<BackendRef, ProtocolError>;
+    async fn restore(&self, store_dir: &Path) -> Result<BackendRef, ProtocolError>;
+    fn stored_session(&self, store_dir: &Path) -> Option<Session>;
+}

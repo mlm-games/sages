@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/mages", "crates/mages-core"]
+members = ["crates/mages", "crates/mages-core", "crates/mages-protocol"]
 
 [workspace.package]
 edition = "2024"
@@ -19,6 +19,7 @@ repose-text = { path = "../repose/crates/repose-text" }
 repose-canvas = { path = "../repose/crates/repose-canvas" }
 repame-l10n = { path = "../repame/crates/repame-l10n" }
 mages-core = { path = "crates/mages-core" }
+mages-protocol = { path = "crates/mages-protocol" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 arboard = "3"
 rfd = "0.17"
