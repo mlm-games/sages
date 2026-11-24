@@ -2,7 +2,7 @@ use std::{future::Future, rc::Rc, sync::Arc};
 
 use mages_core::{
     ActionAvailability, ActionPresentation, CoreClient, FfiError, FfiRoomNotificationMode,
-    MemberSummary, RoomJoinRule,
+    MemberSummary, RoomJoinRule, SpaceChildInfo,
 };
 use repose_core::{FontWeight, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
@@ -51,6 +51,10 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         format!("space-settings:save:{space_id}"),
         Request::<bool>::new,
     );
+    let children_request = remember_with_key(
+        format!("space-settings:children:{space_id}"),
+        Request::<Vec<SpaceChildInfo>>::new,
+    );
     let dialog = remember_with_key(
         format!("space-settings:dialog:{space_id}"),
         DialogState::new,
@@ -79,6 +83,9 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     if data.value().is_none() && !data.pending() {
         load_data(&data, &store, &space_id);
     }
+    if children_request.value().is_none() && !children_request.pending() {
+        load_children(&children_request, &store, &space_id);
+    }
     if let Some(result) = mutation.take() {
         match result {
             Ok(left) if *left => {
@@ -89,10 +96,10 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                     store.pop_route();
                 }
             }
-            Ok(_) => reload(&store, &data, &space_id),
+            Ok(_) => reload(&store, &data, &children_request, &space_id),
             Err(message) => {
                 show_snackbar(message);
-                reload(&store, &data, &space_id);
+                reload(&store, &data, &children_request, &space_id);
             }
         }
     }
@@ -109,7 +116,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         l10n::text("space_settings"),
         vec![icon_button(Symbols::refresh, {
             let (store, data, room) = (store.clone(), data.clone(), space_id.clone());
-            move || reload(&store, &data, &room)
+            let children = children_request.clone();
+            move || reload(&store, &data, &children, &room)
         })],
     );
     let join_rule = snapshot.as_ref().and_then(|info| info.join_rule.clone());
@@ -307,12 +315,14 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     if manage {
         items.push(list_item_divider());
         items.push(section_title(l10n::text("who_can_join")));
-        let rule = join_rule.unwrap_or(RoomJoinRule::Invite);
-        let value = format!(
-            "{} ({})",
-            join_rule_name(rule.clone()),
-            join_rule_label(rule, false)
-        );
+        let value = match &join_rule {
+            Some(rule) => format!(
+                "{} ({})",
+                join_rule_name(rule.clone()),
+                join_rule_label(rule.clone(), false)
+            ),
+            None => String::new(),
+        };
         let expanded =
             remember_with_key(format!("space:settings:join-expanded:{space_id}"), || {
                 signal(false)
@@ -382,7 +392,11 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     }
 
     items.push(list_item_divider());
-    let children = store.space_children.get();
+    let children = children_request
+        .value()
+        .and_then(Result::ok)
+        .map(|children| children.as_ref().clone())
+        .unwrap_or_default();
     items.push(section_title(l10n::text_with(
         "rooms_in_space_count",
         &[&children.len().to_string()],
@@ -645,7 +659,11 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         }
         Action::AddRooms => {
             let chosen = selected.get();
-            let existing = store.space_children.get();
+            let existing = children_request
+                .value()
+                .and_then(Result::ok)
+                .map(|children| children.as_ref().clone())
+                .unwrap_or_default();
             let candidates: Vec<_> = store
                 .rooms
                 .get()
@@ -789,13 +807,25 @@ fn load_data(
     });
 }
 
+fn load_children(request: &Request<Vec<SpaceChildInfo>>, store: &Store, space_id: &str) {
+    let sid = space_id.to_owned();
+    request.start(store, move |core| async move {
+        let page = core.space_hierarchy(sid, None, 50, None, false).await?;
+        Ok(page.children)
+    });
+}
+
 fn reload(
     store: &Store,
     request: &Request<(Vec<MemberSummary>, Option<FfiRoomNotificationMode>)>,
+    children: &Request<Vec<SpaceChildInfo>>,
     room: &str,
 ) {
     if !request.pending() {
         load_data(request, store, room);
+    }
+    if !children.pending() {
+        load_children(children, store, room);
     }
     let _ = store.commands.send(Command::LoadRoomInfo {
         room_id: room.to_owned(),

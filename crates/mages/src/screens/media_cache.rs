@@ -5,8 +5,9 @@ use repose_material::{
     Icon,
     material3::{
         ButtonConfig, Checkbox, CheckboxConfig, CircularProgressIndicator,
-        CircularProgressIndicatorConfig, Dialog, DialogProperties, DialogState, IconButton,
-        IconButtonConfig, ListItem, OutlinedButton, Surface, SurfaceConfig, TextButton, TopAppBar,
+        CircularProgressIndicatorConfig, Dialog, DialogProperties, DialogState, DropdownMenu,
+        DropdownMenuConfig, DropdownMenuEntry, DropdownMenuItem, IconButton, IconButtonConfig,
+        ListItem, MenuState, OutlinedButton, Surface, SurfaceConfig, TextButton, TopAppBar,
         TopAppBarConfig,
     },
 };
@@ -423,6 +424,8 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
 
     let older_state = remember_with_key("media:clear-older-dialog", DialogState::new);
     let above_state = remember_with_key("media:clear-above-dialog", DialogState::new);
+    let older_menu = remember_with_key("media:clear-older-menu", MenuState::new);
+    let above_menu = remember_with_key("media:clear-above-menu", MenuState::new);
     let older_days = remember_with_key("media:clear-older-days", || signal(30u64));
     let above_mb = remember_with_key("media:clear-above-mb", || signal(25u64));
     let media_list_state = remember_with_key("media:list-dialog", DialogState::new);
@@ -631,23 +634,59 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     ));
 
     body.push(list_item_divider());
-    body.push(OutlinedButton(
+    let mut older_entries = Vec::new();
+    for days in [7u64, 30, 90] {
+        let days_signal = older_days.clone();
+        let dialog = older_state.clone();
+        older_entries.push(DropdownMenuEntry::Item(DropdownMenuItem::new(
+            l10n::text_with("media_cache_days", &[&days.to_string()]),
+            move || {
+                days_signal.set(days);
+                dialog.show();
+            },
+        )));
+    }
+    body.push(DropdownMenu(
+        older_menu.clone(),
         Modifier::new().fill_max_width(),
-        {
-            let state = older_state.clone();
-            move || state.show()
-        },
-        ButtonConfig::default(),
-        || Text(l10n::text("media_cache_clear_older")),
+        OutlinedButton(
+            Modifier::new().fill_max_width(),
+            {
+                let menu = older_menu.clone();
+                move || menu.open()
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("media_cache_clear_older")),
+        ),
+        older_entries,
+        DropdownMenuConfig::default(),
     ));
-    body.push(OutlinedButton(
+    let mut above_entries = Vec::new();
+    for megabytes in [5u64, 10, 25, 50, 100] {
+        let size_signal = above_mb.clone();
+        let dialog = above_state.clone();
+        above_entries.push(DropdownMenuEntry::Item(DropdownMenuItem::new(
+            format::format_bytes(megabytes * 1024 * 1024),
+            move || {
+                size_signal.set(megabytes);
+                dialog.show();
+            },
+        )));
+    }
+    body.push(DropdownMenu(
+        above_menu.clone(),
         Modifier::new().fill_max_width(),
-        {
-            let state = above_state.clone();
-            move || state.show()
-        },
-        ButtonConfig::default(),
-        || Text(l10n::text("media_cache_clear_above")),
+        OutlinedButton(
+            Modifier::new().fill_max_width(),
+            {
+                let menu = above_menu.clone();
+                move || menu.open()
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("media_cache_clear_above")),
+        ),
+        above_entries,
+        DropdownMenuConfig::default(),
     ));
 
     let clear_store = store.clone();

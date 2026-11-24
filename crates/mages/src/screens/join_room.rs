@@ -94,10 +94,12 @@ pub fn join_room_screen(store: Rc<Store>, target: String) -> View {
     });
     let action = remember_with_key(format!("preview:action:{target}"), Request::<bool>::new);
     let decline = remember_with_key("preview:decline", DialogState::new);
-    if store.decline_invite.get().is_some() {
-        decline.show();
-    } else {
-        decline.dismiss();
+    if store.decline_invite.get().is_some() != decline.is_visible() {
+        if store.decline_invite.get().is_some() {
+            decline.show();
+        } else {
+            decline.dismiss();
+        }
     }
     let result = data.value();
     if result.is_none() && !data.pending() {

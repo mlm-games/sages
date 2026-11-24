@@ -817,7 +817,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 format!(
                     "{}: {}",
                     l10n::text("user"),
-                    levels.users.values().filter(|level| **level <= 0).count()
+                    levels.users.values().filter(|level| **level < 50).count()
                 ),
             ];
             entries.push(format!("{}: {}", l10n::text("invite"), levels.invite));
