@@ -1456,6 +1456,7 @@ pub struct MediaItemSource {
     kind: MediaKind,
     body: String,
     room_id: OwnedRoomId,
+    timestamp_ms: u64,
 }
 
 pub(crate) async fn collect_room_media(
@@ -1560,6 +1561,7 @@ pub(crate) async fn collect_media_items(
                 size: main + thumbnail,
                 body: item.body,
                 room_id: item.room_id.to_string(),
+                timestamp_ms: item.timestamp_ms,
             }
         })
         .filter(|item| item.size > 0)
@@ -1770,6 +1772,7 @@ fn media_item_of(
         kind,
         body,
         room_id: room_id.to_owned(),
+        timestamp_ms: ev.timestamp().map(|ts| ts.0.into()).unwrap_or(0),
     })
 }
 

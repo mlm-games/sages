@@ -202,9 +202,47 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             )
         {
             let (target, store) = (target.clone(), store.clone());
-            items.push(nav_row(title, None, Symbols::chevron_right, move || {
-                store.open_room(&target, None)
-            }));
+            let button_key = title;
+            let reason = if title == "go_to_new_room" {
+                l10n::text("this_room_has_been_upgraded")
+            } else {
+                l10n::text("upgraded_from_another_room")
+            };
+            let action = l10n::text(title);
+            items.push(Surface(
+                SurfaceConfig {
+                    modifier: Modifier::new().fill_max_width(),
+                    color: theme().surface_container_low,
+                    shape_radius: theme().shapes.medium,
+                    ..Default::default()
+                },
+                move || {
+                    Column(
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding(Dp(12.0))
+                            .gap(Dp(8.0)),
+                    )
+                    .child((
+                        Text(reason.clone())
+                            .size(theme().typography.title_small)
+                            .font_weight(FontWeight::MEDIUM),
+                        Text(action.clone())
+                            .size(theme().typography.body_medium)
+                            .color(theme().on_surface_variant),
+                        TextButton(
+                            Modifier::new().align_self(AlignSelf::START),
+                            {
+                                let target = target.clone();
+                                let store = store.clone();
+                                move || store.open_room(&target, None)
+                            },
+                            ButtonConfig::default(),
+                            || Text(l10n::text(button_key)),
+                        ),
+                    ))
+                },
+            ));
         }
     }
     if let Some(entry) = store
@@ -498,6 +536,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         };
         items.push(group(vec![row]));
     }
+    items.push(section("advanced"));
     let mut advanced = Vec::new();
     if profile.canonical_alias.is_some() || can_manage {
         let select = select.clone();
@@ -514,15 +553,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     advanced.push(nav_row("search_room", None, Symbols::search, move || {
         search_store.open_search(Some(query_room.clone()))
     }));
-    advanced.push(nav_row("report_room", None, Symbols::report, {
+    items.push(group(advanced));
+    items.push(Box(Modifier::new().height(Dp(24.0))));
+    let mut danger = Vec::new();
+    danger.push(danger_row("report_room", Symbols::report, {
         let select = select.clone();
         move || select(Panel::Report, String::new())
     }));
-    advanced.push(nav_row("leave_room", None, Symbols::logout, {
+    danger.push(danger_row("leave_room", Symbols::exit_to_app, {
         let select = select.clone();
         move || select(Panel::Leave, String::new())
     }));
-    items.push(group(advanced));
+    items.push(group(danger));
     let frame = page(
         bar,
         scrolling(
@@ -887,6 +929,27 @@ fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + '
         detail,
         Icon(icon).size(Sp(24.0)),
         click,
+    )
+}
+
+fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
+    let colors = ListItemColors {
+        headline_color: theme().error,
+        leading_icon_color: theme().error,
+        ..Default::default()
+    };
+    ListItem(
+        l10n::text(key),
+        None,
+        None,
+        Some(Icon(icon).size(Sp(24.0)).color(theme().error)),
+        None,
+        Some(Rc::new(click)),
+        None,
+        ListItemConfig {
+            colors,
+            ..Default::default()
+        },
     )
 }
 

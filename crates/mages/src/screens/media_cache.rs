@@ -1,53 +1,246 @@
 use std::rc::Rc;
 
-use repose_core::prelude::*;
-use repose_material::Icon;
-use repose_material::material3::ListItem;
+use repose_core::{FontWeight, PaddingValues, prelude::*};
+use repose_material::{
+    Icon,
+    material3::{
+        ButtonConfig, CircularProgressIndicator, CircularProgressIndicatorConfig, Dialog,
+        DialogProperties, DialogState, ListItem, OutlinedButton, Surface, SurfaceConfig,
+        TextButton,
+    },
+};
 use repose_ui::*;
 
 use super::layout::*;
 use crate::{
-    components::{core::icon_button, format},
+    components::{
+        core::{icon_button, list_item_divider, pad_hv},
+        format,
+    },
     l10n,
     store::{Command, Store},
     symbols::Symbols,
 };
 
-pub fn media_cache_screen(store: Rc<Store>) -> View {
-    let media = store.media_items.get();
-    let total: u64 = media.iter().map(|item| item.size).sum();
-    let mut items: Vec<View> = vec![section("media_cache")];
-    items.push(ListItem(
-        l10n::text("media_cache"),
-        Some(format::format_bytes(total)),
-        None,
-        Some(Icon(Symbols::folder_open).size(Sp(22.0))),
-        None,
-        None,
-        None,
-        Default::default(),
-    ));
+fn share_bar(bytes: u64, total: u64) -> View {
+    let fraction = if total == 0 {
+        0.0
+    } else {
+        bytes as f32 / total as f32
+    };
+    Box(Modifier::new()
+        .fill_max_width()
+        .height(Dp(6.0))
+        .clip_rounded(Dp(3.0))
+        .background(theme().surface_container_highest))
+    .child(Box(Modifier::new()
+        .fill_max_height()
+        .width(Dp((fraction * 100.0).max(0.5).min(100.0)))
+        .clip_rounded(Dp(3.0))
+        .background(theme().primary)))
+}
 
-    for (kind, label) in [
-        ("image", "media_cache_images"),
-        ("video", "media_cache_videos"),
-        ("audio", "media_cache_audio"),
-        ("file", "media_cache_other"),
-    ] {
-        let matching: Vec<_> = media.iter().filter(|item| item.kind == kind).collect();
-        if matching.is_empty() {
-            continue;
-        }
-        let bytes: u64 = matching.iter().map(|item| item.size).sum();
-        let clear = store.clone();
-        let clear_kind = kind.to_string();
-        items.push(
+fn summary_card(total: u64, count: usize, limit: u64, loading: bool) -> View {
+    let used = format::format_bytes(total);
+    let ratio = if limit == 0 || total == 0 {
+        0.0
+    } else {
+        (total as f32 / limit as f32).min(1.0)
+    };
+    Surface(
+        SurfaceConfig {
+            modifier: Modifier::new()
+                .fill_max_width()
+                .padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    right: Dp(16.0),
+                    top: Dp(12.0),
+                    bottom: Dp(12.0),
+                }),
+            color: theme().surface_container_low,
+            shape_radius: Dp(16.0),
+            ..Default::default()
+        },
+        move || {
             Row(Modifier::new()
                 .fill_max_width()
-                .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::SPACE_BETWEEN))
+                .gap(Dp(16.0))
+                .align_items(AlignItems::CENTER))
             .child((
-                section(label),
+                Box(Modifier::new().size(Dp(88.0), Dp(88.0))).child(CircularProgressIndicator(
+                    Some(ratio),
+                    CircularProgressIndicatorConfig {
+                        modifier: Modifier::new().scale(2.0),
+                        ..Default::default()
+                    },
+                )),
+                Column(Modifier::new().weight(1.0).gap(Dp(4.0))).child((
+                    Text(l10n::text("media_cache_used_by_mages"))
+                        .size(theme().typography.title_medium)
+                        .font_weight(FontWeight::MEDIUM),
+                    Text(used.clone()).size(theme().typography.headline_small),
+                    Text(if limit == 0 {
+                        l10n::text("media_cache_unlimited")
+                    } else {
+                        l10n::text_with("media_cache_of_limit", &[&format::format_bytes(limit)])
+                    })
+                    .size(theme().typography.body_small)
+                    .color(theme().on_surface_variant),
+                    Text(if loading {
+                        l10n::text("media_cache_calculating")
+                    } else if count == 1 {
+                        l10n::text("media_cache_item")
+                    } else {
+                        l10n::text_with("media_cache_items", &[&count.to_string()])
+                    })
+                    .size(theme().typography.body_small)
+                    .color(theme().on_surface_variant),
+                )),
+            ))
+        },
+    )
+}
+
+fn clear_uris(store: &Store, uris: Vec<String>) {
+    let _ = store.commands.send(Command::ClearMediaUris { uris });
+}
+
+fn confirm_dialog(
+    state: Rc<DialogState>,
+    title: String,
+    body: String,
+    confirm_label: String,
+    on_confirm: Rc<dyn Fn()>,
+) -> View {
+    Dialog(
+        state.clone(),
+        Modifier::new(),
+        DialogProperties::default(),
+        Surface(
+            SurfaceConfig {
+                color: theme().surface_container_high,
+                shape_radius: Dp(24.0),
+                modifier: Modifier::new().padding(Dp(20.0)),
+                ..Default::default()
+            },
+            move || {
+                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
+                    Text(title.clone())
+                        .size(theme().typography.title_medium)
+                        .font_weight(FontWeight::SEMI_BOLD),
+                    Text(body.clone())
+                        .size(theme().typography.body_medium)
+                        .color(theme().on_surface_variant),
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .gap(Dp(8.0))
+                        .justify_content(JustifyContent::FLEX_END))
+                    .child({
+                        let dismiss = state.clone();
+                        let confirm = on_confirm.clone();
+                        (
+                            TextButton(
+                                Modifier::new(),
+                                move || dismiss.dismiss(),
+                                Default::default(),
+                                || Text(l10n::text("cancel")),
+                            ),
+                            TextButton(
+                                Modifier::new(),
+                                move || {
+                                    confirm();
+                                    state.dismiss();
+                                },
+                                Default::default(),
+                                move || Text(confirm_label.clone()),
+                            ),
+                        )
+                    }),
+                ))
+            },
+        ),
+    )
+}
+
+pub fn media_cache_screen(store: Rc<Store>) -> View {
+    let media = store.media_items.get();
+    let is_loading = store.media_cache_loading.get();
+    let total: u64 = media.iter().map(|item| item.size).sum();
+    let rooms = store.rooms.get();
+    let room_name = |id: &str| {
+        rooms
+            .iter()
+            .find(|room| room.room_id == id)
+            .map(|room| room.name.clone())
+            .unwrap_or_else(|| id.to_string())
+    };
+
+    let keep_days = remember_with_key("media:keep-days", || signal(0u64));
+    let cache_limit = remember_with_key("media:cache-limit", || signal(0u64));
+    let max_file = remember_with_key("media:max-file", || signal(0u64));
+    let keep_options: Vec<u64> = vec![0, 7, 30, 90];
+    let limit_options: Vec<u64> = vec![0, 200, 500, 1024, 2048];
+    let file_options: Vec<u64> = vec![0, 10, 25, 50, 100];
+    let cycle = |current: u64, options: &[u64]| -> u64 {
+        let index = options
+            .iter()
+            .position(|value| *value == current)
+            .unwrap_or(0);
+        options[(index + 1) % options.len()]
+    };
+
+    let older_state = remember_with_key("media:clear-older-dialog", DialogState::new);
+    let above_state = remember_with_key("media:clear-above-dialog", DialogState::new);
+    let older_days = remember_with_key("media:clear-older-days", || signal(30u64));
+    let above_mb = remember_with_key("media:clear-above-mb", || signal(25u64));
+
+    let mut body: Vec<View> = vec![summary_card(
+        total,
+        media.len(),
+        cache_limit.get() * 1024 * 1024,
+        is_loading,
+    )];
+
+    let mut types: Vec<(String, u64, usize)> = Vec::new();
+    for item in &media {
+        if let Some(entry) = types.iter_mut().find(|entry| entry.0 == item.kind) {
+            entry.1 += item.size;
+            entry.2 += 1;
+        } else {
+            types.push((item.kind.clone(), item.size, 1));
+        }
+    }
+    types.sort_by(|a, b| b.1.cmp(&a.1));
+    let mut type_rows: Vec<View> = vec![
+        Text(l10n::text("media_cache_by_type"))
+            .size(theme().typography.title_medium)
+            .font_weight(FontWeight::MEDIUM)
+            .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(4.0)))),
+    ];
+    for (kind, bytes, count) in &types {
+        let label = match kind.as_str() {
+            "image" => l10n::text("media_cache_images"),
+            "video" => l10n::text("media_cache_videos"),
+            "audio" => l10n::text("media_cache_audio"),
+            _ => l10n::text("media_cache_other"),
+        };
+        let detail = l10n::text_with("media_cache_items", &[&count.to_string()]);
+        let clear = store.clone();
+        let clear_kind = kind.clone();
+        type_rows.push(
+            Row(Modifier::new()
+                .fill_max_width()
+                .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                .gap(Dp(12.0))
+                .align_items(AlignItems::CENTER))
+            .child((
+                Column(Modifier::new().weight(1.0).gap(Dp(4.0))).child((
+                    Text(label).size(theme().typography.body_large),
+                    share_bar(*bytes, total),
+                    Text(format!("{} · {}", format::format_bytes(*bytes), detail))
+                        .size(theme().typography.body_small)
+                        .color(theme().on_surface_variant),
+                )),
                 icon_button(Symbols::delete, move || {
                     let _ = clear.commands.send(Command::ClearMediaType {
                         kind: clear_kind.clone(),
@@ -55,59 +248,244 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                 }),
             )),
         );
-        items.push(
-            Text(format::format_bytes(bytes))
-                .size(theme().typography.body_small)
-                .color(theme().on_surface_variant)
-                .modifier(
-                    Modifier::new()
-                        .padding_values(crate::components::core::pad_hv(Dp(16.0), Dp::ZERO)),
-                ),
-        );
-        for item in matching {
+    }
+    body.push(Surface(
+        SurfaceConfig {
+            modifier: Modifier::new().fill_max_width().padding(Dp(8.0)),
+            color: theme().surface_container_low,
+            shape_radius: Dp(16.0),
+            ..Default::default()
+        },
+        move || Column(Modifier::new().fill_max_width()).with_children(type_rows.clone()),
+    ));
+
+    let mut usage: Vec<(String, u64, usize)> = Vec::new();
+    for item in &media {
+        if let Some(entry) = usage.iter_mut().find(|entry| entry.0 == item.room_id) {
+            entry.1 += item.size;
+            entry.2 += 1;
+        } else {
+            usage.push((item.room_id.clone(), item.size, 1));
+        }
+    }
+    usage.sort_by(|a, b| b.1.cmp(&a.1));
+    if !usage.is_empty() {
+        let mut chat_rows: Vec<View> = vec![
+            Text(l10n::text("media_cache_by_chat"))
+                .size(theme().typography.title_medium)
+                .font_weight(FontWeight::MEDIUM)
+                .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(4.0)))),
+        ];
+        for (id, bytes, count) in &usage {
             let clear = store.clone();
-            let uris = vec![item.uri.clone()];
-            items.push(ListItem(
-                item.body.clone(),
-                Some(format::format_bytes(item.size)),
+            let room = id.clone();
+            chat_rows.push(ListItem(
+                room_name(id),
+                Some(format!(
+                    "{} · {}",
+                    format::format_bytes(*bytes),
+                    l10n::text_with("media_cache_items", &[&count.to_string()])
+                )),
                 None,
                 None,
-                Some(icon_button(Symbols::close, move || {
-                    let _ = clear
-                        .commands
-                        .send(Command::ClearMediaUris { uris: uris.clone() });
+                Some(icon_button(Symbols::delete, move || {
+                    let _ = clear.commands.send(Command::ClearMediaCache {
+                        room_id: Some(room.clone()),
+                    });
                 })),
                 None,
                 None,
                 Default::default(),
             ));
+            chat_rows.push(share_bar(*bytes, total));
         }
+        body.push(Surface(
+            SurfaceConfig {
+                modifier: Modifier::new().fill_max_width().padding(Dp(8.0)),
+                color: theme().surface_container_low,
+                shape_radius: Dp(16.0),
+                ..Default::default()
+            },
+            move || Column(Modifier::new().fill_max_width()).with_children(chat_rows.clone()),
+        ));
     }
-    if store.media_cache_loading.get() && media.is_empty() {
-        items.push(loading());
+
+    body.push(list_item_divider());
+    let keep = keep_days.get();
+    let limit = cache_limit.get();
+    let max = max_file.get();
+    let keep_store = keep_days.clone();
+    let keep_label = if keep == 0 {
+        l10n::text("media_cache_keep_forever")
+    } else {
+        l10n::text_with("media_cache_days", &[&keep.to_string()])
+    };
+    let keep_button_label = keep_label.clone();
+    body.push(ListItem(
+        l10n::text("media_cache_keep_media"),
+        Some(keep_label),
+        None,
+        None,
+        Some(TextButton(
+            Modifier::new(),
+            move || keep_store.set(cycle(keep_store.get(), &keep_options)),
+            ButtonConfig::default(),
+            move || Text(keep_button_label.clone()),
+        )),
+        None,
+        None,
+        Default::default(),
+    ));
+    let limit_store = cache_limit.clone();
+    let limit_label = if limit == 0 {
+        l10n::text("media_cache_unlimited")
+    } else {
+        format::format_bytes(limit * 1024 * 1024)
+    };
+    let limit_button_label = limit_label.clone();
+    body.push(ListItem(
+        l10n::text("media_cache_cache_limit"),
+        Some(limit_label),
+        None,
+        None,
+        Some(TextButton(
+            Modifier::new(),
+            move || limit_store.set(cycle(limit_store.get(), &limit_options)),
+            ButtonConfig::default(),
+            move || Text(limit_button_label.clone()),
+        )),
+        None,
+        None,
+        Default::default(),
+    ));
+    let max_store = max_file.clone();
+    let max_label = if max == 0 {
+        l10n::text("media_cache_unlimited")
+    } else {
+        format::format_bytes(max * 1024 * 1024)
+    };
+    let max_button_label = max_label.clone();
+    body.push(ListItem(
+        l10n::text("media_cache_max_file"),
+        Some(max_label),
+        None,
+        None,
+        Some(TextButton(
+            Modifier::new(),
+            move || max_store.set(cycle(max_store.get(), &file_options)),
+            ButtonConfig::default(),
+            move || Text(max_button_label.clone()),
+        )),
+        None,
+        None,
+        Default::default(),
+    ));
+
+    body.push(list_item_divider());
+    body.push(OutlinedButton(
+        Modifier::new().fill_max_width(),
+        {
+            let state = older_state.clone();
+            move || state.show()
+        },
+        ButtonConfig::default(),
+        || Text(l10n::text("media_cache_clear_older")),
+    ));
+    body.push(OutlinedButton(
+        Modifier::new().fill_max_width(),
+        {
+            let state = above_state.clone();
+            move || state.show()
+        },
+        ButtonConfig::default(),
+        || Text(l10n::text("media_cache_clear_above")),
+    ));
+
+    let clear_store = store.clone();
+    let media_for_older = media.clone();
+    let older = older_days.get();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_millis() as u64)
+        .unwrap_or(0);
+    let older_uris: Vec<String> = media_for_older
+        .iter()
+        .filter(|item| {
+            item.timestamp_ms > 0 && now.saturating_sub(item.timestamp_ms) > older * 86_400_000
+        })
+        .flat_map(|item| {
+            let mut uris = vec![item.uri.clone()];
+            if let Some(thumb) = &item.thumbnail_uri {
+                uris.push(thumb.clone());
+            }
+            uris
+        })
+        .collect();
+    let older_dialog = confirm_dialog(
+        older_state.clone(),
+        l10n::text("media_cache_clear_older"),
+        l10n::text_with("media_cache_clear_older_confirm", &[&older.to_string()]),
+        l10n::text("media_cache_clear"),
+        Rc::new(move || clear_uris(&clear_store, older_uris.clone())),
+    );
+
+    let clear_store = store.clone();
+    let media_for_above = media.clone();
+    let above = above_mb.get() * 1024 * 1024;
+    let above_uris: Vec<String> = media_for_above
+        .iter()
+        .filter(|item| item.size > above)
+        .flat_map(|item| {
+            let mut uris = vec![item.uri.clone()];
+            if let Some(thumb) = &item.thumbnail_uri {
+                uris.push(thumb.clone());
+            }
+            uris
+        })
+        .collect();
+    let above_dialog = confirm_dialog(
+        above_state.clone(),
+        l10n::text("media_cache_clear_above"),
+        l10n::text_with(
+            "media_cache_clear_above_body",
+            &[&format::format_bytes(above)],
+        ),
+        l10n::text("media_cache_clear"),
+        Rc::new(move || clear_uris(&clear_store, above_uris.clone())),
+    );
+
+    if is_loading && media.is_empty() {
+        body.push(loading());
     }
-    if media.is_empty() && !store.media_cache_loading.get() {
-        items.push(crate::components::core::empty_state(
-            Icon(Symbols::folder_open).size(Sp(48.0)),
+    if media.is_empty() && !is_loading {
+        body.push(crate::components::core::empty_state(
+            Icon(Symbols::folder_open).size(Sp(64.0)),
             l10n::text("no_media_found"),
             None,
             None,
         ));
     }
-    let clear = store.clone();
-    page(
-        toolbar(&store, l10n::text("media_cache"), vec![]),
-        scrolling("media:cache", super::layout::rows(items)),
-        Some(
-            Box(Modifier::new().fill_max_width().padding(Dp(12.0))).child(button(
-                l10n::text("media_cache_clear_all"),
-                true,
-                move || {
-                    let _ = clear
-                        .commands
-                        .send(Command::ClearMediaCache { room_id: None });
-                },
-            )),
+
+    let clear_all = store.clone();
+    stacked(
+        page(
+            toolbar(&store, l10n::text("media_cache"), vec![]),
+            scrolling(
+                "media:cache",
+                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).with_children(body),
+            ),
+            Some(
+                Box(Modifier::new().fill_max_width().padding(Dp(12.0))).child(button(
+                    l10n::text("media_cache_clear_all"),
+                    true,
+                    move || {
+                        let _ = clear_all
+                            .commands
+                            .send(Command::ClearMediaCache { room_id: None });
+                    },
+                )),
+            ),
         ),
+        ZStack(Modifier::new().fill_max_size()).child((older_dialog, above_dialog)),
     )
 }

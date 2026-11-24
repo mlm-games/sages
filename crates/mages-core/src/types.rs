@@ -663,6 +663,8 @@ pub struct MediaItem {
     pub size: u64,
     pub body: String,
     pub room_id: String,
+    #[serde(default)]
+    pub timestamp_ms: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
