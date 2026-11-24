@@ -119,11 +119,15 @@ Both clients were launched together on an isolated Xwayland harness (`:73`,
   icons, and a borderless `BasicTextField` with a clear button, matching
   `Security.kt`.
 
-Search-bar transition frames were captured in both clients
-(`/tmp/opencode/search-transition-pair.png`): Compose's mid-frame shows the
-search text fading in while the tab row and icons fade out; Repose's mid-frame
-shows the old title/tabs fading out before the search field fades in. Both
-settle on the same borderless field with no tabs/actions.
+Search-bar transitions were captured from a **single root-window grab** with
+both clients stacked at 800x450 on `:73` and clicked in one xdotool chain
+(`/tmp/opencode/T-*.png`, crops `/tmp/opencode/T-C-*`, `/tmp/opencode/T-R-*`).
+At matched elapsed times both clients fade in the borderless search field and
+fade out the tabs/actions: Compose's diff to its final frame goes 14,256 →
+7,792 → 271 → 0 px between 206ms and 911ms, Repose's 15,053 → 14,333 → 0 px.
+Repose's visible transition starts a little later (~450ms vs ~250ms) because
+the second click and its recomposition land after Compose's. Both settle on the
+same borderless field with no tabs/actions.
 
 Verification dialog captures (`/tmp/opencode/verify-pair.png`,
 `/tmp/opencode/verify-width.png`) confirm the icon, title, user • device chip,
@@ -145,10 +149,12 @@ The two earlier deltas are now closed in code and confirmed visually
   weight 700 = 2350; the captured dialog title is visibly bold.
 
 Not verified visually: the emoji and done phases. A real SAS exchange needs two
-distinct devices; both harness clients share the only usable local session (the
-other stored sessions return 401), so verification targets the same device and
-times out. Their layout follows `SasDialog.kt` (`EmojiGrid` chunks of four,
-`Done` check-circle) in code only. Provide a second logged-in device or
+distinct devices. Token check: `@cantbbebord:matrix.org` (device
+`qxjdiDQsLQ`) and `@mlmgames:federated.nexus` (device `rrwex0oK0d`) both return
+HTTP 401; only `@ragebreaker:matrix.org` device `sCtRJIgYiM` is usable, and both
+harness clients use it. I cannot create a second device without credentials.
+Their layout follows `SasDialog.kt` (`EmojiGrid` chunks of four, `Done`
+check-circle) in code only. Please provide a second logged-in device or
 credentials to capture those two phases.
 - RoomInfo: header, profile card, editable name/topic rows, Security & Access
   section, Permissions section and the tabbed permissions sheet were compared
