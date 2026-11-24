@@ -117,8 +117,35 @@ Both clients were launched together on an isolated Xwayland harness (`:73`,
   failed / cancelled) and phase-specific actions. The Settings search bar uses
   `AnimatedContent` for the title, `AnimatedVisibility` for the tabs and action
   icons, and a borderless `BasicTextField` with a clear button, matching
-  `Security.kt`. Note the Repose `Dialog` wrapper caps width at 560dp, so the
-  verification card is narrower than Compose's 90%-of-screen card.
+  `Security.kt`.
+
+Search-bar transition frames were captured in both clients
+(`/tmp/opencode/search-transition-pair.png`): Compose's mid-frame shows the
+search text fading in while the tab row and icons fade out; Repose's mid-frame
+shows the old title/tabs fading out before the search field fades in. Both
+settle on the same borderless field with no tabs/actions.
+
+Verification dialog captures (`/tmp/opencode/verify-pair.png`,
+`/tmp/opencode/verify-width.png`) confirm the icon, title, user • device chip,
+phase text and actions. The failed/cancelled phase with the red error container
+also matches Compose (`/tmp/opencode/compose-after-accept.png` vs
+`/tmp/opencode/rust-search-f0.png`).
+
+Two deltas remain and are framework/font limits, not missing code:
+
+- Card width: Repose's `Dialog` clamps every caller to `DialogDefaults::MAX_WIDTH`
+  = 560dp (`dialog.rs:159-165`, `clamp_dialog_modifier` at `:169-192`;
+  `defaults.rs:287`), so the card cannot reach Compose's 90%-of-viewport (~720dp)
+  without changing the framework. The card is set to the full 560dp available.
+- Title weight: Compose renders "Verify Device" bold; Repose renders it regular
+  even with `FontWeight::BOLD` and with either `app_font` setting. The bundled
+  `google_sans_flex.ttf` is a variable font, and repose-text selects/matches a
+  single face weight, so no bold instance is produced. Visible on all headers,
+  not just this dialog.
+- The emoji and confirmed phases could not be reached in the harness: both
+  clients were configured with the same account and device, so a verification
+  request targets the same device and times out. Their layout follows
+  `SasDialog.kt` (`EmojiGrid` chunks of four, `Done` check-circle) in code only.
 - RoomInfo: header, profile card, editable name/topic rows, Security & Access
   section, Permissions section and the tabbed permissions sheet were compared
   directly against the Compose window. This surfaced and fixed four real
