@@ -1088,7 +1088,7 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
         RefCell::new(TextFieldState::new())
     });
     let value = query.get();
-    state.borrow_mut().text = value.clone();
+    state.borrow_mut().apply_controlled_value(&value);
     let clear_query = query.clone();
     let clear = AnimatedVisibility(
         !value.is_empty(),
