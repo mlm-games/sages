@@ -1,6 +1,9 @@
 use mages_core::{RoomJoinRule, RoomPreview, RoomPreviewMembership as Membership};
-use repose_core::prelude::*;
-use repose_material::material3::DialogState;
+use repose_core::{TextAlign, prelude::*};
+use repose_material::{
+    Icon, Symbol,
+    material3::{Button, ButtonConfig, DialogState, OutlinedButton, Surface, SurfaceConfig},
+};
 use repose_ui::*;
 use std::rc::Rc;
 
@@ -8,12 +11,77 @@ use super::layout::*;
 use crate::{
     components::{
         avatar::avatar,
+        core::pad_hv,
         sheets::{decline_invite_dialog, open_decline_invite},
     },
     l10n,
     request::Request,
     store::{Route, Store},
+    symbols::Symbols,
 };
+
+fn status_note(text: String, icon: repose_material::Symbol, error: bool) -> View {
+    let th = theme();
+    let color = if error {
+        th.error
+    } else {
+        th.on_surface_variant
+    };
+    Surface(
+        SurfaceConfig {
+            modifier: Modifier::new().fill_max_width(),
+            color: if error {
+                th.error_container
+            } else {
+                th.surface_container_highest
+            },
+            shape_radius: th.shapes.medium,
+            ..Default::default()
+        },
+        move || {
+            Row(Modifier::new()
+                .fill_max_width()
+                .padding_values(pad_hv(Dp(16.0), Dp(12.0)))
+                .gap(Dp(12.0))
+                .align_items(AlignItems::CENTER))
+            .child((
+                Icon(icon).size(Sp(20.0)).color(color),
+                Text(text.clone())
+                    .size(th.typography.body_medium)
+                    .color(color),
+            ))
+        },
+    )
+}
+
+fn centered_note(text: String, error: bool) -> View {
+    let th = theme();
+    Text(text)
+        .size(if error {
+            th.typography.body_medium
+        } else {
+            th.typography.label_medium
+        })
+        .color(if error {
+            th.error
+        } else {
+            th.on_surface_variant
+        })
+        .text_align(TextAlign::Center)
+        .modifier(Modifier::new().fill_max_width())
+}
+
+fn full_width_button(text: String, enabled: bool, click: impl Fn() + 'static) -> View {
+    Button(
+        Modifier::new().fill_max_width(),
+        click,
+        ButtonConfig {
+            enabled,
+            ..Default::default()
+        },
+        move || Text(text.clone()),
+    )
+}
 
 pub fn join_room_screen(store: Rc<Store>, target: String) -> View {
     let data = remember_with_key(format!("preview:{target}"), Request::<RoomPreview>::new);
@@ -82,73 +150,127 @@ pub fn join_room_screen(store: Rc<Store>, target: String) -> View {
                     Err(e) => crate::app::show_snackbar(e),
                 }
             }
+            let invited = matches!(info.membership, Some(Membership::Invited));
+            let knock = !invited
+                && matches!(
+                    info.join_rule,
+                    Some(RoomJoinRule::Knock | RoomJoinRule::KnockRestricted)
+                );
             let mut actions = Vec::new();
             match info.membership {
                 Some(Membership::Joined) => {
-                    actions.push(button(l10n::text("view"), true, move || open()))
+                    actions.push(full_width_button(l10n::text("view"), true, move || open()))
                 }
-                Some(Membership::Banned) => {
-                    actions.push(Text(l10n::text("you_are_banned_from_this_room")))
-                }
-                Some(Membership::Knocked) => {
-                    actions.push(Text(l10n::text("knock_request_sent_waiting_for_approval")))
-                }
+                Some(Membership::Banned) => actions.push(status_note(
+                    l10n::text("you_are_banned_from_this_room"),
+                    Symbols::block,
+                    true,
+                )),
+                Some(Membership::Knocked) => actions.push(status_note(
+                    l10n::text("knock_request_sent_waiting_for_approval"),
+                    Symbols::mail,
+                    false,
+                )),
                 _ => {
-                    let invited = matches!(info.membership, Some(Membership::Invited));
-                    let knock = !invited
-                        && matches!(
-                            info.join_rule,
-                            Some(RoomJoinRule::Knock | RoomJoinRule::KnockRestricted)
-                        );
+                    let (s, invite_id, invite_name) = (store.clone(), id.clone(), name.clone());
+                    let accept = {
+                        let s = store.clone();
+                        let target = target.clone();
+                        let action = action.clone();
+                        move || {
+                            let target = target.clone();
+                            action.start(&s, move |c| async move {
+                                c.accept_invite(target).await?;
+                                Ok(true)
+                            });
+                        }
+                    };
                     if invited {
-                        let (s, id, name) = (store.clone(), id.clone(), name.clone());
-                        actions.push(button(
-                            l10n::text("decline"),
-                            !action.pending(),
-                            move || open_decline_invite(&s, id.clone(), name.clone()),
+                        actions.push(centered_note(
+                            l10n::text("you_are_invited_to_this_room"),
+                            false,
                         ));
-                    }
-                    let invite_only =
-                        !invited && matches!(info.join_rule, Some(RoomJoinRule::Invite));
-                    if invite_only {
-                        actions.push(Text(l10n::text("invite_only")));
+                        actions.push(Row(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
+                            OutlinedButton(
+                                Modifier::new().weight(1.0),
+                                move || {
+                                    open_decline_invite(&s, invite_id.clone(), invite_name.clone())
+                                },
+                                ButtonConfig {
+                                    enabled: !action.pending(),
+                                    ..Default::default()
+                                },
+                                || Text(l10n::text("decline")),
+                            ),
+                            Button(
+                                Modifier::new().weight(1.0),
+                                accept,
+                                ButtonConfig {
+                                    enabled: !action.pending(),
+                                    ..Default::default()
+                                },
+                                || Text(l10n::text("accept")),
+                            ),
+                        )));
                     } else {
                         let s = store.clone();
                         let target = target.clone();
-                        actions.push(button(
-                            l10n::text(if invited {
-                                "accept"
+                        if matches!(info.join_rule, Some(RoomJoinRule::Invite)) {
+                            actions.push(status_note(
+                                l10n::text("invite_only"),
+                                Symbols::lock,
+                                false,
+                            ));
+                        } else {
+                            if matches!(info.join_rule, Some(RoomJoinRule::Restricted)) {
+                                actions.push(status_note(
+                                    l10n::text("restricted_room_membership"),
+                                    Symbols::lock,
+                                    false,
+                                ));
                             } else if knock {
-                                "knock"
+                                actions.push(centered_note(
+                                    l10n::text("knock_required_before_joining"),
+                                    false,
+                                ));
                             } else {
-                                "join"
-                            }),
-                            !action.pending(),
-                            move || {
-                                let target = target.clone();
-                                action.start(&s, move |c| async move {
-                                    if knock {
-                                        c.knock(target, vec![]).await?;
-                                    } else if invited {
-                                        c.accept_invite(target).await?;
-                                    } else {
-                                        c.join_by_id_or_alias(target, vec![]).await?;
-                                    }
-                                    Ok(!knock)
-                                });
-                            },
-                        ));
+                                actions.push(centered_note(l10n::text("anyone_can_join"), false));
+                            }
+                            actions.push(full_width_button(
+                                l10n::text(if knock { "knock" } else { "join" }),
+                                !action.pending(),
+                                move || {
+                                    let target = target.clone();
+                                    action.start(&s, move |c| async move {
+                                        if knock {
+                                            c.knock(target, vec![]).await?;
+                                        } else {
+                                            c.join_by_id_or_alias(target, vec![]).await?;
+                                        }
+                                        Ok(!knock)
+                                    });
+                                },
+                            ));
+                        }
                     }
                 }
             }
-            bottom = Some(
-                Row(Modifier::new()
-                    .fill_max_width()
-                    .padding(Dp(16.0))
-                    .gap(Dp(12.0))
-                    .justify_content(JustifyContent::CENTER))
-                .with_children(actions),
-            );
+            bottom = Some(Surface(
+                SurfaceConfig {
+                    modifier: Modifier::new().fill_max_width(),
+                    color: theme().surface_container_low,
+                    ..Default::default()
+                },
+                move || {
+                    Column(
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding_values(pad_hv(Dp(24.0), Dp(12.0)))
+                            .gap(Dp(8.0)),
+                    )
+                    .with_children(actions)
+                },
+            ));
             let mut content = vec![
                 avatar(
                     &store,

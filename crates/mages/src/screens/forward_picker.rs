@@ -1,19 +1,22 @@
 use std::rc::Rc;
 
-use repose_core::PaddingValues;
-use repose_core::prelude::*;
-use repose_core::{FontWeight, Sp};
-use repose_material::Icon;
-use repose_material::material3::{
-    Button, ButtonConfig, IconButton, IconButtonConfig, ListItem, ListItemConfig, Scaffold,
-    ScaffoldConfig, TopAppBar, TopAppBarConfig,
+use repose_core::{FontWeight, PaddingValues, Sp, prelude::*};
+use repose_material::{
+    Icon,
+    material3::{
+        AssistChip, Button, ButtonConfig, Checkbox, CheckboxConfig, ChipConfig, IconButton,
+        IconButtonConfig, Surface, SurfaceConfig, TopAppBar, TopAppBarConfig,
+    },
 };
-use repose_ui::*;
+use repose_ui::{scroll::HorizontalScrollArea, scroll::remember_horizontal_scroll_state, *};
 
-use crate::l10n;
-use crate::store::{Command, Store};
-use crate::symbols::Symbols;
-use crate::theme;
+use crate::{
+    components::core::pad_hv,
+    l10n,
+    store::{Command, Store},
+    symbols::Symbols,
+    theme,
+};
 
 pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<String>) -> View {
     let th = theme();
@@ -22,16 +25,14 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
         signal(Vec::<String>::new())
     });
     let query = remember_with_key("forward:filter", || signal(String::new()));
-    let filter = query.get().to_lowercase();
+    let filter = query.get().trim().to_lowercase();
     let back = store.clone();
     let submit_store = store.clone();
     let submit_room = room_id.clone();
     let submit_events = event_ids.clone();
 
     let bar = TopAppBar(
-        Text(l10n::text("forward"))
-            .size(th.typography.title_large)
-            .font_weight(FontWeight::SEMI_BOLD),
+        Text(l10n::text("forward")),
         Some(
             Text(l10n::text_count(
                 "forward_item_count",
@@ -52,57 +53,155 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
         },
     );
 
+    let selected: Vec<String> = selected_ids.get();
+    let mut top: Vec<View> = vec![bar];
+    if !selected.is_empty() {
+        let mut chips: Vec<View> = Vec::new();
+        for rid in &selected {
+            let name = rooms
+                .iter()
+                .find(|room| &room.room_id == rid)
+                .map(|room| room.name.clone())
+                .unwrap_or_else(|| rid.clone());
+            let remove = selected_ids.clone();
+            let remove_id = rid.clone();
+            chips.push(AssistChip(
+                move || {
+                    let mut ids = remove.get();
+                    ids.retain(|value| value != &remove_id);
+                    remove.set(ids);
+                },
+                Text(name).single_line(),
+                None,
+                Some(Icon(Symbols::close).size(Sp(18.0))),
+                ChipConfig::default(),
+            ));
+        }
+        top.push(
+            Column(Modifier::new().fill_max_width()).child((
+                Text(l10n::text("selected_rooms"))
+                    .size(th.typography.label_large)
+                    .modifier(Modifier::new().padding_values(PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(16.0),
+                        top: Dp(4.0),
+                        bottom: Dp(4.0),
+                    })),
+                HorizontalScrollArea(
+                    Modifier::new().fill_max_width(),
+                    remember_horizontal_scroll_state("forward:selected"),
+                    Row(Modifier::new()
+                        .gap(Dp(8.0))
+                        .padding_values(pad_hv(Dp(16.0), Dp(4.0))))
+                    .with_children(chips),
+                ),
+            )),
+        );
+    }
+    top.push(
+        Box(Modifier::new().fill_max_width().padding(Dp(12.0)))
+            .child(super::layout::field("search_rooms", &query)),
+    );
+
+    let filtered: Vec<_> = rooms
+        .iter()
+        .filter(|room| {
+            !room.is_space
+                && !room.is_invited
+                && (room.name.to_lowercase().contains(&filter)
+                    || room.room_id.to_lowercase().contains(&filter))
+        })
+        .collect();
     let mut rows: Vec<View> = Vec::new();
-    for room in rooms.iter().filter(|r| {
-        !r.is_space
-            && !r.is_invited
-            && (r.name.to_lowercase().contains(&filter)
-                || r.room_id.to_lowercase().contains(&filter))
-    }) {
+    if filtered.is_empty() {
+        let message = if !filter.is_empty() {
+            l10n::text("no_rooms_found")
+        } else {
+            l10n::text("no_rooms_available")
+        };
+        rows.push(
+            Box(Modifier::new().fill_max_width().weight(1.0)).child(
+                Column(
+                    Modifier::new()
+                        .fill_max_size()
+                        .align_items(AlignItems::CENTER)
+                        .justify_content(JustifyContent::CENTER)
+                        .gap(Dp(8.0)),
+                )
+                .child((
+                    Icon(Symbols::search_off)
+                        .size(Sp(48.0))
+                        .color(th.on_surface_variant),
+                    Text(message).color(th.on_surface_variant),
+                )),
+            ),
+        );
+    }
+    for room in filtered {
         let selection = selected_ids.clone();
         let rid = room.room_id.clone();
-        let selected = selected_ids.get().contains(&rid);
+        let is_selected = selected.contains(&rid);
         let name = room.name.clone();
+        let supporting = if room.is_dm {
+            l10n::text("direct_message")
+        } else {
+            l10n::text("room")
+        };
         let on_click: Rc<dyn Fn()> = Rc::new(move || {
             let mut ids = selection.get();
             if ids.contains(&rid) {
-                ids.retain(|v| v != &rid);
+                ids.retain(|value| value != &rid);
             } else {
                 ids.push(rid.clone());
             }
             selection.set(ids);
         });
-        rows.push(ListItem(
-            name,
-            Some(if room.is_dm {
-                l10n::text("direct_message")
-            } else {
-                room.room_id.clone()
-            }),
-            None,
-            Some(crate::components::avatar::avatar(
-                &store,
-                &room.name,
-                room.avatar_url.as_deref(),
-                Dp(44.0),
-                th.primary_container,
-                th.on_primary_container,
-            )),
-            Some(
-                Icon(if selected {
-                    Symbols::check_circle
+        let checkbox_click = on_click.clone();
+        let avatar_store = store.clone();
+        let room_name = room.name.clone();
+        let avatar_url = room.avatar_url.clone();
+        rows.push(Surface(
+            SurfaceConfig {
+                color: if is_selected {
+                    th.secondary_container
                 } else {
-                    Symbols::circle
-                })
-                .size(Sp(22.0)),
-            ),
-            Some(on_click),
-            None,
-            ListItemConfig::default(),
+                    th.surface
+                },
+                modifier: Modifier::new().fill_max_width(),
+                ..Default::default()
+            },
+            move || {
+                let click = checkbox_click.clone();
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                    .gap(Dp(12.0))
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Checkbox(is_selected, move |_| click(), CheckboxConfig::default()),
+                    crate::components::avatar::avatar(
+                        &avatar_store,
+                        &room_name,
+                        avatar_url.as_deref(),
+                        Dp(48.0),
+                        th.primary_container,
+                        th.on_primary_container,
+                    ),
+                    Column(Modifier::new().weight(1.0)).child((
+                        Text(name.clone())
+                            .size(th.typography.body_large)
+                            .font_weight(FontWeight::MEDIUM)
+                            .single_line(),
+                        Text(supporting.clone())
+                            .size(th.typography.body_small)
+                            .color(th.on_surface_variant),
+                    )),
+                ))
+            },
         ));
     }
 
-    let count = selected_ids.get().len();
+    let count = selected.len();
     let submit = Button(
         Modifier::new().fill_max_width(),
         move || {
@@ -130,12 +229,22 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
             })
         },
     );
+    let action_bar = Surface(
+        SurfaceConfig {
+            color: th.surface,
+            shadow_elevation: Dp(8.0),
+            modifier: Modifier::new().fill_max_width(),
+            ..Default::default()
+        },
+        move || Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child(submit),
+    );
 
-    let field = Box(Modifier::new().fill_max_width().padding(Dp(12.0)))
-        .child(super::layout::field("search_rooms", &query));
     super::layout::page(
-        super::layout::rows(vec![bar, field]),
-        super::layout::scrolling("forward:rooms", super::layout::rows(rows)),
-        Some(Box(Modifier::new().fill_max_width().padding(Dp(12.0))).child(submit)),
+        super::layout::rows(top),
+        super::layout::scrolling(
+            "forward:rooms",
+            Column(Modifier::new().fill_max_width()).with_children(rows),
+        ),
+        Some(Box(Modifier::new().fill_max_width()).child(action_bar)),
     )
 }
