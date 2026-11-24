@@ -78,7 +78,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let dialog = remember_with_key(format!("room-info:dialog:{room_id}"), DialogState::new);
     let permissions_sheet_state =
         remember_with_key(format!("room-info:permissions-sheet:{room_id}"), || {
-            SheetState::new(Dp(560.0))
+            SheetState::new(Dp(480.0)).with_partial_expansion()
         });
     let permissions_tab = remember_with_key(format!("room-info:permissions-tab:{room_id}"), || {
         signal(0usize)
@@ -529,7 +529,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     items.push(group(room_options));
     let can_manage = allowed(&snapshot.action_state.manage_settings);
     if profile.is_encrypted || can_manage {
-        items.push(section("security_and_access"));
+        items.push(room_section("security_and_access"));
         let mut security = Vec::new();
         if profile.is_encrypted {
             security.push(ListItem(
@@ -578,7 +578,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .collect();
             let current = join_rule
                 .as_ref()
-                .map(join_rule_display)
+                .map(join_rule_room_display)
                 .unwrap_or_else(|| l10n::text("unknown"));
             let selected_rules = rules.to_vec();
             let st = store.clone();
@@ -620,7 +620,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .collect();
             let current = history
                 .as_ref()
-                .map(history_visibility_display)
+                .map(history_visibility_room_display)
                 .unwrap_or_else(|| l10n::text("unknown"));
             let selected_visibilities = visibilities.to_vec();
             let st = store.clone();
@@ -688,20 +688,31 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         items.push(group(security));
     }
     if can_manage {
-        items.push(section("permissions"));
+        items.push(room_section("permissions"));
         let level = store
             .active_user_id()
             .and_then(|user| snapshot.power_levels.users.get(&user).copied())
             .unwrap_or(snapshot.power_levels.users_default);
         let mut permissions = vec![ListItem(
             l10n::text("your_role"),
-            Some(role_name(level)),
-            None,
-            Some(Icon(Symbols::badge).size(Sp(24.0))),
             None,
             None,
+            Some(
+                Icon(Symbols::badge)
+                    .size(Sp(24.0))
+                    .color(theme().on_surface_variant),
+            ),
+            Some(
+                Text(role_name(level))
+                    .size(theme().typography.body_medium)
+                    .color(theme().on_surface_variant),
+            ),
             None,
-            Default::default(),
+            None,
+            ListItemConfig {
+                modifier: Modifier::new().fill_max_width(),
+                ..Default::default()
+            },
         )];
         permissions.push(list_item_divider());
         let select_permissions = select.clone();
@@ -734,7 +745,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         ));
         items.push(group(permissions));
     }
-    items.push(section("advanced"));
+    items.push(room_section("advanced"));
     let mut advanced = Vec::new();
     let query_room = room_id.clone();
     let search_store = store.clone();
@@ -1132,6 +1143,13 @@ fn group(items: Vec<View>) -> View {
     )
 }
 
+fn room_section(key: &str) -> View {
+    Row(Modifier::new()
+        .fill_max_width()
+        .justify_content(JustifyContent::CENTER))
+    .child(section(key))
+}
+
 fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + 'static) -> View {
     action_row_with_title(
         l10n::text(key),
@@ -1149,6 +1167,27 @@ fn join_rule_display(rule: &RoomJoinRule) -> String {
         RoomJoinRule::Knock => "knock_ask_to_join",
         RoomJoinRule::Restricted => "space_members_can_join",
         RoomJoinRule::KnockRestricted => "ask_to_join_with_space_members",
+    };
+    l10n::text(key)
+}
+
+fn join_rule_room_display(rule: &RoomJoinRule) -> String {
+    let key = match rule {
+        RoomJoinRule::Public => "public",
+        RoomJoinRule::Invite => "invite_only",
+        RoomJoinRule::Knock => "knock",
+        RoomJoinRule::Restricted => "restricted",
+        RoomJoinRule::KnockRestricted => "knock_restricted",
+    };
+    l10n::text(key)
+}
+
+fn history_visibility_room_display(visibility: &RoomHistoryVisibility) -> String {
+    let key = match visibility {
+        RoomHistoryVisibility::WorldReadable => "visible_to_anyone",
+        RoomHistoryVisibility::Shared => "visible_to_all_members",
+        RoomHistoryVisibility::Joined => "since_joined",
+        RoomHistoryVisibility::Invited => "since_invited",
     };
     l10n::text(key)
 }
@@ -1171,6 +1210,10 @@ fn dropdown_row(
     on_select: Rc<dyn Fn(usize)>,
 ) -> View {
     let state = remember_with_key(format!("room-info:dropdown:{key}"), MenuState::new);
+    let expanded = remember_with_key(format!("room-info:dropdown-expanded:{key}"), || {
+        signal(false)
+    });
+    let is_expanded = expanded.get();
     let mut entries = Vec::new();
     for (index, (label, selected)) in options.iter().enumerate() {
         let select = on_select.clone();
@@ -1194,17 +1237,23 @@ fn dropdown_row(
                 .size(Sp(24.0))
                 .color(theme().on_surface_variant),
         ),
-        Some({
-            let menu = state.clone();
-            Rc::new(move || menu.open())
-        }),
         None,
-        Default::default(),
+        None,
+        ListItemConfig {
+            modifier: Modifier::new().fill_max_width(),
+            ..Default::default()
+        },
     );
-    DropdownMenu(
-        state,
-        Modifier::new(),
+    ExposedDropdownMenuBox(
+        is_expanded,
+        {
+            let expanded = expanded.clone();
+            move |open| expanded.set(open)
+        },
         trigger,
+        state,
+        Modifier::new().fill_max_width(),
+        Modifier::new(),
         entries,
         DropdownMenuConfig::default(),
     )
@@ -1440,28 +1489,32 @@ fn permissions_sheet(
             interaction_source: None,
         })
         .collect();
-    let content = Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding(Dp(16.0))
-            .gap(Dp(12.0)),
-    )
-    .child((
-        Text(l10n::text("room_permissions"))
-            .size(theme().typography.title_large)
-            .font_weight(FontWeight::MEDIUM),
-        TabRow(selected, tab_views, TabRowConfig::default()),
-        Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(sliders),
-        Button(
-            Modifier::new().fill_max_width(),
-            {
-                let sheet = sheet.clone();
-                move || sheet.dismiss()
-            },
-            ButtonConfig::default(),
-            || Text(l10n::text("done")),
-        ),
-    ));
+    let content = ScrollArea(
+        Modifier::new().fill_max_width(),
+        remember_scroll_state(format!("room-info:permissions-scroll:{room_id}")),
+        Column(
+            Modifier::new()
+                .fill_max_width()
+                .padding(Dp(16.0))
+                .gap(Dp(12.0)),
+        )
+        .child((
+            Text(l10n::text("room_permissions"))
+                .size(theme().typography.title_large)
+                .font_weight(FontWeight::MEDIUM),
+            TabRow(selected, tab_views, TabRowConfig::default()),
+            Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(sliders),
+            Button(
+                Modifier::new().fill_max_width(),
+                {
+                    let sheet = sheet.clone();
+                    move || sheet.dismiss()
+                },
+                ButtonConfig::default(),
+                || Text(l10n::text("done")),
+            ),
+        )),
+    );
     ModalBottomSheet(sheet, Modifier::new(), content, Default::default())
 }
 
