@@ -105,6 +105,26 @@ Remaining structural gaps:
 - Join-rule subtitle counting allowed spaces is not shown in the RoomInfo
   dropdown (the data is not present in `RoomInfoSnapshot`).
 
+## Live X11 side-by-side verification
+
+Both clients were launched together on an isolated Xwayland harness (`:73`,
+800x600 each) with the same Matrix account and captured with ImageMagick
+`import -window`. Captures are in `/tmp/opencode/*-pair.png`.
+
+- RoomInfo: header, profile card, editable name/topic rows, Security & Access
+  section, Permissions section and the tabbed permissions sheet were compared
+  directly against the Compose window. This surfaced and fixed four real
+  mismatches: dropdown rows were shrink-wrapped instead of full width, the
+  dropdown values used long labels instead of Compose's short ones, the
+  sheet opened fully expanded (hiding its title) instead of partially
+  expanded, and section headers were left-aligned instead of centered. The
+  final captures (`roominfo-final-pair.png`, `sheet-pair.png`) show matching
+  row structure, labels, tabs, badges and slider layout.
+- Remaining visual differences seen in the captures: Compose renders section
+  cards with a slightly lighter elevation and bolder title text, its slider
+  ticks are finer, and the Repose permission sheet is a little shorter. These
+  are minor styling deltas, not structural gaps.
+
 ## Desktop visual verification
 
 The isolated Xwayland runs compared Rooms, Devices, Spaces, Search, Bookmarks,
