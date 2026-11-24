@@ -2,7 +2,8 @@ use std::{future::Future, rc::Rc, sync::Arc};
 
 use mages_core::{
     ActionAvailability, ActionPresentation, CoreClient, FfiError, FfiRoomNotificationMode,
-    KnockRequestSummary, MemberSummary, RoomUpgradeLinks,
+    KnockRequestSummary, MemberSummary, RoomDirectoryVisibility, RoomHistoryVisibility,
+    RoomJoinRule, RoomPowerLevelChanges, RoomPowerLevels, RoomUpgradeLinks,
 };
 use repose_core::{FontWeight, TextAlign, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
@@ -16,7 +17,7 @@ use crate::{
     app::show_snackbar,
     components::{
         avatar::{avatar, shaped_avatar},
-        core::{icon_button, list_item_divider},
+        core::{icon_button, list_item_divider, pad_hv},
     },
     l10n,
     request::Request,
@@ -29,6 +30,7 @@ struct RoomDetails {
     knocks: Vec<KnockRequestSummary>,
     mode: Option<FfiRoomNotificationMode>,
     links: Option<RoomUpgradeLinks>,
+    directory_visibility: Option<RoomDirectoryVisibility>,
 }
 
 #[derive(Clone)]
@@ -74,6 +76,13 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     );
     let action = remember_with_key(format!("room-info:action:{room_id}"), Request::<bool>::new);
     let dialog = remember_with_key(format!("room-info:dialog:{room_id}"), DialogState::new);
+    let permissions_sheet_state =
+        remember_with_key(format!("room-info:permissions-sheet:{room_id}"), || {
+            SheetState::new(Dp(560.0))
+        });
+    let permissions_tab = remember_with_key(format!("room-info:permissions-tab:{room_id}"), || {
+        signal(0usize)
+    });
     let panel = remember_with_key(format!("room-info:panel:{room_id}"), || {
         signal(None::<Panel>)
     });
@@ -109,10 +118,16 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let data = details.value().and_then(Result::ok);
     let select = {
         let (panel, dialog, input) = (panel.clone(), dialog.clone(), input.clone());
+        let sheet = permissions_sheet_state.clone();
         move |next, initial| {
             input.set(initial);
+            let use_sheet = matches!(next, Panel::Permissions);
             panel.set(Some(next));
-            dialog.show();
+            if use_sheet {
+                sheet.show();
+            } else {
+                dialog.show();
+            }
         }
     };
     let profile = &snapshot.profile;
@@ -515,27 +530,162 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let can_manage = allowed(&snapshot.action_state.manage_settings);
     if profile.is_encrypted || can_manage {
         items.push(section("security_and_access"));
-        let row = if profile.is_encrypted {
-            ListItem(
+        let mut security = Vec::new();
+        if profile.is_encrypted {
+            security.push(ListItem(
                 l10n::text("encryption"),
                 Some(l10n::text("enabled")),
                 None,
-                Some(Icon(Symbols::lock)),
+                Some(Icon(Symbols::lock).size(Sp(24.0))),
                 None,
                 None,
                 None,
                 Default::default(),
-            )
+            ));
         } else {
-            let select = select.clone();
-            nav_row(
-                "encryption",
+            let open = select.clone();
+            security.push(ListItem(
+                l10n::text("encryption"),
                 Some(l10n::text("not_enabled")),
-                Symbols::lock,
-                move || select(Panel::EnableEncryption, String::new()),
-            )
-        };
-        items.push(group(vec![row]));
+                None,
+                Some(Icon(Symbols::lock_open).size(Sp(24.0))),
+                Some(
+                    Text(l10n::text("enable"))
+                        .size(theme().typography.label_large)
+                        .color(theme().primary)
+                        .modifier(Modifier::new().padding(Dp(8.0))),
+                ),
+                Some({
+                    let open = open.clone();
+                    Rc::new(move || open(Panel::EnableEncryption, String::new()))
+                }),
+                None,
+                Default::default(),
+            ));
+        }
+        if can_manage {
+            let join_rule = snapshot.join_rule.clone();
+            let rules = [
+                RoomJoinRule::Public,
+                RoomJoinRule::Invite,
+                RoomJoinRule::Knock,
+                RoomJoinRule::Restricted,
+                RoomJoinRule::KnockRestricted,
+            ];
+            let join_options: Vec<(String, bool)> = rules
+                .iter()
+                .map(|rule| (join_rule_display(rule), join_rule.as_ref() == Some(rule)))
+                .collect();
+            let current = join_rule
+                .as_ref()
+                .map(join_rule_display)
+                .unwrap_or_else(|| l10n::text("unknown"));
+            let selected_rules = rules.to_vec();
+            let st = store.clone();
+            let room = room_id.clone();
+            let action_join = action.clone();
+            security.push(dropdown_row(
+                "who_can_join",
+                Symbols::meeting_room,
+                current,
+                join_options,
+                Rc::new(move |index| {
+                    let rule = selected_rules[index].clone();
+                    let (st, room, action) = (st.clone(), room.clone(), action_join.clone());
+                    perform(&st, &action, move |core| {
+                        let (room, rule) = (room.clone(), rule.clone());
+                        Box::pin(async move {
+                            core.set_room_join_rule(room, rule, vec![]).await?;
+                            Ok(false)
+                        })
+                    });
+                }),
+            ));
+
+            let history = snapshot.history_visibility.clone();
+            let visibilities = [
+                RoomHistoryVisibility::WorldReadable,
+                RoomHistoryVisibility::Shared,
+                RoomHistoryVisibility::Joined,
+                RoomHistoryVisibility::Invited,
+            ];
+            let history_options: Vec<(String, bool)> = visibilities
+                .iter()
+                .map(|value| {
+                    (
+                        history_visibility_display(value),
+                        history.as_ref() == Some(value),
+                    )
+                })
+                .collect();
+            let current = history
+                .as_ref()
+                .map(history_visibility_display)
+                .unwrap_or_else(|| l10n::text("unknown"));
+            let selected_visibilities = visibilities.to_vec();
+            let st = store.clone();
+            let room = room_id.clone();
+            let action_history = action.clone();
+            security.push(dropdown_row(
+                "message_history",
+                Symbols::history,
+                current,
+                history_options,
+                Rc::new(move |index| {
+                    let visibility = selected_visibilities[index].clone();
+                    let (st, room, action) = (st.clone(), room.clone(), action_history.clone());
+                    perform(&st, &action, move |core| {
+                        let (room, visibility) = (room.clone(), visibility.clone());
+                        Box::pin(async move {
+                            core.set_room_history_visibility(room, visibility).await?;
+                            Ok(false)
+                        })
+                    });
+                }),
+            ));
+
+            let directory = data
+                .as_ref()
+                .and_then(|data| data.directory_visibility.clone());
+            let is_public = matches!(directory, Some(RoomDirectoryVisibility::Public));
+            let st = store.clone();
+            let room = room_id.clone();
+            let action_directory = action.clone();
+            security.push(ListItem(
+                l10n::text("listed_in_room_directory"),
+                None,
+                None,
+                Some(
+                    Icon(Symbols::public)
+                        .size(Sp(24.0))
+                        .color(theme().on_surface_variant),
+                ),
+                Some(Switch(
+                    is_public,
+                    move |checked| {
+                        let visibility = if checked {
+                            RoomDirectoryVisibility::Public
+                        } else {
+                            RoomDirectoryVisibility::Private
+                        };
+                        let (st, room, action) =
+                            (st.clone(), room.clone(), action_directory.clone());
+                        perform(&st, &action, move |core| {
+                            let (room, visibility) = (room.clone(), visibility.clone());
+                            Box::pin(async move {
+                                core.set_room_directory_visibility(room, visibility).await?;
+                                Ok(false)
+                            })
+                        });
+                    },
+                    SwitchConfig::default(),
+                )),
+                None,
+                None,
+                Default::default(),
+            ));
+        }
+        items.push(group(security));
     }
     if can_manage {
         items.push(section("permissions"));
@@ -639,6 +789,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             )
         };
     let no_button = || Box(Modifier::new());
+    let is_permissions = matches!(&panel_type, Panel::Permissions);
     let (title, body, confirm) = match panel_type {
         Panel::Members => {
             let mut entries = Vec::new();
@@ -797,44 +948,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             .collect();
             ("notifications", rows(entries), no_button())
         }
-        Panel::Permissions => {
-            let levels = &snapshot.power_levels;
-            let mut entries = vec![
-                format!(
-                    "{}: {}",
-                    l10n::text("admin"),
-                    levels.users.values().filter(|level| **level >= 100).count()
-                ),
-                format!(
-                    "{}: {}",
-                    l10n::text("moderator"),
-                    levels
-                        .users
-                        .values()
-                        .filter(|level| **level >= 50 && **level < 100)
-                        .count()
-                ),
-                format!(
-                    "{}: {}",
-                    l10n::text("user"),
-                    levels.users.values().filter(|level| **level < 50).count()
-                ),
-            ];
-            entries.push(format!("{}: {}", l10n::text("invite"), levels.invite));
-            entries.push(format!("{}: {}", l10n::text("kick"), levels.kick));
-            entries.push(format!("{}: {}", l10n::text("ban"), levels.ban));
-            entries.push(format!("{}: {}", l10n::text("redact"), levels.redact));
-            (
-                "permissions",
-                Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(
-                    entries
-                        .into_iter()
-                        .map(|text| Text(text))
-                        .collect::<Vec<_>>(),
-                ),
-                no_button(),
-            )
-        }
+        Panel::Permissions => ("", Box(Modifier::new()), no_button()),
         Panel::Addresses => {
             let room = room_id.clone();
             let aliases = profile.alt_aliases.clone();
@@ -924,11 +1038,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             )
         }
         Panel::Leave => {
+            let leave_room = room_id.clone();
             let leave = submit(
                 "leave",
                 true,
                 Arc::new(move |core| {
-                    let room = room_id.clone();
+                    let room = leave_room.clone();
                     Box::pin(async move {
                         core.leave_room(room).await?;
                         Ok(true)
@@ -938,7 +1053,24 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             ("leave_room", Text(l10n::text("leave_rooms_warning")), leave)
         }
     };
-    stacked(frame, form(dialog, l10n::text(title), body, confirm))
+    let my_level = store
+        .active_user_id()
+        .and_then(|user| snapshot.power_levels.users.get(&user).copied())
+        .unwrap_or(snapshot.power_levels.users_default);
+    let overlay = if is_permissions {
+        permissions_sheet(
+            &store,
+            &room_id,
+            &snapshot.power_levels,
+            my_level,
+            permissions_sheet_state.clone(),
+            permissions_tab.clone(),
+            &action,
+        )
+    } else {
+        form(dialog, l10n::text(title), body, confirm)
+    };
+    stacked(frame, overlay)
 }
 
 type Job = std::pin::Pin<Box<dyn Future<Output = Result<bool, FfiError>> + Send>>;
@@ -957,10 +1089,11 @@ where
 
 fn load_details(store: &Store, request: &Request<RoomDetails>, room: String, can_invite: bool) {
     request.start(store, move |core| async move {
-        let (members, mode, links) = tokio::join!(
+        let (members, mode, links, directory_visibility) = tokio::join!(
             core.list_members(room.clone()),
             core.room_notification_mode(room.clone()),
             core.room_upgrade_links(room.clone()),
+            core.room_directory_visibility(room.clone()),
         );
         let knocks = if can_invite {
             core.list_knock_requests(room).await.unwrap_or_default()
@@ -972,6 +1105,7 @@ fn load_details(store: &Store, request: &Request<RoomDetails>, room: String, can
             knocks,
             mode: mode.ok().flatten(),
             links,
+            directory_visibility: directory_visibility.ok(),
         })
     });
 }
@@ -1006,6 +1140,329 @@ fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + '
         Icon(icon).size(Sp(24.0)),
         click,
     )
+}
+
+fn join_rule_display(rule: &RoomJoinRule) -> String {
+    let key = match rule {
+        RoomJoinRule::Public => "public_anyone_can_join",
+        RoomJoinRule::Invite => "invite_only",
+        RoomJoinRule::Knock => "knock_ask_to_join",
+        RoomJoinRule::Restricted => "space_members_can_join",
+        RoomJoinRule::KnockRestricted => "ask_to_join_with_space_members",
+    };
+    l10n::text(key)
+}
+
+fn history_visibility_display(visibility: &RoomHistoryVisibility) -> String {
+    let key = match visibility {
+        RoomHistoryVisibility::WorldReadable => "anyone",
+        RoomHistoryVisibility::Shared => "all_members",
+        RoomHistoryVisibility::Joined => "since_joined",
+        RoomHistoryVisibility::Invited => "since_invited",
+    };
+    l10n::text(key)
+}
+
+fn dropdown_row(
+    key: &str,
+    icon: Symbol,
+    current: String,
+    options: Vec<(String, bool)>,
+    on_select: Rc<dyn Fn(usize)>,
+) -> View {
+    let state = remember_with_key(format!("room-info:dropdown:{key}"), MenuState::new);
+    let mut entries = Vec::new();
+    for (index, (label, selected)) in options.iter().enumerate() {
+        let select = on_select.clone();
+        entries.push(DropdownMenuEntry::Item(
+            DropdownMenuItem::new(label.clone(), move || select(index)).leading_icon(
+                if *selected {
+                    Icon(Symbols::check).size(Sp(20.0))
+                } else {
+                    Box(Modifier::new())
+                },
+            ),
+        ));
+    }
+    let trigger = ListItem(
+        l10n::text(key),
+        Some(current),
+        None,
+        Some(Icon(icon).size(Sp(24.0)).color(theme().on_surface_variant)),
+        Some(
+            Icon(Symbols::arrow_drop_down)
+                .size(Sp(24.0))
+                .color(theme().on_surface_variant),
+        ),
+        Some({
+            let menu = state.clone();
+            Rc::new(move || menu.open())
+        }),
+        None,
+        Default::default(),
+    );
+    DropdownMenu(
+        state,
+        Modifier::new(),
+        trigger,
+        entries,
+        DropdownMenuConfig::default(),
+    )
+}
+
+fn role_badge(level: i64) -> (String, repose_core::Color) {
+    let th = theme();
+    if level >= 100 {
+        (l10n::text("admin"), th.primary)
+    } else if level >= 50 {
+        (l10n::text("mod"), th.tertiary)
+    } else if level > 0 {
+        (l10n::text("custom"), th.secondary)
+    } else {
+        (l10n::text("user"), th.on_surface_variant)
+    }
+}
+
+fn empty_power_level_changes() -> RoomPowerLevelChanges {
+    RoomPowerLevelChanges {
+        users_default: None,
+        events_default: None,
+        state_default: None,
+        ban: None,
+        kick: None,
+        redact: None,
+        invite: None,
+        room_name: None,
+        room_avatar: None,
+        room_topic: None,
+        space_child: None,
+        beacon: None,
+        beacon_info: None,
+    }
+}
+
+fn apply_permission_change(
+    store: &Rc<Store>,
+    room_id: &str,
+    action: &Rc<Request<bool>>,
+    key: &str,
+    value: i64,
+) {
+    let mut changes = empty_power_level_changes();
+    match key {
+        "ban_users" => changes.ban = Some(value),
+        "kick_users" => changes.kick = Some(value),
+        "invite_users" => changes.invite = Some(value),
+        "redact_messages_others" => changes.redact = Some(value),
+        "send_messages_default" => changes.events_default = Some(value),
+        "change_room_name" => changes.room_name = Some(value),
+        "change_room_avatar" => changes.room_avatar = Some(value),
+        "change_topic" => changes.room_topic = Some(value),
+        "default_user_level" => changes.users_default = Some(value),
+        "default_state_event_level" => changes.state_default = Some(value),
+        "manage_space_children" => changes.space_child = Some(value),
+        "share_live_location" => changes.beacon = Some(value),
+        "manage_live_location" => changes.beacon_info = Some(value),
+        _ => return,
+    }
+    let (st, room, request) = (store.clone(), room_id.to_owned(), action.clone());
+    perform(&st, &request, move |core| {
+        let (room, changes) = (room.clone(), changes.clone());
+        Box::pin(async move {
+            core.apply_power_level_changes(room, changes).await?;
+            Ok(false)
+        })
+    });
+}
+
+fn permission_slider_row(
+    key: &'static str,
+    icon: Symbol,
+    value: i64,
+    can_edit: bool,
+    on_commit: Rc<dyn Fn(i64)>,
+) -> View {
+    let live = remember_with_key(format!("room-info:perm:{key}:{value}"), || {
+        signal(value as f32)
+    });
+    let current = live.get();
+    let level = current.round() as i64;
+    let (badge_text, badge_color) = role_badge(level);
+    Surface(
+        SurfaceConfig {
+            modifier: Modifier::new().fill_max_width(),
+            color: theme().surface_container_low,
+            shape_radius: Dp(12.0),
+            ..Default::default()
+        },
+        move || {
+            let badge = Surface(
+                SurfaceConfig {
+                    color: badge_color.with_alpha_f32(0.1),
+                    shape_radius: Dp(4.0),
+                    ..Default::default()
+                },
+                move || {
+                    Text(l10n::text_with(
+                        "role_chip",
+                        &[&badge_text, &level.to_string()],
+                    ))
+                    .size(theme().typography.label_small)
+                    .color(badge_color)
+                    .modifier(Modifier::new().padding_values(pad_hv(Dp(8.0), Dp(4.0))))
+                },
+            );
+            let slider = if can_edit {
+                let commit = on_commit.clone();
+                Slider(
+                    current,
+                    (0.0, 100.0),
+                    Some(1.0),
+                    {
+                        let live = live.clone();
+                        move |value| live.set(value)
+                    },
+                    SliderConfig {
+                        on_value_change_finished: Some({
+                            let live = live.clone();
+                            Rc::new(move || commit(live.get().round() as i64))
+                        }),
+                        ..Default::default()
+                    },
+                )
+            } else {
+                Text(l10n::text("you_don_t_have_permission_to_change_this"))
+                    .size(theme().typography.body_small)
+                    .color(theme().on_surface_variant)
+            };
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding(Dp(12.0))
+                    .gap(Dp(8.0)),
+            )
+            .child((
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .gap(Dp(8.0))
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Icon(icon).size(Sp(24.0)).color(theme().primary),
+                    Text(l10n::text(key))
+                        .size(theme().typography.body_medium)
+                        .modifier(Modifier::new().weight(1.0)),
+                    badge,
+                )),
+                slider,
+            ))
+        },
+    )
+}
+
+fn permissions_sheet(
+    store: &Rc<Store>,
+    room_id: &str,
+    levels: &RoomPowerLevels,
+    my_level: i64,
+    sheet: Rc<SheetState>,
+    tab: Rc<Signal<usize>>,
+    action: &Rc<Request<bool>>,
+) -> View {
+    let can_edit = my_level >= levels.state_default;
+    let tabs = ["general", "messages", "room_settings", "advanced"];
+    let selected = tab.get().min(tabs.len() - 1);
+    let rows: Vec<(&'static str, Symbol, i64)> = match selected {
+        0 => vec![
+            ("ban_users", Symbols::block, levels.ban),
+            ("kick_users", Symbols::exit_to_app, levels.kick),
+            ("invite_users", Symbols::person_add, levels.invite),
+            ("redact_messages_others", Symbols::delete, levels.redact),
+        ],
+        1 => vec![(
+            "send_messages_default",
+            Symbols::chat_bubble,
+            levels.events_default,
+        )],
+        2 => vec![
+            ("change_room_name", Symbols::edit, levels.room_name),
+            ("change_room_avatar", Symbols::image, levels.room_avatar),
+            ("change_topic", Symbols::subject, levels.room_topic),
+        ],
+        _ => vec![
+            ("default_user_level", Symbols::person, levels.users_default),
+            (
+                "default_state_event_level",
+                Symbols::settings,
+                levels.state_default,
+            ),
+            (
+                "manage_space_children",
+                Symbols::account_tree,
+                levels.space_child,
+            ),
+            (
+                "share_live_location",
+                Symbols::location_searching,
+                levels.beacon,
+            ),
+            (
+                "manage_live_location",
+                Symbols::location_searching,
+                levels.beacon_info,
+            ),
+        ],
+    };
+    let mut sliders = Vec::new();
+    for (key, icon, value) in rows {
+        let (st, room, request) = (store.clone(), room_id.to_owned(), action.clone());
+        let commit_key = key;
+        sliders.push(permission_slider_row(
+            key,
+            icon,
+            value,
+            can_edit,
+            Rc::new(move |value| {
+                apply_permission_change(&st, &room, &request, commit_key, value);
+            }),
+        ));
+    }
+    let tab_views: Vec<Tab> = tabs
+        .iter()
+        .enumerate()
+        .map(|(index, label)| Tab {
+            label: l10n::text(label),
+            icon: None,
+            on_click: {
+                let tab = tab.clone();
+                Rc::new(move || tab.set(index))
+            },
+            enabled: true,
+            interaction_source: None,
+        })
+        .collect();
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding(Dp(16.0))
+            .gap(Dp(12.0)),
+    )
+    .child((
+        Text(l10n::text("room_permissions"))
+            .size(theme().typography.title_large)
+            .font_weight(FontWeight::MEDIUM),
+        TabRow(selected, tab_views, TabRowConfig::default()),
+        Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(sliders),
+        Button(
+            Modifier::new().fill_max_width(),
+            {
+                let sheet = sheet.clone();
+                move || sheet.dismiss()
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("done")),
+        ),
+    ));
+    ModalBottomSheet(sheet, Modifier::new(), content, Default::default())
 }
 
 fn role_name(level: i64) -> String {
