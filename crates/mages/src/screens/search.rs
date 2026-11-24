@@ -63,16 +63,24 @@ fn submit_query(store: &Rc<Store>, query: String, append_from: Option<u32>) {
     store.search_loading.set(true);
 }
 
-fn result_item(store: Rc<Store>, hit: &SearchHit, show_room: bool) -> View {
+fn result_item(store: Rc<Store>, hit: &SearchHit, _show_room: bool) -> View {
     let th = theme();
     let sender = hit.sender.trim();
     let overline = if sender.is_empty() {
         None
     } else {
-        Some(format::format_display_name(sender))
+        Some(
+            sender
+                .strip_prefix('@')
+                .unwrap_or(sender)
+                .split(':')
+                .next()
+                .unwrap_or(sender)
+                .to_string(),
+        )
     };
-    let supporting = if hit.timestamp_ms > 0 && show_room {
-        format::format_pinned_timestamp(hit.timestamp_ms, store.settings.get().use_24_hour_time)
+    let supporting = if hit.timestamp_ms > 0 {
+        format::format_time(hit.timestamp_ms, store.settings.get().use_24_hour_time)
     } else {
         String::new()
     };
@@ -85,23 +93,26 @@ fn result_item(store: Rc<Store>, hit: &SearchHit, show_room: bool) -> View {
         open_store.focus_room_event(&room_id, Some(event_id.clone()));
     });
 
-    ListItem(
-        hit.body.clone(),
-        supporting,
-        overline,
-        Some(
-            Icon(Symbols::chat)
-                .size(Sp(20.0))
-                .color(th.on_surface_variant),
+    Column(Modifier::new().fill_max_width()).child((
+        ListItem(
+            hit.body.clone(),
+            supporting,
+            overline,
+            Some(
+                Icon(Symbols::chat_bubble)
+                    .size(Sp(24.0))
+                    .color(th.on_surface_variant),
+            ),
+            None,
+            Some(on_click),
+            None,
+            ListItemConfig::default(),
         ),
-        None,
-        Some(on_click),
-        None,
-        ListItemConfig::default(),
-    )
+        crate::components::core::list_item_divider(),
+    ))
 }
 
-fn empty_state(icon: repose_material::Symbol, title: String) -> View {
+fn empty_state(icon: repose_material::Symbol, title: String, subtitle: Option<String>) -> View {
     let th = theme();
     Column(
         Modifier::new()
@@ -112,11 +123,18 @@ fn empty_state(icon: repose_material::Symbol, title: String) -> View {
     )
     .child((
         Icon(icon)
-            .size(Sp(48.0))
+            .size(Sp(64.0))
             .color(th.on_surface_variant.with_alpha_f32(0.6)),
         Text(title)
-            .size(th.typography.body_medium)
+            .size(th.typography.title_medium)
             .color(th.on_surface_variant),
+        subtitle
+            .map(|text| {
+                Text(text)
+                    .size(th.typography.body_medium)
+                    .color(th.on_surface_variant)
+            })
+            .unwrap_or(Box(Modifier::new())),
     ))
 }
 
@@ -371,9 +389,12 @@ pub fn search_screen(store: Rc<Store>) -> View {
                     .justify_content(JustifyContent::SPACE_BETWEEN))
                 .child((
                     super::layout::section("recent_searches"),
-                    crate::components::core::icon_button(Symbols::delete, move || {
-                        clear.clear_search_history()
-                    }),
+                    repose_material::material3::TextButton(
+                        Modifier::new(),
+                        move || clear.clear_search_history(),
+                        Default::default(),
+                        || Text(l10n::text("clear")),
+                    ),
                 )),
             );
             for term in history {
@@ -405,14 +426,15 @@ pub fn search_screen(store: Rc<Store>) -> View {
     } else if !long_enough {
         prompt()
     } else if let Some(message) = error {
-        empty_state(Symbols::error, message)
+        empty_state(Symbols::error, l10n::text("search_error"), Some(message))
     } else if results.is_empty() {
         if loading {
-            empty_state(Symbols::search, l10n::text("search"))
+            empty_state(Symbols::search, l10n::text("search"), None)
         } else {
             empty_state(
                 Symbols::search_off,
-                l10n::text_with("search_no_messages_for", &[query.trim()]),
+                l10n::text("search_no_results"),
+                Some(l10n::text_with("search_no_messages_for", &[query.trim()])),
             )
         }
     } else {
@@ -426,7 +448,7 @@ pub fn search_screen(store: Rc<Store>) -> View {
         }
         LazyColumn(
             results.clone(),
-            |_hit: &SearchHit| 76.0,
+            |_hit: &SearchHit| 80.0,
             |hit: &SearchHit| stable_u64(&format!("{}_{}", hit.room_id, hit.event_id)),
             {
                 let store = store.clone();

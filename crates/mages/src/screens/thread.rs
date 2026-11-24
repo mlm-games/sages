@@ -55,7 +55,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
             Modifier::new()
                 .fill_max_width()
                 .clip_rounded(Dp(16.0))
-                .background(th.surface_container_high)
+                .background(th.surface_container_low)
                 .padding(Dp(12.0))
                 .gap(Dp(10.0)),
         )
@@ -66,7 +66,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                     .clip_rounded(Dp(4.0))
                     .background(th.primary)),
                 Text(l10n::text("thread_started"))
-                    .size(th.typography.label_medium)
+                    .size(th.typography.label_small)
                     .color(th.primary),
             )),
             Row(Modifier::new()

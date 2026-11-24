@@ -26,9 +26,11 @@ fn wallpaper_preview(store: &Store, config: &WallpaperConfig) -> View {
         .and_then(|url| store.image_handle(&format!("{url}@1280")));
     let box_view = Box(Modifier::new()
         .fill_max_width()
-        .height(Dp(240.0))
+        .max_width(Dp(340.0))
+        .aspect_ratio(0.75)
+        .align_self(AlignSelf::CENTER)
         .clip_rounded(Dp(16.0))
-        .background(th.surface_variant));
+        .background(th.surface_container));
     let box_view = match image {
         Some(handle) => box_view.child(
             Image(
@@ -97,7 +99,11 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
         Some(config) => children.push(wallpaper_preview(&store, &config)),
         None => children.push(Surface(
             SurfaceConfig {
-                modifier: Modifier::new().fill_max_width().height(Dp(240.0)),
+                modifier: Modifier::new()
+                    .fill_max_width()
+                    .max_width(Dp(340.0))
+                    .aspect_ratio(0.75)
+                    .align_self(AlignSelf::CENTER),
                 shape_radius: Dp(16.0),
                 color: th.surface_container,
                 ..Default::default()
@@ -231,8 +237,19 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
                     .commands
                     .send(Command::RemoveWallpaper { room_id: None });
             },
-            ButtonConfig::default(),
-            || Text(l10n::text("wallpaper_remove")),
+            ButtonConfig {
+                content_color: Some(theme().error),
+                ..Default::default()
+            },
+            || {
+                Row(Modifier::new()
+                    .gap(theme::spacing::SM)
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Icon(Symbols::delete).size(Sp(18.0)),
+                    Text(l10n::text("wallpaper_remove")),
+                ))
+            },
         ));
     }
 

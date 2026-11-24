@@ -73,6 +73,31 @@ screen; `screens/placeholders.rs` has been removed.
   maplibre blocker above.
 
 
+## Visual parity follow-up
+
+A screen-by-screen pass against the Compose sources fixed the small look
+differences in Rooms, Security, NotificationRules, Search, Bookmarks,
+Wallpaper, QuickReactions, Thread, SpaceSettings and the invite row. The
+remaining structural gaps, not resolved here because they need new state or
+new components rather than layout tweaks:
+
+- MediaCacheScreen: the Compose screen is a storage dashboard (summary ring,
+  per-type share bars, by-chat breakdown, policy dropdowns, selection dialog).
+  The Repose screen is a flat inventory list; reaching visual parity needs
+  those data roles in the store first.
+- RoomInfoScreen: "permissions" and "advanced" sections and upgrade banners
+  are still simplified.
+- SpaceSettingsScreen: join-rule and "rooms in space" sections and dedicated
+  member/notification/roles sheets are still simplified.
+- SpaceDetailScreen: the add-room action sheet is still a room-ID dialog.
+- JoinRoomScreen: status notes, full-width action buttons and the facepile
+  overflow still differ.
+- ForwardPickerScreen: selected-room chips and checkbox-style rows are not
+  ported yet.
+- QuickReactionsScreen: the per-reaction overflow menu and image-reaction
+  previews still differ from the Compose card layout.
+- Room list swipe actions are not available in Repose.
+
 ## Desktop visual verification
 
 The isolated Xwayland runs compared Rooms, Devices, Spaces, Search, Bookmarks,

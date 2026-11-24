@@ -5,8 +5,9 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    ButtonConfig, HorizontalDivider, IconButton, IconButtonConfig, ListItem, ListItemConfig,
-    Scaffold, ScaffoldConfig, Switch, SwitchConfig, TextButton, TopAppBar, TopAppBarConfig,
+    ButtonConfig, CircularProgressIndicator, CircularProgressIndicatorConfig, IconButton,
+    IconButtonConfig, ListItem, ListItemConfig, Scaffold, ScaffoldConfig, Switch, SwitchConfig,
+    TextButton, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::*;
 
@@ -50,16 +51,11 @@ fn section_title(text: String) -> View {
 }
 
 fn divider() -> View {
-    HorizontalDivider(repose_material::material3::DividerConfig {
-        color: theme().outline_variant,
-        thickness: Dp(1.0),
-        modifier: Modifier::new(),
-    })
+    Box(Modifier::new().fill_max_width().height(Dp(16.0)))
 }
 
 fn mode_row(title: String, mode: FfiRoomNotificationMode, on_cycle: Rc<dyn Fn()>) -> View {
     let label = mode_label(mode.clone());
-    let subtitle = label.clone();
     let trailing = TextButton(
         Modifier::new(),
         move || on_cycle(),
@@ -68,7 +64,7 @@ fn mode_row(title: String, mode: FfiRoomNotificationMode, on_cycle: Rc<dyn Fn()>
     );
     ListItem(
         title,
-        Some(subtitle),
+        None,
         None,
         None,
         Some(trailing),
@@ -87,9 +83,7 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
     let back = store.clone();
 
     let bar = TopAppBar(
-        Text(l10n::text("setting_notification_rules"))
-            .size(th.typography.title_large)
-            .font_weight(FontWeight::SEMI_BOLD),
+        Text(l10n::text("setting_notification_rules")),
         None,
         Some(IconButton(
             Icon(Symbols::arrow_back).size(Sp(24.0)),
@@ -186,6 +180,12 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
 
     rows.push(divider());
     rows.push(section_title(l10n::text("notification_keywords")));
+    rows.push(
+        Text(l10n::text("notification_keywords_description"))
+            .size(th.typography.body_medium)
+            .color(th.on_surface_variant)
+            .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp::ZERO))),
+    );
     let keyword = remember_with_key("notification:keyword", || signal(String::new()));
     let input = super::layout::field("keyword", &keyword);
     let add = store.clone();
@@ -207,16 +207,12 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
         )),
     );
     if keywords.is_empty() {
-        rows.push(ListItem(
-            l10n::text("notification_keywords_empty"),
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            ListItemConfig::default(),
-        ));
+        rows.push(
+            Text(l10n::text("notification_keywords_empty"))
+                .size(th.typography.body_medium)
+                .color(th.on_surface_variant)
+                .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(4.0)))),
+        );
     } else {
         for keyword in keywords.iter() {
             let remove_store = store.clone();
@@ -234,7 +230,7 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
                 None,
                 None,
                 Some(IconButton(
-                    Icon(Symbols::close)
+                    Icon(Symbols::delete)
                         .size(Sp(20.0))
                         .color(th.on_surface_variant),
                     move || on_remove(),
@@ -252,7 +248,10 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
             .fill_max_size()
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
-        .child(Text(l10n::text("loading")).size(th.typography.body_medium))
+        .child(CircularProgressIndicator(
+            None,
+            CircularProgressIndicatorConfig::default(),
+        ))
     } else {
         super::layout::scrolling("notifications:rules", super::layout::rows(rows))
     };

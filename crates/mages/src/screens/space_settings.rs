@@ -296,10 +296,9 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         },
     ));
     items.push(list_item_divider());
-    items.push(row(
+    items.push(danger_row(
         "leave_space",
-        None,
-        Symbols::logout,
+        Symbols::exit_to_app,
         !busy,
         move || open(Action::Leave),
     ));
@@ -692,6 +691,28 @@ fn row(
         None,
         ListItemConfig {
             enabled,
+            ..Default::default()
+        },
+    )
+}
+
+fn danger_row(title: &str, symbol: Symbol, enabled: bool, click: impl Fn() + 'static) -> View {
+    let colors = ListItemColors {
+        headline_color: theme().error,
+        leading_icon_color: theme().error,
+        ..Default::default()
+    };
+    ListItem(
+        l10n::text(title),
+        None,
+        None,
+        Some(Icon(symbol).size(Sp(24.0)).color(theme().error)),
+        None,
+        Some(Rc::new(click)),
+        None,
+        ListItemConfig {
+            enabled,
+            colors,
             ..Default::default()
         },
     )

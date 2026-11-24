@@ -717,6 +717,9 @@ pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn
                     }
                     col
                 }),
+                Icon(Symbols::chevron_right)
+                    .size(Sp(20.0))
+                    .color(th.on_surface_variant),
             ));
             invite_row
         },

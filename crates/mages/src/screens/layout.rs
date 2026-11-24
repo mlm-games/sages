@@ -53,7 +53,8 @@ pub fn rows(children: Vec<View>) -> View {
 
 pub fn section(key: &str) -> View {
     Text(l10n::text(key))
-        .size(theme().typography.title_small)
+        .size(theme().typography.label_large)
+        .font_weight(repose_core::FontWeight::MEDIUM)
         .color(theme().primary)
         .modifier(
             Modifier::new()

@@ -21,7 +21,7 @@ pub fn bookmarks_screen(store: Rc<Store>) -> View {
         items.push(loading());
     } else if list.is_empty() {
         items.push(crate::components::core::empty_state(
-            Icon(Symbols::bookmark).size(Sp(48.0)),
+            Icon(Symbols::bookmark).size(Sp(64.0)),
             l10n::text("bookmarks_empty_title"),
             Some(l10n::text("bookmarks_empty_subtitle")),
             None,
@@ -50,8 +50,12 @@ pub fn bookmarks_screen(store: Rc<Store>) -> View {
         items.push(ListItem(
             bookmark.preview.clone(),
             Some(supporting),
-            None,
-            Some(Icon(Symbols::bookmark).size(Sp(22.0))),
+            sender,
+            Some(
+                Icon(Symbols::bookmark)
+                    .size(Sp(24.0))
+                    .color(theme().primary),
+            ),
             Some(icon_button(Symbols::delete, move || {
                 let _ = remove.commands.send(Command::RemoveBookmark {
                     room_id: remove_room.clone(),

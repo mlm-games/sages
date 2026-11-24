@@ -5,8 +5,8 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    ButtonConfig, DialogState, IconButton, IconButtonConfig, Scaffold, ScaffoldConfig, Surface,
-    SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
+    ButtonConfig, ButtonDefaults, DialogState, FilledTonalButton, IconButton, IconButtonConfig,
+    Scaffold, ScaffoldConfig, Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
@@ -210,11 +210,18 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
         let chips: Vec<View> = reactions
             .iter()
             .map(|key| {
-                if is_image_reaction(key) {
+                let glyph = if is_image_reaction(key) {
                     Text(l10n::text("image")).size(Sp(13.0))
                 } else {
                     Text(key.clone()).size(Sp(26.0))
-                }
+                };
+                Box(Modifier::new()
+                    .size(Dp(44.0), Dp(44.0))
+                    .clip_rounded(Dp(22.0))
+                    .background(th.surface_container_high)
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER))
+                .child(glyph)
             })
             .collect();
         FlowRow(Modifier::new().fill_max_width(), Default::default()).with_children(chips)
@@ -265,22 +272,33 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
 
     let open_emoji = emoji_state.clone();
     let open_pack = pack_state.clone();
-    let from_packs = Column(Modifier::new().fill_max_width().gap(theme::spacing::SM)).child((
-        super::layout::section("quick_reactions_from_packs"),
-        Row(Modifier::new().fill_max_width().gap(theme::spacing::SM)).child((
-            super::layout::button_with_icon(
-                l10n::text("sticker_pack_emoticon"),
-                Symbols::add_reaction,
-                true,
-                move || open_emoji.show(),
-            ),
-            super::layout::button_with_icon(
-                l10n::text("quick_reactions_from_packs"),
-                Symbols::image,
-                true,
-                move || open_pack.show(),
-            ),
-        )),
+    let pack_button = |icon, label: String, click: Rc<dyn Fn()>| {
+        FilledTonalButton(
+            Modifier::new().weight(1.0),
+            move || click(),
+            ButtonConfig {
+                content_padding: Some(ButtonDefaults::ICON_CONTENT_PADDING),
+                ..Default::default()
+            },
+            move || {
+                Row(Modifier::new()
+                    .gap(ButtonDefaults::ICON_SPACING)
+                    .align_items(AlignItems::CENTER))
+                .child((Icon(icon).size(Sp(18.0)), Text(label).single_line()))
+            },
+        )
+    };
+    let from_packs = Row(Modifier::new().fill_max_width().gap(theme::spacing::SM)).child((
+        pack_button(
+            Symbols::add_reaction,
+            l10n::text("sticker_pack_emoticon"),
+            Rc::new(move || open_emoji.show()),
+        ),
+        pack_button(
+            Symbols::image,
+            l10n::text("quick_reactions_from_packs"),
+            Rc::new(move || open_pack.show()),
+        ),
     ));
 
     let body = Column(

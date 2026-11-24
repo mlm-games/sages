@@ -205,7 +205,11 @@ fn chip_counts(
 }
 
 fn with_count(label: String, count: u64) -> String {
-    if count == 0 {
+    with_count_when(label, count, true)
+}
+
+fn with_count_when(label: String, count: u64, show: bool) -> String {
+    if !show || count == 0 {
         label
     } else {
         format!("{label} ({count})")
@@ -418,8 +422,18 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                 empty_state(
                     Icon(Symbols::cloud_off)
                         .size(Sp(64.0))
-                        .color(th.on_surface_variant),
-                    l10n::text("offline"),
+                        .color(th.on_surface_variant.with_alpha_f32(0.6)),
+                    offline
+                        .as_ref()
+                        .map(|state| match state {
+                            ConnectionState::Disconnected => l10n::text("no_connection"),
+                            ConnectionState::Connecting => l10n::text("connecting"),
+                            ConnectionState::Reconnecting { .. } => l10n::text("reconnecting"),
+                            ConnectionState::Connected | ConnectionState::Syncing => {
+                                l10n::text("offline")
+                            }
+                        })
+                        .unwrap_or_else(|| l10n::text("offline")),
                     Some(l10n::text("connect_to_internet")),
                     Some({
                         let retry_store = store.clone();
@@ -453,7 +467,7 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                 empty_state(
                     Icon(Symbols::workspaces)
                         .size(Sp(64.0))
-                        .color(th.on_surface_variant),
+                        .color(th.on_surface_variant.with_alpha_f32(0.6)),
                     l10n::text("rooms_hidden_in_spaces"),
                     Some(l10n::text("rooms_hidden_in_spaces_subtitle")),
                     Some(Button(
@@ -476,7 +490,7 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                 empty_state(
                     Icon(Symbols::meeting_room)
                         .size(Sp(64.0))
-                        .color(th.on_surface_variant),
+                        .color(th.on_surface_variant.with_alpha_f32(0.6)),
                     l10n::text("no_rooms_found"),
                     Some(if search.trim().is_empty() {
                         l10n::text("join_a_room")
@@ -628,7 +642,7 @@ fn render_node(
         } => section_header(
             title,
             Some(count),
-            Some(Icon(icon).size(Sp(18.0)).color(th.primary)),
+            Some(Icon(icon).size(Sp(16.0)).color(th.primary)),
         ),
         RoomListNode::Room {
             entry,
@@ -1081,7 +1095,11 @@ fn rooms_top_bar(
                 }),
             ),
             filter_chip(
-                with_count(l10n::text("groups"), unread_groups_count),
+                with_count_when(
+                    l10n::text("groups"),
+                    unread_groups_count,
+                    include_unread_only,
+                ),
                 groups_selected,
                 {
                     let f = set_filter.clone();
@@ -1089,7 +1107,7 @@ fn rooms_top_bar(
                 },
             ),
             filter_chip(
-                with_count(l10n::text("dms"), unread_dms_count),
+                with_count_when(l10n::text("dms"), unread_dms_count, include_unread_only),
                 dms_selected,
                 {
                     let f = set_filter.clone();
@@ -1109,7 +1127,11 @@ fn rooms_top_bar(
                 },
             ),
             filter_chip(
-                with_count(l10n::text("favourites"), unread_favourites_count),
+                with_count_when(
+                    l10n::text("favourites"),
+                    unread_favourites_count,
+                    include_unread_only,
+                ),
                 favourites_selected,
                 {
                     let f = set_filter.clone();

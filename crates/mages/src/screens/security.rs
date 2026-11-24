@@ -39,7 +39,7 @@ fn action_card(
                 Modifier::new()
                     .fill_max_width()
                     .padding(Dp(16.0))
-                    .gap(Dp(4.0))
+                    .gap(Dp(8.0))
                     .align_items(AlignItems::CENTER),
             )
             .child((
@@ -62,20 +62,16 @@ fn action_card(
 }
 
 fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) -> View {
-    let detail = if d.is_own {
-        l10n::text("this_device")
-    } else {
-        d.device_id.clone()
-    };
+    let detail = d.device_id.clone();
     let mut line = vec![
         Icon(if d.verified {
-            Symbols::check_circle
+            Symbols::verified_user
         } else {
             Symbols::devices
         })
         .size(Sp(40.0))
         .color(if d.verified {
-            theme().primary
+            crate::theme::VERIFIED
         } else {
             theme().on_surface_variant
         }),
@@ -86,13 +82,31 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
             Text(detail)
                 .size(theme().typography.body_small)
                 .color(theme().on_surface_variant),
+            if d.is_own {
+                Box(Modifier::new()
+                    .background(theme().secondary_container)
+                    .clip_rounded(Dp(8.0))
+                    .padding_values(PaddingValues {
+                        left: Dp(6.0),
+                        right: Dp(6.0),
+                        top: Dp(2.0),
+                        bottom: Dp(2.0),
+                    }))
+                .child(
+                    Text(l10n::text("this_device"))
+                        .size(theme().typography.label_small)
+                        .color(theme().on_secondary_container),
+                )
+            } else {
+                Box(Modifier::new())
+            },
         )),
     ];
     if d.verified {
         line.push(
-            Icon(Symbols::verified_user)
+            Icon(Symbols::check_circle)
                 .size(Sp(24.0))
-                .color(theme().primary),
+                .color(crate::theme::VERIFIED),
         );
     } else if !d.is_own {
         let v = verify.clone();
@@ -111,7 +125,7 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
             color: if d.verified {
                 theme().secondary_container
             } else {
-                theme().surface_container_low
+                theme().surface_container
             },
             shape_radius: Dp(16.0),
             ..Default::default()
@@ -278,6 +292,17 @@ fn devices_tab(
         None,
         Default::default(),
     ));
+    if !checked {
+        items.push(
+            Text(l10n::text("key_storage_disabled_error"))
+                .size(theme().typography.body_small)
+                .color(theme().error)
+                .modifier(Modifier::new().padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    ..PaddingValues::default()
+                })),
+        );
+    }
     let share_checked = s.share_history_on_invite();
     let share = s.clone();
     items.push(ListItem(
@@ -346,9 +371,19 @@ fn devices_tab(
             });
         }
     });
-    for d in devices.borrow().iter() {
+    let devices_list = devices.borrow();
+    if devices_list.is_empty() && !devices_failed.get() {
+        items.push(crate::components::core::empty_state(
+            Icon(Symbols::devices).size(Sp(64.0)),
+            l10n::text("no_devices_found"),
+            Some(l10n::text("try_refreshing")),
+            None,
+        ));
+    }
+    for d in devices_list.iter() {
         items.push(device_card(s, d, &on_verify));
     }
+    drop(devices_list);
     if devices_failed.get() {
         let (f, l, r, st) = (
             devices_failed.clone(),
