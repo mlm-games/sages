@@ -37,6 +37,7 @@ enum Panel {
     Knocks,
     Member(MemberSummary),
     Notifications,
+    Permissions,
     Addresses,
     Invite,
     EnableEncryption,
@@ -536,18 +537,55 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         };
         items.push(group(vec![row]));
     }
+    if can_manage {
+        items.push(section("permissions"));
+        let level = store
+            .active_user_id()
+            .and_then(|user| snapshot.power_levels.users.get(&user).copied())
+            .unwrap_or(snapshot.power_levels.users_default);
+        let mut permissions = vec![ListItem(
+            l10n::text("your_role"),
+            Some(role_name(level)),
+            None,
+            Some(Icon(Symbols::badge).size(Sp(24.0))),
+            None,
+            None,
+            None,
+            Default::default(),
+        )];
+        permissions.push(list_item_divider());
+        let select_permissions = select.clone();
+        permissions.push(nav_row(
+            "room_permissions_section",
+            Some(l10n::text("configure_what_each_role_can_do")),
+            Symbols::admin_panel_settings,
+            move || select_permissions(Panel::Permissions, String::new()),
+        ));
+        permissions.push(list_item_divider());
+        let select_members = select.clone();
+        permissions.push(nav_row(
+            "manage_roles",
+            Some(l10n::text("change_member_power_levels")),
+            Symbols::shield,
+            move || select_members(Panel::Members, String::new()),
+        ));
+        permissions.push(list_item_divider());
+        let alias = profile.canonical_alias.clone().unwrap_or_default();
+        let select_alias = select.clone();
+        let alias_detail = profile
+            .canonical_alias
+            .clone()
+            .unwrap_or_else(|| l10n::text("no_primary_address"));
+        permissions.push(nav_row(
+            "room_addresses",
+            Some(alias_detail),
+            Symbols::edit,
+            move || select_alias(Panel::Addresses, alias.clone()),
+        ));
+        items.push(group(permissions));
+    }
     items.push(section("advanced"));
     let mut advanced = Vec::new();
-    if profile.canonical_alias.is_some() || can_manage {
-        let select = select.clone();
-        let alias = profile.canonical_alias.clone().unwrap_or_default();
-        advanced.push(nav_row(
-            "room_addresses",
-            profile.canonical_alias.clone(),
-            Symbols::alternate_email,
-            move || select(Panel::Addresses, alias.clone()),
-        ));
-    }
     let query_room = room_id.clone();
     let search_store = store.clone();
     advanced.push(nav_row("search_room", None, Symbols::search, move || {
@@ -759,6 +797,44 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             .collect();
             ("notifications", rows(entries), no_button())
         }
+        Panel::Permissions => {
+            let levels = &snapshot.power_levels;
+            let mut entries = vec![
+                format!(
+                    "{}: {}",
+                    l10n::text("admin"),
+                    levels.users.values().filter(|level| **level >= 100).count()
+                ),
+                format!(
+                    "{}: {}",
+                    l10n::text("moderator"),
+                    levels
+                        .users
+                        .values()
+                        .filter(|level| **level >= 50 && **level < 100)
+                        .count()
+                ),
+                format!(
+                    "{}: {}",
+                    l10n::text("user"),
+                    levels.users.values().filter(|level| **level <= 0).count()
+                ),
+            ];
+            entries.push(format!("{}: {}", l10n::text("invite"), levels.invite));
+            entries.push(format!("{}: {}", l10n::text("kick"), levels.kick));
+            entries.push(format!("{}: {}", l10n::text("ban"), levels.ban));
+            entries.push(format!("{}: {}", l10n::text("redact"), levels.redact));
+            (
+                "permissions",
+                Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(
+                    entries
+                        .into_iter()
+                        .map(|text| Text(text))
+                        .collect::<Vec<_>>(),
+                ),
+                no_button(),
+            )
+        }
         Panel::Addresses => {
             let room = room_id.clone();
             let aliases = profile.alt_aliases.clone();
@@ -930,6 +1006,18 @@ fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + '
         Icon(icon).size(Sp(24.0)),
         click,
     )
+}
+
+fn role_name(level: i64) -> String {
+    if level >= 100 {
+        l10n::text("admin")
+    } else if level >= 50 {
+        l10n::text("moderator")
+    } else if level > 0 {
+        l10n::text_with("role_custom_level", &[&level.to_string()])
+    } else {
+        l10n::text("user")
+    }
 }
 
 fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {

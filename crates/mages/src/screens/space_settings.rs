@@ -2,7 +2,7 @@ use std::{future::Future, rc::Rc, sync::Arc};
 
 use mages_core::{
     ActionAvailability, ActionPresentation, CoreClient, FfiError, FfiRoomNotificationMode,
-    MemberSummary,
+    MemberSummary, RoomJoinRule,
 };
 use repose_core::{FontWeight, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
@@ -16,7 +16,7 @@ use crate::{
     app::show_snackbar,
     components::{
         avatar::avatar,
-        core::{icon_button, list_item_divider},
+        core::{icon_button, list_item_divider, pad_hv},
     },
     l10n,
     request::Request,
@@ -112,6 +112,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             move || reload(&store, &data, &room)
         })],
     );
+    let join_rule = snapshot.as_ref().and_then(|info| info.join_rule.clone());
     let profile = snapshot.as_ref().map(|info| &info.profile);
     let perms = snapshot.as_ref().map(|info| &info.action_state);
     let edit_name = perms.is_some_and(|p| allowed(&p.edit_name));
@@ -302,6 +303,138 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         !busy,
         move || open(Action::Leave),
     ));
+
+    if manage {
+        items.push(list_item_divider());
+        items.push(section_title(l10n::text("who_can_join")));
+        let rule = join_rule.unwrap_or(RoomJoinRule::Invite);
+        let value = format!(
+            "{} ({})",
+            join_rule_name(rule.clone()),
+            join_rule_label(rule, false)
+        );
+        let expanded =
+            remember_with_key(format!("space:settings:join-expanded:{space_id}"), || {
+                signal(false)
+            });
+        let is_expanded = expanded.get();
+        let join_menu_state = remember_with_key(
+            format!("space:settings:join-menu:{space_id}"),
+            MenuState::new,
+        );
+        let mut menu_items = Vec::new();
+        for option in [
+            RoomJoinRule::Public,
+            RoomJoinRule::Invite,
+            RoomJoinRule::Knock,
+            RoomJoinRule::Restricted,
+            RoomJoinRule::KnockRestricted,
+        ] {
+            let st = store.clone();
+            let sid = space_id.clone();
+            let mutation = mutation.clone();
+            let expanded = expanded.clone();
+            menu_items.push(DropdownMenuEntry::Item(DropdownMenuItem::new(
+                join_rule_label(option.clone(), true),
+                move || {
+                    expanded.set(false);
+                    let (sid, option) = (sid.clone(), option.clone());
+                    mutation.start(&st, move |core| async move {
+                        core.set_room_join_rule(sid, option, vec![]).await?;
+                        Ok(false)
+                    });
+                },
+            )));
+        }
+        items.push(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(pad_hv(Dp(16.0), Dp(4.0))))
+            .child(ExposedDropdownMenuBox(
+                is_expanded,
+                {
+                    let expanded = expanded.clone();
+                    move |open| expanded.set(open)
+                },
+                OutlinedTextField(
+                    Modifier::new().fill_max_width(),
+                    value,
+                    |_| {},
+                    OutlinedTextFieldConfig {
+                        label: Some(l10n::text("access")),
+                        read_only: true,
+                        single_line: true,
+                        trailing_icon: Some(
+                            Icon(Symbols::arrow_drop_down)
+                                .size(Sp(24.0))
+                                .color(theme().on_surface_variant),
+                        ),
+                        ..Default::default()
+                    },
+                ),
+                join_menu_state,
+                Modifier::new(),
+                Modifier::new(),
+                menu_items,
+                DropdownMenuConfig::default(),
+            )),
+        );
+    }
+
+    items.push(list_item_divider());
+    let children = store.space_children.get();
+    items.push(section_title(l10n::text_with(
+        "rooms_in_space_count",
+        &[&children.len().to_string()],
+    )));
+    if children.is_empty() && !busy {
+        items.push(
+            Text(l10n::text("no_rooms_in_this_space_yet"))
+                .size(theme().typography.body_medium)
+                .color(theme().on_surface_variant)
+                .modifier(Modifier::new().padding(Dp(16.0))),
+        );
+    }
+    for child in children {
+        let name = child
+            .name
+            .clone()
+            .or(child.alias.clone())
+            .unwrap_or_else(|| child.room_id.clone());
+        let pic = avatar(
+            &store,
+            &name,
+            child.avatar_url.as_deref(),
+            Dp(40.0),
+            theme().primary_container,
+            theme().on_primary_container,
+        );
+        let remove_store = store.clone();
+        let remove_mutation = mutation.clone();
+        let sid = space_id.clone();
+        let rid = child.room_id.clone();
+        items.push(ListItem(
+            name.clone(),
+            child.topic.clone(),
+            None,
+            Some(pic),
+            Some(IconButton(
+                Icon(Symbols::cancel).size(Sp(24.0)).color(theme().error),
+                move || {
+                    let (sid, rid) = (sid.clone(), rid.clone());
+                    remove_mutation.start(&remove_store, move |core| async move {
+                        core.space_remove_child(sid, rid).await?;
+                        Ok(false)
+                    });
+                },
+                IconButtonConfig::default(),
+            )),
+            None,
+            None,
+            ListItemConfig::default(),
+        ));
+    }
+
     let mut content = page(
         bar,
         scrolling(&format!("space:settings:{space_id}"), rows(items)),
@@ -672,6 +805,37 @@ fn reload(
 
 fn allowed(action: &ActionAvailability) -> bool {
     action.presentation == ActionPresentation::Enabled
+}
+
+fn section_title(title: String) -> View {
+    Text(title)
+        .size(theme().typography.title_small)
+        .font_weight(FontWeight::SEMI_BOLD)
+        .color(theme().primary)
+        .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
+}
+
+fn join_rule_name(rule: RoomJoinRule) -> &'static str {
+    match rule {
+        RoomJoinRule::Public => "Public",
+        RoomJoinRule::Invite => "Invite",
+        RoomJoinRule::Knock => "Knock",
+        RoomJoinRule::Restricted => "Restricted",
+        RoomJoinRule::KnockRestricted => "KnockRestricted",
+    }
+}
+
+fn join_rule_label(rule: RoomJoinRule, long: bool) -> String {
+    let key = match (rule, long) {
+        (RoomJoinRule::Public, true) => "public_anyone_can_join",
+        (RoomJoinRule::Public, false) => "anyone_can_join",
+        (RoomJoinRule::Invite, _) => "invite_only",
+        (RoomJoinRule::Knock, true) => "knock_ask_to_join",
+        (RoomJoinRule::Knock, false) => "ask_to_join",
+        (RoomJoinRule::Restricted, _) => "space_members_can_join",
+        (RoomJoinRule::KnockRestricted, _) => "ask_to_join_with_space_members",
+    };
+    l10n::text(key)
 }
 
 fn row(

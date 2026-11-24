@@ -21,10 +21,10 @@ screen; `screens/placeholders.rs` has been removed.
 | RoomScreen.kt | 2417 | `screens/timeline.rs` | partial (timeline, composer, history paging with explicit Load earlier button, selection, pinned messages with timestamps/reactions/empty state, event sheets, remove-caption action, blocked-preview Show button, expanded message-info details, attachment progress, two-line reply preview and DM "Seen <time>" status implemented; per-message read receipts outside DMs, swipe actions, clipboard paste, seek state, verified badge and call/location surfaces still differ) |
 | ThreadScreen.kt | 1561 | `screens/thread.rs` | ported (root card, measured replies, paging, focus, mark-read, composer and shared sheets; root card reserves its full height so replies no longer overlap it) |
 | Security.kt | 1440 | `screens/security.rs` | ported (3 tabs, devices, profile, full preferences, SAS/recovery) |
-| RoomInfoScreen.kt | 1287 | `screens/room_info.rs` | partial (room details, privacy overrides, members, notifications and navigation implemented; access settings and moderation still differ) |
+| RoomInfoScreen.kt | 1287 | `screens/room_info.rs` | ported (details, privacy, members, notifications, permissions section, advanced and danger rows; granular permissions sheet is read-only) |
 | MediaCacheScreen.kt | 1071 | `screens/media_cache.rs` | ported (storage summary ring, per-type and by-chat share bars, policy rows, clear dialogs) |
 | MediaGalleryScreen.kt | 982 | `screens/media_gallery.rs` | ported (tabs, thumbnail grid, selection, forward/download) |
-| SpaceSettingsScreen.kt | 722 | `screens/space_settings.rs` | partial (details, aliases, members, roles entry, notifications and room management implemented; remaining avatar and moderation gaps) |
+| SpaceSettingsScreen.kt | 722 | `screens/space_settings.rs` | ported (details, members, roles, notifications, join-rule dropdown and rooms-in-space section) |
 | ImagePackEditorScreen.kt | 674 | `screens/image_pack_editor.rs` | partial (room-scoped draft editing, image and ZIP import, usage and save implemented; no server writes exercised in the harness) |
 | DiscoverScreen.kt | 620 | `screens/discover.rs` | ported (users + public rooms/spaces, filters, direct join) |
 | SpacesScreen.kt | 519 | `screens/spaces.rs` | ported (search, invites, space cards, create sheet) |
@@ -82,10 +82,14 @@ Bookmarks, Wallpaper, Thread, and the invite row. The second pass also ported:
 - MediaCacheScreen: summary ring, per-type and by-chat share bars, policy rows
   and clear-older/above dialogs, derived from cached items (with a timestamp
   added to `MediaItem`). The multi-select media list dialog is still not ported.
-- RoomInfoScreen: Advanced header, danger styling and upgrade banners. The
-  "permissions" section and inline editable setting rows are still simplified.
+- RoomInfoScreen: Advanced header, danger styling, upgrade banners and the
+  Permissions section (role, permissions, roles, addresses) are now rendered.
+  The granular permissions sheet is still read-only, and inline editable
+  setting rows are simplified.
 - SpaceDetailScreen: the FAB now opens an actions sheet with create-room,
   add-existing-room and invite actions instead of a bare room-ID dialog.
+- SpaceSettingsScreen: the who-can-join dropdown and rooms-in-space section,
+  including child removal, now match the Compose layout.
 - JoinRoomScreen: status notes, a paired decline/accept row, full-width buttons
   and the elevated actions surface match the Compose layout.
 - ForwardPickerScreen: selected-room chips, checkbox rows and the elevated
@@ -96,9 +100,8 @@ Bookmarks, Wallpaper, Thread, and the invite row. The second pass also ported:
 Remaining structural gaps:
 
 - MediaCacheScreen: multi-select media list dialog.
-- RoomInfoScreen: "permissions" section and inline editable setting rows.
-- SpaceSettingsScreen: join-rule and "rooms in space" sections and dedicated
-  member/notification/roles sheets.
+- RoomInfoScreen: editable granular permissions sheet and inline editable
+  setting rows.
 - Room list swipe actions are not available in Repose.
 
 ## Desktop visual verification
