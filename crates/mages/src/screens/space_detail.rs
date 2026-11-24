@@ -9,11 +9,12 @@ use super::layout::*;
 use crate::{
     components::{
         avatar::{avatar, shaped_avatar},
+        chat_sheets::create_room_sheet,
         core::icon_button,
     },
     l10n,
     request::Request,
-    store::{Route, Store},
+    store::{Command, Route, Store},
     symbols::Symbols,
 };
 
@@ -70,6 +71,17 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     let id = space_id.clone();
     let settings = store.clone();
     let settings_id = space_id.clone();
+    let add_sheet = remember_with_key(format!("space:add-sheet:{space_id}"), || {
+        SheetState::new(Dp(320.0))
+    });
+    let create_room_sheet_state =
+        remember_with_key(format!("space:create-room:{space_id}"), || {
+            SheetState::new(Dp(520.0))
+        });
+    let invite_state = remember_with_key(format!("space:invite:{space_id}"), DialogState::new);
+    let invite_user_id = remember_with_key(format!("space:invite-user:{space_id}"), || {
+        signal(String::new())
+    });
     let add_state = remember_with_key(format!("space:add:{space_id}"), DialogState::new);
     let add_id = remember_with_key(format!("space:add-id:{space_id}"), || signal(String::new()));
     let parent = store
@@ -304,7 +316,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             },
         ));
     }
-    let add_open = add_state.clone();
+    let add_open = add_sheet.clone();
     let add = ExtendedFAB(
         Some(Icon(Symbols::add)),
         l10n::text("add"),
@@ -324,6 +336,42 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             ))
             .collect(),
     );
+    let add_sheet_view = {
+        let create = create_room_sheet_state.clone();
+        let add_dialog = add_state.clone();
+        let invite = invite_state.clone();
+        ModalBottomSheet(
+            add_sheet,
+            Modifier::new(),
+            Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child((
+                Text(l10n::text("actions"))
+                    .size(theme().typography.title_large)
+                    .font_weight(FontWeight::SEMI_BOLD),
+                add_action_item(
+                    Symbols::add_comment,
+                    "new_room_in_this_space",
+                    "create_a_room_inside_this_space",
+                    {
+                        let create = create.clone();
+                        move || create.show()
+                    },
+                ),
+                add_action_item(
+                    Symbols::add,
+                    "add_rooms",
+                    "add_existing_rooms_to_this_space",
+                    move || add_dialog.show(),
+                ),
+                add_action_item(
+                    Symbols::person_add,
+                    "invite_users",
+                    "invite_users_to_this_space",
+                    move || invite.show(),
+                ),
+            )),
+            Default::default(),
+        )
+    };
     let frame = Scaffold(
         move |padding| {
             Box(Modifier::new().fill_max_size().padding_values(padding)).child(body.clone())
@@ -492,9 +540,35 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         field("section_name", &section_name),
         save,
     );
+    let invite_value = invite_user_id.get();
+    let invite_confirm = {
+        let st = store.clone();
+        let sid = space_id.clone();
+        let user = invite_value.trim().to_owned();
+        let dialog = invite_state.clone();
+        button(l10n::text("invite"), !user.is_empty(), move || {
+            let (sid, user) = (sid.clone(), user.clone());
+            let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
+                tokio::spawn(async move {
+                    if let Some(c) = c {
+                        let _ = c.invite_user(sid, user).await;
+                    }
+                });
+            })));
+            dialog.dismiss();
+        })
+    };
     let mut overlays = vec![
         sheet,
         editor,
+        add_sheet_view,
+        create_room_sheet(store.clone(), create_room_sheet_state),
+        form(
+            invite_state,
+            l10n::text("invite_user"),
+            field("user_id", &invite_user_id),
+            invite_confirm,
+        ),
         form(add_state, l10n::text("add"), body, confirm),
     ];
     if let Some(target) = delete_target.get() {
@@ -546,6 +620,24 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     stacked(
         frame,
         ZStack(Modifier::new().fill_max_size()).with_children(overlays),
+    )
+}
+
+fn add_action_item(
+    icon: repose_material::Symbol,
+    title: &str,
+    description: &str,
+    click: impl Fn() + 'static,
+) -> View {
+    ListItem(
+        l10n::text(title),
+        Some(l10n::text(description)),
+        None,
+        Some(Icon(icon).size(Sp(24.0)).color(theme().primary)),
+        None,
+        Some(Rc::new(click)),
+        None,
+        ListItemConfig::default(),
     )
 }
 

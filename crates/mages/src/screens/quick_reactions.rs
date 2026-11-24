@@ -1,12 +1,13 @@
-use std::rc::Rc;
+use std::{collections::HashMap, rc::Rc};
 
 use repose_core::PaddingValues;
 use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    ButtonConfig, ButtonDefaults, DialogState, FilledTonalButton, IconButton, IconButtonConfig,
-    Scaffold, ScaffoldConfig, Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
+    ButtonConfig, ButtonDefaults, DialogState, DropdownMenu, DropdownMenuConfig, DropdownMenuEntry,
+    DropdownMenuItem, FilledTonalButton, IconButton, IconButtonConfig, MenuState, Scaffold,
+    ScaffoldConfig, Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
@@ -28,7 +29,7 @@ fn stable_u64(s: &str) -> u64 {
 }
 
 fn is_image_reaction(key: &str) -> bool {
-    key.starts_with("http://") || key.starts_with("https://")
+    key.starts_with("mxc://")
 }
 
 fn move_reaction(list: &[String], from: usize, to: usize) -> Vec<String> {
@@ -77,84 +78,127 @@ fn row_height(_key: &String) -> f32 {
     REACTION_ROW_HEIGHT
 }
 
-fn reaction_row(store: Rc<Store>, key: String, index: usize, can_up: bool, can_down: bool) -> View {
+fn reaction_preview(store: &Store, key: &str, size: f32) -> View {
+    let cache_key = format!("{key}@64");
+    if let Some(handle) = store.image_handle(&cache_key) {
+        return Image(Modifier::new().size(Dp(size), Dp(size)), handle)
+            .image_fit(repose_core::ImageFit::Contain);
+    }
+    store.request_image(key, 64);
+    Box(Modifier::new()
+        .size(Dp(size), Dp(size))
+        .clip_rounded(Dp(4.0))
+        .background(theme().surface_variant))
+}
+
+fn reaction_row(
+    store: Rc<Store>,
+    key: String,
+    shortcode: Option<String>,
+    pack_name: Option<String>,
+    index: usize,
+    can_up: bool,
+    can_down: bool,
+) -> View {
     let th = theme();
     let image = is_image_reaction(&key);
     let current: Vec<String> = parse_quick_reactions(&store.settings.get().quick_reactions);
+    let menu_state = remember_with_key(format!("quick:menu:{key}"), MenuState::new);
 
-    let mut actions: Vec<View> = Vec::new();
-
-    if can_up {
-        let up_store = store.clone();
-        let up_current = current.clone();
-        actions.push(IconButton(
-            Icon(Symbols::arrow_upward).size(Sp(20.0)),
-            move || {
-                let next = move_reaction(&up_current, index, index - 1);
-                let encoded = encode_quick_reactions(&next);
-                up_store.update_settings(|settings| {
-                    settings.quick_reactions = encoded.clone();
-                });
-            },
-            IconButtonConfig::default(),
-        ));
-    }
-
-    if can_down {
-        let down_store = store.clone();
-        let down_current = current.clone();
-        actions.push(IconButton(
-            Icon(Symbols::arrow_downward).size(Sp(20.0)),
-            move || {
-                let next = move_reaction(&down_current, index, index + 1);
-                let encoded = encode_quick_reactions(&next);
-                down_store.update_settings(|settings| {
-                    settings.quick_reactions = encoded.clone();
-                });
-            },
-            IconButtonConfig::default(),
-        ));
-    }
-
-    let remove_store = store.clone();
-    let remove_key = key.clone();
-    let remove_current = current;
-    actions.push(IconButton(
-        Icon(Symbols::delete).size(Sp(20.0)).color(th.error),
-        move || {
-            let next = remove_reaction(&remove_current, &remove_key);
-            let encoded = encode_quick_reactions(&next);
-            remove_store.update_settings(|settings| {
-                settings.quick_reactions = encoded.clone();
+    let mut entries = Vec::new();
+    {
+        let st = store.clone();
+        let list = current.clone();
+        let mut item = DropdownMenuItem::new(l10n::text("move_up"), move || {
+            let next = move_reaction(&list, index, index - 1);
+            st.update_settings(|settings| {
+                settings.quick_reactions = encode_quick_reactions(&next);
             });
-        },
-        IconButtonConfig::default(),
-    ));
+        })
+        .leading_icon(Icon(Symbols::arrow_upward).size(Sp(24.0)));
+        if !can_up {
+            item = item.disabled();
+        }
+        entries.push(DropdownMenuEntry::Item(item));
+    }
+    {
+        let st = store.clone();
+        let list = current.clone();
+        let mut item = DropdownMenuItem::new(l10n::text("move_down"), move || {
+            let next = move_reaction(&list, index, index + 1);
+            st.update_settings(|settings| {
+                settings.quick_reactions = encode_quick_reactions(&next);
+            });
+        })
+        .leading_icon(Icon(Symbols::arrow_downward).size(Sp(24.0)));
+        if !can_down {
+            item = item.disabled();
+        }
+        entries.push(DropdownMenuEntry::Item(item));
+    }
+    entries.push(DropdownMenuEntry::Divider);
+    {
+        let st = store.clone();
+        let list = current;
+        let remove_key = key.clone();
+        entries.push(DropdownMenuEntry::Item(
+            DropdownMenuItem::new(l10n::text("remove"), move || {
+                let next = remove_reaction(&list, &remove_key);
+                st.update_settings(|settings| {
+                    settings.quick_reactions = encode_quick_reactions(&next);
+                });
+            })
+            .leading_icon(Icon(Symbols::delete).size(Sp(24.0)).color(th.error)),
+        ));
+    }
 
-    let label = if image {
-        Text(l10n::text("image"))
-            .size(th.typography.body_large)
-            .color(th.on_surface)
+    let label: View = if image {
+        let title = shortcode
+            .map(|code| format!(":{code}:"))
+            .unwrap_or_else(|| l10n::text("image"));
+        let mut column = Column(Modifier::new().weight(1.0)).child(
+            Text(title)
+                .size(th.typography.body_large)
+                .single_line()
+                .overflow_ellipsize(),
+        );
+        if let Some(name) = pack_name {
+            column = column.child(
+                Text(name)
+                    .size(th.typography.body_small)
+                    .color(th.on_surface_variant)
+                    .single_line()
+                    .overflow_ellipsize(),
+            );
+        }
+        Row(Modifier::new()
+            .fill_max_width()
+            .gap(theme::spacing::MD)
+            .align_items(AlignItems::CENTER))
+        .child((reaction_preview(&store, &key, 32.0), column))
     } else {
-        Text(key.clone()).size(Sp(24.0))
+        Text(key.clone())
+            .size(Sp(24.0))
+            .single_line()
+            .modifier(Modifier::new().weight(1.0))
     };
 
-    let row = Row(Modifier::new()
-        .fill_max_width()
-        .height(Dp(60.0))
-        .padding_values(repose_core::PaddingValues {
-            left: theme::spacing::MD,
-            right: theme::spacing::XS,
-            top: theme::spacing::XS,
-            bottom: theme::spacing::XS,
-        })
-        .gap(theme::spacing::SM)
-        .align_items(AlignItems::CENTER))
-    .child((
-        label,
-        Space(Modifier::new().weight(1.0)),
-        Row(Modifier::new().gap(Dp(2.0))).with_children(actions),
-    ));
+    let more = DropdownMenu(
+        menu_state.clone(),
+        Modifier::new(),
+        IconButton(
+            Icon(Symbols::more_vert)
+                .size(Sp(24.0))
+                .color(th.on_surface_variant),
+            {
+                let menu = menu_state.clone();
+                move || menu.open()
+            },
+            IconButtonConfig::default(),
+        ),
+        entries,
+        DropdownMenuConfig::default(),
+    );
 
     Surface(
         SurfaceConfig {
@@ -163,7 +207,19 @@ fn reaction_row(store: Rc<Store>, key: String, index: usize, can_up: bool, can_d
             color: th.surface_container_low,
             ..Default::default()
         },
-        move || row,
+        move || {
+            Row(Modifier::new()
+                .fill_max_width()
+                .height(Dp(60.0))
+                .padding_values(PaddingValues {
+                    left: theme::spacing::MD,
+                    right: theme::spacing::XS,
+                    top: theme::spacing::XS,
+                    bottom: theme::spacing::XS,
+                })
+                .align_items(AlignItems::CENTER))
+            .child((label.clone(), more))
+        },
     )
 }
 
@@ -211,7 +267,7 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
             .iter()
             .map(|key| {
                 let glyph = if is_image_reaction(key) {
-                    Text(l10n::text("image")).size(Sp(13.0))
+                    reaction_preview(&store, key, 26.0)
                 } else {
                     Text(key.clone()).size(Sp(26.0))
                 };
@@ -257,13 +313,29 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
         current_card,
     ));
 
+    let mut image_info: HashMap<String, (String, String)> = HashMap::new();
+    for pack in store.image_packs.get() {
+        let pack_name = pack
+            .display_name
+            .or(pack.source_room_name)
+            .unwrap_or(pack.source_room);
+        for image in &pack.images {
+            image_info.insert(
+                image.mxc_url.clone(),
+                (image.shortcode.clone(), pack_name.clone()),
+            );
+        }
+    }
     let ranked = reactions.clone();
     let rows = Column(Modifier::new().fill_max_width().gap(theme::spacing::SM));
     let mut rows = rows;
     for (index, key) in ranked.iter().enumerate() {
+        let info = image_info.get(key);
         rows = rows.child(reaction_row(
             store.clone(),
             key.clone(),
+            info.map(|(code, _)| code.clone()),
+            info.map(|(_, name)| name.clone()),
             index,
             index > 0,
             index + 1 < count,

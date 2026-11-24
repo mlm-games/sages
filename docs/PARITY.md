@@ -22,19 +22,19 @@ screen; `screens/placeholders.rs` has been removed.
 | ThreadScreen.kt | 1561 | `screens/thread.rs` | ported (root card, measured replies, paging, focus, mark-read, composer and shared sheets; root card reserves its full height so replies no longer overlap it) |
 | Security.kt | 1440 | `screens/security.rs` | ported (3 tabs, devices, profile, full preferences, SAS/recovery) |
 | RoomInfoScreen.kt | 1287 | `screens/room_info.rs` | partial (room details, privacy overrides, members, notifications and navigation implemented; access settings and moderation still differ) |
-| MediaCacheScreen.kt | 1071 | `screens/media_cache.rs` | ported (scrollable inventory by kind + clear) |
+| MediaCacheScreen.kt | 1071 | `screens/media_cache.rs` | ported (storage summary ring, per-type and by-chat share bars, policy rows, clear dialogs) |
 | MediaGalleryScreen.kt | 982 | `screens/media_gallery.rs` | ported (tabs, thumbnail grid, selection, forward/download) |
 | SpaceSettingsScreen.kt | 722 | `screens/space_settings.rs` | partial (details, aliases, members, roles entry, notifications and room management implemented; remaining avatar and moderation gaps) |
 | ImagePackEditorScreen.kt | 674 | `screens/image_pack_editor.rs` | partial (room-scoped draft editing, image and ZIP import, usage and save implemented; no server writes exercised in the harness) |
 | DiscoverScreen.kt | 620 | `screens/discover.rs` | ported (users + public rooms/spaces, filters, direct join) |
 | SpacesScreen.kt | 519 | `screens/spaces.rs` | ported (search, invites, space cards, create sheet) |
-| SpaceDetailScreen.kt | 479 | `screens/space_detail.rs` | partial (hierarchy paging, section management and child moves implemented; add-room chooser still differs) |
-| JoinRoomScreen.kt | 451 | `screens/join_room.rs` | ported (preview, join/knock/accept/decline) |
+| SpaceDetailScreen.kt | 479 | `screens/space_detail.rs` | ported (hierarchy paging, sections, child moves, add-sheet with create/add/invite actions) |
+| JoinRoomScreen.kt | 451 | `screens/join_room.rs` | ported (preview, status notes, paired invite actions, join/knock/accept/decline) |
 | NotificationRulesScreen.kt | 426 | `screens/notification_rules.rs` | ported (push rules, defaults, keywords add/remove) |
-| QuickReactionsScreen.kt | 398 | `screens/quick_reactions.rs` | ported |
+| QuickReactionsScreen.kt | 398 | `screens/quick_reactions.rs` | ported (44dp glyphs, per-reaction overflow menu, image previews) |
 | SearchScreen.kt | 370 | `screens/search.rs` | ported (history, bookmarks, results, paging) |
 | WallpaperScreen.kt | 331 | `screens/wallpaper.rs` | ported (config, image picker/upload, opacity/blur) |
-| ForwardPickerScreen.kt | 320 | `screens/forward_picker.rs` | ported (filter, room selection, count bar) |
+| ForwardPickerScreen.kt | 320 | `screens/forward_picker.rs` | ported (selected-room chips, checkbox rows, search, count bar) |
 | MessageMenuScreen.kt | 273 | `screens/message_menu.rs` | ported |
 | BookmarksScreen.kt | 190 | `screens/bookmarks.rs` | ported |
 | DesktopChatHost.kt | 130 | `app.rs` split-pane | ported (percent-based panes, empty detail state) |
@@ -75,28 +75,30 @@ screen; `screens/placeholders.rs` has been removed.
 
 ## Visual parity follow-up
 
-A screen-by-screen pass against the Compose sources fixed the small look
-differences in Rooms, Security, NotificationRules, Search, Bookmarks,
-Wallpaper, QuickReactions, Thread, SpaceSettings and the invite row. The
-remaining structural gaps, not resolved here because they need new state or
-new components rather than layout tweaks:
+Two passes against the Compose sources closed the small look differences and
+then the structural look gaps in Rooms, Security, NotificationRules, Search,
+Bookmarks, Wallpaper, Thread, and the invite row. The second pass also ported:
 
-- MediaCacheScreen: the summary ring, per-type and by-chat share bars, policy
-  rows and clear-older/above dialogs are now rendered from the cached items
-  (with a timestamp added to `MediaItem`). The multi-select media list dialog
-  is still not ported.
-- RoomInfoScreen: the Advanced header, danger styling and upgrade banners are
-  now rendered; the "permissions" section and inline editable setting rows are
-  still simplified.
+- MediaCacheScreen: summary ring, per-type and by-chat share bars, policy rows
+  and clear-older/above dialogs, derived from cached items (with a timestamp
+  added to `MediaItem`). The multi-select media list dialog is still not ported.
+- RoomInfoScreen: Advanced header, danger styling and upgrade banners. The
+  "permissions" section and inline editable setting rows are still simplified.
+- SpaceDetailScreen: the FAB now opens an actions sheet with create-room,
+  add-existing-room and invite actions instead of a bare room-ID dialog.
+- JoinRoomScreen: status notes, a paired decline/accept row, full-width buttons
+  and the elevated actions surface match the Compose layout.
+- ForwardPickerScreen: selected-room chips, checkbox rows and the elevated
+  action bar match the Compose layout.
+- QuickReactionsScreen: circular 44dp glyphs, real `mxc://` image previews and
+  the per-reaction overflow menu (move up/down, remove) match the Compose cards.
+
+Remaining structural gaps:
+
+- MediaCacheScreen: multi-select media list dialog.
+- RoomInfoScreen: "permissions" section and inline editable setting rows.
 - SpaceSettingsScreen: join-rule and "rooms in space" sections and dedicated
-  member/notification/roles sheets are still simplified.
-- SpaceDetailScreen: the add-room action sheet is still a room-ID dialog.
-- JoinRoomScreen: status notes, full-width action buttons and the facepile
-  overflow still differ.
-- ForwardPickerScreen: selected-room chips and checkbox-style rows are not
-  ported yet.
-- QuickReactionsScreen: the per-reaction overflow menu and image-reaction
-  previews still differ from the Compose card layout.
+  member/notification/roles sheets.
 - Room list swipe actions are not available in Repose.
 
 ## Desktop visual verification
