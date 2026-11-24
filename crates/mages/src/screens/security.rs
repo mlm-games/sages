@@ -454,6 +454,14 @@ fn devices_tab(
             },
         ),
     );
+    let enter_focus = remember_with_key(
+        "security:enter-key-focus",
+        repose_core::runtime::FocusRequester::new,
+    );
+    repose_core::timer::scoped_delay(std::time::Duration::from_millis(300), {
+        let focus = enter_focus.clone();
+        move || focus.request_focus()
+    });
     let enter_value = enter_key.get();
     let enter_confirm = {
         let st = s.clone();
@@ -499,7 +507,9 @@ fn devices_tab(
                         .size(theme().typography.title_medium)
                         .font_weight(FontWeight::SEMI_BOLD),
                     OutlinedTextField(
-                        Modifier::new().fill_max_width(),
+                        Modifier::new()
+                            .fill_max_width()
+                            .focus_requester(enter_focus.as_ref().clone()),
                         enter_value.clone(),
                         {
                             let v = enter_key.clone();
