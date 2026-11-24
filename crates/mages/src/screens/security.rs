@@ -1376,6 +1376,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         state,
         Modifier::new().min_width(Dp(720.0)).max_width(Dp(720.0)),
         DialogProperties {
+            max_width: Some(Dp(720.0)),
             use_platform_default_width: false,
             dismiss_on_click_outside: dismissable,
             dismiss_on_back_press: dismissable,
@@ -1384,7 +1385,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         },
         Surface(
             SurfaceConfig {
-                modifier: Modifier::new().width(Dp(560.0)),
+                modifier: Modifier::new().width(Dp(720.0)),
                 color: theme().surface,
                 shape_radius: theme().shapes.extra_large,
                 ..Default::default()
@@ -1396,7 +1397,8 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
                         .color(theme().primary),
                     Text(l10n::text("verify_device"))
                         .size(theme().typography.headline_small)
-                        .font_weight(FontWeight::BOLD),
+                        .font_weight(FontWeight::BOLD)
+                        .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX),
                     identity.clone(),
                     phase_content.clone(),
                 ];
