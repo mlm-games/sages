@@ -373,12 +373,27 @@ fn devices_tab(
     });
     let devices_list = devices.borrow();
     if devices_list.is_empty() && !devices_failed.get() {
-        items.push(crate::components::core::empty_state(
-            Icon(Symbols::devices).size(Sp(64.0)),
-            l10n::text("no_devices_found"),
-            Some(l10n::text("try_refreshing")),
-            None,
-        ));
+        items.push(
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .height(Dp(200.0))
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER)
+                    .gap(Dp(8.0)),
+            )
+            .child((
+                Icon(Symbols::devices)
+                    .size(Sp(64.0))
+                    .color(theme().on_surface_variant.with_alpha_f32(0.6)),
+                Text(l10n::text("no_devices_found"))
+                    .size(theme().typography.title_medium)
+                    .color(theme().on_surface_variant),
+                Text(l10n::text("try_refreshing"))
+                    .size(theme().typography.body_medium)
+                    .color(theme().on_surface_variant),
+            )),
+        );
     }
     for d in devices_list.iter() {
         items.push(device_card(s, d, &on_verify));
@@ -531,7 +546,7 @@ fn devices_tab(
         ),
     );
     stacked(
-        scrolling("security:devices", rows(items)),
+        scrolling("security:devices-scroll", rows(items)),
         ZStack(Modifier::new().fill_max_size()).child((key_dialog, enter_dialog)),
     )
 }
@@ -872,7 +887,7 @@ fn profile_tab(s: &Rc<Store>) -> View {
     );
     stacked(
         scrolling(
-            "security:profile",
+            "security:profile-scroll",
             Column(
                 Modifier::new()
                     .fill_max_width()
@@ -960,10 +975,11 @@ pub fn security_screen(store: Rc<Store>) -> View {
         actions,
         TopAppBarConfig::default(),
     );
-    let mut body_items = Vec::new();
-    if !searching {
-        body_items.push(tabs);
-    }
+    let header = if searching {
+        bar
+    } else {
+        Column(Modifier::new().fill_max_width()).child((bar, tabs))
+    };
     let content = match selected {
         0 => devices_tab(&store, open_verify.clone(), grant.clone()),
         1 => profile_tab(&store),
@@ -1026,9 +1042,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
     if let Some(grant) = grant.view(&store) {
         overlays.push(grant);
     }
-    body_items.push(Box(Modifier::new().fill_max_width().weight(1.0)).child(content));
-    let body = Column(Modifier::new().fill_max_size()).with_children(body_items);
-    let frame = page(bar, body, None);
+    let frame = page(header, content, None);
     stacked(
         frame,
         ZStack(Modifier::new().fill_max_size()).with_children(overlays),
