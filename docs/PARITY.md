@@ -65,9 +65,10 @@ screen; `screens/placeholders.rs` has been removed.
   entry points, keep the rest of the location plumbing.
 - Native calls: matrix-rust-rtc is a separate project; call surfaces stay
   behind a gate until it lands in this workspace.
-- QR camera scan: `rememberCameraPickerLauncher` returns `null` on `jvmMain`
-  in the Compose client, so desktop has no camera button either. Repose keeps
-  the code-entry and image-picker paths; no camera button is expected here.
+- QR camera scan: the Compose desktop client has no camera picker
+  (`rememberCameraPickerLauncher` returns `null` on `jvmMain`). The Repose
+  client adds one via `nokhwa` (V4L2/AVFoundation/MSMF) and decodes the
+  captured frame with the existing `rqrr` path.
 - Live location start/stop buttons depend on the map surface, which is the
   maplibre blocker above.
 

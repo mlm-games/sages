@@ -114,8 +114,40 @@ impl GrantDialog {
             }
             None => {
                 let store = store.clone();
+                let camera_request = request.clone();
+                let camera_store = store.clone();
                 items = vec![
                     center(l10n::text("qr_scan_hint")),
+                    Button(
+                        Modifier::new().fill_max_width().height(Dp(48.0)),
+                        move || {
+                            let request = camera_request.clone();
+                            let store = camera_store.clone();
+                            request.start(&store, move |core| async move {
+                                let path = tokio::task::spawn_blocking(
+                                    crate::components::camera_capture::capture_qr_frame,
+                                )
+                                .await
+                                .map_err(|error| FfiError::Msg(error.to_string()))?
+                                .map_err(FfiError::Msg)?;
+                                start_grant(core, path).await
+                            });
+                        },
+                        ButtonConfig {
+                            content_padding: Some(ButtonDefaults::ICON_CONTENT_PADDING),
+                            ..Default::default()
+                        },
+                        || {
+                            Row(Modifier::new()
+                                .gap(ButtonDefaults::ICON_SPACING)
+                                .align_items(AlignItems::CENTER))
+                            .child((
+                                repose_material::Icon(crate::symbols::Symbols::photo_camera)
+                                    .size(Sp(18.0)),
+                                Text(l10n::text("qr_scan_camera")).single_line(),
+                            ))
+                        },
+                    ),
                     action("qr_scan_choose_image", move || {
                         let Some(path) = rfd::FileDialog::new()
                             .add_filter("Images", &["png", "jpg", "jpeg", "webp"])

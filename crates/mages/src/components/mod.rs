@@ -1,5 +1,6 @@
 pub mod account_switcher;
 pub mod avatar;
+pub mod camera_capture;
 pub mod chat_sheets;
 pub mod composer;
 pub mod core;

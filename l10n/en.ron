@@ -838,7 +838,7 @@
         "qr_login_user_code": "Confirm this code in the browser on your other device: {0}",
         "qr_login_waiting": "Waiting for your other device…",
         "qr_scan_again": "Scan again",
-        "qr_scan_camera": "Take photo",
+        "qr_scan_camera": "Use camera",
         "qr_scan_choose_image": "Choose image",
         "qr_scan_hint": "Point your camera at the QR code shown on the new device, or choose a screenshot of it.",
         "qr_scan_no_code": "No QR code was found in that image.",
