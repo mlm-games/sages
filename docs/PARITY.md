@@ -131,21 +131,25 @@ phase text and actions. The failed/cancelled phase with the red error container
 also matches Compose (`/tmp/opencode/compose-after-accept.png` vs
 `/tmp/opencode/rust-search-f0.png`).
 
-Two deltas remain and are framework/font limits, not missing code:
+The two earlier deltas are now closed in code and confirmed visually
+(`/tmp/opencode/verify-bold-wide2.png`, `/tmp/opencode/verify-final-pair.png`):
 
-- Card width: Repose's `Dialog` clamps every caller to `DialogDefaults::MAX_WIDTH`
-  = 560dp (`dialog.rs:159-165`, `clamp_dialog_modifier` at `:169-192`;
-  `defaults.rs:287`), so the card cannot reach Compose's 90%-of-viewport (~720dp)
-  without changing the framework. The card is set to the full 560dp available.
-- Title weight: Compose renders "Verify Device" bold; Repose renders it regular
-  even with `FontWeight::BOLD` and with either `app_font` setting. The bundled
-  `google_sans_flex.ttf` is a variable font, and repose-text selects/matches a
-  single face weight, so no bold instance is produced. Visible on all headers,
-  not just this dialog.
-- The emoji and confirmed phases could not be reached in the harness: both
-  clients were configured with the same account and device, so a verification
-  request targets the same device and times out. Their layout follows
-  `SasDialog.kt` (`EmojiGrid` chunks of four, `Done` check-circle) in code only.
+- Card width: `DialogProperties.max_width` was added to Repose so a caller can
+  raise the clamp above `DialogDefaults::MAX_WIDTH`; the verification dialog
+  requests 720dp, matching Compose's 90%-of-viewport card. Repose commit
+  `81e0be4`, mages-re commit `5b3e825` (CI green).
+- Title weight: repose-text now passes the `wght` axis into the glyph cache key,
+  so `FontWeight::BOLD` rasterizes bold glyphs instead of only changing metrics.
+  The title also uses the bundled variable `Google Sans Flex` family, since the
+  system sans-serif face is static. Probe: weight 400 = 1555 opaque pixels,
+  weight 700 = 2350; the captured dialog title is visibly bold.
+
+Not verified visually: the emoji and done phases. A real SAS exchange needs two
+distinct devices; both harness clients share the only usable local session (the
+other stored sessions return 401), so verification targets the same device and
+times out. Their layout follows `SasDialog.kt` (`EmojiGrid` chunks of four,
+`Done` check-circle) in code only. Provide a second logged-in device or
+credentials to capture those two phases.
 - RoomInfo: header, profile card, editable name/topic rows, Security & Access
   section, Permissions section and the tabbed permissions sheet were compared
   directly against the Compose window. This surfaced and fixed four real
