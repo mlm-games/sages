@@ -21,6 +21,7 @@ repame-l10n = { path = "../repame/crates/repame-l10n" }
 mages-core = { path = "crates/mages-core" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 arboard = "3"
+rfd = "0.17"
 
 [patch.crates-io]
 matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }

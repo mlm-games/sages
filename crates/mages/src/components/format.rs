@@ -47,7 +47,10 @@ pub fn format_clock_time(hour: u32, minute: u32, use_24_hour: bool) -> String {
         h => h,
     };
     let marker = l10n::text(if hour < 12 { "time_am" } else { "time_pm" });
-    l10n::text_with("time_12h_format", &[&hour12.to_string(), &pad2(minute), &marker])
+    l10n::text_with(
+        "time_12h_format",
+        &[&hour12.to_string(), &pad2(minute), &marker],
+    )
 }
 
 pub fn format_time(epoch_ms: u64, use_24_hour: bool) -> String {
@@ -64,7 +67,12 @@ fn day_label(dt: chrono::DateTime<Local>) -> String {
     } else if date == yesterday {
         l10n::text("yesterday")
     } else {
-        format!("{} {} {}", date.format("%-d"), month_abbr(date.format("%m").to_string().parse().unwrap_or(0)), date.format("%Y"))
+        format!(
+            "{} {} {}",
+            date.format("%-d"),
+            month_abbr(date.format("%m").to_string().parse().unwrap_or(0)),
+            date.format("%Y")
+        )
     }
 }
 
@@ -83,7 +91,12 @@ pub fn format_pinned_timestamp(epoch_ms: u64, use_24_hour: bool) -> String {
     let day = if date == today.pred_opt().unwrap_or(today) {
         l10n::text("yesterday")
     } else {
-        format!("{} {} {}", date.format("%-d"), month_abbr(date.format("%m").to_string().parse().unwrap_or(0)), date.format("%Y"))
+        format!(
+            "{} {} {}",
+            date.format("%-d"),
+            month_abbr(date.format("%m").to_string().parse().unwrap_or(0)),
+            date.format("%Y")
+        )
     };
     format!("{time} ({day})")
 }
@@ -103,10 +116,22 @@ pub fn format_duration(ms: u64) -> String {
 pub fn month_year_label(epoch_ms: u64) -> String {
     let dt = local_datetime(epoch_ms);
     const MONTHS: [&str; 12] = [
-        "January", "February", "March", "April", "May", "June", "July", "August", "September",
-        "October", "November", "December",
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
     ];
-    let m = MONTHS[(dt.format("%m").to_string().parse::<usize>().unwrap_or(1)).saturating_sub(1).min(11)];
+    let m = MONTHS[(dt.format("%m").to_string().parse::<usize>().unwrap_or(1))
+        .saturating_sub(1)
+        .min(11)];
     format!("{m} {}", dt.format("%Y"))
 }
 
@@ -135,14 +160,21 @@ pub fn format_duration_ms(duration_ms: Option<u64>) -> Option<String> {
     let minutes = (total_seconds % 3600) / 60;
     let seconds = total_seconds % 60;
     if hours > 0 {
-        Some(format!("{}:{}:{}", pad2(hours as u32), pad2(minutes as u32), pad2(seconds as u32)))
+        Some(format!(
+            "{}:{}:{}",
+            pad2(hours as u32),
+            pad2(minutes as u32),
+            pad2(seconds as u32)
+        ))
     } else {
         Some(format!("{}:{}", pad2(minutes as u32), pad2(seconds as u32)))
     }
 }
 
 pub fn format_absolute_datetime(epoch_ms: u64) -> String {
-    local_datetime(epoch_ms).format("%Y-%m-%d %H:%M").to_string()
+    local_datetime(epoch_ms)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
 }
 
 pub fn format_dimensions(width: Option<u32>, height: Option<u32>) -> Option<String> {
@@ -222,8 +254,131 @@ pub fn readable_enum_name(raw: &str) -> String {
 
 pub fn is_same_message_group(first: &MessageEvent, second: &MessageEvent) -> bool {
     let delta = second.timestamp_ms.saturating_sub(first.timestamp_ms);
-    if first.sender != second.sender || second.timestamp_ms < first.timestamp_ms || delta >= GROUP_WINDOW_MS {
+    if first.sender != second.sender
+        || second.timestamp_ms < first.timestamp_ms
+        || delta >= GROUP_WINDOW_MS
+    {
         return false;
     }
-    local_datetime(first.timestamp_ms).date_naive() == local_datetime(second.timestamp_ms).date_naive()
+    local_datetime(first.timestamp_ms).date_naive()
+        == local_datetime(second.timestamp_ms).date_naive()
+}
+
+pub fn format_display_name(mxid: &str) -> String {
+    let local = mxid
+        .strip_prefix('@')
+        .unwrap_or(mxid)
+        .split(':')
+        .next()
+        .unwrap_or(mxid);
+    let mut chars = local.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => local.to_string(),
+    }
+}
+
+pub fn is_media_caption(event: &MessageEvent) -> bool {
+    let Some(info) = &event.attachment else {
+        return false;
+    };
+    let file_name = info.file_name.as_deref().map(str::trim);
+    let body = event.body.trim();
+    !body.is_empty() && file_name.map(|n| body != n).unwrap_or(true)
+}
+
+pub fn media_caption(event: &MessageEvent) -> Option<String> {
+    is_media_caption(event).then(|| event.body.trim().to_string())
+}
+
+pub fn is_forwardable(event: &MessageEvent) -> bool {
+    matches!(
+        event.event_type,
+        mages_core::EventType::Message
+            | mages_core::EventType::Sticker
+            | mages_core::EventType::Location
+    )
+}
+
+pub fn can_cancel_send(event: &MessageEvent) -> bool {
+    event.event_id.is_empty() && event.txn_id.as_deref().is_some_and(|t| !t.is_empty())
+}
+
+pub fn is_editable_by(event: &MessageEvent, my_user_id: Option<&str>) -> bool {
+    let Some(me) = my_user_id else {
+        return false;
+    };
+    if event.sender != me
+        || event.is_redacted
+        || event.send_state == Some(mages_core::SendState::Failed)
+        || event.event_id.is_empty()
+    {
+        return false;
+    }
+    if event.event_type == mages_core::EventType::Poll {
+        return event.poll_data.as_ref().is_some_and(|p| !p.is_ended);
+    }
+    true
+}
+
+pub fn display_preview(event: &MessageEvent) -> String {
+    if event.is_redacted {
+        return l10n::text("message_deleted");
+    }
+    if event.utd.is_some() {
+        return l10n::text("unable_to_decrypt_this_message");
+    }
+    if let Some(caption) = media_caption(event) {
+        return caption;
+    }
+    if event.event_type == mages_core::EventType::CallInvite {
+        return l10n::text("call");
+    }
+    if event.event_type == mages_core::EventType::CallNotification {
+        let body = &event.body;
+        if body.to_ascii_lowercase().contains("video") {
+            return l10n::text("video_call");
+        }
+        if body.to_ascii_lowercase().contains("audio")
+            || body.to_ascii_lowercase().contains("voice")
+        {
+            return l10n::text("voice_call");
+        }
+        return l10n::text("call");
+    }
+    if event.sticker.is_some() {
+        return l10n::text("picker_sticker");
+    }
+    if let Some(poll) = &event.poll_data {
+        return poll.question.clone();
+    }
+    let Some(att) = &event.attachment else {
+        return event.body.clone();
+    };
+    match att.kind {
+        mages_core::AttachmentKind::Image => l10n::text("image"),
+        mages_core::AttachmentKind::Video => l10n::text("video"),
+        mages_core::AttachmentKind::Audio => {
+            if att.is_voice == Some(true) {
+                l10n::text("voice_message")
+            } else {
+                att.file_name
+                    .clone()
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| l10n::text("audio"))
+            }
+        }
+        mages_core::AttachmentKind::File => att
+            .file_name
+            .clone()
+            .filter(|n| !n.trim().is_empty())
+            .unwrap_or_else(|| l10n::text("file")),
+    }
+}
+
+pub fn display_preview_compact(event: &MessageEvent) -> String {
+    display_preview(event)
+        .replace(['\n', '\r'], " ")
+        .trim()
+        .to_string()
 }

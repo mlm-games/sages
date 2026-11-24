@@ -1,0 +1,483 @@
+use std::{
+    cell::RefCell,
+    num::{NonZeroU16, NonZeroU32},
+    rc::Rc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use cpal::{
+    FromSample, Sample, SampleFormat, SizedSample,
+    traits::{DeviceTrait, HostTrait, StreamTrait},
+};
+use repose_core::{FontWeight, Role, Semantics, prelude::*};
+use repose_material::{Icon, Symbol, material3::*};
+use repose_ui::*;
+
+use crate::{app::show_snackbar, l10n, request::Request, store::Store, symbols::Symbols};
+
+const MAX_SECONDS: usize = 5 * 60;
+
+#[derive(Default)]
+struct Samples {
+    pcm: Vec<i16>,
+    peaks: Vec<f32>,
+    error: Option<String>,
+}
+
+struct Capture {
+    stream: cpal::Stream,
+    data: Arc<Mutex<Samples>>,
+    rate: u32,
+}
+
+struct Recording {
+    pcm: Vec<i16>,
+    waveform: Vec<f32>,
+    rate: u32,
+}
+
+impl Recording {
+    fn duration_ms(&self) -> u64 {
+        self.pcm.len() as u64 * 1000 / u64::from(self.rate)
+    }
+
+    fn wav(&self) -> Vec<u8> {
+        let len = self.pcm.len() as u32 * 2;
+        let mut wav = Vec::with_capacity(len as usize + 44);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(len + 36).to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes());
+        wav.extend_from_slice(&self.rate.to_le_bytes());
+        wav.extend_from_slice(&(self.rate * 2).to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&len.to_le_bytes());
+        for sample in &self.pcm {
+            wav.extend_from_slice(&sample.to_le_bytes());
+        }
+        wav
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Recorder {
+    capture: RefCell<Option<Capture>>,
+    finished: RefCell<Option<Rc<Recording>>>,
+    playback: RefCell<Option<(rodio::Player, rodio::MixerDeviceSink)>>,
+    upload: Request<()>,
+}
+
+pub(super) fn remember_recorder(room: &str, thread: Option<&str>) -> Rc<Recorder> {
+    remember_with_key(
+        format!("voice-recorder:{room}:{}", thread.unwrap_or_default()),
+        Recorder::default,
+    )
+}
+
+impl Recorder {
+    fn start(&self) {
+        match Capture::start() {
+            Ok(capture) => {
+                self.playback.borrow_mut().take();
+                self.finished.borrow_mut().take();
+                *self.capture.borrow_mut() = Some(capture);
+                repose_core::request_frame();
+            }
+            Err(error) => show_snackbar(error),
+        }
+    }
+
+    fn stop(&self) {
+        let capture = self.capture.borrow_mut().take();
+        if let Some(Capture { stream, data, rate }) = capture {
+            drop(stream);
+            let mut data = data.lock().unwrap_or_else(|error| error.into_inner());
+            if data.pcm.is_empty() {
+                show_snackbar(l10n::text("voice_message_upload_failed"));
+            } else {
+                let chunks = data.peaks.len().div_ceil(64).max(1);
+                let waveform = data
+                    .peaks
+                    .chunks(chunks)
+                    .map(|peaks| peaks.iter().copied().fold(0.0, f32::max))
+                    .collect();
+                *self.finished.borrow_mut() = Some(Rc::new(Recording {
+                    pcm: std::mem::take(&mut data.pcm),
+                    waveform,
+                    rate,
+                }));
+            }
+        }
+        repose_core::request_frame();
+    }
+
+    pub(super) fn mic_button(self: &Rc<Self>) -> View {
+        let state = self.clone();
+        voice_button(
+            Symbols::mic,
+            "record_voice",
+            theme().on_surface_variant,
+            !self.upload.pending(),
+            move || state.start(),
+        )
+    }
+
+    pub(super) fn bar(self: &Rc<Self>, store: &Store) -> Option<View> {
+        if let Some(result) = self.upload.take() {
+            match result {
+                Ok(_) => {
+                    self.finished.borrow_mut().take();
+                    store.reply_to.set(None);
+                }
+                Err(error) => show_snackbar(error),
+            }
+        }
+        let (duration, amplitude, max, error) = {
+            let active = self.capture.borrow();
+            let capture = active.as_ref()?;
+            let samples = capture
+                .data
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            (
+                samples.pcm.len() as u64 * 1000 / u64::from(capture.rate),
+                samples.peaks.last().copied().unwrap_or_default(),
+                samples.pcm.len() >= capture.rate as usize * MAX_SECONDS,
+                samples.error.clone(),
+            )
+        };
+        if let Some(error) = error {
+            self.capture.borrow_mut().take();
+            show_snackbar(error);
+            return None;
+        }
+        if max {
+            self.stop();
+            return None;
+        }
+        let cancel = self.clone();
+        let finish = self.clone();
+        let live: Vec<_> = (0..28)
+            .map(|i| amplitude * (0.3 + (i * 13 % 16) as f32 / 24.0))
+            .collect();
+        Some(
+            Row(Modifier::new()
+                .fill_max_width()
+                .background(theme().surface_container_highest)
+                .padding(Dp(8.0))
+                .gap(Dp(8.0))
+                .align_items(AlignItems::CENTER))
+            .child((
+                voice_button(
+                    Symbols::delete,
+                    "cancel_recording",
+                    theme().error,
+                    true,
+                    move || {
+                        cancel.capture.borrow_mut().take();
+                        repose_core::request_frame();
+                    },
+                ),
+                Box(Modifier::new()
+                    .size(Dp(8.0), Dp(8.0))
+                    .clip_rounded(Dp(4.0))
+                    .background(theme().error)),
+                Text(time(duration))
+                    .size(theme().typography.body_medium)
+                    .modifier(Modifier::new().min_width(Dp(36.0))),
+                Box(Modifier::new().weight(1.0)).child(waveform(&live)),
+                voice_button(
+                    Symbols::send,
+                    "send_voice_message",
+                    theme().primary,
+                    true,
+                    move || finish.stop(),
+                ),
+            )),
+        )
+    }
+
+    pub(super) fn preview(
+        self: &Rc<Self>,
+        store: &Rc<Store>,
+        room: &str,
+        thread: Option<&str>,
+    ) -> Option<View> {
+        let recording = self.finished.borrow().clone()?;
+        let state = remember_with_key(
+            format!("voice-preview:{room}:{}", thread.unwrap_or_default()),
+            DialogState::new,
+        );
+        if !state.is_visible() {
+            state.show();
+        }
+        let busy = self.upload.pending();
+        let playing = self
+            .playback
+            .borrow()
+            .as_ref()
+            .is_some_and(|(player, _)| !player.is_paused() && !player.empty());
+        let playback = self.clone();
+        let audio = recording.clone();
+        let play = voice_button(
+            if playing {
+                Symbols::pause
+            } else {
+                Symbols::play_arrow
+            },
+            if playing { "pause" } else { "play" },
+            theme().primary,
+            !busy,
+            move || {
+                let mut playback = playback.playback.borrow_mut();
+                if let Some((player, _)) = playback.as_ref().filter(|(player, _)| !player.empty()) {
+                    if player.is_paused() {
+                        player.play();
+                    } else {
+                        player.pause();
+                    }
+                } else {
+                    match rodio::DeviceSinkBuilder::open_default_sink() {
+                        Ok(output) => {
+                            let player = rodio::Player::connect_new(output.mixer());
+                            let pcm: Vec<_> = audio
+                                .pcm
+                                .iter()
+                                .map(|sample| f32::from(*sample) / 32768.0)
+                                .collect();
+                            player.append(rodio::buffer::SamplesBuffer::new(
+                                NonZeroU16::MIN,
+                                NonZeroU32::new(audio.rate).unwrap_or(NonZeroU32::MIN),
+                                pcm,
+                            ));
+                            *playback = Some((player, output));
+                        }
+                        Err(error) => show_snackbar(error.to_string()),
+                    }
+                }
+                repose_core::request_frame();
+            },
+        );
+        let send = {
+            let (recorder, store, recording) = (self.clone(), store.clone(), recording.clone());
+            let (room, thread) = (room.to_owned(), thread.map(str::to_owned));
+            move || {
+                recorder.playback.borrow_mut().take();
+                let (room, thread) = (room.clone(), thread.clone());
+                let reply = store.reply_to.get().map(|event| event.event_id);
+                let wav = recording.wav();
+                let duration = recording.duration_ms();
+                let waveform = recording.waveform.clone();
+                recorder.upload.start(&store, move |core| async move {
+                    core.send_voice_recording(room, wav, duration, waveform, reply, thread)
+                        .await
+                });
+            }
+        };
+        let retry = self.clone();
+        let cancel = self.clone();
+        let body = Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
+            Text(time(recording.duration_ms())).size(theme().typography.body_small),
+            Row(Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(8.0)))
+            .child((
+                play,
+                Box(Modifier::new().weight(1.0)).child(waveform(&recording.waveform)),
+            )),
+            TextButton(
+                Modifier::new(),
+                move || retry.start(),
+                ButtonConfig {
+                    enabled: !busy,
+                    ..Default::default()
+                },
+                || Text(l10n::text("record_voice")),
+            ),
+        ));
+        let confirm = Button(
+            Modifier::new(),
+            send,
+            ButtonConfig {
+                enabled: !busy,
+                ..Default::default()
+            },
+            || Text(l10n::text("send")),
+        );
+        let dismiss = Rc::new(move || {
+            if !cancel.upload.pending() {
+                cancel.playback.borrow_mut().take();
+                cancel.finished.borrow_mut().take();
+                repose_core::request_frame();
+            }
+        });
+        let cancel_button = TextButton(
+            Modifier::new(),
+            {
+                let dismiss = dismiss.clone();
+                move || dismiss()
+            },
+            ButtonConfig {
+                enabled: !busy,
+                ..Default::default()
+            },
+            || Text(l10n::text("cancel")),
+        );
+        let heading = Text(l10n::text("voice_message"))
+            .font_weight(FontWeight::MEDIUM)
+            .size(theme().typography.title_medium);
+        let actions = Row(Modifier::new()
+            .fill_max_width()
+            .gap(Dp(8.0))
+            .justify_content(JustifyContent::FLEX_END))
+        .child((cancel_button, confirm));
+        Some(Dialog(
+            state,
+            Modifier::new().max_width(Dp(480.0)),
+            DialogProperties {
+                on_dismiss_request: Some(dismiss),
+                ..Default::default()
+            },
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .clip_rounded(Dp(28.0))
+                    .background(theme().surface_container_high)
+                    .padding(Dp(24.0))
+                    .gap(Dp(12.0)),
+            )
+            .child((heading, body, actions)),
+        ))
+    }
+}
+
+impl Capture {
+    fn start() -> Result<Self, String> {
+        let device = cpal::default_host()
+            .default_input_device()
+            .ok_or_else(|| "No audio input available".to_owned())?;
+        let supported = device
+            .default_input_config()
+            .map_err(|error| error.to_string())?;
+        let format = supported.sample_format();
+        let config = supported.config();
+        let data = Arc::new(Mutex::new(Samples::default()));
+        let stream = match format {
+            SampleFormat::F32 => input::<f32>(&device, &config, &data),
+            SampleFormat::I16 => input::<i16>(&device, &config, &data),
+            SampleFormat::U16 => input::<u16>(&device, &config, &data),
+            SampleFormat::I32 => input::<i32>(&device, &config, &data),
+            _ => return Err(format!("Unsupported audio input format: {format}")),
+        }
+        .map_err(|error| error.to_string())?;
+        stream.play().map_err(|error| error.to_string())?;
+        Ok(Self {
+            stream,
+            data,
+            rate: config.sample_rate,
+        })
+    }
+}
+
+fn input<T: SizedSample>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    data: &Arc<Mutex<Samples>>,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    f32: FromSample<T>,
+{
+    let (samples, errors) = (data.clone(), data.clone());
+    let rate = config.sample_rate as usize;
+    let channels = usize::from(config.channels);
+    let mut last_frame = Instant::now();
+    device.build_input_stream(
+        config,
+        move |values: &[T], _| {
+            let mut samples = samples.lock().unwrap_or_else(|error| error.into_inner());
+            let cap = rate * MAX_SECONDS;
+            let count = cap.saturating_sub(samples.pcm.len());
+            if count == 0 {
+                return;
+            }
+            let mut power = 0.0;
+            let mut length = 0;
+            for frame in values.chunks_exact(channels).take(count) {
+                let mono = frame
+                    .iter()
+                    .copied()
+                    .map(Sample::to_sample::<f32>)
+                    .sum::<f32>()
+                    / channels as f32;
+                samples.pcm.push((mono.clamp(-1.0, 1.0) * 32767.0) as i16);
+                power += mono * mono;
+                length += 1;
+            }
+            if length != 0 {
+                samples.peaks.push((power / length as f32).sqrt().min(1.0));
+            }
+            if last_frame.elapsed() >= Duration::from_millis(75) || samples.pcm.len() == cap {
+                last_frame = Instant::now();
+                repose_platform::wake_event_loop();
+            }
+        },
+        move |error| {
+            errors
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .error = Some(error.to_string());
+            repose_platform::wake_event_loop();
+        },
+        None,
+    )
+}
+
+fn voice_button(
+    icon: Symbol,
+    label: &str,
+    color: Color,
+    enabled: bool,
+    click: impl Fn() + 'static,
+) -> View {
+    IconButton(
+        Icon(icon).color(color).size(Sp(22.0)),
+        click,
+        IconButtonConfig {
+            enabled,
+            ..Default::default()
+        },
+    )
+    .semantics(Semantics::new(Role::Button).with_label(l10n::text(label)))
+}
+
+fn waveform(samples: &[f32]) -> View {
+    let peaks = samples.iter().step_by(samples.len().div_ceil(28).max(1));
+    Row(Modifier::new()
+        .fill_max_width()
+        .height(Dp(32.0))
+        .gap(Dp(2.0))
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .with_children(
+        peaks
+            .map(|value| {
+                Box(Modifier::new()
+                    .width(Dp(3.0))
+                    .height(Dp(3.0 + 29.0 * value.clamp(0.0, 1.0)))
+                    .clip_rounded(Dp(1.5))
+                    .background(theme().primary))
+            })
+            .collect(),
+    )
+}
+
+fn time(ms: u64) -> String {
+    let seconds = ms / 1000;
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}

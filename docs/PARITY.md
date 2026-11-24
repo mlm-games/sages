@@ -1,0 +1,92 @@
+# Parity ledger
+
+Definition of complete: every screen in the old Compose app has a Repose
+equivalent with the same UI structure, reachable by the same route. The old
+Kotlin implementation is the reference; parity is judged by side-by-side runs,
+not by test counts.
+
+Reference app: `~/StudioProjects/Mages` (Compose Multiplatform).
+Reference UI: `shared/src/commonMain/kotlin/org/mlm/mages/`.
+Comparison workflow: `docs/DEBUG_METHOD.md`.
+
+Screens are routed in `crates/mages/src/app.rs`. No route renders a placeholder
+screen; `screens/placeholders.rs` has been removed.
+
+## Screens (22)
+
+| Old screen | LOC | Repose target | State |
+|---|---:|---|---|
+| LoginScreen.kt | 576 | `screens/connect.rs` | ported |
+| RoomsScreen.kt | 673 | `screens/rooms.rs` | ported (padding + avatar width + invitations) |
+| RoomScreen.kt | 2417 | `screens/timeline.rs` | partial (timeline, composer, history paging with explicit Load earlier button, selection, pinned messages with timestamps/reactions/empty state, event sheets, remove-caption action, blocked-preview Show button, expanded message-info details, attachment progress, two-line reply preview and DM "Seen <time>" status implemented; per-message read receipts outside DMs, swipe actions, clipboard paste, seek state, verified badge and call/location surfaces still differ) |
+| ThreadScreen.kt | 1561 | `screens/thread.rs` | ported (root card, measured replies, paging, focus, mark-read, composer and shared sheets; root card reserves its full height so replies no longer overlap it) |
+| Security.kt | 1440 | `screens/security.rs` | ported (3 tabs, devices, profile, full preferences, SAS/recovery) |
+| RoomInfoScreen.kt | 1287 | `screens/room_info.rs` | partial (room details, privacy overrides, members, notifications and navigation implemented; access settings and moderation still differ) |
+| MediaCacheScreen.kt | 1071 | `screens/media_cache.rs` | ported (scrollable inventory by kind + clear) |
+| MediaGalleryScreen.kt | 982 | `screens/media_gallery.rs` | ported (tabs, thumbnail grid, selection, forward/download) |
+| SpaceSettingsScreen.kt | 722 | `screens/space_settings.rs` | partial (details, aliases, members, roles entry, notifications and room management implemented; remaining avatar and moderation gaps) |
+| ImagePackEditorScreen.kt | 674 | `screens/image_pack_editor.rs` | partial (room-scoped draft editing, image and ZIP import, usage and save implemented; no server writes exercised in the harness) |
+| DiscoverScreen.kt | 620 | `screens/discover.rs` | ported (users + public rooms/spaces, filters, direct join) |
+| SpacesScreen.kt | 519 | `screens/spaces.rs` | ported (search, invites, space cards, create sheet) |
+| SpaceDetailScreen.kt | 479 | `screens/space_detail.rs` | partial (hierarchy paging, section management and child moves implemented; add-room chooser still differs) |
+| JoinRoomScreen.kt | 451 | `screens/join_room.rs` | ported (preview, join/knock/accept/decline) |
+| NotificationRulesScreen.kt | 426 | `screens/notification_rules.rs` | ported (push rules, defaults, keywords add/remove) |
+| QuickReactionsScreen.kt | 398 | `screens/quick_reactions.rs` | ported |
+| SearchScreen.kt | 370 | `screens/search.rs` | ported (history, bookmarks, results, paging) |
+| WallpaperScreen.kt | 331 | `screens/wallpaper.rs` | ported (config, image picker/upload, opacity/blur) |
+| ForwardPickerScreen.kt | 320 | `screens/forward_picker.rs` | ported (filter, room selection, count bar) |
+| MessageMenuScreen.kt | 273 | `screens/message_menu.rs` | ported |
+| BookmarksScreen.kt | 190 | `screens/bookmarks.rs` | ported |
+| DesktopChatHost.kt | 130 | `app.rs` split-pane | ported (percent-based panes, empty detail state) |
+
+## Components
+
+| Old bucket | LOC | Repose file | State |
+|---|---:|---|---|
+| components/sheets | 6773 | `components/sheets.rs`, `components/chat_sheets.rs` | partial (message info has caption/advanced/attachment rows and reaction groups; read-receipt loading/error states still differ) |
+| components/message | 2933 | `components/message_bubble.rs`, `components/message.rs`, `components/message_menu.rs`, `components/message_sheets.rs` | ported (action menu includes remove-caption; blocked media uses Show button; trailing block newlines in formatted bodies are trimmed so single-line bubbles like "ff" keep the timestamp inline) |
+| components/core | 2542 | `components/core.rs` | ported |
+| components/composer | 2210 | `components/composer.rs` | ported (offline placeholder, reply/edit preview line, upload progress bar) |
+| components/dialogs | 1119 | `components/sheets.rs`, `screens/security.rs` | ported (SAS, recovery, invite, confirmation) |
+| components/viewer | 919 | `components/image_viewer.rs` | ported (zoom, prev/next, share, download) |
+| components/common | 899 | `components/room_list_item.rs`, `components/core.rs` | ported |
+| components/voice | 637 | `components/message_bubble.rs` | partial (desktop recorder with waveform, playback and send implemented; microphone and send flow unverified) |
+| components/attachment | 255 | `components/composer.rs` | partial (progress/preparing/uploading/sending shown; cancel upload not wired) |
+| components/location | 230 | — | feature-gated (no Rust map renderer) |
+| components/settings | 206 | `screens/settings.rs` | ported (all rows typed and searchable) |
+| components/sticker | 170 | `components/sticker_picker.rs` | ported |
+| components/snackbar | 163 | `app.rs` | ported via Scaffold |
+| components/timeline | 90 | `screens/timeline.rs` | ported |
+| components/wallpaper | 41 | `screens/wallpaper.rs` | ported |
+
+## Known blockers
+
+- Live location maps: maplibre has no Repose equivalent. Feature-gate the
+  entry points, keep the rest of the location plumbing.
+- Native calls: matrix-rust-rtc is a separate project; call surfaces stay
+  behind a gate until it lands in this workspace.
+- QR camera scan: `rememberCameraPickerLauncher` returns `null` on `jvmMain`
+  in the Compose client, so desktop has no camera button either. Repose keeps
+  the code-entry and image-picker paths; no camera button is expected here.
+- Live location start/stop buttons depend on the map surface, which is the
+  maplibre blocker above.
+
+
+## Desktop visual verification
+
+The isolated Xwayland runs compared Rooms, Devices, Spaces, Search, Bookmarks,
+the image pack draft, and the room timeline. On the room timeline, the harness
+reproduced an oversized message menu and verified that the revised menu scrolls
+through its lower actions and stays closed after dragging its handle down.
+Wheel scrolling the menu and dragging the pinned sheet handle down were
+re-verified after the latest changes. The pinned sheet now shows timestamps
+and reaction rows, and the timeline shows an explicit Load earlier button.
+A matched 800x600 side-by-side of the same Mages Security room showed the
+pinned banner, message grouping and composer in the same positions; the
+Compose top bar also carries a video-call icon that Repose gates behind
+matrix-rust-rtc. Wheel scrolling on Rooms and the room timeline was verified
+after fixing lazy-list anchor re-application in Repose (`lazy_states.rs`):
+user scrolls now clear the stale anchor so content no longer jumps back.
+The same room still showed different media and delivery states between the
+two clients. A successful build or an implemented row does not certify visual
+parity.

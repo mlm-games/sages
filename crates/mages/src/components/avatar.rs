@@ -33,18 +33,32 @@ pub fn avatar(
     container: Color,
     content: Color,
 ) -> View {
-    let clip = Dp(size.0 / 2.0);
+    shaped_avatar(
+        store,
+        name,
+        avatar_url,
+        size,
+        Dp(size.0 / 2.0),
+        container,
+        content,
+    )
+}
+
+pub fn shaped_avatar(
+    store: &Store,
+    name: &str,
+    avatar_url: Option<&str>,
+    size: Dp,
+    clip: Dp,
+    container: Color,
+    content: Color,
+) -> View {
     if let Some(url) = avatar_url {
         if url.starts_with("mxc://") {
             let key = format!("{url}@{AVATAR_PX}");
             if let Some(handle) = store.image_handle(&key) {
-                return Image(
-                    Modifier::new()
-                        .size(size, size)
-                        .clip_rounded(clip),
-                    handle,
-                )
-                .image_fit(repose_core::ImageFit::Cover);
+                return Image(Modifier::new().size(size, size).clip_rounded(clip), handle)
+                    .image_fit(repose_core::ImageFit::Cover);
             }
             store.request_image(url, AVATAR_PX);
         }
@@ -60,7 +74,11 @@ pub fn avatar(
             ..Default::default()
         },
         || {
-            Box(Modifier::new().fill_max_size().align_items(AlignItems::CENTER).justify_content(JustifyContent::CENTER)).child(
+            Box(Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(
                 Text(initials(name))
                     .size(font_size)
                     .font_weight(repose_core::FontWeight::BOLD)
@@ -70,4 +88,3 @@ pub fn avatar(
         },
     )
 }
-

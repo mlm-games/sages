@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 
-
 #[derive(Debug, thiserror::Error, Serialize)]
 pub enum FfiError {
     #[error("{0}")]
@@ -101,6 +100,8 @@ pub struct MessageEvent {
     pub attachment: Option<AttachmentInfo>,
     pub sticker: Option<StickerInfo>,
     pub thread_root_event_id: Option<String>,
+    #[serde(default)]
+    pub thread_reply_count: Option<u32>,
     pub is_edited: bool,
     pub poll_data: Option<PollData>,
     pub reactions: Vec<ReactionSummary>,
@@ -1084,7 +1085,7 @@ pub enum ConnectionState {
     Reconnecting { attempt: u32, next_retry_secs: u32 },
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EventType {
     Message,
     MembershipChange,
@@ -1106,7 +1107,7 @@ pub enum EventType {
     Unsupported,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AttachmentKind {
     Image,
     Video,
@@ -1292,7 +1293,7 @@ pub enum ElementCallIntent {
     JoinExistingVoiceDm,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SendState {
     Enqueued,
     Sending,

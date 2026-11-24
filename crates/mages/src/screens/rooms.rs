@@ -7,14 +7,14 @@ use repose_material::Icon;
 use repose_material::material3::{
     Button, ButtonConfig, DialogState, DropdownMenu, DropdownMenuConfig, DropdownMenuEntry,
     DropdownMenuItem, ExtendedFAB, FABConfig, FilterChip, LinearProgressIndicator,
-    LinearProgressIndicatorConfig, MenuState, OutlinedTextField, OutlinedTextFieldConfig,
-    Scaffold, ScaffoldConfig, SheetState, TopAppBar, TopAppBarColors, TopAppBarConfig,
+    LinearProgressIndicatorConfig, MenuState, OutlinedTextField, OutlinedTextFieldConfig, Scaffold,
+    ScaffoldConfig, SheetState, TopAppBar, TopAppBarColors, TopAppBarConfig,
 };
-use repose_ui::*;
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::scroll::HorizontalScrollArea;
+use repose_ui::*;
 
 use mages_core::{ConnectionState, RoomListEntry};
 
@@ -26,6 +26,7 @@ use crate::components::core::{
 use crate::components::room_list_item::{invite_list_item, room_list_item, unread_marker_count};
 use crate::components::sheets::{
     confirmation_dialog, decline_invite_dialog, open_decline_invite, room_actions_sheet,
+    sync_sheet_request,
 };
 use crate::drafts::decode_room_drafts;
 use crate::l10n;
@@ -71,8 +72,9 @@ impl RoomListNode {
     fn height(&self) -> f32 {
         match self {
             RoomListNode::Header { .. } => 40.0,
-            RoomListNode::Room { .. } => 84.0,
-            RoomListNode::Invite { .. } => 84.0,
+            RoomListNode::Room { divider, .. } | RoomListNode::Invite { divider, .. } => {
+                76.0 + u8::from(*divider) as f32
+            }
         }
     }
 }
@@ -96,7 +98,14 @@ struct GroupedRooms {
     has_any: bool,
 }
 
-fn group_rooms(rooms: &[RoomListEntry], parent_spaces: &HashMap<String, Vec<mages_core::SpaceParentInfo>>, settings: &crate::settings::Settings, search: &str, unread_only: bool, type_filter: RoomTypeFilter) -> GroupedRooms {
+fn group_rooms(
+    rooms: &[RoomListEntry],
+    parent_spaces: &HashMap<String, Vec<mages_core::SpaceParentInfo>>,
+    settings: &crate::settings::Settings,
+    search: &str,
+    unread_only: bool,
+    type_filter: RoomTypeFilter,
+) -> GroupedRooms {
     let query = search.trim().to_lowercase();
     let hide_space_rooms = settings.hide_space_rooms_in_room_list;
     let include_silent = settings.include_silent_unread_in_filter;
@@ -134,15 +143,14 @@ fn group_rooms(rooms: &[RoomListEntry], parent_spaces: &HashMap<String, Vec<mage
         RoomTypeFilter::Invites => list.retain(|r| r.is_invited),
     }
 
-    let filter_invites: Vec<RoomListEntry> = rooms
-        .iter()
-        .filter(|r| r.is_invited)
-        .cloned()
-        .collect();
+    let filter_invites: Vec<RoomListEntry> =
+        rooms.iter().filter(|r| r.is_invited).cloned().collect();
 
     let sort_unread = settings.sort_by_unread || (unread_only && include_silent);
-    let mut favourites: Vec<RoomListEntry> = list.iter().filter(|r| r.is_favourite).cloned().collect();
-    let mut low_priority: Vec<RoomListEntry> = list.iter().filter(|r| r.is_low_priority).cloned().collect();
+    let mut favourites: Vec<RoomListEntry> =
+        list.iter().filter(|r| r.is_favourite).cloned().collect();
+    let mut low_priority: Vec<RoomListEntry> =
+        list.iter().filter(|r| r.is_low_priority).cloned().collect();
     let mut normal: Vec<RoomListEntry> = list
         .iter()
         .filter(|r| !r.is_favourite && !r.is_low_priority && !r.is_invited)
@@ -154,8 +162,17 @@ fn group_rooms(rooms: &[RoomListEntry], parent_spaces: &HashMap<String, Vec<mage
         low_priority.sort_by(|a, b| key(b).cmp(&key(a)));
         normal.sort_by(|a, b| key(b).cmp(&key(a)));
     }
-    let has_any = !favourites.is_empty() || !normal.is_empty() || !low_priority.is_empty() || !filter_invites.is_empty();
-    GroupedRooms { favourites, normal, low_priority, invites: filter_invites, has_any }
+    let has_any = !favourites.is_empty()
+        || !normal.is_empty()
+        || !low_priority.is_empty()
+        || !filter_invites.is_empty();
+    GroupedRooms {
+        favourites,
+        normal,
+        low_priority,
+        invites: filter_invites,
+        has_any,
+    }
 }
 
 fn chip_counts(
@@ -172,7 +189,10 @@ fn chip_counts(
         .collect();
     let has = |r: &&RoomListEntry| has_unread(r, include_silent);
     let chat = chip_rooms.iter().filter(|r| has(r)).count() as u64;
-    let favourites = chip_rooms.iter().filter(|r| r.is_favourite && has(r)).count() as u64;
+    let favourites = chip_rooms
+        .iter()
+        .filter(|r| r.is_favourite && has(r))
+        .count() as u64;
     let groups = chip_rooms.iter().filter(|r| !r.is_dm && has(r)).count() as u64;
     let dms = chip_rooms.iter().filter(|r| r.is_dm && has(r)).count() as u64;
     let spaces = rooms
@@ -204,35 +224,93 @@ fn filter_chip(label: String, selected: bool, on_click: Rc<dyn Fn()>) -> View {
     )
 }
 
-fn selection_menu_item(symbol: repose_material::Symbol, label: String, on_click: Rc<dyn Fn()>) -> DropdownMenuEntry {
-    DropdownMenuEntry::Item(DropdownMenuItem::new(label, move || on_click()).leading_icon(Icon(symbol).size(Sp(24.0))))
+fn selection_menu_item(
+    symbol: repose_material::Symbol,
+    label: String,
+    on_click: Rc<dyn Fn()>,
+) -> DropdownMenuEntry {
+    DropdownMenuEntry::Item(
+        DropdownMenuItem::new(label, move || on_click()).leading_icon(Icon(symbol).size(Sp(24.0))),
+    )
 }
 
 fn build_nodes(grouped: &GroupedRooms) -> Vec<RoomListNode> {
     let mut nodes = Vec::new();
-    fn push_rooms(nodes: &mut Vec<RoomListNode>, key: &'static str, title: String, entries: &[RoomListEntry], icon: repose_material::Symbol, low_priority: bool) {
+    fn push_rooms(
+        nodes: &mut Vec<RoomListNode>,
+        key: &'static str,
+        title: String,
+        entries: &[RoomListEntry],
+        icon: repose_material::Symbol,
+        low_priority: bool,
+    ) {
         if entries.is_empty() {
             return;
         }
-        nodes.push(RoomListNode::Header { key, title, count: entries.len(), icon });
+        nodes.push(RoomListNode::Header {
+            key,
+            title,
+            count: entries.len(),
+            icon,
+        });
         for (index, entry) in entries.iter().enumerate() {
-            nodes.push(RoomListNode::Room { entry: entry.clone(), low_priority, divider: index > 0 });
+            nodes.push(RoomListNode::Room {
+                entry: entry.clone(),
+                low_priority,
+                divider: index > 0,
+            });
         }
     }
-    push_rooms(&mut nodes, "favourites", l10n::text("favourites"), &grouped.favourites, Symbols::star, false);
-    if !grouped.normal.is_empty() && !grouped.favourites.is_empty() {
-        nodes.push(RoomListNode::Header { key: "rooms", title: l10n::text("rooms"), count: grouped.normal.len(), icon: Symbols::chat_bubble });
-        for (index, entry) in grouped.normal.iter().enumerate() {
-            nodes.push(RoomListNode::Room { entry: entry.clone(), low_priority: false, divider: index > 0 });
-        }
+    push_rooms(
+        &mut nodes,
+        "favourites",
+        l10n::text("favourites"),
+        &grouped.favourites,
+        Symbols::star,
+        false,
+    );
+    if !grouped.favourites.is_empty() {
+        push_rooms(
+            &mut nodes,
+            "rooms",
+            l10n::text("rooms"),
+            &grouped.normal,
+            Symbols::chat_bubble,
+            false,
+        );
     } else {
-        push_rooms(&mut nodes, "rooms", l10n::text("rooms"), &grouped.normal, Symbols::chat_bubble, false);
+        nodes.extend(
+            grouped
+                .normal
+                .iter()
+                .enumerate()
+                .map(|(i, entry)| RoomListNode::Room {
+                    entry: entry.clone(),
+                    low_priority: false,
+                    divider: i > 0,
+                }),
+        );
     }
-    push_rooms(&mut nodes, "low_priority", l10n::text("low_priority"), &grouped.low_priority, Symbols::arrow_downward, true);
+    push_rooms(
+        &mut nodes,
+        "low_priority",
+        l10n::text("low_priority"),
+        &grouped.low_priority,
+        Symbols::arrow_downward,
+        true,
+    );
     if !grouped.invites.is_empty() {
-        nodes.push(RoomListNode::Header { key: "invites", title: l10n::text("invites"), count: grouped.invites.len(), icon: Symbols::mail });
+        nodes.push(RoomListNode::Header {
+            key: "invites",
+            title: l10n::text("invites"),
+            count: grouped.invites.len(),
+            icon: Symbols::mail,
+        });
         for (index, entry) in grouped.invites.iter().enumerate() {
-            nodes.push(RoomListNode::Invite { entry: entry.clone(), divider: index > 0 });
+            nodes.push(RoomListNode::Invite {
+                entry: entry.clone(),
+                divider: index > 0,
+            });
         }
     }
     nodes
@@ -252,9 +330,21 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
     let parent_spaces = store.parent_spaces.get();
     let drafts = decode_room_drafts(&settings.room_drafts_json);
 
-    let (unread_chat_count, unread_favourites_count, unread_groups_count, unread_dms_count, spaces_unread_count) =
-        chip_counts(&rooms, &parent_spaces, &settings);
-    let grouped = group_rooms(&rooms, &parent_spaces, &settings, &search, unread_only, type_filter);
+    let (
+        unread_chat_count,
+        unread_favourites_count,
+        unread_groups_count,
+        unread_dms_count,
+        spaces_unread_count,
+    ) = chip_counts(&rooms, &parent_spaces, &settings);
+    let grouped = group_rooms(
+        &rooms,
+        &parent_spaces,
+        &settings,
+        &search,
+        unread_only,
+        type_filter,
+    );
     let has_any = grouped.has_any;
     let invite_count = grouped.invites.len();
     let selectable_ids: Vec<String> = grouped
@@ -290,7 +380,13 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
 
     let fab_visible = {
         let first = scroll_visible.get().0;
-        let unread_first = grouped.favourites.first().or(grouped.normal.first()).map(unread_marker_count).unwrap_or(0) > 0;
+        let unread_first = grouped
+            .favourites
+            .first()
+            .or(grouped.normal.first())
+            .map(unread_marker_count)
+            .unwrap_or(0)
+            > 0;
         first > 2 && unread_first
     };
     let fab: View = ExtendedFAB(
@@ -306,17 +402,23 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
-    let fab = AnimatedVisibility(fab_visible, fab, AnimatedVisibilityConfig::with_key("scroll_to_top_fab"));
+    let fab = AnimatedVisibility(
+        fab_visible,
+        fab,
+        AnimatedVisibilityConfig::with_key("scroll_to_top_fab"),
+    );
 
     let scaffold_store = store.clone();
     let scaffold = Scaffold(
-        move |_padding: PaddingValues| -> View {
+        move |padding: PaddingValues| -> View {
             let store = scaffold_store.clone();
             let body: View = if is_loading && rooms.is_empty() {
                 shimmer_list(8)
             } else if !has_any && offline.is_some() {
                 empty_state(
-                    Icon(Symbols::cloud_off).size(Sp(64.0)).color(th.on_surface_variant),
+                    Icon(Symbols::cloud_off)
+                        .size(Sp(64.0))
+                        .color(th.on_surface_variant),
                     l10n::text("offline"),
                     Some(l10n::text("connect_to_internet")),
                     Some({
@@ -329,7 +431,10 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                             },
                             ButtonConfig::default(),
                             || {
-                                Row(Modifier::new().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+                                Row(Modifier::new()
+                                    .gap(theme::spacing::SM)
+                                    .align_items(AlignItems::CENTER))
+                                .child((
                                     Icon(Symbols::refresh).size(Sp(18.0)),
                                     Text(l10n::text("retry")),
                                 ))
@@ -346,7 +451,9 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
             {
                 let spaces_store = store.clone();
                 empty_state(
-                    Icon(Symbols::workspaces).size(Sp(64.0)).color(th.on_surface_variant),
+                    Icon(Symbols::workspaces)
+                        .size(Sp(64.0))
+                        .color(th.on_surface_variant),
                     l10n::text("rooms_hidden_in_spaces"),
                     Some(l10n::text("rooms_hidden_in_spaces_subtitle")),
                     Some(Button(
@@ -354,7 +461,10 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                         move || spaces_store.push_route(Route::Spaces),
                         ButtonConfig::default(),
                         || {
-                            Row(Modifier::new().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+                            Row(Modifier::new()
+                                .gap(theme::spacing::SM)
+                                .align_items(AlignItems::CENTER))
+                            .child((
                                 Icon(Symbols::workspaces).size(Sp(18.0)),
                                 Text(l10n::text("spaces")),
                             ))
@@ -364,7 +474,9 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
             } else if !has_any {
                 let start_chat_store = store.clone();
                 empty_state(
-                    Icon(Symbols::meeting_room).size(Sp(64.0)).color(th.on_surface_variant),
+                    Icon(Symbols::meeting_room)
+                        .size(Sp(64.0))
+                        .color(th.on_surface_variant),
                     l10n::text("no_rooms_found"),
                     Some(if search.trim().is_empty() {
                         l10n::text("join_a_room")
@@ -377,7 +489,10 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                             move || start_chat_store.start_chat_open.set(true),
                             ButtonConfig::default(),
                             || {
-                                Row(Modifier::new().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+                                Row(Modifier::new()
+                                    .gap(theme::spacing::SM)
+                                    .align_items(AlignItems::CENTER))
+                                .child((
                                     Icon(Symbols::search).size(Sp(18.0)),
                                     Text(l10n::text("discover_rooms")),
                                 ))
@@ -414,7 +529,7 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                     },
                 )
             };
-            body
+            Box(Modifier::new().fill_max_size().padding_values(padding)).child(body)
         },
         ScaffoldConfig {
             top_bar: Some(top_bar),
@@ -429,15 +544,16 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
     let leave_dialog_state = remember_with_key("leave_rooms_confirm", DialogState::new);
     let start_chat_state = remember_with_key("start_chat_sheet", || SheetState::new(Dp(150.0)));
     let create_room_state = remember_with_key("create_room_sheet", || SheetState::new(Dp(300.0)));
-    let account_switcher_state = remember_with_key("account_switcher_sheet", || SheetState::new(Dp(250.0)));
+    let account_switcher_state =
+        remember_with_key("account_switcher_sheet", || SheetState::new(Dp(250.0)));
 
-    if store.room_actions_sheet.get().is_some() != room_actions_state.is_visible() {
-        if store.room_actions_sheet.get().is_some() {
-            room_actions_state.show();
-        } else {
-            room_actions_state.dismiss();
-        }
-    }
+    sync_sheet_request(
+        &room_actions_state,
+        store.room_actions_sheet.get().is_some(),
+        || {
+            store.room_actions_sheet.set(None);
+        },
+    );
     if store.decline_invite.get().is_some() != decline_state.is_visible() {
         if store.decline_invite.get().is_some() {
             decline_state.show();
@@ -452,27 +568,17 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
             leave_dialog_state.dismiss();
         }
     }
-    if store.start_chat_open.get() != start_chat_state.is_visible() {
-        if store.start_chat_open.get() {
-            start_chat_state.show();
-        } else {
-            start_chat_state.dismiss();
-        }
-    }
-    if store.create_room_open.get() != create_room_state.is_visible() {
-        if store.create_room_open.get() {
-            create_room_state.show();
-        } else {
-            create_room_state.dismiss();
-        }
-    }
-    if store.account_switcher_open.get() != account_switcher_state.is_visible() {
-        if store.account_switcher_open.get() {
-            account_switcher_state.show();
-        } else {
-            account_switcher_state.dismiss();
-        }
-    }
+    sync_sheet_request(&start_chat_state, store.start_chat_open.get(), || {
+        store.start_chat_open.set(false)
+    });
+    sync_sheet_request(&create_room_state, store.create_room_open.get(), || {
+        store.create_room_open.set(false)
+    });
+    sync_sheet_request(
+        &account_switcher_state,
+        store.account_switcher_open.get(),
+        || store.account_switcher_open.set(false),
+    );
 
     let leave_confirm = {
         let confirm_store = store.clone();
@@ -487,7 +593,9 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                 let ids = confirm_store.selected_rooms.get();
                 confirm_store.clear_room_selection();
                 if !ids.is_empty() {
-                    let _ = confirm_store.commands.send(Command::LeaveRooms { room_ids: ids });
+                    let _ = confirm_store
+                        .commands
+                        .send(Command::LeaveRooms { room_ids: ids });
                 }
                 confirm_store.show_leave_confirm.set(false);
             }),
@@ -515,10 +623,18 @@ fn render_node(
 ) -> View {
     let th = theme();
     match node {
-        RoomListNode::Header { title, count, icon, .. } => {
-            section_header(title, Some(count), Some(Icon(icon).size(Sp(18.0)).color(th.primary)))
-        }
-        RoomListNode::Room { entry, low_priority, divider } => {
+        RoomListNode::Header {
+            title, count, icon, ..
+        } => section_header(
+            title,
+            Some(count),
+            Some(Icon(icon).size(Sp(18.0)).color(th.primary)),
+        ),
+        RoomListNode::Room {
+            entry,
+            low_priority,
+            divider,
+        } => {
             let selected_room = selected.iter().any(|id| id == &entry.room_id);
             let room_id = entry.room_id.clone();
             let click_store = store.clone();
@@ -563,21 +679,17 @@ fn render_node(
             }
         }
         RoomListNode::Invite { entry, divider } => {
-            let accept_store = store.clone();
-            let decline_store = store.clone();
-            let room_id = entry.room_id.clone();
-            let accept_room = room_id.clone();
-            let decline_room = room_id.clone();
-            let decline_name = entry.name.clone();
-            let on_accept: Rc<dyn Fn()> = Rc::new(move || {
-                let _ = accept_store.commands.send(Command::AcceptInvite {
-                    room_id: accept_room.clone(),
-                });
-            });
-            let on_decline: Rc<dyn Fn()> = Rc::new(move || {
-                open_decline_invite(&decline_store, decline_room.clone(), decline_name.clone());
-            });
-            let row = invite_list_item(&store, &entry, on_accept, on_decline);
+            let nav = store.clone();
+            let id = entry.room_id.clone();
+            let row = invite_list_item(
+                &store,
+                &entry,
+                Rc::new(move || {
+                    nav.push_route(Route::JoinRoom {
+                        room_id_or_alias: id.clone(),
+                    });
+                }),
+            );
             if divider {
                 Column(Modifier::new().fill_max_width()).child((list_item_divider(), row))
             } else {
@@ -595,7 +707,11 @@ fn app_bar_action(icon: repose_material::Symbol, on_click: Rc<dyn Fn()>) -> View
     )
 }
 
-fn menu_entry(symbol: repose_material::Symbol, label: String, on_click: Rc<dyn Fn()>) -> DropdownMenuEntry {
+fn menu_entry(
+    symbol: repose_material::Symbol,
+    label: String,
+    on_click: Rc<dyn Fn()>,
+) -> DropdownMenuEntry {
     DropdownMenuEntry::Item(
         DropdownMenuItem::new(label, move || on_click()).leading_icon(Icon(symbol).size(Sp(24.0))),
     )
@@ -610,18 +726,19 @@ fn for_each_selected(store: &Store, mut op: impl FnMut(&Store, &str)) {
 }
 
 fn bulk_mark_read(store: &Store) {
-    let receipt = store.settings.get().send_read_receipts;
     for_each_selected(store, |store, id| {
         let _ = store.commands.send(Command::MarkRead {
             room_id: id.to_string(),
-            send_public_receipt: receipt,
+            send_public_receipt: store.send_receipt_setting(id),
         });
     });
 }
 
 fn bulk_mark_unread(store: &Store) {
     for_each_selected(store, |store, id| {
-        let _ = store.commands.send(Command::MarkUnread { room_id: id.to_string() });
+        let _ = store.commands.send(Command::MarkUnread {
+            room_id: id.to_string(),
+        });
     });
 }
 
@@ -656,11 +773,14 @@ fn selection_top_bar(store: Rc<Store>, selected_count: usize, selectable_ids: Ve
     let th = theme();
     let menu_state = remember_with_key("selection_more_menu", MenuState::new);
 
-    let title = Text(l10n::text_with("selected_count", &[&selected_count.to_string()]))
-        .size(th.typography.title_large)
-        .font_weight(FontWeight::SEMI_BOLD)
-        .max_lines(1)
-        .overflow_ellipsize();
+    let title = Text(l10n::text_with(
+        "selected_count",
+        &[&selected_count.to_string()],
+    ))
+    .size(th.typography.title_large)
+    .font_weight(FontWeight::SEMI_BOLD)
+    .max_lines(1)
+    .overflow_ellipsize();
 
     let close_store = store.clone();
     let navigation_icon = repose_material::material3::IconButton(
@@ -818,13 +938,15 @@ fn rooms_top_bar(
             spaces_unread_count.to_string()
         };
         actions.push(
-            ZStack(Modifier::new()).child((
+            ZStack(Modifier::new().size(Dp(48.0), Dp(48.0))).child((
                 spaces_icon,
-                Box(Modifier::new().absolute().offset(Some(Dp(26.0)), Some(Dp(2.0)), None, None))
-                    .child(repose_material::material3::Badge(
-                        Some(Text(badge_text).size(th.typography.label_small)),
-                        repose_material::material3::BadgeConfig::default(),
-                    )),
+                Box(Modifier::new()
+                    .absolute()
+                    .inset(Some(Dp(26.0)), Some(Dp(2.0)), None, None))
+                .child(repose_material::material3::Badge(
+                    Some(Text(badge_text).size(th.typography.label_small)),
+                    repose_material::material3::BadgeConfig::default(),
+                )),
             )),
         );
     } else {
@@ -849,7 +971,7 @@ fn rooms_top_bar(
         Symbols::search,
         Rc::new({
             let s = store.clone();
-            move || s.push_route(Route::Search)
+            move || s.open_search(None)
         }),
     ));
     if show_switch_account {
@@ -873,12 +995,15 @@ fn rooms_top_bar(
         },
     );
 
-    let offline_message = offline.as_ref().map(|state| match state {
-        ConnectionState::Disconnected => l10n::text("no_connection"),
-        ConnectionState::Connecting => l10n::text("connecting"),
-        ConnectionState::Reconnecting { .. } => l10n::text("reconnecting"),
-        ConnectionState::Connected | ConnectionState::Syncing => String::new(),
-    }).filter(|m| !m.is_empty());
+    let offline_message = offline
+        .as_ref()
+        .map(|state| match state {
+            ConnectionState::Disconnected => l10n::text("no_connection"),
+            ConnectionState::Connecting => l10n::text("connecting"),
+            ConnectionState::Reconnecting { .. } => l10n::text("reconnecting"),
+            ConnectionState::Connected | ConnectionState::Syncing => String::new(),
+        })
+        .filter(|m| !m.is_empty());
     let offline_banner = status_banner(offline_message, BannerType::Offline);
 
     let progress = AnimatedVisibility(
@@ -894,9 +1019,7 @@ fn rooms_top_bar(
     );
 
     let search_field = OutlinedTextField(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(crate::components::core::pad_hv(theme::spacing::LG, theme::spacing::SM)),
+        Modifier::new().fill_max_width(),
         search.clone(),
         {
             let s = store.clone();
@@ -904,6 +1027,7 @@ fn rooms_top_bar(
         },
         OutlinedTextFieldConfig {
             placeholder: Some(l10n::text("search_rooms")),
+            shape_radius: Some(th.shapes.large),
             single_line: true,
             leading_icon: Some(Icon(Symbols::search).size(Sp(20.0))),
             trailing_icon: (!search.is_empty()).then(|| {
@@ -936,13 +1060,17 @@ fn rooms_top_bar(
     });
 
     let scroll = HorizontalScrollArea(
-        Modifier::new().fill_max_width(),
-        remember_with_key("rooms_filter_scroll", repose_core::scroll::HorizontalScrollState::new),
-        Row(
-            Modifier::new()
-                .padding_values(crate::components::core::pad_hv(theme::spacing::LG, theme::spacing::XS))
-                .gap(theme::spacing::SM),
-        )
+        Modifier::new().fill_max_width().height(Dp(48.0)),
+        remember_with_key(
+            "rooms_filter_scroll",
+            repose_core::scroll::HorizontalScrollState::new,
+        ),
+        Row(Modifier::new()
+            .padding_values(crate::components::core::pad_hv(
+                theme::spacing::LG,
+                theme::spacing::XS,
+            ))
+            .gap(theme::spacing::SM))
         .child((
             filter_chip(
                 with_count(l10n::text("unread_only"), unread_chat_count),
@@ -991,5 +1119,19 @@ fn rooms_top_bar(
         )),
     );
 
-    Column(Modifier::new().fill_max_width()).child((app_bar, offline_banner, progress, search_field, scroll))
+    let field =
+        Box(Modifier::new()
+            .fill_max_width()
+            .padding_values(crate::components::core::pad_hv(
+                theme::spacing::LG,
+                theme::spacing::SM,
+            )))
+        .child(search_field);
+    Column(Modifier::new().fill_max_width()).child((
+        app_bar,
+        offline_banner,
+        progress,
+        field,
+        scroll,
+    ))
 }

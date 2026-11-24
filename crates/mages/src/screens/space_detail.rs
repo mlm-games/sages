@@ -1,0 +1,575 @@
+use std::rc::Rc;
+
+use mages_core::SpaceSection;
+use repose_core::{FontWeight, prelude::*};
+use repose_material::{Icon, material3::*};
+use repose_ui::{scroll::ScrollArea, *};
+
+use super::layout::*;
+use crate::{
+    components::{
+        avatar::{avatar, shaped_avatar},
+        core::icon_button,
+    },
+    l10n,
+    request::Request,
+    store::{Route, Store},
+    symbols::Symbols,
+};
+
+pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> View {
+    let sections = remember_with_key(
+        format!("space:sections:{space_id}"),
+        Request::<Vec<SpaceSection>>::new,
+    );
+    let sections_sheet = remember_with_key(format!("space:sections-sheet:{space_id}"), || {
+        SheetState::new(Dp(320.0))
+    });
+    let section_editor =
+        remember_with_key(format!("space:edit-section:{space_id}"), DialogState::new);
+    let section_name = remember_with_key(format!("space:section-name:{space_id}"), || {
+        signal(String::new())
+    });
+    let section_tag = remember_with_key(format!("space:section-tag:{space_id}"), || {
+        signal(None::<String>)
+    });
+    let move_state = remember_with_key(format!("space:move-child:{space_id}"), DialogState::new);
+    let move_room = remember_with_key(format!("space:move-room-id:{space_id}"), || {
+        signal(String::new())
+    });
+    let update = remember_with_key(
+        format!("space:section-update:{space_id}"),
+        Request::<bool>::new,
+    );
+    if sections.value().is_none() && !sections.pending() {
+        reload_sections(&sections, &store);
+    }
+    if let Some(outcome) = update.take() {
+        match outcome {
+            Ok(refresh_children) => {
+                reload_sections(&sections, &store);
+                if *refresh_children {
+                    refresh_hierarchy(&store, &space_id);
+                }
+            }
+            Err(error) => crate::app::show_snackbar(error),
+        }
+    }
+    let known = sections.value().and_then(Result::ok).unwrap_or_default();
+    let children = store.space_children.get();
+    let is_loading = store.space_hierarchy_loading.get();
+    let add_request =
+        remember_with_key(format!("space:add-request:{space_id}"), Request::<()>::new);
+    if let Some(result) = add_request.take() {
+        match result {
+            Ok(_) => refresh_hierarchy(&store, &space_id),
+            Err(error) => crate::app::show_snackbar(error),
+        }
+    }
+    let reload = store.clone();
+    let id = space_id.clone();
+    let settings = store.clone();
+    let settings_id = space_id.clone();
+    let add_state = remember_with_key(format!("space:add:{space_id}"), DialogState::new);
+    let add_id = remember_with_key(format!("space:add-id:{space_id}"), || signal(String::new()));
+    let parent = store
+        .spaces
+        .get()
+        .into_iter()
+        .find(|space| space.room_id == space_id);
+    let title = parent
+        .as_ref()
+        .map(|space| space.name.clone())
+        .unwrap_or(name);
+    let back = store.clone();
+    let bar = TopAppBar(
+        Text(title)
+            .size(theme().typography.title_medium)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .max_lines(1)
+            .overflow_ellipsize(),
+        None,
+        Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
+        vec![
+            icon_button(Symbols::refresh, {
+                let sections = sections.clone();
+                move || {
+                    refresh_hierarchy(&reload, &id);
+                    if !sections.pending() {
+                        reload_sections(&sections, &reload);
+                    }
+                }
+            }),
+            icon_button(Symbols::tune, {
+                let sheet = sections_sheet.clone();
+                move || sheet.show()
+            }),
+            icon_button(Symbols::settings, move || {
+                settings.push_route(Route::SpaceSettings {
+                    space_id: settings_id.clone(),
+                })
+            }),
+        ],
+        TopAppBarConfig::default(),
+    );
+
+    let header = parent.map(|space| {
+        let pic = avatar(
+            &store,
+            &space.name,
+            space.avatar_url.as_deref(),
+            Dp(56.0),
+            theme().primary_container,
+            theme().on_primary_container,
+        );
+        Box(Modifier::new().fill_max_width().padding(Dp(16.0))).child(Surface(
+            SurfaceConfig {
+                modifier: Modifier::new().fill_max_width(),
+                color: theme().surface_container_low,
+                shape_radius: Dp(12.0),
+                ..Default::default()
+            },
+            move || {
+                let identity = Row(Modifier::new()
+                    .fill_max_width()
+                    .gap(Dp(16.0))
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    pic.clone(),
+                    Column(Modifier::new().weight(1.0)).child((
+                        Text(space.name.clone())
+                            .size(theme().typography.title_large)
+                            .font_weight(FontWeight::BOLD)
+                            .max_lines(2)
+                            .overflow_ellipsize(),
+                        Text(l10n::text_with(
+                            "members",
+                            &[&space.member_count.to_string()],
+                        ))
+                        .size(theme().typography.body_medium)
+                        .color(theme().on_surface_variant),
+                    )),
+                ));
+                let mut content = Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding(Dp(16.0))
+                        .gap(Dp(12.0)),
+                )
+                .child(identity);
+                if let Some(topic) = space
+                    .topic
+                    .as_ref()
+                    .filter(|topic| !topic.trim().is_empty())
+                {
+                    content =
+                        content.child(Text(topic.clone()).size(theme().typography.body_medium));
+                }
+                content
+            },
+        ))
+    });
+    let mut items = Vec::new();
+    let mut groups: Vec<(Option<String>, Vec<_>)> = Vec::new();
+    for child in children {
+        let tag = child.section_tag.clone();
+        if let Some((_, list)) = groups.iter_mut().find(|(t, _)| *t == tag) {
+            list.push(child);
+        } else {
+            groups.push((tag, vec![child]));
+        }
+    }
+    for known_section in known
+        .iter()
+        .filter(|section| section.space_id.as_deref() == Some(&space_id))
+    {
+        if !groups
+            .iter()
+            .any(|(tag, _)| tag.as_ref() == Some(&known_section.tag))
+        {
+            groups.push((Some(known_section.tag.clone()), Vec::new()));
+        }
+    }
+    groups.sort_by_key(|(tag, _)| match tag {
+        None => 0,
+        Some(tag) => known
+            .iter()
+            .position(|section| &section.tag == tag)
+            .map_or(usize::MAX, |index| index + 1),
+    });
+    if groups.is_empty() && !is_loading {
+        items.push(crate::components::core::empty_state(
+            Icon(Symbols::folder_open).size(Sp(48.0)),
+            l10n::text("this_space_is_empty"),
+            Some(l10n::text(
+                "add_rooms_or_subspaces_to_organize_your_conversations",
+            )),
+            None,
+        ));
+    }
+    for (tag, list) in groups {
+        let title = tag
+            .as_ref()
+            .and_then(|tag| known.iter().find(|section| &section.tag == tag))
+            .map(|section| section.name.clone())
+            .unwrap_or_else(|| l10n::text("rooms_and_spaces"));
+        items.push(
+            Row(Modifier::new()
+                .fill_max_width()
+                .gap(Dp(8.0))
+                .align_items(AlignItems::CENTER)
+                .padding(Dp(16.0)))
+            .child((
+                Text(title)
+                    .color(theme().primary)
+                    .size(theme().typography.title_small)
+                    .font_weight(FontWeight::MEDIUM),
+                Text(format!("({})", list.len()))
+                    .size(theme().typography.label_small)
+                    .color(theme().on_surface_variant),
+            )),
+        );
+        for child in list {
+            let child_id = child.room_id;
+            let child_name = child
+                .name
+                .or(child.alias)
+                .unwrap_or_else(|| child_id.clone());
+            let topic = child.topic;
+            let avatar_url = child.avatar_url;
+            let is_space = child.is_space;
+            let nav = store.clone();
+            let current = space_id.clone();
+            let pic = shaped_avatar(
+                &store,
+                &child_name,
+                avatar_url.as_deref(),
+                Dp(40.0),
+                theme().shapes.small,
+                theme().primary_container,
+                theme().on_primary_container,
+            );
+            let move_target = child_id.clone();
+            let move_room = move_room.clone();
+            let move_state = move_state.clone();
+            let more = icon_button(Symbols::more_vert, move || {
+                move_room.set(move_target.clone());
+                move_state.show();
+            });
+            let trailing = Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+                Text(child.member_count.to_string())
+                    .size(theme().typography.label_medium)
+                    .color(theme().on_surface_variant),
+                more,
+            ));
+            items.push(ListItem(
+                child_name.clone(),
+                topic,
+                None,
+                Some(pic),
+                Some(trailing),
+                Some(Rc::new(move || {
+                    if child_id == current {
+                        return;
+                    }
+                    if !matches!(
+                        child.membership,
+                        Some(mages_core::RoomListMembership::Joined)
+                    ) {
+                        nav.push_route(Route::JoinRoom {
+                            room_id_or_alias: child_id.clone(),
+                        });
+                    } else if is_space {
+                        nav.push_route(Route::SpaceDetail {
+                            space_id: child_id.clone(),
+                            name: child_name.clone(),
+                        });
+                    } else {
+                        nav.open_room(&child_id, None);
+                    }
+                })),
+                None,
+                ListItemConfig::default(),
+            ));
+        }
+    }
+    if let Some(next) = store.space_hierarchy_next.get() {
+        let store = store.clone();
+        let space = space_id.clone();
+        items.push(button(
+            l10n::text("load_more_rooms"),
+            !is_loading,
+            move || {
+                store.load_space_hierarchy(&space, Some(next.clone()));
+            },
+        ));
+    }
+    let add_open = add_state.clone();
+    let add = ExtendedFAB(
+        Some(Icon(Symbols::add)),
+        l10n::text("add"),
+        move || add_open.show(),
+        FABConfig::default(),
+    );
+    let content = if items.is_empty() && is_loading {
+        loading()
+    } else {
+        scrolling(&format!("space:detail:{space_id}"), rows(items))
+    };
+    let body = Column(Modifier::new().fill_max_size()).with_children(
+        header
+            .into_iter()
+            .chain(std::iter::once(
+                Box(Modifier::new().fill_max_width().weight(1.0)).child(content),
+            ))
+            .collect(),
+    );
+    let frame = Scaffold(
+        move |padding| {
+            Box(Modifier::new().fill_max_size().padding_values(padding)).child(body.clone())
+        },
+        ScaffoldConfig {
+            top_bar: Some(bar),
+            floating_action_button: Some(add),
+            ..Default::default()
+        },
+    );
+
+    let target = add_id.get();
+    let confirm = {
+        let st = store.clone();
+        let value = target.clone();
+        let sid = space_id.clone();
+        let state = add_state.clone();
+        button(
+            l10n::text("add"),
+            !value.trim().is_empty() && !add_request.pending(),
+            move || {
+                let (sid, v) = (sid.clone(), value.trim().to_owned());
+                add_request.start(&st, move |core| async move {
+                    core.space_add_child(sid, v, None, None).await
+                });
+                state.dismiss();
+            },
+        )
+    };
+    let body = OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        target,
+        {
+            let f = add_id.clone();
+            move |v| f.set(v)
+        },
+        OutlinedTextFieldConfig {
+            label: Some(l10n::text("room_id")),
+            single_line: true,
+            ..Default::default()
+        },
+    );
+    let mut options = vec![button(l10n::text("new_section"), !update.pending(), {
+        let (name, tag, editor) = (
+            section_name.clone(),
+            section_tag.clone(),
+            section_editor.clone(),
+        );
+        move || {
+            name.set(String::new());
+            tag.set(None);
+            editor.show();
+        }
+    })];
+    if let Some(Err(message)) = sections.value() {
+        let sections = sections.clone();
+        let store = store.clone();
+        options.push(error(message, move || reload_sections(&sections, &store)));
+    }
+    let delete_state =
+        remember_with_key(format!("space:delete-section:{space_id}"), DialogState::new);
+    let delete_target = remember_with_key(format!("space:delete-target:{space_id}"), || {
+        signal(None::<SpaceSection>)
+    });
+    for (index, entry) in known.iter().enumerate() {
+        let rename = {
+            let (name, tag, editor) = (
+                section_name.clone(),
+                section_tag.clone(),
+                section_editor.clone(),
+            );
+            let entry = entry.clone();
+            move || {
+                name.set(entry.name.clone());
+                tag.set(Some(entry.tag.clone()));
+                editor.show();
+            }
+        };
+        let mut actions = vec![icon_button(Symbols::edit, rename)];
+        if !update.pending() {
+            if index > 0 {
+                actions.push(reorder_button(
+                    &store,
+                    &update,
+                    &entry.tag,
+                    index - 1,
+                    Symbols::expand_less,
+                ));
+            }
+            if index + 1 < known.len() {
+                actions.push(reorder_button(
+                    &store,
+                    &update,
+                    &entry.tag,
+                    index + 1,
+                    Symbols::expand_more,
+                ));
+            }
+            let (target, dialog) = (delete_target.clone(), delete_state.clone());
+            let entry = entry.clone();
+            actions.push(icon_button(Symbols::delete, move || {
+                target.set(Some(entry.clone()));
+                dialog.show();
+            }));
+        }
+        options.push(ListItem(
+            entry.name.clone(),
+            None,
+            None,
+            None,
+            Some(Row(Modifier::new()).with_children(actions)),
+            None,
+            None,
+            ListItemConfig::default(),
+        ));
+    }
+    let sheet_title = Text(l10n::text("sections"))
+        .size(theme().typography.title_large)
+        .font_weight(FontWeight::SEMI_BOLD);
+    let sheet = ModalBottomSheet(
+        sections_sheet,
+        Modifier::new(),
+        Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child((
+            sheet_title,
+            ScrollArea(
+                Modifier::new().fill_max_width().max_height(Dp(320.0)),
+                repose_ui::scroll::remember_scroll_state(&format!(
+                    "space:section-scroll:{space_id}"
+                )),
+                rows(options),
+            ),
+        )),
+        Default::default(),
+    );
+    let name = section_name.get();
+    let tag = section_tag.get();
+    let editor_title = l10n::text(if tag.is_some() {
+        "rename_section"
+    } else {
+        "new_section"
+    });
+    let save = button(
+        l10n::text("save"),
+        !name.trim().is_empty() && !update.pending(),
+        {
+            let (store, update, editor) = (store.clone(), update.clone(), section_editor.clone());
+            let (name, space) = (name.trim().to_owned(), space_id.clone());
+            move || {
+                let (name, tag, space) = (name.clone(), tag.clone(), space.clone());
+                update.start(&store, move |core| async move {
+                    match tag {
+                        Some(tag) => core.rename_section(tag, name).await?,
+                        None => {
+                            core.create_section(name, space).await?;
+                        }
+                    }
+                    Ok(false)
+                });
+                editor.dismiss();
+            }
+        },
+    );
+    let editor = form(
+        section_editor,
+        editor_title,
+        field("section_name", &section_name),
+        save,
+    );
+    let mut overlays = vec![
+        sheet,
+        editor,
+        form(add_state, l10n::text("add"), body, confirm),
+    ];
+    if let Some(target) = delete_target.get() {
+        let remove = {
+            let (store, update, dialog) = (store.clone(), update.clone(), delete_state.clone());
+            let tag = target.tag;
+            button(l10n::text("delete_section"), !update.pending(), move || {
+                let tag = tag.clone();
+                update.start(&store, move |core| async move {
+                    core.delete_section(tag).await?;
+                    Ok(true)
+                });
+                dialog.dismiss();
+            })
+        };
+        overlays.push(form(
+            delete_state,
+            l10n::text("delete_section"),
+            Text(l10n::text_with(
+                "delete_section_warning_named",
+                &[&target.name],
+            )),
+            remove,
+        ));
+    }
+    let mut choices = Vec::new();
+    for (title, tag) in std::iter::once((l10n::text("rooms_and_spaces"), None)).chain(
+        known
+            .iter()
+            .map(|entry| (entry.name.clone(), Some(entry.tag.clone()))),
+    ) {
+        let (store, update, move_state) = (store.clone(), update.clone(), move_state.clone());
+        let room = move_room.get();
+        choices.push(button(title, !update.pending(), move || {
+            let (room, tag) = (room.clone(), tag.clone());
+            update.start(&store, move |core| async move {
+                core.set_room_section(room, tag).await?;
+                Ok(true)
+            });
+            move_state.dismiss();
+        }));
+    }
+    overlays.push(form(
+        move_state,
+        l10n::text("move_to_section"),
+        rows(choices),
+        Box(Modifier::new()),
+    ));
+    stacked(
+        frame,
+        ZStack(Modifier::new().fill_max_size()).with_children(overlays),
+    )
+}
+
+fn reload_sections(request: &Request<Vec<SpaceSection>>, store: &Store) {
+    request.start(store, |core| async move { core.list_sections().await });
+}
+
+fn refresh_hierarchy(store: &Store, space: &str) {
+    store.load_space_hierarchy(space, None);
+}
+
+fn reorder_button(
+    store: &Rc<Store>,
+    update: &Rc<Request<bool>>,
+    tag: &str,
+    index: usize,
+    icon: repose_material::Symbol,
+) -> View {
+    let (store, update, tag) = (store.clone(), update.clone(), tag.to_owned());
+    icon_button(icon, move || {
+        let tag = tag.clone();
+        update.start(&store, move |core| async move {
+            core.move_section(tag, index as u32).await?;
+            Ok(false)
+        });
+    })
+}

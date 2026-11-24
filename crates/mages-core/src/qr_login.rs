@@ -53,10 +53,10 @@ fn render_qr(data: &[u8]) -> Result<QrMatrix, String> {
 }
 
 fn qr_registration() -> Raw<ClientMetadata> {
-    let client_uri = Url::parse("https://github.com/mlm-games/mages")
-        .expect("static client URI should parse");
-    let redirect_uri = Url::parse("com.github.mlm-games.mages:/oauth")
-        .expect("static redirect URI should parse");
+    let client_uri =
+        Url::parse("https://github.com/mlm-games/mages").expect("static client URI should parse");
+    let redirect_uri =
+        Url::parse("com.github.mlm-games.mages:/oauth").expect("static redirect URI should parse");
     let client_uri = Localized::new(client_uri, []);
     let metadata = ClientMetadata {
         client_name: Some(Localized::new("Mages".to_owned(), [])),
@@ -121,8 +121,7 @@ impl QrLoginSession {
                             let _ = progress_tx.send(QrLoginEvent::Scanned);
                         }
                         LoginProgress::WaitingForToken { user_code } => {
-                            let _ = progress_tx
-                                .send(QrLoginEvent::WaitingForToken { user_code });
+                            let _ = progress_tx.send(QrLoginEvent::WaitingForToken { user_code });
                         }
                         LoginProgress::SyncingSecrets => {
                             let _ = progress_tx.send(QrLoginEvent::SyncingSecrets);
@@ -151,13 +150,17 @@ impl QrLoginSession {
             }
         });
 
-        Ok(Self { task, check_code: session_check_code })
+        Ok(Self {
+            task,
+            check_code: session_check_code,
+        })
     }
 
     pub async fn submit_check_code(&self, code: u8) -> Result<(), FfiError> {
-        let sender = self.check_code.lock().await.take().ok_or_else(|| {
-            FfiError::Msg("QR login is not waiting for a check code".to_owned())
-        })?;
+        let sender =
+            self.check_code.lock().await.take().ok_or_else(|| {
+                FfiError::Msg("QR login is not waiting for a check code".to_owned())
+            })?;
         sender
             .send(code)
             .await
@@ -246,7 +249,10 @@ impl QrGrantSession {
             }
         });
 
-        Ok(Self { task, continuation: session_continuation })
+        Ok(Self {
+            task,
+            continuation: session_continuation,
+        })
     }
 
     pub async fn confirm(&self) -> Result<(), FfiError> {
@@ -268,4 +274,25 @@ impl QrGrantSession {
         self.task.abort();
         was_running
     }
+}
+
+pub fn decode_grant_image(path: &std::path::Path) -> Result<Vec<u8>, FfiError> {
+    let invalid = || FfiError::Msg("No QR code was found in that image.".to_owned());
+    let mut reader = image::ImageReader::open(path)
+        .and_then(image::ImageReader::with_guessed_format)
+        .map_err(FfiError::from)?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let image = reader.decode().map_err(|_| invalid())?.into_luma8();
+    let mut source = rqrr::PreparedImage::prepare(image);
+    for grid in source.detect_grids() {
+        let mut bytes = Vec::new();
+        if grid.decode_to(&mut bytes).is_ok() && QrCodeData::from_bytes(&bytes).is_ok() {
+            return Ok(bytes);
+        }
+    }
+    Err(invalid())
 }

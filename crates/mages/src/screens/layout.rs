@@ -1,0 +1,216 @@
+use std::rc::Rc;
+
+use repose_core::prelude::*;
+use repose_material::material3::*;
+use repose_material::{Icon, Symbol};
+use repose_ui::scroll::{ScrollArea, remember_scroll_state};
+use repose_ui::*;
+
+use crate::components::core::{icon_button, pad_hv};
+use crate::l10n;
+use crate::store::Store;
+use crate::symbols::Symbols;
+
+pub fn toolbar(store: &Rc<Store>, title: String, actions: Vec<View>) -> View {
+    let back = store.clone();
+    TopAppBar(
+        Text(title)
+            .size(theme().typography.title_large)
+            .font_weight(repose_core::FontWeight::SEMI_BOLD)
+            .max_lines(1)
+            .overflow_ellipsize(),
+        None,
+        Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
+        actions,
+        TopAppBarConfig::default(),
+    )
+}
+
+pub fn page(bar: View, body: View, bottom: Option<View>) -> View {
+    Scaffold(
+        move |padding| {
+            Box(Modifier::new().fill_max_size().padding_values(padding)).child(body.clone())
+        },
+        ScaffoldConfig {
+            top_bar: Some(bar),
+            bottom_bar: bottom,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn scrolling(key: &str, content: View) -> View {
+    ScrollArea(
+        Modifier::new().fill_max_size(),
+        remember_scroll_state(key),
+        content,
+    )
+}
+
+pub fn rows(children: Vec<View>) -> View {
+    Column(Modifier::new().fill_max_width()).with_children(children)
+}
+
+pub fn section(key: &str) -> View {
+    Text(l10n::text(key))
+        .size(theme().typography.title_small)
+        .color(theme().primary)
+        .modifier(
+            Modifier::new()
+                .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                .align_self(AlignSelf::START),
+        )
+}
+
+pub fn action_row(
+    title: String,
+    detail: Option<String>,
+    icon: Symbol,
+    click: impl Fn() + 'static,
+) -> View {
+    ListItem(
+        title,
+        detail,
+        None,
+        Some(Icon(icon).size(Sp(24.0))),
+        None,
+        Some(Rc::new(click)),
+        None,
+        ListItemConfig::default(),
+    )
+}
+
+pub fn action_row_with_title(
+    title: String,
+    detail: Option<String>,
+    supporting: Option<String>,
+    leading: View,
+    click: impl Fn() + 'static,
+) -> View {
+    ListItem(
+        title,
+        supporting,
+        detail,
+        Some(leading),
+        Some(Icon(Symbols::chevron_right)),
+        Some(Rc::new(click)),
+        None,
+        ListItemConfig::default(),
+    )
+}
+
+pub fn field(key: &str, value: &Rc<Signal<String>>) -> View {
+    let state = value.clone();
+    OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        state.get(),
+        move |s| state.set(s),
+        OutlinedTextFieldConfig {
+            label: Some(l10n::text(key)),
+            single_line: true,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn button(text: String, enabled: bool, click: impl Fn() + 'static) -> View {
+    Button(
+        Modifier::new(),
+        click,
+        ButtonConfig {
+            enabled,
+            ..Default::default()
+        },
+        move || Text(text),
+    )
+}
+
+pub fn button_with_icon(
+    text: String,
+    icon: Symbol,
+    enabled: bool,
+    click: impl Fn() + 'static,
+) -> View {
+    Button(
+        Modifier::new(),
+        click,
+        ButtonConfig {
+            enabled,
+            content_padding: Some(ButtonDefaults::ICON_CONTENT_PADDING),
+            ..Default::default()
+        },
+        move || {
+            Row(Modifier::new()
+                .gap(ButtonDefaults::ICON_SPACING)
+                .align_items(AlignItems::CENTER))
+            .child((Icon(icon).size(Sp(18.0)), Text(text).single_line()))
+        },
+    )
+}
+
+pub fn tabs(
+    index: usize,
+    items: Vec<(String, Option<Symbol>)>,
+    select: impl Fn(usize) + 'static,
+) -> View {
+    let has_icons = items.iter().any(|(_, icon)| icon.is_some());
+    let select = Rc::new(select);
+    PrimaryTabRow(
+        index,
+        items
+            .into_iter()
+            .enumerate()
+            .map(|(i, (label, icon))| {
+                let select = select.clone();
+                Tab {
+                    label,
+                    icon: icon.map(|i| Icon(i).size(Sp(24.0))),
+                    on_click: Rc::new(move || select(i)),
+                    enabled: true,
+                    interaction_source: None,
+                }
+            })
+            .collect(),
+        TabRowConfig {
+            height: Dp(if has_icons { 72.0 } else { 48.0 }),
+            ..Default::default()
+        },
+    )
+}
+
+pub fn loading() -> View {
+    Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
+        None,
+        CircularProgressIndicatorConfig::default(),
+    ))
+}
+
+pub fn error(message: String, retry: impl Fn() + 'static) -> View {
+    crate::components::core::empty_state(
+        Icon(Symbols::error).size(Sp(48.0)),
+        message,
+        None,
+        Some(button(l10n::text("retry"), true, retry)),
+    )
+}
+
+pub fn form(state: Rc<DialogState>, title: String, body: View, confirm: View) -> View {
+    let cancel = state.clone();
+    AlertDialog(
+        state,
+        Text(title),
+        body,
+        confirm,
+        Some(TextButton(
+            Modifier::new(),
+            move || cancel.dismiss(),
+            ButtonConfig::default(),
+            || Text(l10n::text("cancel")),
+        )),
+        Default::default(),
+    )
+}
+
+pub fn stacked(body: View, overlay: View) -> View {
+    ZStack(Modifier::new().fill_max_size()).child((body, overlay))
+}

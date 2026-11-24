@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
-use repose_core::prelude::*;
 use repose_core::PaddingValues;
+use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
     DialogState, IconButton, IconButtonConfig, ListItem, ListItemConfig, ModalBottomSheet,
@@ -21,7 +21,8 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let active = store.active_account.get();
     let active_id = active.clone();
 
-    let remove_target = remember_with_key("account_remove_target", || signal(None::<(String, String)>));
+    let remove_target =
+        remember_with_key("account_remove_target", || signal(None::<(String, String)>));
     let remove_dialog = remember_with_key("account_remove_dialog", DialogState::new);
 
     let target = remove_target.get();
@@ -36,10 +37,12 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
 
     let title = Text(l10n::text("accounts"))
         .size(th.typography.title_large)
-        .modifier(Modifier::new().padding_values(crate::components::core::pad_hv(
-            theme::spacing::XL,
-            theme::spacing::MD,
-        )));
+        .modifier(
+            Modifier::new().padding_values(crate::components::core::pad_hv(
+                theme::spacing::XL,
+                theme::spacing::MD,
+            )),
+        );
 
     let mut rows: Vec<View> = Vec::with_capacity(accounts.len() + 1);
     for account in accounts.iter() {
@@ -65,13 +68,11 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     .fill_max_size()
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::CENTER))
-                .child(
-                    Icon(Symbols::person).size(Sp(24.0)).color(if is_active {
-                        th.on_primary_container
-                    } else {
-                        th.on_surface_variant
-                    }),
-                )
+                .child(Icon(Symbols::person).size(Sp(24.0)).color(if is_active {
+                    th.on_primary_container
+                } else {
+                    th.on_surface_variant
+                }))
             },
         );
 
@@ -107,8 +108,10 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             None,
             Some(leading),
             Some(
-                Row(Modifier::new().align_items(AlignItems::CENTER).gap(theme::spacing::SM))
-                    .with_children(trailing),
+                Row(Modifier::new()
+                    .align_items(AlignItems::CENTER)
+                    .gap(theme::spacing::SM))
+                .with_children(trailing),
             ),
             Some(on_click),
             None,
@@ -137,12 +140,16 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     ));
 
     let _ = active_id;
-    let content = Column(Modifier::new().fill_max_width().padding_values(PaddingValues {
-        left: Dp::ZERO,
-        right: Dp::ZERO,
-        top: Dp::ZERO,
-        bottom: theme::spacing::XXL,
-    }))
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: theme::spacing::XXL,
+            }),
+    )
     .with_children({
         let mut children = vec![title];
         children.extend(rows);
@@ -173,11 +180,14 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     });
 
     let sheet = ModalBottomSheet(
-        state,
+        state.clone(),
         Modifier::new(),
-        content,
+        super::sheets::scroll_sheet_content(&state, content),
         repose_material::material3::BottomSheetConfig::default(),
     );
 
-    ZStack(Modifier::new()).child((sheet, confirm_remove.unwrap_or_else(|| Box(Modifier::new()))))
+    ZStack(Modifier::new()).child((
+        sheet,
+        confirm_remove.unwrap_or_else(|| Box(Modifier::new())),
+    ))
 }

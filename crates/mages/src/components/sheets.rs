@@ -1,7 +1,7 @@
-use std::rc::Rc;
+use std::{cell::Cell, rc::Rc};
 
-use repose_core::prelude::*;
 use repose_core::FontWeight;
+use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
     AlertDialog, AlertDialogConfig, Button, ButtonConfig, Checkbox, CheckboxConfig,
@@ -9,6 +9,7 @@ use repose_material::material3::{
     ListItem, ListItemConfig, ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig,
     SheetState, Surface, SurfaceConfig, TextButton,
 };
+use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
 use crate::components::core::pad_hv;
@@ -16,6 +17,31 @@ use crate::l10n;
 use crate::store::{Command, DeclineInviteUi, Store};
 use crate::symbols::Symbols;
 use crate::theme;
+
+pub fn sync_sheet_request(state: &SheetState, requested: bool, clear: impl FnOnce()) {
+    let previous = remember_with_key(state.key("request"), || Cell::new(false));
+    if previous.replace(requested) != requested {
+        if requested {
+            state.show();
+        } else {
+            state.dismiss();
+        }
+    } else if requested && !state.is_visible() {
+        previous.set(false);
+        clear();
+    }
+}
+
+pub fn scroll_sheet_content(state: &SheetState, content: View) -> View {
+    let viewport = repose_core::locals::get_window_container_height();
+    ScrollArea(
+        Modifier::new()
+            .fill_max_width()
+            .max_height(Dp((viewport - 48.0).max(0.0))),
+        remember_scroll_state(state.key("scroll")),
+        content,
+    )
+}
 
 pub fn confirmation_dialog(
     state: Rc<DialogState>,
@@ -50,9 +76,12 @@ pub fn confirmation_dialog(
             },
             || Text(confirm_text),
         ),
-        Some(TextButton(Modifier::new(), dismiss, ButtonConfig::default(), || {
-            Text(l10n::text("cancel"))
-        })),
+        Some(TextButton(
+            Modifier::new(),
+            dismiss,
+            ButtonConfig::default(),
+            || Text(l10n::text("cancel")),
+        )),
         AlertDialogConfig::default(),
     )
 }
@@ -92,12 +121,14 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         return Box(Modifier::new());
     };
 
-    let block_user = remember_with_key(
-        &format!("decline_block_{}", ui.room_id),
-        || signal(ui.inviter_name.is_some()),
-    );
-    let report_room = remember_with_key(&format!("decline_report_{}", ui.room_id), || signal(false));
-    let reason = remember_with_key(&format!("decline_reason_{}", ui.room_id), || signal(String::new()));
+    let block_user = remember_with_key(&format!("decline_block_{}", ui.room_id), || {
+        signal(ui.inviter_name.is_some())
+    });
+    let report_room =
+        remember_with_key(&format!("decline_report_{}", ui.room_id), || signal(false));
+    let reason = remember_with_key(&format!("decline_reason_{}", ui.room_id), || {
+        signal(String::new())
+    });
 
     let block_checked = block_user.get();
     let report_checked = report_room.get();
@@ -106,8 +137,14 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     let block_row: Option<View> = ui.inviter_name.clone().map(|inviter| {
         let dialog = store.clone();
         let _ = dialog;
-        let icon = Icon(Symbols::block).size(Sp(20.0)).color(th.on_surface_variant);
-        Row(Modifier::new().fill_max_width().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+        let icon = Icon(Symbols::block)
+            .size(Sp(20.0))
+            .color(th.on_surface_variant);
+        Row(Modifier::new()
+            .fill_max_width()
+            .gap(theme::spacing::SM)
+            .align_items(AlignItems::CENTER))
+        .child((
             Checkbox(
                 block_checked,
                 move |_| {
@@ -127,8 +164,14 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     });
 
     let report_row = {
-        let icon = Icon(Symbols::flag).size(Sp(20.0)).color(th.on_surface_variant);
-        Row(Modifier::new().fill_max_width().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+        let icon = Icon(Symbols::flag)
+            .size(Sp(20.0))
+            .color(th.on_surface_variant);
+        Row(Modifier::new()
+            .fill_max_width()
+            .gap(theme::spacing::SM)
+            .align_items(AlignItems::CENTER))
+        .child((
             Checkbox(
                 report_checked,
                 move |_| report_room.set(!report_checked),
@@ -148,17 +191,17 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     let reason_field: Option<View> = report_checked.then({
         let reason = reason.clone();
         move || {
-        OutlinedTextField(
-            Modifier::new().fill_max_width(),
-            reason_text.clone(),
-            move |v| reason.set(v),
-            OutlinedTextFieldConfig {
-                label: Some(l10n::text("reason_optional")),
-                single_line: false,
-                enabled: !ui.is_loading,
-                ..Default::default()
-            },
-        )
+            OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                reason_text.clone(),
+                move |v| reason.set(v),
+                OutlinedTextFieldConfig {
+                    label: Some(l10n::text("reason_optional")),
+                    single_line: false,
+                    enabled: !ui.is_loading,
+                    ..Default::default()
+                },
+            )
         }
     });
 
@@ -181,14 +224,20 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     if let Some(field) = reason_field {
         text_children.push(field);
     }
-    let text = Column(Modifier::new().fill_max_width().gap(theme::spacing::MD)).with_children(text_children);
+    let text = Column(Modifier::new().fill_max_width().gap(theme::spacing::MD))
+        .with_children(text_children);
 
     let confirm_store = store.clone();
     let dialog_store = store.clone();
     let confirm = Button(
         Modifier::new(),
         move || {
-            if dialog_store.decline_invite.get().map(|d| d.is_loading).unwrap_or(true) {
+            if dialog_store
+                .decline_invite
+                .get()
+                .map(|d| d.is_loading)
+                .unwrap_or(true)
+            {
                 return;
             }
             submit_decline_invite(&dialog_store, block_checked, report_checked, reason.get());
@@ -202,7 +251,10 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             let is_loading = ui.is_loading;
             move || {
                 if is_loading {
-                    Row(Modifier::new().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+                    Row(Modifier::new()
+                        .gap(theme::spacing::SM)
+                        .align_items(AlignItems::CENTER))
+                    .child((
                         CircularProgressIndicator(
                             None,
                             CircularProgressIndicatorConfig {
@@ -256,8 +308,11 @@ pub fn action_list_item(
             ..Default::default()
         },
         || {
-            Box(Modifier::new().fill_max_size().align_items(AlignItems::CENTER).justify_content(JustifyContent::CENTER))
-                .child(Icon(icon).size(Sp(24.0)).color(th.on_secondary_container))
+            Box(Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(Icon(icon).size(Sp(24.0)).color(th.on_secondary_container))
         },
     );
     let row = ListItem(
@@ -324,11 +379,13 @@ pub fn room_actions_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 }
             },
         ));
-        content_children.push(HorizontalDivider(repose_material::material3::DividerConfig {
-            color: th.outline_variant,
-            thickness: Dp(1.0),
-            modifier: Modifier::new().padding_values(pad_hv(theme::spacing::LG, Dp::ZERO)),
-        }));
+        content_children.push(HorizontalDivider(
+            repose_material::material3::DividerConfig {
+                color: th.outline_variant,
+                thickness: Dp(1.0),
+                modifier: Modifier::new().padding_values(pad_hv(theme::spacing::LG, Dp::ZERO)),
+            },
+        ));
 
         let mut sheet_action = |icon: repose_material::Symbol, label: String, act: Rc<dyn Fn()>| {
             let store = store.clone();
@@ -414,9 +471,9 @@ pub fn room_actions_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         .with_children(content_children);
 
     ModalBottomSheet(
-        state,
+        state.clone(),
         Modifier::new(),
-        sheet_content,
+        scroll_sheet_content(&state, sheet_content),
         repose_material::material3::BottomSheetConfig::default(),
     )
 }

@@ -1,13 +1,12 @@
 use std::rc::Rc;
 
-use repose_core::prelude::*;
 use repose_core::FontWeight;
+use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
-    Button, CircularProgressIndicator, CircularProgressIndicatorConfig, Checkbox,
-    CheckboxConfig, IconButton, IconButtonConfig, InputChip, ModalBottomSheet, OutlinedTextField,
-    OutlinedTextFieldConfig,
-    SheetState, TextButton, chip_group_flow,
+    Button, Checkbox, CheckboxConfig, CircularProgressIndicator, CircularProgressIndicatorConfig,
+    IconButton, IconButtonConfig, InputChip, ModalBottomSheet, OutlinedTextField,
+    OutlinedTextFieldConfig, SheetState, TextButton, chip_group_flow,
 };
 use repose_ui::*;
 
@@ -81,15 +80,25 @@ pub fn start_chat_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         ));
     }
 
-    let content = Column(Modifier::new().fill_max_width().padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM)))
-        .with_children({
-            let mut children = vec![title];
-            children.extend(items);
-            children.push(Box(Modifier::new().height(theme::spacing::SM)));
-            children
-        });
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM)),
+    )
+    .with_children({
+        let mut children = vec![title];
+        children.extend(items);
+        children.push(Box(Modifier::new().height(theme::spacing::SM)));
+        children
+    });
 
-    ModalBottomSheet(state, Modifier::new(), content, repose_material::material3::BottomSheetConfig::default())
+    let content = super::sheets::scroll_sheet_content(&state, content);
+    ModalBottomSheet(
+        state,
+        Modifier::new(),
+        content,
+        repose_material::material3::BottomSheetConfig::default(),
+    )
 }
 
 pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
@@ -115,13 +124,13 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let alias = room_alias.get();
     let invitee_text = invitee_input.get();
     let invitee_list = invitees.get();
-    let can_add_invitee = is_matrix_user_id(&invitee_text) && !invitee_list.iter().any(|i| i == invitee_text.trim());
+    let can_add_invitee =
+        is_matrix_user_id(&invitee_text) && !invitee_list.iter().any(|i| i == invitee_text.trim());
     let can_create = !is_busy
         && (!name_text.trim().is_empty() || public)
         && (!public || (!alias.is_empty() && matches!(alias_check, AliasCheckState::Available)));
 
-    let title = Text(l10n::text("new_room_action"))
-        .size(th.typography.title_medium);
+    let title = Text(l10n::text("new_room_action")).size(th.typography.title_medium);
 
     let name_error = public && name_text.trim().is_empty();
     let name_field = OutlinedTextField(
@@ -142,7 +151,8 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             label: Some(l10n::text("name")),
             single_line: true,
             is_error: name_error,
-            supporting_text: name_error.then(|| l10n::text("room_name_is_required_for_public_rooms")),
+            supporting_text: name_error
+                .then(|| l10n::text("room_name_is_required_for_public_rooms")),
             ..Default::default()
         },
     );
@@ -160,7 +170,11 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         },
     );
 
-    let public_row = Row(Modifier::new().fill_max_width().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+    let public_row = Row(Modifier::new()
+        .fill_max_width()
+        .gap(theme::spacing::SM)
+        .align_items(AlignItems::CENTER))
+    .child((
         Checkbox(
             public,
             {
@@ -210,9 +224,16 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         OutlinedTextFieldConfig {
             label: Some(l10n::text("room_address")),
             single_line: true,
-            is_error: matches!(alias_check, AliasCheckState::Taken | AliasCheckState::Invalid),
+            is_error: matches!(
+                alias_check,
+                AliasCheckState::Taken | AliasCheckState::Invalid
+            ),
             prefix: Some("#".to_string()),
-            suffix: if server_domain.is_empty() { None } else { Some(format!(":{server_domain}")) },
+            suffix: if server_domain.is_empty() {
+                None
+            } else {
+                Some(format!(":{server_domain}"))
+            },
             supporting_text: match alias_check {
                 AliasCheckState::Unknown => None,
                 AliasCheckState::Checking => Some(l10n::text("checking_availability")),
@@ -270,22 +291,24 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             },
         )
     };
-    let invitee_row = Row(Modifier::new().fill_max_width().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
-        Box(Modifier::new().flex_grow(1.0).min_width(Dp(0.0))).child(
-            OutlinedTextField(
-                Modifier::new().fill_max_width(),
-                invitee_text,
-                {
-                    let invitee_input = invitee_input.clone();
-                    move |v: String| invitee_input.set(v)
-                },
-                OutlinedTextFieldConfig {
-                    label: Some(l10n::text("at_user_server_optional")),
-                    single_line: true,
-                    ..Default::default()
-                },
-            ),
-        ),
+    let invitee_row = Row(Modifier::new()
+        .fill_max_width()
+        .gap(theme::spacing::SM)
+        .align_items(AlignItems::CENTER))
+    .child((
+        Box(Modifier::new().flex_grow(1.0).min_width(Dp(0.0))).child(OutlinedTextField(
+            Modifier::new().fill_max_width(),
+            invitee_text,
+            {
+                let invitee_input = invitee_input.clone();
+                move |v: String| invitee_input.set(v)
+            },
+            OutlinedTextFieldConfig {
+                label: Some(l10n::text("at_user_server_optional")),
+                single_line: true,
+                ..Default::default()
+            },
+        )),
         invitee_add,
     ));
 
@@ -315,29 +338,28 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         ));
     }
 
-    let mut form_children: Vec<View> = vec![
-        title,
-        name_field,
-        topic_field,
-        public_row,
-    ];
+    let mut form_children: Vec<View> = vec![title, name_field, topic_field, public_row];
     form_children.extend(alias_children);
     form_children.push(invitee_row);
     if !invitee_chips.is_empty() {
-        form_children.push(chip_group_flow(Modifier::new().fill_max_width(), invitee_chips));
+        form_children.push(chip_group_flow(
+            Modifier::new().fill_max_width(),
+            invitee_chips,
+        ));
     }
     if let Some(error) = error {
-        form_children.push(
-            Text(error)
-                .size(th.typography.body_small)
-                .color(th.error),
-        );
+        form_children.push(Text(error).size(th.typography.body_small).color(th.error));
     }
 
-    let form = Column(Modifier::new().fill_max_width().gap(theme::spacing::MD)).with_children(form_children);
+    let form = Column(Modifier::new().fill_max_width().gap(theme::spacing::MD))
+        .with_children(form_children);
 
     let cancel_store = store.clone();
-    let actions = Row(Modifier::new().fill_max_width().justify_content(JustifyContent::END).gap(theme::spacing::SM)).child((
+    let actions = Row(Modifier::new()
+        .fill_max_width()
+        .justify_content(JustifyContent::END)
+        .gap(theme::spacing::SM))
+    .child((
         TextButton(
             Modifier::new(),
             {
@@ -382,7 +404,10 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             },
             move || {
                 if is_busy {
-                    Row(Modifier::new().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+                    Row(Modifier::new()
+                        .gap(theme::spacing::SM)
+                        .align_items(AlignItems::CENTER))
+                    .child((
                         CircularProgressIndicator(
                             None,
                             CircularProgressIndicatorConfig {
@@ -401,9 +426,21 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         ),
     ));
 
-    let content = Column(Modifier::new().fill_max_width().padding(theme::spacing::LG).gap(theme::spacing::MD)).child((form, actions));
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding(theme::spacing::LG)
+            .gap(theme::spacing::MD),
+    )
+    .child((form, actions));
 
-    ModalBottomSheet(state, Modifier::new(), content, repose_material::material3::BottomSheetConfig::default())
+    let content = super::sheets::scroll_sheet_content(&state, content);
+    ModalBottomSheet(
+        state,
+        Modifier::new(),
+        content,
+        repose_material::material3::BottomSheetConfig::default(),
+    )
 }
 
 fn is_matrix_user_id(value: &str) -> bool {

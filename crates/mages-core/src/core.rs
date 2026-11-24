@@ -22,8 +22,8 @@ use matrix_sdk::{
         },
         directory::{Filter, PublicRoomsChunk, RoomTypeFilter},
         events::{
-            AnyGlobalAccountDataEventContent, AnyMessageLikeEventContent, GlobalAccountDataEventType,
-            Mentions,
+            AnyGlobalAccountDataEventContent, AnyMessageLikeEventContent,
+            GlobalAccountDataEventType, Mentions,
             ignored_user_list::IgnoredUserListEventContent,
             invite_permission_config::InvitePermissionConfigEventContent,
             key::verification::request::ToDeviceKeyVerificationRequestEvent,
@@ -68,18 +68,18 @@ use serde_json;
 use tracing::warn;
 
 use crate::{
-    ActionAvailability, ActionPresentation, AttachmentInfo, AttachmentKind, DirectoryUser,
-    FfiError, FfiPushRuleKind, FfiRoomNotificationMode, ForwardResult, ImagePackSummary,
-    KnockRequestSummary, LinkPreview, MediaPreviewMode, MemberActionState, MemberSummary,
-    MessageActionState, MessageEvent, MutualRooms, OwnProfile, OwnReceipt, PasswordLoginKind,
-    PollDefinition, PredecessorRoomInfo, Presence, PresenceInfo, ProfileField, PublicRoom,
-    PublicRoomsPage, ReactionSummary, RecentEmojiEntry, RoomActionState, RoomCallState,
-    RoomDirectoryVisibility, RoomHistoryVisibility, RoomInfoSnapshot, RoomJoinRule, RoomListEntry,
-    RoomListMembership, RoomPowerLevelChanges, RoomPowerLevels, RoomPreview, RoomPreviewMembership,
-    RoomSummary, RoomTags, RoomUpgradeLinks, RoomHeroInfo, SearchHit, SearchPage, SeenByEntry,
-    SendState,
-    SendUpdate, SpaceChildInfo, SpaceHierarchyPage, SpaceInfo, SpaceParentInfo, SpaceSection,
-    SpaceUnread, SuccessorRoomInfo, ThreadPage, ThreadSummary, UnreadStats,
+    ActionAvailability, ActionPresentation, AttachmentInfo, AttachmentKind, DeviceSummary,
+    DirectoryUser, FfiError, FfiPushRuleKind, FfiRoomNotificationMode, ForwardResult,
+    ImagePackSummary, KnockRequestSummary, LinkPreview, MediaPreviewMode, MemberActionState,
+    MemberSummary, MessageActionState, MessageEvent, MutualRooms, OwnProfile, OwnReceipt,
+    PasswordLoginKind, PollDefinition, PredecessorRoomInfo, Presence, PresenceInfo, ProfileField,
+    ProgressObserver, PublicRoom, PublicRoomsPage, ReactionSummary, RecentEmojiEntry,
+    RecoveryState, RoomActionState, RoomCallState, RoomDirectoryVisibility, RoomHeroInfo,
+    RoomHistoryVisibility, RoomInfoSnapshot, RoomJoinRule, RoomListEntry, RoomListMembership,
+    RoomPowerLevelChanges, RoomPowerLevels, RoomPreview, RoomPreviewMembership, RoomSummary,
+    RoomTags, RoomUpgradeLinks, SearchHit, SearchPage, SeenByEntry, SendAttachmentRequest,
+    SendState, SendUpdate, SpaceChildInfo, SpaceHierarchyPage, SpaceInfo, SpaceParentInfo,
+    SpaceSection, SpaceUnread, SuccessorRoomInfo, ThreadPage, ThreadSummary, UnreadStats,
     VerificationInboxObserver, build_unstable_poll_content, latest_room_event_for,
     map_event_id_via_timeline, map_timeline_event, paginate_backwards_visible,
     search_hit_from_event, timeline_event_filter,
@@ -690,8 +690,8 @@ impl CoreClient {
         use matrix_sdk::ruma::{
             api::client::push::{delete_pushrule, set_pushrule},
             push::{
-                Action, EventMatchConditionData, NewConditionalPushRule, NewPushRule, PushCondition,
-                RuleKind, SoundTweakValue, Tweak,
+                Action, EventMatchConditionData, NewConditionalPushRule, NewPushRule,
+                PushCondition, RuleKind, SoundTweakValue, Tweak,
             },
         };
 
@@ -727,7 +727,10 @@ impl CoreClient {
             }
         } else if rule_exists {
             self.sdk
-                .send(delete_pushrule::v3::Request::new(RuleKind::Underride, rule_id))
+                .send(delete_pushrule::v3::Request::new(
+                    RuleKind::Underride,
+                    rule_id,
+                ))
                 .await
                 .ffi()?;
         }
@@ -1044,7 +1047,11 @@ impl CoreClient {
         };
 
         let rid = RoomId::parse(&room_id).map_err(|_| FfiError::Msg("invalid room id".into()))?;
-        let dir = if backward { Direction::Backward } else { Direction::Forward };
+        let dir = if backward {
+            Direction::Backward
+        } else {
+            Direction::Forward
+        };
         let ts = UInt::try_from(ts_ms.max(0) as u64)
             .map(MilliSecondsSinceUnixEpoch)
             .map_err(|_| FfiError::Msg("timestamp out of range".into()))?;
@@ -1095,10 +1102,8 @@ impl CoreClient {
             .item_by_event_id(&eid)
             .await
             .ok_or_else(|| FfiError::Msg("event not found".into()))?;
-        let edited = EditedContent::RoomMessage(text_content_no_rel(
-            &new_body,
-            formatted_body.as_deref(),
-        ));
+        let edited =
+            EditedContent::RoomMessage(text_content_no_rel(&new_body, formatted_body.as_deref()));
         tl.edit(&item.identifier(), edited).await.ffi()
     }
 
@@ -1324,6 +1329,9 @@ impl CoreClient {
             .map_err(|_| FfiError::Msg("invalid thread root event id".into()))?;
         let eid =
             EventId::parse(&event_id).map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        if eid == thread_id {
+            return Ok(());
+        }
         let room = self
             .sdk
             .get_room(&rid)
@@ -1333,9 +1341,13 @@ impl CoreClient {
         } else {
             ReceiptType::ReadPrivate
         };
-        room.send_single_receipt(receipt_type, ReceiptThread::Thread(thread_id.to_owned()), eid)
-            .await
-            .ffi()
+        room.send_single_receipt(
+            receipt_type,
+            ReceiptThread::Thread(thread_id.to_owned()),
+            eid,
+        )
+        .await
+        .ffi()
     }
 
     pub async fn mark_fully_read_at(
@@ -1493,6 +1505,47 @@ impl CoreClient {
             .await
             .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
         tl.paginate_forwards(count).await.ffi()
+    }
+
+    pub async fn room_events_around(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> Result<Vec<MessageEvent>, FfiError> {
+        let room_id = Self::parse_rid(&room_id)?;
+        let event_id = Self::parse_eid(&event_id)?;
+        let room = self
+            .sdk
+            .get_room(&room_id)
+            .ok_or_else(|| FfiError::Msg("room not found".into()))?;
+        let timeline = room
+            .timeline_builder()
+            .event_filter(timeline_event_filter)
+            .with_focus(TimelineFocus::Event {
+                target: event_id,
+                num_context_events: 30,
+                thread_mode: TimelineEventFocusThreadMode::Automatic {
+                    hide_threaded_events: false,
+                },
+            })
+            .build()
+            .await
+            .ffi()?;
+        let (items, _) = timeline.subscribe().await;
+        let me = self.user_id_str();
+        Ok(items
+            .iter()
+            .filter_map(|item| {
+                item.as_event().and_then(|event| {
+                    map_timeline_event(
+                        event,
+                        room_id.as_str(),
+                        Some(&item.unique_id().0.to_string()),
+                        &me,
+                    )
+                })
+            })
+            .collect())
     }
 
     pub async fn event_details(
@@ -2241,9 +2294,7 @@ impl CoreClient {
         }
     }
 
-    pub fn snapshot_history_visibility(
-        room: &matrix_sdk::Room,
-    ) -> Option<RoomHistoryVisibility> {
+    pub fn snapshot_history_visibility(room: &matrix_sdk::Room) -> Option<RoomHistoryVisibility> {
         use matrix_sdk::ruma::events::room::history_visibility::HistoryVisibility;
         Some(match room.history_visibility_or_default() {
             HistoryVisibility::Invited => RoomHistoryVisibility::Invited,
@@ -2962,6 +3013,47 @@ impl CoreClient {
             .is_ok()
     }
 
+    pub async fn devices(&self) -> Result<Vec<DeviceSummary>, FfiError> {
+        let devices = self
+            .sdk
+            .encryption()
+            .get_user_devices(self.sdk.user_id().or_ffi("no user")?)
+            .await
+            .ffi()?;
+        Ok(devices
+            .devices()
+            .map(|d| DeviceSummary {
+                device_id: d.device_id().to_string(),
+                display_name: d
+                    .display_name()
+                    .unwrap_or(d.device_id().as_str())
+                    .to_string(),
+                ed25519: d.ed25519_key().map(|k| k.to_base64()).unwrap_or_default(),
+                is_own: self.sdk.device_id() == Some(d.device_id()),
+                verified: d.is_verified(),
+            })
+            .collect())
+    }
+
+    pub fn recovery_state(&self) -> RecoveryState {
+        use matrix_sdk::encryption::recovery::RecoveryState as State;
+        match self.sdk.encryption().recovery().state() {
+            State::Disabled => RecoveryState::Disabled,
+            State::Enabled => RecoveryState::Enabled,
+            State::Incomplete => RecoveryState::Incomplete,
+            _ => RecoveryState::Unknown,
+        }
+    }
+
+    pub async fn recovery_key(&self, reset: bool) -> Result<String, FfiError> {
+        let recovery = self.sdk.encryption().recovery();
+        if reset {
+            recovery.reset_key().await.ffi()
+        } else {
+            recovery.enable().await.ffi()
+        }
+    }
+
     pub async fn backup_exists_on_server(&self, fetch: bool) -> bool {
         let backups = self.sdk.encryption().backups();
         if fetch {
@@ -3198,8 +3290,7 @@ impl CoreClient {
                 let mine = me
                     .map(|u| live.iter().any(|(sender, _)| *sender == u))
                     .unwrap_or(false);
-                let user_ids: Vec<String> =
-                    live.iter().map(|(u, _)| u.to_string()).collect();
+                let user_ids: Vec<String> = live.iter().map(|(u, _)| u.to_string()).collect();
                 out.push(ReactionSummary {
                     key: key.to_string(),
                     count,
@@ -3328,6 +3419,16 @@ impl CoreClient {
         let write: crate::image_packs::PackWrite = serde_json::from_str(&write_json)
             .map_err(|e| FfiError::Msg(format!("invalid image pack payload: {e}")))?;
         crate::image_packs::save_image_pack(&room, write).await
+    }
+
+    pub async fn write_room_image_pack(
+        &self,
+        room_id: String,
+        key: Option<String>,
+        write: crate::image_packs::PackWrite,
+    ) -> Result<String, FfiError> {
+        let room = self.require_room(&room_id)?;
+        crate::image_packs::write_room_image_pack(&room, key, write).await
     }
 
     pub async fn remove_image_pack(
@@ -3473,11 +3574,11 @@ impl CoreClient {
         animated: bool,
     ) -> Result<Vec<u8>, FfiError> {
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters, MediaThumbnailSettings};
-        use matrix_sdk::ruma::events::room::MediaSource;
         use matrix_sdk::ruma::OwnedMxcUri;
+        use matrix_sdk::ruma::events::room::MediaSource;
 
-        let uri = OwnedMxcUri::try_from(mxc_url)
-            .map_err(|_| FfiError::Msg("invalid mxc uri".into()))?;
+        let uri =
+            OwnedMxcUri::try_from(mxc_url).map_err(|_| FfiError::Msg("invalid mxc uri".into()))?;
         let settings = MediaThumbnailSettings {
             animated,
             ..MediaThumbnailSettings::new(width.into(), height.into())
@@ -3496,11 +3597,11 @@ impl CoreClient {
     /// Download full mxc media content (cached by the SDK when present).
     pub async fn media_bytes(&self, mxc_url: &str) -> Result<Vec<u8>, FfiError> {
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
-        use matrix_sdk::ruma::events::room::MediaSource;
         use matrix_sdk::ruma::OwnedMxcUri;
+        use matrix_sdk::ruma::events::room::MediaSource;
 
-        let uri = OwnedMxcUri::try_from(mxc_url)
-            .map_err(|_| FfiError::Msg("invalid mxc uri".into()))?;
+        let uri =
+            OwnedMxcUri::try_from(mxc_url).map_err(|_| FfiError::Msg("invalid mxc uri".into()))?;
         let request = MediaRequestParameters {
             source: MediaSource::Plain(uri),
             format: MediaFormat::File,
@@ -3518,31 +3619,30 @@ impl CoreClient {
         &self,
         attachment: &crate::types::AttachmentInfo,
     ) -> Result<Vec<u8>, FfiError> {
+        if let Some(encrypted) = &attachment.encrypted {
+            return self.encrypted_media_bytes(encrypted).await;
+        }
+        self.media_bytes(&attachment.mxc_uri).await
+    }
+
+    pub async fn encrypted_media_bytes(
+        &self,
+        encrypted: &crate::types::EncFile,
+    ) -> Result<Vec<u8>, FfiError> {
         use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
         use matrix_sdk::ruma::events::room::{EncryptedFile, MediaSource};
-        use matrix_sdk::ruma::OwnedMxcUri;
 
-        let source = match &attachment.encrypted {
-            Some(enc) => {
-                let file: EncryptedFile = serde_json::from_str(&enc.json).map_err(|e| {
-                    FfiError::Msg(format!("invalid encrypted file: {e}"))
-                })?;
-                MediaSource::Encrypted(Box::new(file))
-            }
-            None => MediaSource::Plain(
-                OwnedMxcUri::try_from(attachment.mxc_uri.as_str())
-                    .map_err(|_| FfiError::Msg("invalid mxc uri".into()))?,
-            ),
-        };
+        let file: EncryptedFile = serde_json::from_str(&encrypted.json)
+            .map_err(|error| FfiError::Msg(format!("invalid encrypted file: {error}")))?;
         let request = MediaRequestParameters {
-            source,
+            source: MediaSource::Encrypted(Box::new(file)),
             format: MediaFormat::File,
         };
         self.sdk
             .media()
             .get_media_content(&request, true)
             .await
-            .map_err(|e| FfiError::Msg(format!("attachment download failed: {e}")))
+            .ffi()
     }
 
     /// Send a pack image as a sticker. `info_json` is the pack's own `info`
@@ -3584,6 +3684,120 @@ impl CoreClient {
         }
 
         tl.send(content.into()).await.ffi().map(|_| ())
+    }
+
+    pub async fn send_voice_recording(
+        &self,
+        room_id: String,
+        wav: Vec<u8>,
+        duration_ms: u64,
+        waveform: Vec<f32>,
+        reply_to: Option<String>,
+        thread_root: Option<String>,
+    ) -> Result<(), FfiError> {
+        use matrix_sdk::attachment::{AttachmentConfig, AttachmentInfo, BaseAudioInfo};
+        let room = self.require_room(&room_id)?;
+        let info = BaseAudioInfo {
+            duration: Some(std::time::Duration::from_millis(duration_ms)),
+            size: matrix_sdk::ruma::UInt::new(wav.len() as u64),
+            waveform: Some(waveform),
+        };
+        let mut config = AttachmentConfig::new().info(AttachmentInfo::Voice(info));
+        if let Some(relation) = attachment_reply(reply_to, thread_root)? {
+            config = config.reply(Some(relation));
+        }
+        let mime = "audio/wav".parse().ffi()?;
+        if crate::queue_send_attachment(&room, "voice_message.wav".into(), mime, wav, config, None)
+            .await
+        {
+            Ok(())
+        } else {
+            Err(FfiError::Msg("voice message upload failed".into()))
+        }
+    }
+
+    pub async fn send_attachment_from_path(
+        &self,
+        request: SendAttachmentRequest,
+        progress: Option<Box<dyn ProgressObserver>>,
+    ) -> Result<(), FfiError> {
+        self.send_attachment_from_path_with_thread(request, progress, None)
+            .await
+    }
+
+    pub async fn send_attachment_from_path_with_thread(
+        &self,
+        request: SendAttachmentRequest,
+        progress: Option<Box<dyn ProgressObserver>>,
+        thread_root: Option<String>,
+    ) -> Result<(), FfiError> {
+        let SendAttachmentRequest {
+            room_id,
+            path,
+            mime,
+            filename,
+            caption,
+            formatted_caption,
+            reply_to_event_id,
+            voice_duration_ms,
+            voice_waveform,
+            is_voice,
+            txn_id,
+        } = request;
+        let rid = matrix_sdk::ruma::OwnedRoomId::try_from(room_id.as_str())
+            .map_err(|_| FfiError::Msg("invalid room id".into()))?;
+        let Some(room) = self.sdk.get_room(&rid) else {
+            return Err(FfiError::Msg("room not found".into()));
+        };
+        let data =
+            std::fs::read(&path).map_err(|e| FfiError::Msg(format!("cannot read {path}: {e}")))?;
+        let mime_type: mime::Mime = mime.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
+        let fname = filename.unwrap_or_else(|| {
+            std::path::Path::new(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".to_string())
+        });
+        use matrix_sdk::ruma::UInt;
+        use std::time::Duration;
+        let mut config = matrix_sdk::attachment::AttachmentConfig::new();
+        config = crate::with_uploaded_image_info(config, &data, &mime_type);
+        if mime_type.type_() == mime::AUDIO
+            && (is_voice == Some(true)
+                || voice_duration_ms.is_some()
+                || voice_waveform.as_ref().is_some_and(|w| !w.is_empty()))
+        {
+            let base = matrix_sdk::attachment::BaseAudioInfo {
+                duration: voice_duration_ms.map(Duration::from_millis),
+                size: UInt::new(data.len() as u64),
+                waveform: voice_waveform
+                    .map(|w| w.into_iter().map(|v| v.clamp(0.0, 1.0)).collect()),
+            };
+            if is_voice == Some(true) {
+                config = config.info(matrix_sdk::attachment::AttachmentInfo::Voice(base));
+            } else {
+                config = config.info(matrix_sdk::attachment::AttachmentInfo::Audio(base));
+            }
+        }
+        if let Some(c) = caption {
+            let text_content = if let Some(fc) = formatted_caption {
+                matrix_sdk::ruma::events::room::message::TextMessageEventContent::html(c, fc)
+            } else {
+                matrix_sdk::ruma::events::room::message::TextMessageEventContent::plain(c)
+            };
+            config = config.caption(Some(text_content));
+        }
+        if let Some(relation) = attachment_reply(reply_to_event_id, thread_root)? {
+            config = config.reply(Some(relation));
+        }
+        if let Some(t) = txn_id.filter(|t| !t.trim().is_empty()) {
+            config.txn_id = Some(t.into());
+        }
+        if crate::queue_send_attachment(&room, fname, mime_type, data, config, progress).await {
+            Ok(())
+        } else {
+            Err(FfiError::Msg("send failed".into()))
+        }
     }
 
     pub async fn ignored_users(&self) -> Result<Vec<String>, FfiError> {
@@ -3772,9 +3986,7 @@ impl CoreClient {
         let via = Self::parse_via_servers(via)?;
         let preview = self.sdk.get_room_preview(&target, via).await.ffi()?;
         let preview_heroes = match self.sdk.get_room(&preview.room_id) {
-            Some(room)
-                if matches!(room.state(), RoomState::Joined | RoomState::Banned) =>
-            {
+            Some(room) if matches!(room.state(), RoomState::Joined | RoomState::Banned) => {
                 Some(room.heroes().await)
             }
             _ => preview.heroes,
@@ -3817,21 +4029,28 @@ impl CoreClient {
         &self,
         room_ids: Vec<String>,
     ) -> Result<HashMap<String, Vec<RoomHeroInfo>>, FfiError> {
-        let fetches = room_ids.into_iter().filter_map(|id| {
-            let room_id = OwnedRoomId::try_from(id).ok()?;
-            self.sdk.get_room(&room_id)
-        }).map(|room| async move {
-            if !matches!(room.state(), RoomState::Joined | RoomState::Banned) {
-                return None;
-            }
-            let heroes = room.heroes().await;
-            if heroes.is_empty() {
-                return None;
-            }
-            let room_id = room.room_id().to_string();
-            Some((room_id, heroes.into_iter().map(ffi_hero_info).collect()))
-        });
-        Ok(futures_util::future::join_all(fetches).await.into_iter().flatten().collect())
+        let fetches = room_ids
+            .into_iter()
+            .filter_map(|id| {
+                let room_id = OwnedRoomId::try_from(id).ok()?;
+                self.sdk.get_room(&room_id)
+            })
+            .map(|room| async move {
+                if !matches!(room.state(), RoomState::Joined | RoomState::Banned) {
+                    return None;
+                }
+                let heroes = room.heroes().await;
+                if heroes.is_empty() {
+                    return None;
+                }
+                let room_id = room.room_id().to_string();
+                Some((room_id, heroes.into_iter().map(ffi_hero_info).collect()))
+            });
+        Ok(futures_util::future::join_all(fetches)
+            .await
+            .into_iter()
+            .flatten()
+            .collect())
     }
 
     /// Servers that can vouch for the local user when knocking on a
@@ -4670,7 +4889,10 @@ impl CoreClient {
                 world_readable: s.world_readable,
                 guest_can_join: s.guest_can_join,
                 suggested: suggested.get(s.room_id.as_str()).copied().unwrap_or(false),
-                via: via_by_child.get(s.room_id.as_str()).cloned().unwrap_or_default(),
+                via: via_by_child
+                    .get(s.room_id.as_str())
+                    .cloned()
+                    .unwrap_or_default(),
                 membership,
                 section_tag,
             });
@@ -5015,30 +5237,26 @@ impl CoreClient {
             _ => (true, true),
         };
 
-        let (status_emoji, status_text, call_joined_ts_ms) = match self
-            .sdk
-            .account()
-            .fetch_user_profile()
-            .await
-        {
-            Ok(profile) => {
-                let status = profile
-                    .get_static::<matrix_sdk::ruma::profile::Status>()
-                    .ok()
-                    .flatten();
-                let call = profile
-                    .get_static::<matrix_sdk::ruma::profile::Call>()
-                    .ok()
-                    .flatten();
-                (
-                    status.as_ref().map(|s| s.emoji.clone()),
-                    status.map(|s| s.text),
-                    call.and_then(|c| c.call_joined_ts)
-                        .map(|ts| i64::from(ts.get()) * 1000),
-                )
-            }
-            Err(_) => (None, None, None),
-        };
+        let (status_emoji, status_text, call_joined_ts_ms) =
+            match self.sdk.account().fetch_user_profile().await {
+                Ok(profile) => {
+                    let status = profile
+                        .get_static::<matrix_sdk::ruma::profile::Status>()
+                        .ok()
+                        .flatten();
+                    let call = profile
+                        .get_static::<matrix_sdk::ruma::profile::Call>()
+                        .ok()
+                        .flatten();
+                    (
+                        status.as_ref().map(|s| s.emoji.clone()),
+                        status.map(|s| s.text),
+                        call.and_then(|c| c.call_joined_ts)
+                            .map(|ts| i64::from(ts.get()) * 1000),
+                    )
+                }
+                Err(_) => (None, None, None),
+            };
 
         Ok(OwnProfile {
             user_id: user_id.to_string(),
@@ -5086,7 +5304,11 @@ impl CoreClient {
     }
 
     pub async fn clear_user_status(&self) -> Result<(), FfiError> {
-        self.sdk.account().clear_status().await.map_err(FfiError::from)
+        self.sdk
+            .account()
+            .clear_status()
+            .await
+            .map_err(FfiError::from)
     }
 
     pub async fn set_user_call(&self, joined_ts_ms: Option<i64>) -> Result<(), FfiError> {
@@ -5104,7 +5326,11 @@ impl CoreClient {
     }
 
     pub async fn clear_user_call(&self) -> Result<(), FfiError> {
-        self.sdk.account().clear_call().await.map_err(FfiError::from)
+        self.sdk
+            .account()
+            .clear_call()
+            .await
+            .map_err(FfiError::from)
     }
 
     /// Whether the homeserver lets this account set extended profile fields (MSC4133).
@@ -5573,6 +5799,31 @@ impl CoreClient {
         }
         snapshot
     }
+
+    pub async fn collect_media_items_public(
+        &self,
+        room_id: Option<String>,
+    ) -> Vec<crate::MediaItem> {
+        let rid = room_id.and_then(|id| matrix_sdk::ruma::OwnedRoomId::try_from(id.as_str()).ok());
+        crate::collect_media_items(&self.sdk, rid.as_deref(), None)
+            .await
+            .unwrap_or_default()
+    }
+
+    pub async fn clear_media_uris_public(&self, uris: Vec<String>) -> Result<(), FfiError> {
+        crate::clear_media_uris(&self.sdk, &uris).await
+    }
+
+    pub async fn clear_media_type_public(&self, kind: &str) -> Result<(), FfiError> {
+        let kind = match kind {
+            "image" => crate::MediaKind::Image,
+            "video" => crate::MediaKind::Video,
+            "audio" => crate::MediaKind::Audio,
+            "file" => crate::MediaKind::File,
+            _ => crate::MediaKind::Other,
+        };
+        crate::clear_media_type_for(&self.sdk, kind).await
+    }
 }
 
 pub fn map_send_queue_update(
@@ -5656,4 +5907,33 @@ pub fn room_call_is_audio(room: &matrix_sdk::Room) -> Option<bool> {
         )),
         matrix_sdk::CallIntentConsensus::None => None,
     }
+}
+
+fn attachment_reply(
+    reply_to: Option<String>,
+    thread_root: Option<String>,
+) -> Result<Option<matrix_sdk::room::reply::Reply>, FfiError> {
+    use matrix_sdk::{
+        room::reply::{EnforceThread, Reply},
+        ruma::events::room::message::{AddMentions, ReplyWithinThread},
+    };
+    let enforce_thread = if thread_root.is_some() {
+        EnforceThread::Threaded(if reply_to.is_some() {
+            ReplyWithinThread::Yes
+        } else {
+            ReplyWithinThread::No
+        })
+    } else {
+        EnforceThread::Unthreaded
+    };
+    reply_to
+        .or(thread_root)
+        .map(|target| {
+            Ok(Reply {
+                event_id: OwnedEventId::try_from(target).ffi()?,
+                enforce_thread,
+                add_mentions: AddMentions::Yes,
+            })
+        })
+        .transpose()
 }

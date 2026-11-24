@@ -149,7 +149,11 @@ pub fn latest_preview(entry: &RoomListEntry) -> RoomPreview {
     };
     match kind {
         LastMessageKind::Text => RoomPreview {
-            text: with_prefix(raw_body.map(trim).unwrap_or_else(|| l10n::text("no_messages_yet"))),
+            text: with_prefix(
+                raw_body
+                    .map(trim)
+                    .unwrap_or_else(|| l10n::text("no_messages_yet")),
+            ),
             icon: None,
         },
         LastMessageKind::Image => RoomPreview {
@@ -239,7 +243,10 @@ fn request_preview(store: &Store, mxc: &str) -> Option<repose_core::ImageHandle>
 }
 
 /// mxc ref + image fit for the preview thumbnail of media messages, if any.
-fn preview_thumbnail(store: &Store, entry: &RoomListEntry) -> Option<(repose_core::ImageHandle, ImageFit)> {
+fn preview_thumbnail(
+    store: &Store,
+    entry: &RoomListEntry,
+) -> Option<(repose_core::ImageHandle, ImageFit)> {
     if !allows_media_previews(store.settings.get().media_previews, entry.is_dm) {
         return None;
     }
@@ -247,7 +254,8 @@ fn preview_thumbnail(store: &Store, entry: &RoomListEntry) -> Option<(repose_cor
     match determine_message_type(entry) {
         LastMessageKind::Image => {
             let att = latest.attachment.as_ref()?;
-            let (mxc, encrypted) = match (&att.thumbnail_mxc_uri, att.thumbnail_encrypted.is_some()) {
+            let (mxc, encrypted) = match (&att.thumbnail_mxc_uri, att.thumbnail_encrypted.is_some())
+            {
                 (Some(thumb), true) => return None,
                 (Some(thumb), false) => (thumb, false),
                 (None, _) => (&att.mxc_uri, att.encrypted.is_some()),
@@ -286,7 +294,10 @@ fn hero_stack(store: &Store, heroes: &[mages_core::RoomHeroInfo]) -> View {
             let real_index = shown.len() - 1 - index;
             let x = step * real_index as f32;
             children.push(
-                Box(Modifier::new().absolute().offset(Some(Dp(x)), Some(Dp(4.0)), None, None)).child(
+                Box(Modifier::new()
+                    .absolute()
+                    .inset(Some(Dp(x)), Some(Dp(4.0)), None, None))
+                .child(
                     Box(Modifier::new()
                         .size(Dp(44.0), Dp(44.0))
                         .background(th.surface_container)
@@ -305,7 +316,10 @@ fn hero_stack(store: &Store, heroes: &[mages_core::RoomHeroInfo]) -> View {
         if overflow {
             let x = step * shown.len() as f32;
             children.push(
-                Box(Modifier::new().absolute().offset(Some(Dp(x)), Some(Dp(4.0)), None, None)).child(
+                Box(Modifier::new()
+                    .absolute()
+                    .inset(Some(Dp(x)), Some(Dp(4.0)), None, None))
+                .child(
                     Box(Modifier::new()
                         .size(Dp(44.0), Dp(44.0))
                         .background(th.surface_variant)
@@ -343,16 +357,17 @@ pub fn room_list_item(
         .get(&entry.room_id)
         .cloned()
         .unwrap_or_default();
-    let heroes: Vec<mages_core::RoomHeroInfo> = if store.settings.get().show_room_list_heroes && !entry.is_dm {
-        store
-            .room_heroes
-            .get()
-            .get(&entry.room_id)
-            .cloned()
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+    let heroes: Vec<mages_core::RoomHeroInfo> =
+        if store.settings.get().show_room_list_heroes && !entry.is_dm {
+            store
+                .room_heroes
+                .get()
+                .get(&entry.room_id)
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
 
     let avatar_badge: Option<View> = if show_count && unread > 0 {
         Some(unread_badge_count(unread))
@@ -384,28 +399,44 @@ pub fn room_list_item(
     let mut avatar_children: Vec<View> = vec![base];
     if let Some(badge) = avatar_badge {
         avatar_children.push(
-            Box(Modifier::new().absolute().offset(Some(badge_x), Some(Dp(-2.0)), None, None))
-                .child(badge),
+            Box(Modifier::new()
+                .absolute()
+                .inset(Some(badge_x), Some(Dp(-2.0)), None, None))
+            .child(badge),
         );
     }
     if !parent_spaces.is_empty() {
         avatar_children.push(
-            Box(Modifier::new().absolute().offset(Some(badge_x), Some(Dp(34.0)), None, None))
+            Box(Modifier::new()
+                .absolute()
+                .inset(Some(badge_x), Some(Dp(34.0)), None, None))
+            .child(
+                Box(Modifier::new()
+                    .size(Dp(18.0), Dp(18.0))
+                    .background(th.surface_container)
+                    .clip_rounded(Dp(9.0))
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER))
                 .child(
-                    Box(Modifier::new()
-                        .size(Dp(18.0), Dp(18.0))
-                        .background(th.surface_container)
-                        .clip_rounded(Dp(9.0))
-                        .align_items(AlignItems::CENTER)
-                        .justify_content(JustifyContent::CENTER))
-                    .child(Icon(Symbols::workspaces).size(Sp(11.0)).color(th.on_surface_variant)),
+                    Icon(Symbols::workspaces)
+                        .size(Sp(11.0))
+                        .color(th.on_surface_variant),
                 ),
+            ),
         );
     }
-    let avatar_or_heroes = ZStack(Modifier::new().height(Dp(52.0))).with_children(avatar_children);
+    let avatar_or_heroes = ZStack(
+        Modifier::new()
+            .size(Dp(base_width), Dp(52.0))
+            .flex_shrink(0.0),
+    )
+    .with_children(avatar_children);
 
     let leading = if selection_mode {
-        Row(Modifier::new().gap(theme::spacing::SM).align_items(AlignItems::CENTER)).child((
+        Row(Modifier::new()
+            .gap(theme::spacing::SM)
+            .align_items(AlignItems::CENTER))
+        .child((
             Checkbox(
                 selected,
                 |_| {},
@@ -440,31 +471,39 @@ pub fn room_list_item(
     }
     if entry.is_dm {
         let status_line = [
-            entry.peer_status_emoji.as_deref().filter(|s| !s.trim().is_empty()),
-            entry.peer_status_text.as_deref().filter(|s| !s.trim().is_empty()),
+            entry
+                .peer_status_emoji
+                .as_deref()
+                .filter(|s| !s.trim().is_empty()),
+            entry
+                .peer_status_text
+                .as_deref()
+                .filter(|s| !s.trim().is_empty()),
         ]
         .into_iter()
         .flatten()
         .collect::<Vec<_>>()
         .join(" ");
         if !status_line.is_empty() {
-            name_row.push(
-                Surface(
-                    SurfaceConfig {
-                        color: th.surface_variant,
-                        shape_radius: th.shapes.extra_small,
-                        ..Default::default()
-                    },
-                    move || {
-                        Text(status_line)
-                            .size(th.typography.label_small)
-                            .color(th.on_surface_variant)
-                            .max_lines(1)
-                            .overflow_ellipsize()
-                            .modifier(Modifier::new().max_width(Dp(140.0)).padding_values(pad_hv(Dp(6.0), Dp(2.0))))
-                    },
-                ),
-            );
+            name_row.push(Surface(
+                SurfaceConfig {
+                    color: th.surface_variant,
+                    shape_radius: th.shapes.extra_small,
+                    ..Default::default()
+                },
+                move || {
+                    Text(status_line)
+                        .size(th.typography.label_small)
+                        .color(th.on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize()
+                        .modifier(
+                            Modifier::new()
+                                .max_width(Dp(140.0))
+                                .padding_values(pad_hv(Dp(6.0), Dp(2.0))),
+                        )
+                },
+            ));
         }
         if entry.peer_call_joined_ts_ms.is_some() {
             name_row.push(Icon(Symbols::call).size(Sp(14.0)).color(th.primary));
@@ -497,11 +536,17 @@ pub fn room_list_item(
             }
         }
     }
-    let name_row = Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).with_children(name_row);
+    let name_row =
+        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).with_children(name_row);
 
     let preview = latest_preview(entry);
     let preview_line: View = if let Some(draft) = draft {
-        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0)).flex_grow(1.0).min_width(Dp(0.0))).child((
+        Row(Modifier::new()
+            .align_items(AlignItems::CENTER)
+            .gap(Dp(4.0))
+            .flex_grow(1.0)
+            .min_width(Dp(0.0)))
+        .child((
             Text(l10n::text("draft_prefix"))
                 .size(th.typography.body_medium)
                 .color(th.tertiary)
@@ -518,8 +563,13 @@ pub fn room_list_item(
         let thumbnail = preview_thumbnail(store, entry);
         if let Some((handle, fit)) = thumbnail {
             children.push(
-                Image(Modifier::new().size(Dp(20.0), Dp(20.0)).clip_rounded(Dp(4.0)), handle)
-                    .image_fit(fit),
+                Image(
+                    Modifier::new()
+                        .size(Dp(20.0), Dp(20.0))
+                        .clip_rounded(Dp(4.0)),
+                    handle,
+                )
+                .image_fit(fit),
             );
         } else if let Some(icon) = preview.icon {
             children.push(Icon(icon).size(Sp(14.0)).color(th.on_surface_variant));
@@ -541,8 +591,12 @@ pub fn room_list_item(
                 .overflow_ellipsize()
                 .modifier(Modifier::new().flex_shrink(1.0).min_width(Dp(0.0))),
         );
-        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0)).flex_grow(1.0).min_width(Dp(0.0)))
-            .with_children(children)
+        Row(Modifier::new()
+            .align_items(AlignItems::CENTER)
+            .gap(Dp(4.0))
+            .flex_grow(1.0)
+            .min_width(Dp(0.0)))
+        .with_children(children)
     };
 
     let time_str = entry
@@ -564,17 +618,19 @@ pub fn room_list_item(
         );
     }
 
-    let row_content = Row(
-        Modifier::new()
-            .fill_max_width()
-            .padding(theme::spacing::LG)
-            .gap(theme::spacing::MD)
-            .align_items(AlignItems::CENTER),
-    )
+    let row_content = Row(Modifier::new()
+        .fill_max_width()
+        .padding_values(pad_hv(theme::spacing::LG, theme::spacing::MD))
+        .gap(theme::spacing::MD)
+        .align_items(AlignItems::CENTER))
     .child((
         leading,
-        Column(Modifier::new().flex_grow(1.0).min_width(Dp(0.0)).gap(Dp(2.0))).child((name_row, preview_line)),
-        Row(Modifier::new().align_items(AlignItems::CENTER).gap(theme::spacing::SM)).with_children(trailing),
+        Column(Modifier::new().weight(1.0).min_width(Dp::ZERO).gap(Dp(2.0)))
+            .child((name_row, preview_line)),
+        Row(Modifier::new()
+            .align_items(AlignItems::CENTER)
+            .gap(theme::spacing::SM))
+        .with_children(trailing),
     ));
 
     let background = if selected {
@@ -595,21 +651,24 @@ pub fn room_list_item(
     let m = match on_long_click {
         Some(long_click) => {
             let on_click_inner = on_click.clone();
-            Modifier::new()
-                .fill_max_width()
-                .combined_clickable(true, None, None, None, move || (*on_click_inner)(), Some(move || (*long_click)()), None::<fn()>)
+            Modifier::new().fill_max_width().combined_clickable(
+                true,
+                None,
+                None,
+                None,
+                move || (*on_click_inner)(),
+                Some(move || (*long_click)()),
+                None::<fn()>,
+            )
         }
-        None => Modifier::new().fill_max_width().clickable_ext(true, None, None, move || (*on_click)()),
+        None => Modifier::new()
+            .fill_max_width()
+            .clickable_ext(true, None, None, move || (*on_click)()),
     };
     Box(m).child(content)
 }
 
-pub fn invite_list_item(
-    store: &Store,
-    entry: &RoomListEntry,
-    on_accept: Rc<dyn Fn()>,
-    on_decline: Rc<dyn Fn()>,
-) -> View {
+pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn()>) -> View {
     let th = theme();
     let avatar_view = avatar(
         store,
@@ -619,68 +678,47 @@ pub fn invite_list_item(
         th.primary_container,
         th.on_primary_container,
     );
-    let accept = on_accept.clone();
-    let decline = on_decline.clone();
     Surface(
         SurfaceConfig {
             color: th.surface_container,
             shape_radius: Dp(3.0),
             tonal_elevation: Dp(3.0),
-            modifier: Modifier::new().fill_max_width(),
+            modifier: Modifier::new().fill_max_width().on_click(move || on_open()),
             ..Default::default()
         },
         move || {
-        let invite_row = Row(
-            Modifier::new()
+            let invite_row = Row(Modifier::new()
                 .fill_max_width()
-                .padding(theme::spacing::LG)
+                .padding_values(pad_hv(theme::spacing::LG, theme::spacing::MD))
                 .gap(theme::spacing::MD)
-                .align_items(AlignItems::CENTER),
-        )
-        .child((
-            avatar_view,
-            Column(Modifier::new().flex_grow(1.0).min_width(Dp(0.0))).with_children({
-                let mut col = vec![
-                    Text(entry.name.clone())
-                        .size(th.typography.body_large)
-                        .font_weight(FontWeight::SEMI_BOLD)
-                        .max_lines(1)
-                        .overflow_ellipsize(),
-                    Box(Modifier::new().height(Dp(2.0))),
-                    Text(l10n::text("invited_you_to_join"))
-                        .size(th.typography.body_medium)
-                        .color(th.on_surface_variant),
-                ];
-                if let Some(topic) = entry.topic.clone().filter(|t| !t.trim().is_empty()) {
-                    col.push(
-                        Text(topic)
-                            .size(th.typography.body_small)
-                            .color(th.on_surface_variant)
+                .align_items(AlignItems::CENTER))
+            .child((
+                avatar_view,
+                Column(Modifier::new().flex_grow(1.0).min_width(Dp(0.0))).with_children({
+                    let mut col = vec![
+                        Text(entry.name.clone())
+                            .size(th.typography.body_large)
+                            .font_weight(FontWeight::SEMI_BOLD)
                             .max_lines(1)
                             .overflow_ellipsize(),
-                    );
-                }
-                col
-            }),
-            Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
-                TextButton(
-                    Modifier::new(),
-                    move || (*decline)(),
-                    ButtonConfig {
-                        content_color: Some(th.error),
-                        ..Default::default()
-                    },
-                    || Text(l10n::text("decline")),
-                ),
-                Button(
-                    Modifier::new(),
-                    move || (*accept)(),
-                    ButtonConfig::default(),
-                    || Text(l10n::text("accept")),
-                ),
-            )),
-        ));
-        invite_row
-    },
+                        Box(Modifier::new().height(Dp(2.0))),
+                        Text(l10n::text("invited_you_to_join"))
+                            .size(th.typography.body_medium)
+                            .color(th.on_surface_variant),
+                    ];
+                    if let Some(topic) = entry.topic.clone().filter(|t| !t.trim().is_empty()) {
+                        col.push(
+                            Text(topic)
+                                .size(th.typography.body_small)
+                                .color(th.on_surface_variant)
+                                .max_lines(1)
+                                .overflow_ellipsize(),
+                        );
+                    }
+                    col
+                }),
+            ));
+            invite_row
+        },
     )
 }

@@ -36,10 +36,10 @@ use tracing::{trace, warn};
 
 #[cfg(target_os = "android")]
 mod android_tls;
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-mod desktop_location;
 mod auto_download;
 mod core;
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+mod desktop_location;
 pub mod driver;
 mod errors;
 mod image_packs;
@@ -49,12 +49,13 @@ pub mod qr_login;
 mod sections;
 mod types;
 mod verification_flow;
+pub use verification_flow::{EmojiEntry, VerifEvent};
 
 pub use core::{CoreClient, TimelineManager};
+pub use image_packs::{PackImageDraft, PackWrite, suggest_image_shortcodes};
 pub use types::*;
 
 use errors::{IntoFfi, OptionFfi};
-
 
 use matrix_sdk::{
     Client as SdkClient, Room,
@@ -71,8 +72,8 @@ use matrix_sdk_ui::{
     eyeball_im::VectorDiff,
     notification_client::NotificationEvent,
     timeline::{
-        EventSendState, EventTimelineItem, MsgLikeContent, MsgLikeKind, Timeline,
-        TimelineItem, TimelineItemContent,
+        EventSendState, EventTimelineItem, MsgLikeContent, MsgLikeKind, Timeline, TimelineItem,
+        TimelineItemContent,
     },
 };
 
@@ -188,7 +189,7 @@ fn decode_upright_image(data: &[u8]) -> Option<image::DynamicImage> {
     Some(image)
 }
 
-async fn queue_send_attachment(
+pub(crate) async fn queue_send_attachment(
     room: &Room,
     filename: String,
     mime_type: Mime,
@@ -374,9 +375,8 @@ pub(crate) async fn expire_media_cache(
 ) -> Result<(), matrix_sdk::Error> {
     apply_policy_and_restore(
         sdk,
-        MediaRetentionPolicy::empty().with_last_access_expiry(Some(Duration::from_secs(
-            days.min(3650) * 86_400,
-        ))),
+        MediaRetentionPolicy::empty()
+            .with_last_access_expiry(Some(Duration::from_secs(days.min(3650) * 86_400))),
     )
     .await
 }
@@ -958,7 +958,11 @@ fn map_timeline_event(
             body = String::new();
             event_type = EventType::CallInvite;
         }
-        TimelineItemContent::RtcNotification { call_intent, declined_by, .. } => {
+        TimelineItemContent::RtcNotification {
+            call_intent,
+            declined_by,
+            ..
+        } => {
             call_type = match call_intent {
                 Some(CallIntent::Video) => Some("video".to_owned()),
                 Some(CallIntent::Audio) => Some("audio".to_owned()),
@@ -1025,6 +1029,10 @@ fn map_timeline_event(
         attachment,
         sticker,
         thread_root_event_id,
+        thread_reply_count: ev
+            .content()
+            .thread_summary()
+            .map(|summary| summary.num_replies),
         is_edited,
         poll_data,
         reactions,
@@ -1454,10 +1462,17 @@ pub(crate) async fn collect_room_media(
     store: &DynEventCacheStore,
     room_id: &RoomId,
 ) -> Result<RoomMedia, FfiError> {
-    let mut media = RoomMedia { messages: 0, files: 0, uris: Vec::new() };
+    let mut media = RoomMedia {
+        messages: 0,
+        files: 0,
+        uris: Vec::new(),
+    };
 
     for (event_type, is_message) in [("m.room.message", true), ("m.sticker", false)] {
-        let events = store.get_room_events(room_id, Some(event_type), None).await.ffi()?;
+        let events = store
+            .get_room_events(room_id, Some(event_type), None)
+            .await
+            .ffi()?;
         for event in &events {
             if is_message {
                 media.messages += 1;
@@ -1492,8 +1507,9 @@ pub(crate) async fn collect_media_items(
             return Ok(Vec::new());
         };
         let store = match state {
-            EventCacheStoreLockState::Clean(store)
-            | EventCacheStoreLockState::Dirty(store) => store,
+            EventCacheStoreLockState::Clean(store) | EventCacheStoreLockState::Dirty(store) => {
+                store
+            }
         };
 
         for room_id in &room_ids {
@@ -1517,9 +1533,10 @@ pub(crate) async fn collect_media_items(
     let mut seen = std::collections::HashSet::new();
     sources.retain(|item| seen.insert(item.uri.clone()));
 
-    let uris = media_store_uris(sources.iter().flat_map(|item| {
-        std::iter::once(item.uri.as_str()).chain(item.thumbnail_uri.as_deref())
-    }));
+    let uris =
+        media_store_uris(sources.iter().flat_map(|item| {
+            std::iter::once(item.uri.as_str()).chain(item.thumbnail_uri.as_deref())
+        }));
     let sizes: HashMap<String, u64> = media_sizes_of(sdk, &uris)
         .await
         .into_iter()
@@ -1571,10 +1588,7 @@ fn media_item_uris(item: &MediaItem) -> Vec<String> {
     uris
 }
 
-pub(crate) async fn clear_media_type_for(
-    sdk: &SdkClient,
-    kind: MediaKind,
-) -> Result<(), FfiError> {
+pub(crate) async fn clear_media_type_for(sdk: &SdkClient, kind: MediaKind) -> Result<(), FfiError> {
     let items = collect_media_items(sdk, None, Some(kind)).await?;
     let uris: Vec<String> = items.iter().flat_map(media_item_uris).collect();
     clear_media_uris(sdk, &uris).await
@@ -1597,7 +1611,9 @@ pub fn media_store_uris<'a>(uris: impl IntoIterator<Item = &'a str>) -> Vec<Owne
     let mut uris: Vec<&str> = uris.into_iter().collect();
     uris.sort_unstable();
     uris.dedup();
-    uris.into_iter().filter_map(|uri| OwnedMxcUri::try_from(uri).ok()).collect()
+    uris.into_iter()
+        .filter_map(|uri| OwnedMxcUri::try_from(uri).ok())
+        .collect()
 }
 
 pub(crate) async fn media_sizes_of(
@@ -1609,7 +1625,12 @@ pub(crate) async fn media_sizes_of(
     }
 
     match sdk.media_store().lock().await {
-        Ok(store) => store.media_sizes(uris).await.unwrap_or_default().into_iter().collect(),
+        Ok(store) => store
+            .media_sizes(uris)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect(),
         Err(_) => Vec::new(),
     }
 }
@@ -1642,10 +1663,16 @@ fn media_of(
                 StickerMediaSource::Encrypted(file) => file.url.to_string(),
                 _ => return None,
             }];
-            uris.extend(content.info.thumbnail_source.as_ref().map(|source| match source {
-                MediaSource::Plain(url) => url.to_string(),
-                MediaSource::Encrypted(file) => file.url.to_string(),
-            }));
+            uris.extend(
+                content
+                    .info
+                    .thumbnail_source
+                    .as_ref()
+                    .map(|source| match source {
+                        MediaSource::Plain(url) => url.to_string(),
+                        MediaSource::Encrypted(file) => file.url.to_string(),
+                    }),
+            );
             Some((MediaKind::Other, uris))
         }
         _ => None,
@@ -1686,50 +1713,53 @@ fn media_item_of(
     let (kind, body, (uri, thumbnail_uri)) = match event {
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::RoomMessage(message)) => {
             let content = &message.as_original()?.content;
-            let (kind, body, content): (MediaKind, String, &dyn MediaEventContent) =
-                match &content.msgtype {
-                    MessageType::Image(content) => (
-                        MediaKind::Image,
-                        content
-                            .filename
-                            .clone()
-                            .unwrap_or_else(|| content.body.clone()),
-                        content,
-                    ),
-                    MessageType::Video(content) => (
-                        MediaKind::Video,
-                        content
-                            .filename
-                            .clone()
-                            .unwrap_or_else(|| content.body.clone()),
-                        content,
-                    ),
-                    MessageType::Audio(content) => (
-                        MediaKind::Audio,
-                        content
-                            .filename
-                            .clone()
-                            .unwrap_or_else(|| content.body.clone()),
-                        content,
-                    ),
-                    MessageType::File(content) => (
-                        MediaKind::File,
-                        content
-                            .filename
-                            .clone()
-                            .unwrap_or_else(|| content.body.clone()),
-                        content,
-                    ),
-                    MessageType::Location(content) => {
-                        (MediaKind::Other, content.body.clone(), content)
-                    }
-                    _ => return None,
-                };
+            let (kind, body, content): (MediaKind, String, &dyn MediaEventContent) = match &content
+                .msgtype
+            {
+                MessageType::Image(content) => (
+                    MediaKind::Image,
+                    content
+                        .filename
+                        .clone()
+                        .unwrap_or_else(|| content.body.clone()),
+                    content,
+                ),
+                MessageType::Video(content) => (
+                    MediaKind::Video,
+                    content
+                        .filename
+                        .clone()
+                        .unwrap_or_else(|| content.body.clone()),
+                    content,
+                ),
+                MessageType::Audio(content) => (
+                    MediaKind::Audio,
+                    content
+                        .filename
+                        .clone()
+                        .unwrap_or_else(|| content.body.clone()),
+                    content,
+                ),
+                MessageType::File(content) => (
+                    MediaKind::File,
+                    content
+                        .filename
+                        .clone()
+                        .unwrap_or_else(|| content.body.clone()),
+                    content,
+                ),
+                MessageType::Location(content) => (MediaKind::Other, content.body.clone(), content),
+                _ => return None,
+            };
             (kind, body, media_sources(content)?)
         }
         AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Sticker(sticker)) => {
             let content = &sticker.as_original()?.content;
-            (MediaKind::Image, content.body.clone(), media_sources(content)?)
+            (
+                MediaKind::Image,
+                content.body.clone(),
+                media_sources(content)?,
+            )
         }
         _ => return None,
     };
@@ -1835,10 +1865,7 @@ fn is_call_noise(event: &AnySyncTimelineEvent) -> bool {
         || (ty.starts_with("m.call.") && !ty.contains("notify") && !ty.contains("hangup"))
 }
 
-pub fn timeline_event_filter(
-    event: &AnySyncTimelineEvent,
-    rules: &RoomVersionRules,
-) -> bool {
+pub fn timeline_event_filter(event: &AnySyncTimelineEvent, rules: &RoomVersionRules) -> bool {
     default_event_filter(event, rules) && !is_call_noise(event)
 }
 
@@ -2137,10 +2164,7 @@ fn try_map_timeline_event(
                     MessageType::Emote(_) => msgtype = Some("m.emote".to_owned()),
                     MessageType::Location(_) => msgtype = Some("m.location".to_owned()),
                     other => {
-                        trace!(
-                            "Unknown m.room.message msgtype: {}",
-                            other.msgtype()
-                        );
+                        trace!("Unknown m.room.message msgtype: {}", other.msgtype());
                     }
                 }
             }
@@ -2443,9 +2467,7 @@ fn _mxc_from_media_source(src: &matrix_sdk::ruma::events::room::MediaSource) -> 
     }
 }
 
-pub fn missing_reply_event_id(
-    ev: &EventTimelineItem,
-) -> Option<matrix_sdk::ruma::OwnedEventId> {
+pub fn missing_reply_event_id(ev: &EventTimelineItem) -> Option<matrix_sdk::ruma::OwnedEventId> {
     if !ev.is_remote_event() {
         return None;
     }
@@ -3249,9 +3271,8 @@ pub async fn open_account(
         None
     } else {
         Some(
-            platform::search_index_config(&store_dir_path).ok_or_else(|| {
-                FfiError::Msg("failed to configure search index store".into())
-            })?,
+            platform::search_index_config(&store_dir_path)
+                .ok_or_else(|| FfiError::Msg("failed to configure search index store".into()))?,
         )
     };
 
@@ -3318,7 +3339,10 @@ pub async fn persist_session(core: &CoreClient, store_dir: &std::path::Path) {
 /// Everything that must happen after a successful login before the UI can
 /// leave the sign-in screen. Mirrors the old FFI `finish_login_setup`.
 pub async fn post_login_setup(core: &CoreClient, store_dir: &std::path::Path) {
-    core.sdk.encryption().wait_for_e2ee_initialization_tasks().await;
+    core.sdk
+        .encryption()
+        .wait_for_e2ee_initialization_tasks()
+        .await;
     core.ensure_sync_service().await;
     if let Err(e) = core.sdk.event_cache().subscribe() {
         warn!("event_cache.subscribe() failed after login: {e:?}");
@@ -3396,7 +3420,9 @@ pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> 
             }
         }
     } else {
-        core.sdk.restore_session(MatrixSession { meta, tokens }).await
+        core.sdk
+            .restore_session(MatrixSession { meta, tokens })
+            .await
     };
 
     match result {
@@ -3420,7 +3446,9 @@ pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> 
         }
         Err(e) => {
             if is_hard_auth_error(&e) {
-                warn!("restore_session failed with a hard auth error: {e:?}; removing session file");
+                warn!(
+                    "restore_session failed with a hard auth error: {e:?}; removing session file"
+                );
                 platform::remove_session_file(store_dir);
                 return RestoreOutcome::Invalidated {
                     message: format!("session expired; sign in again"),
@@ -3453,13 +3481,19 @@ pub fn spawn_session_supervision(core: std::sync::Arc<CoreClient>, store_dir: st
                     if !info.soft_logout {
                         warn!(
                             "hard token invalidation for {}; removing session file",
-                            core.sdk.user_id().map(|u| u.to_string()).unwrap_or_default()
+                            core.sdk
+                                .user_id()
+                                .map(|u| u.to_string())
+                                .unwrap_or_default()
                         );
                         platform::remove_session_file(&store_dir);
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                    warn!(skipped, "session-change updates lagged; a token refresh may have been missed");
+                    warn!(
+                        skipped,
+                        "session-change updates lagged; a token refresh may have been missed"
+                    );
                 }
                 Err(e) => {
                     warn!("session-change subscription ended: {e:?}");
@@ -3492,12 +3526,11 @@ pub async fn password_login(
 
     let trimmed = identifier.trim();
     let builder = match kind {
-        PasswordLoginKind::Username => {
-            core.sdk
-                .matrix_auth()
-                .login_username(trimmed, password)
-                .initial_device_display_name("Mages")
-        }
+        PasswordLoginKind::Username => core
+            .sdk
+            .matrix_auth()
+            .login_username(trimmed, password)
+            .initial_device_display_name("Mages"),
         PasswordLoginKind::Email => core
             .sdk
             .matrix_auth()
@@ -3545,20 +3578,21 @@ pub async fn probe_homeserver(
     let probe = open_account(homeserver_url, base_store_dir, Some(&probe_id), proxy, None).await?;
     let core = probe.core;
 
-    let (supports_sso, supports_password) =
-        match core.sdk.matrix_auth().get_login_types().await {
-            Ok(resp) => {
-                use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
-                (
-                    resp.flows.iter().any(|f| matches!(f, LoginType::Sso(_))),
-                    resp.flows.iter().any(|f| matches!(f, LoginType::Password(_))),
-                )
-            }
-            Err(e) => {
-                warn!("get_login_types failed: {e:?}");
-                (false, false)
-            }
-        };
+    let (supports_sso, supports_password) = match core.sdk.matrix_auth().get_login_types().await {
+        Ok(resp) => {
+            use matrix_sdk::ruma::api::client::session::get_login_types::v3::LoginType;
+            (
+                resp.flows.iter().any(|f| matches!(f, LoginType::Sso(_))),
+                resp.flows
+                    .iter()
+                    .any(|f| matches!(f, LoginType::Password(_))),
+            )
+        }
+        Err(e) => {
+            warn!("get_login_types failed: {e:?}");
+            (false, false)
+        }
+    };
 
     let supports_oauth = match core.sdk.oauth().server_metadata().await {
         Ok(_) => true,
@@ -3590,9 +3624,9 @@ pub async fn login_oauth_loopback(
     device_name: Option<String>,
     open_url: impl FnOnce(String) + Send + 'static,
 ) -> Result<(), FfiError> {
-    use matrix_sdk::utils::local_server::{LocalServerBuilder, LocalServerIpAddress};
-    use matrix_sdk::utils::UrlOrQuery;
     use matrix_sdk::authentication::oauth::ClientRegistrationData;
+    use matrix_sdk::utils::UrlOrQuery;
+    use matrix_sdk::utils::local_server::{LocalServerBuilder, LocalServerIpAddress};
 
     let oauth = core.sdk.oauth();
     let (redirect_uri, server_handle) = LocalServerBuilder::new()

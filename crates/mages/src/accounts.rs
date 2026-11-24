@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use serde::{Deserialize, Serialize};
 
@@ -8,6 +11,20 @@ pub struct StoredAccount {
     pub user_id: String,
     pub homeserver: String,
     pub added_at_ms: u64,
+    #[serde(default = "share_history_default")]
+    pub share_history_on_invite: bool,
+    #[serde(default)]
+    pub room_privacy: HashMap<String, RoomPrivacy>,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+pub struct RoomPrivacy {
+    pub read_receipts: Option<bool>,
+    pub typing: Option<bool>,
+}
+
+fn share_history_default() -> bool {
+    true
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -80,7 +97,10 @@ pub fn migrate_legacy(base: &Path) -> Option<()> {
     let accounts_root = base.join("accounts");
     let legacy_dir = accounts_root.join("mages_legacy");
     if let Err(e) = std::fs::create_dir_all(&legacy_dir) {
-        log::error!("legacy migration: cannot create {}: {e}", legacy_dir.display());
+        log::error!(
+            "legacy migration: cannot create {}: {e}",
+            legacy_dir.display()
+        );
         return None;
     }
 
@@ -122,6 +142,8 @@ pub fn migrate_legacy(base: &Path) -> Option<()> {
             user_id: stored.user_id,
             homeserver: stored.homeserver,
             added_at_ms: 0,
+            share_history_on_invite: true,
+            room_privacy: HashMap::new(),
         }],
         active_id: Some("mages_legacy".to_string()),
     };

@@ -1,12 +1,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 
+use matrix_sdk::Client as SdkClient;
 use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
 use matrix_sdk::ruma::events::room::MediaSource;
 use matrix_sdk::ruma::events::room::message::{
     MessageType, RoomMessageEventContent, SyncRoomMessageEvent,
 };
-use matrix_sdk::Client as SdkClient;
 
 use crate::types::{AutoDownloadNetwork, MediaAutoDownloadRules};
 
@@ -41,7 +41,10 @@ fn spawn_detached<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) 
 }
 
 fn allows(shared: &Shared, kind: MediaKind) -> bool {
-    let rules = shared.rules.read().unwrap_or_else(|error| error.into_inner());
+    let rules = shared
+        .rules
+        .read()
+        .unwrap_or_else(|error| error.into_inner());
     let networks = match kind {
         MediaKind::Photo => &rules.photos,
         MediaKind::Audio => &rules.audio,
@@ -61,19 +64,35 @@ fn allows(shared: &Shared, kind: MediaKind) -> bool {
 fn job_from(content: &RoomMessageEventContent) -> Option<(MediaKind, MediaSource, Option<u64>)> {
     match &content.msgtype {
         MessageType::Image(image) => {
-            let size = image.info.as_deref().and_then(|info| info.size).map(u64::from);
+            let size = image
+                .info
+                .as_deref()
+                .and_then(|info| info.size)
+                .map(u64::from);
             Some((MediaKind::Photo, image.source.clone(), size))
         }
         MessageType::Video(video) => {
-            let size = video.info.as_deref().and_then(|info| info.size).map(u64::from);
+            let size = video
+                .info
+                .as_deref()
+                .and_then(|info| info.size)
+                .map(u64::from);
             Some((MediaKind::Video, video.source.clone(), size))
         }
         MessageType::Audio(audio) => {
-            let size = audio.info.as_deref().and_then(|info| info.size).map(u64::from);
+            let size = audio
+                .info
+                .as_deref()
+                .and_then(|info| info.size)
+                .map(u64::from);
             Some((MediaKind::Audio, audio.source.clone(), size))
         }
         MessageType::File(file) => {
-            let size = file.info.as_deref().and_then(|info| info.size).map(u64::from);
+            let size = file
+                .info
+                .as_deref()
+                .and_then(|info| info.size)
+                .map(u64::from);
             Some((MediaKind::Document, file.source.clone(), size))
         }
         _ => None,
@@ -150,11 +169,17 @@ pub fn spawn(sdk: SdkClient) -> AutoDownload {
 
 impl AutoDownload {
     pub fn set_rules(&self, rules: MediaAutoDownloadRules) {
-        *self.shared.rules.write().unwrap_or_else(|error| error.into_inner()) = rules;
+        *self
+            .shared
+            .rules
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = rules;
     }
 
     pub fn set_network(&self, metered: bool, roaming: bool) {
         self.shared.metered.store(metered, Ordering::Relaxed);
-        self.shared.roaming.store(metered && roaming, Ordering::Relaxed);
+        self.shared
+            .roaming
+            .store(metered && roaming, Ordering::Relaxed);
     }
 }

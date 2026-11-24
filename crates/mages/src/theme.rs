@@ -36,7 +36,11 @@ pub mod limits {
 pub const VERIFIED: Color = Color(0x4C, 0xAF, 0x50, 0xFF);
 
 pub fn lerp_color(a: Color, b: Color, t: f32) -> Color {
-    let c = |x: u8, y: u8| (x as f32 * (1.0 - t) + y as f32 * t).round().clamp(0.0, 255.0) as u8;
+    let c = |x: u8, y: u8| {
+        (x as f32 * (1.0 - t) + y as f32 * t)
+            .round()
+            .clamp(0.0, 255.0) as u8
+    };
     Color(c(a.0, b.0), c(a.1, b.1), c(a.2, b.2), c(a.3, b.3))
 }
 
@@ -48,7 +52,11 @@ pub struct BubbleColors {
 
 const SENT_SURFACE_MIX: f32 = 0.45;
 
-pub fn message_bubble_colors(colors: &repose_core::ColorScheme, is_mine: bool, redacted: bool) -> BubbleColors {
+pub fn message_bubble_colors(
+    colors: &repose_core::ColorScheme,
+    is_mine: bool,
+    redacted: bool,
+) -> BubbleColors {
     if redacted {
         BubbleColors {
             container: colors.surface_variant.with_alpha_f32(0.6),
@@ -99,7 +107,11 @@ pub fn resolve_dark(mode: ThemeMode, system_dark: bool) -> bool {
 }
 
 pub fn theme_for(dark: bool, oled_black: bool) -> Theme {
-    let mut colors = if dark { mage_dark_scheme() } else { mage_light_scheme() };
+    let mut colors = if dark {
+        mage_dark_scheme()
+    } else {
+        mage_light_scheme()
+    };
     if dark && oled_black {
         colors.background = Color::BLACK;
         colors.surface = Color::BLACK;
@@ -151,30 +163,27 @@ pub fn system_is_dark() -> bool {
             return true;
         }
     }
-    if let Some(dark) = out_is_dark(
-        std::process::Command::new("gsettings")
-            .args(["get", "org.gnome.desktop.interface", "color-scheme"]),
-    ) {
+    if let Some(dark) = out_is_dark(std::process::Command::new("gsettings").args([
+        "get",
+        "org.gnome.desktop.interface",
+        "color-scheme",
+    ])) {
         return dark;
     }
-    if let Some(dark) = out_is_dark(
-        std::process::Command::new("kreadconfig5").args([
-            "--group",
-            "Colors:General",
-            "--key",
-            "ColorScheme",
-        ]),
-    ) {
+    if let Some(dark) = out_is_dark(std::process::Command::new("kreadconfig5").args([
+        "--group",
+        "Colors:General",
+        "--key",
+        "ColorScheme",
+    ])) {
         return dark;
     }
-    if let Some(dark) = out_is_dark(
-        std::process::Command::new("kreadconfig6").args([
-            "--group",
-            "Colors:General",
-            "--key",
-            "ColorScheme",
-        ]),
-    ) {
+    if let Some(dark) = out_is_dark(std::process::Command::new("kreadconfig6").args([
+        "--group",
+        "Colors:General",
+        "--key",
+        "ColorScheme",
+    ])) {
         return dark;
     }
     true
@@ -183,6 +192,15 @@ pub fn system_is_dark() -> bool {
 fn mage_dark_scheme() -> ColorScheme {
     let mut scheme = ColorScheme::dark();
     scheme.primary = Color::from_hex("#D0BCFF");
+    scheme.on_primary = Color::from_hex("#381E72");
+    scheme.surface_tint = Color::from_hex("#D0BCFF");
+    scheme.outline = Color::from_hex("#938F99");
+    scheme.outline_variant = Color::from_hex("#49454F");
+    scheme.inverse_surface = Color::from_hex("#E6E0E9");
+    scheme.inverse_on_surface = Color::from_hex("#323036");
+    scheme.inverse_primary = Color::from_hex("#6750A4");
+    scheme.on_secondary = Color::from_hex("#332D41");
+    scheme.on_tertiary = Color::from_hex("#492532");
     scheme.secondary = Color::from_hex("#CCC2DC");
     scheme.tertiary = Color::from_hex("#EFB8C8");
 
@@ -213,6 +231,15 @@ fn mage_dark_scheme() -> ColorScheme {
 fn mage_light_scheme() -> ColorScheme {
     let mut scheme = ColorScheme::light();
     scheme.primary = Color::from_hex("#6650A4");
+    scheme.on_primary = Color::WHITE;
+    scheme.surface_tint = Color::from_hex("#6650A4");
+    scheme.outline = Color::from_hex("#79747E");
+    scheme.outline_variant = Color::from_hex("#CAC4D0");
+    scheme.inverse_surface = Color::from_hex("#323036");
+    scheme.inverse_on_surface = Color::from_hex("#F5EFF7");
+    scheme.inverse_primary = Color::from_hex("#D0BCFF");
+    scheme.on_secondary = Color::WHITE;
+    scheme.on_tertiary = Color::WHITE;
     scheme.secondary = Color::from_hex("#625B71");
     scheme.tertiary = Color::from_hex("#7D5260");
 

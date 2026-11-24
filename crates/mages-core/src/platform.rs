@@ -415,10 +415,7 @@ pub struct StoredSession {
 /// Read the stored session summary (sibling `<dir-name>.session.json`).
 pub fn read_stored_session(base_store_dir: &Path) -> Option<StoredSession> {
     let name = format!("{}.session.json", base_store_dir.file_name()?.to_str()?);
-    let path = base_store_dir
-        .parent()
-        .unwrap_or(Path::new("."))
-        .join(name);
+    let path = base_store_dir.parent().unwrap_or(Path::new(".")).join(name);
     let text = std::fs::read_to_string(path).ok()?;
     let info: SessionInfo = serde_json::from_str(&text).ok()?;
     Some(StoredSession {

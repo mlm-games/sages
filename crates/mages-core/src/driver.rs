@@ -12,10 +12,10 @@ use matrix_sdk_ui::eyeball_im::Vector;
 use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
 use tracing::{info, warn};
 
+use crate::CoreClient;
 use crate::observe::drive_timeline;
 use crate::platform;
 use crate::types::{RoomListEntry, TimelineDiffKind, TimelineObserver};
-use crate::CoreClient;
 
 pub enum RoomListUpdate {
     Reset(Vec<RoomListEntry>),
@@ -98,7 +98,11 @@ pub enum SyncStateUpdate {
 
 /// Subscribe to the sync service state and forward changes for the
 /// connection banner. Mirrors the old `observeConnection` observer.
-pub async fn run_sync_state(core: Arc<CoreClient>, tx: Sender<SyncStateUpdate>, guard: SessionGuard) {
+pub async fn run_sync_state(
+    core: Arc<CoreClient>,
+    tx: Sender<SyncStateUpdate>,
+    guard: SessionGuard,
+) {
     core.ensure_sync_service().await;
     let svc = loop {
         if let Some(s) = core
@@ -155,7 +159,12 @@ impl TimelineObserver for ChannelObserver {
 ///
 /// Seeds pagination so at least 20 events are present, then streams updates
 /// for as long as the peer keeps the channel open.
-pub async fn run_timeline(core: Arc<CoreClient>, room_id: String, tx: Sender<TimelineUpdate>, guard: SessionGuard) {
+pub async fn run_timeline(
+    core: Arc<CoreClient>,
+    room_id: String,
+    tx: Sender<TimelineUpdate>,
+    guard: SessionGuard,
+) {
     let Ok(room_id) = OwnedRoomId::try_from(room_id) else {
         let _ = tx.send(TimelineUpdate::Error("invalid room id".into()));
         return;
@@ -183,6 +192,49 @@ pub async fn run_timeline(core: Arc<CoreClient>, room_id: String, tx: Sender<Tim
     let rid = room_id.as_str().to_owned();
     drive_timeline(tl, &room_id, &me, Arc::new(ChannelObserver(tx, rid, guard))).await;
 }
+pub async fn run_thread_timeline(
+    core: Arc<CoreClient>,
+    room_id: String,
+    root_event_id: String,
+    tx: Sender<TimelineUpdate>,
+    guard: SessionGuard,
+) {
+    use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId};
+    use matrix_sdk_ui::timeline::{RoomExt as _, TimelineFocus};
+
+    let Ok(room_id) = OwnedRoomId::try_from(room_id) else {
+        return;
+    };
+    let Ok(root_event_id) = OwnedEventId::try_from(root_event_id) else {
+        return;
+    };
+    let Some(room) = core.sdk.get_room(&room_id) else {
+        return;
+    };
+    let Ok(timeline) = room
+        .timeline_builder()
+        .event_filter(crate::timeline_event_filter)
+        .with_focus(TimelineFocus::Thread { root_event_id })
+        .build()
+        .await
+    else {
+        return;
+    };
+    let me = core
+        .sdk
+        .user_id()
+        .map(ToString::to_string)
+        .unwrap_or_default();
+    let key = room_id.to_string();
+    drive_timeline(
+        Arc::new(timeline),
+        &room_id,
+        &me,
+        Arc::new(ChannelObserver(tx, key, guard)),
+    )
+    .await;
+}
+
 pub enum TypingUpdate {
     Users(String, Vec<String>),
 }
@@ -207,7 +259,10 @@ pub async fn run_typing(
         if !guard.is_current() {
             return;
         }
-        if tx.send(TypingUpdate::Users(room_id.clone(), users)).is_err() {
+        if tx
+            .send(TypingUpdate::Users(room_id.clone(), users))
+            .is_err()
+        {
             return;
         }
     }

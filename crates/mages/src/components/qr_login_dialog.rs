@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
-use repose_core::prelude::*;
 use repose_core::TextAlign;
-use repose_ui::{Column, Text, TextStyle as _};
+use repose_core::prelude::*;
 use repose_material::material3::{
     Button, ButtonConfig, CircularProgressIndicator, CircularProgressIndicatorConfig, Dialog,
     DialogProperties, DialogState, OutlinedTextField, OutlinedTextFieldConfig, Surface,
     SurfaceConfig, TextButton,
 };
+use repose_ui::{Column, Text, TextStyle as _};
 
 use crate::components::qr_code::qr_code_image;
 use crate::store::{Command, QrPhase, Store};
@@ -42,10 +42,12 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         Rc::new(move || cancel_qr(&store))
     };
 
-    let mut children: Vec<View> = vec![Text(crate::l10n::text("qr_login_title"))
-        .size(theme().typography.headline_small)
-        .font_weight(repose_core::FontWeight::SEMI_BOLD)
-        .text_align(TextAlign::Center)];
+    let mut children: Vec<View> = vec![
+        Text(crate::l10n::text("qr_login_title"))
+            .size(theme().typography.headline_small)
+            .font_weight(repose_core::FontWeight::SEMI_BOLD)
+            .text_align(TextAlign::Center),
+    ];
 
     match phase {
         QrPhase::Idle => {}

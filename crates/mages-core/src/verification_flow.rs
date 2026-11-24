@@ -1,11 +1,11 @@
 use crate::{CoreClient, FfiError};
 use futures_util::StreamExt;
+use matrix_sdk::RoomMemberships;
 use matrix_sdk::encryption::verification::{
     SasState as SdkSasState, Verification, VerificationRequest, VerificationRequestState,
 };
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId, UserId};
 use matrix_sdk::sleep::sleep;
-use matrix_sdk::RoomMemberships;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -39,6 +39,33 @@ pub struct EmojiEntry {
 }
 
 impl CoreClient {
+    pub async fn verify_peer(
+        &self,
+        user: String,
+        device: Option<String>,
+        incoming: Option<String>,
+        mut update: impl FnMut(&str, VerifEvent),
+    ) -> Result<(), FfiError> {
+        if let Some(flow) = incoming {
+            let req = self.observation_request(flow.clone(), user).await?;
+            let stream = drive_incoming_verification(req).await;
+            futures_util::pin_mut!(stream);
+            while let Some(event) = stream.next().await {
+                update(&flow, event);
+            }
+        } else {
+            let (flow, req) = match device {
+                Some(id) => self.start_device_verification(id).await?,
+                None => self.start_user_verification(user).await?,
+            };
+            let stream = drive_verification_request(req, true).await;
+            futures_util::pin_mut!(stream);
+            while let Some(event) = stream.next().await {
+                update(&flow, event);
+            }
+        }
+        Ok(())
+    }
     pub async fn start_device_verification(
         &self,
         device_id: String,

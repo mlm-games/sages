@@ -101,7 +101,6 @@ pub struct DesktopLocationSource {
 }
 
 impl DesktopLocationSource {
-
     pub fn new() -> Self {
         Self {
             slot: Arc::new(ObserverSlot {

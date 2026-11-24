@@ -5,16 +5,14 @@ use std::sync::LazyLock;
 const SPOILER_OPEN: char = '\u{1}';
 const SPOILER_MID: char = '\u{2}';
 
-static MENTION_MD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\[((?:\\.|[^\]])+)]\(https://matrix\.to/#/(@[^)]+)\)").unwrap()
-});
-static EMOTE_MD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"!\[((?:\\.|[^\]\\])*)]\([^)]*\)").unwrap()
-});
-static SPOILER_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\|\|([^|]{1,1000})\|\|").unwrap());
-static MARKDOWN_ESCAPE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r##"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])"##).unwrap()
-});
+static MENTION_MD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\[((?:\\.|[^\]])+)]\(https://matrix\.to/#/(@[^)]+)\)").unwrap());
+static EMOTE_MD: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"!\[((?:\\.|[^\]\\])*)]\([^)]*\)").unwrap());
+static SPOILER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\|\|([^|]{1,1000})\|\|").unwrap());
+static MARKDOWN_ESCAPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r##"\\([!\"#$%&'()*+,\-./:;<=>?@\[\\\]^_`{|}~])"##).unwrap());
 
 #[derive(Clone)]
 pub struct ComposerMarkdown {
@@ -59,7 +57,10 @@ fn restore_spoilers(html: &str, spoilers: &[String]) -> String {
     let mut out = html.to_string();
     for (index, content) in spoilers.iter().enumerate() {
         let token = format!("{SPOILER_OPEN}{index}{SPOILER_MID}");
-        out = out.replace(&token, &format!("<span data-mx-spoiler>{}</span>", escape_text(content)));
+        out = out.replace(
+            &token,
+            &format!("<span data-mx-spoiler>{}</span>", escape_text(content)),
+        );
     }
     out
 }
@@ -190,7 +191,9 @@ fn plain_body(source: &str, spoilers: &[String]) -> String {
             }
         })
         .into_owned();
-    out = EMOTE_MD.replace_all(&out, |caps: &regex::Captures| caps[1].to_string()).into_owned();
+    out = EMOTE_MD
+        .replace_all(&out, |caps: &regex::Captures| caps[1].to_string())
+        .into_owned();
     if !spoilers.is_empty() {
         let mut replaced = String::with_capacity(out.len());
         let mut cursor = 0usize;

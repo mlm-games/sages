@@ -1,10 +1,10 @@
 use std::collections::HashSet;
 
+use ego_tree::NodeRef;
+use repose_core::FontWeight;
 use repose_core::prelude::*;
 use repose_core::text::TextDecoration;
-use repose_core::FontWeight;
 use scraper::{Html, Node};
-use ego_tree::NodeRef;
 
 use crate::theme;
 
@@ -77,7 +77,25 @@ pub fn parse_formatted_body(req: &FormatRequest) -> AnnotatedString {
     for child in fragment.root_element().children() {
         builder.walk(&child);
     }
-    builder.finish()
+    let annotated = builder.finish();
+    let trimmed = annotated.text.trim_matches('\n');
+    if trimmed.len() == annotated.text.len() {
+        return annotated;
+    }
+    let start = annotated.text.find(trimmed).unwrap_or(0);
+    let end = start + trimmed.len();
+    let spans = annotated
+        .spans
+        .iter()
+        .filter(|span| span.start >= start && span.end <= end)
+        .map(|span| repose_core::text::TextSpan {
+            start: span.start - start,
+            end: span.end - start,
+            style: span.style.clone(),
+            url: span.url.clone(),
+        })
+        .collect();
+    AnnotatedString::new(trimmed.to_owned(), spans)
 }
 
 struct Builder<'a> {
@@ -144,7 +162,8 @@ impl<'a> Builder<'a> {
                 .quote_rail_color
                 .unwrap_or(Color::from_rgba(0x88, 0x88, 0x88, 0xFF));
             let rail = format!("{QUOTE_RAIL} ");
-            self.out.push_with_style(&rail, SpanStyle::default().color(color));
+            self.out
+                .push_with_style(&rail, SpanStyle::default().color(color));
             self.len += rail.len();
         }
         self.at_line_start = false;
@@ -264,7 +283,10 @@ impl<'a> Builder<'a> {
                     return;
                 }
                 if BOLD_TAGS.contains(&tag.as_str()) {
-                    self.walk_inline_styled(node, SpanStyle::default().font_weight(FontWeight::BOLD.0));
+                    self.walk_inline_styled(
+                        node,
+                        SpanStyle::default().font_weight(FontWeight::BOLD.0),
+                    );
                     return;
                 }
                 if ITALIC_TAGS.contains(&tag.as_str()) {
@@ -423,7 +445,9 @@ impl<'a> Builder<'a> {
         if start >= end || self.revealed.contains(&index) {
             return;
         }
-        let conceal = self.conceal.unwrap_or(Color::from_rgba(0x3A, 0x3A, 0x3A, 0xFF));
+        let conceal = self
+            .conceal
+            .unwrap_or(Color::from_rgba(0x3A, 0x3A, 0x3A, 0xFF));
         self.out.add_style(
             start,
             end,

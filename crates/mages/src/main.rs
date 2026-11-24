@@ -5,6 +5,7 @@ mod app;
 mod components;
 mod drafts;
 mod l10n;
+mod request;
 mod screens;
 mod settings;
 mod settings_file;
@@ -24,11 +25,13 @@ fn main() {
     );
     l10n::set_locale_tag(settings.language);
     let store = store::Store::new();
-    let _ = repose_platform::run_desktop_app_with_config(
+    repose_platform::run_desktop_app_with_config(
         move |_sched, _rc| app::root_view(store.clone(), _rc),
         repose_platform::AppConfig {
             window_title: "Mages".into(),
+            window_size: (800, 600),
             ..Default::default()
         },
-    );
+    )
+    .expect("could not run Mages");
 }

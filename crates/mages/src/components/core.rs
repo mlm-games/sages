@@ -1,14 +1,14 @@
 use std::time::Duration;
 
-use repose_core::prelude::*;
 use repose_core::animation::{Easing, RepeatableSpec};
+use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::{
     Badge, BadgeConfig, DividerConfig, HorizontalDivider, Surface, SurfaceConfig,
 };
-use repose_ui::*;
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
+use repose_ui::*;
 
 use crate::symbols::Symbols;
 use crate::theme;
@@ -16,15 +16,30 @@ use crate::theme;
 use repose_core::PaddingValues;
 
 pub fn pad_h(d: Dp) -> PaddingValues {
-    PaddingValues { left: d, right: d, top: Dp::ZERO, bottom: Dp::ZERO }
+    PaddingValues {
+        left: d,
+        right: d,
+        top: Dp::ZERO,
+        bottom: Dp::ZERO,
+    }
 }
 
 pub fn pad_v(d: Dp) -> PaddingValues {
-    PaddingValues { left: Dp::ZERO, right: Dp::ZERO, top: d, bottom: d }
+    PaddingValues {
+        left: Dp::ZERO,
+        right: Dp::ZERO,
+        top: d,
+        bottom: d,
+    }
 }
 
 pub fn pad_hv(h: Dp, v: Dp) -> PaddingValues {
-    PaddingValues { left: h, right: h, top: v, bottom: v }
+    PaddingValues {
+        left: h,
+        right: h,
+        top: v,
+        bottom: v,
+    }
 }
 
 pub fn gap_spacer(w: Dp) -> View {
@@ -38,13 +53,19 @@ pub enum BannerType {
     Offline,
 }
 
-pub fn empty_state(icon: View, title: String, subtitle: Option<String>, action: Option<View>) -> View {
+pub fn empty_state(
+    icon: View,
+    title: String,
+    subtitle: Option<String>,
+    action: Option<View>,
+) -> View {
     let th = theme();
     let mut children: Vec<View> = vec![
-        Box(Modifier::new().size(theme::sizes::AVATAR_LARGE, theme::sizes::AVATAR_LARGE)
+        Box(Modifier::new()
+            .size(theme::sizes::AVATAR_LARGE, theme::sizes::AVATAR_LARGE)
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
-            .child(icon),
+        .child(icon),
         Box(Modifier::new().height(theme::spacing::LG)),
         Text(title)
             .size(th.typography.title_medium)
@@ -63,8 +84,11 @@ pub fn empty_state(icon: View, title: String, subtitle: Option<String>, action: 
         children.push(Box(Modifier::new().height(theme::spacing::XL)));
         children.push(action);
     }
-    Box(Modifier::new().fill_max_size().align_items(AlignItems::CENTER).justify_content(JustifyContent::CENTER))
-        .child(Column(Modifier::new().align_items(AlignItems::CENTER)).with_children(children))
+    Box(Modifier::new()
+        .fill_max_size()
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .child(Column(Modifier::new().align_items(AlignItems::CENTER)).with_children(children))
 }
 
 pub fn section_header(title: String, count: Option<usize>, icon: Option<View>) -> View {
@@ -86,13 +110,11 @@ pub fn section_header(title: String, count: Option<usize>, icon: Option<View>) -
                 .color(th.on_surface_variant),
         );
     }
-    Row(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM))
-            .gap(Dp(8.0))
-            .align_items(AlignItems::CENTER),
-    )
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM))
+        .gap(Dp(8.0))
+        .align_items(AlignItems::CENTER))
     .with_children(children)
 }
 
@@ -115,21 +137,17 @@ pub fn status_banner(message: Option<String>, banner_type: BannerType) -> View {
             let mut row: Vec<View> = Vec::new();
             match banner_type {
                 BannerType::Loading => {
-                    row.push(
-                        repose_material::material3::CircularProgressIndicator(
-                            None,
-                            repose_material::material3::CircularProgressIndicatorConfig {
-                                modifier: Modifier::new().size(Dp(12.0), Dp(12.0)),
-                                color: content,
-                                stroke_width: Dp(1.6),
-                                ..Default::default()
-                            },
-                        ),
-                    )
+                    row.push(repose_material::material3::CircularProgressIndicator(
+                        None,
+                        repose_material::material3::CircularProgressIndicatorConfig {
+                            modifier: Modifier::new().size(Dp(12.0), Dp(12.0)),
+                            color: content,
+                            stroke_width: Dp(1.6),
+                            ..Default::default()
+                        },
+                    ))
                 }
-                BannerType::Error => {
-                    row.push(Icon(Symbols::error).size(Sp(16.0)).color(content))
-                }
+                BannerType::Error => row.push(Icon(Symbols::error).size(Sp(16.0)).color(content)),
                 BannerType::Offline => {
                     row.push(Icon(Symbols::cloud_off).size(Sp(16.0)).color(content))
                 }
@@ -141,12 +159,10 @@ pub fn status_banner(message: Option<String>, banner_type: BannerType) -> View {
                     .color(content)
                     .single_line(),
             );
-            Row(
-                Modifier::new()
-                    .padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM))
-                    .gap(Dp(8.0))
-                    .align_items(AlignItems::CENTER),
-            )
+            Row(Modifier::new()
+                .padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM))
+                .gap(Dp(8.0))
+                .align_items(AlignItems::CENTER))
             .with_children(row)
         },
     );
@@ -161,13 +177,11 @@ pub fn unread_badge_count(unread: u64) -> View {
     let th = theme();
     Badge(
         Some(
-            Text(
-                if unread > theme::limits::UNREAD_BADGE_CAP {
-                    format!("{}+", theme::limits::UNREAD_BADGE_CAP)
-                } else {
-                    unread.to_string()
-                },
-            )
+            Text(if unread > theme::limits::UNREAD_BADGE_CAP {
+                format!("{}+", theme::limits::UNREAD_BADGE_CAP)
+            } else {
+                unread.to_string()
+            })
             .size(th.typography.label_small),
         ),
         BadgeConfig::default(),
@@ -188,7 +202,9 @@ pub fn silent_unread_dot() -> View {
 
 pub fn shimmer_list(item_count: usize) -> View {
     Column(Modifier::new().fill_max_width()).with_children(
-        (0..item_count).map(|_| shimmer_list_item()).collect::<Vec<_>>(),
+        (0..item_count)
+            .map(|_| shimmer_list_item())
+            .collect::<Vec<_>>(),
     )
 }
 
@@ -206,43 +222,73 @@ fn shimmer_list_item() -> View {
         .repeated(RepeatableSpec::infinite().reverse()),
     );
     let fill = base.with_alpha_f32(alpha);
-    Row(Modifier::new().fill_max_width().padding(theme::spacing::LG).gap(theme::spacing::MD).align_items(AlignItems::CENTER)).child((
-        Box(Modifier::new().size(Dp(48.0), Dp(48.0)).background(fill).clip_rounded(Dp(12.0))),
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding(theme::spacing::LG)
+        .gap(theme::spacing::MD)
+        .align_items(AlignItems::CENTER))
+    .child((
+        Box(Modifier::new()
+            .size(Dp(48.0), Dp(48.0))
+            .background(fill)
+            .clip_rounded(Dp(12.0))),
         Column(Modifier::new().gap(theme::spacing::SM)).child((
-            Box(Modifier::new().width(Dp(120.0)).height(Dp(16.0)).background(fill).clip_rounded(Dp(4.0))),
-            Box(Modifier::new().width(Dp(200.0)).height(Dp(12.0)).background(fill).clip_rounded(Dp(4.0))),
+            Box(Modifier::new()
+                .width(Dp(120.0))
+                .height(Dp(16.0))
+                .background(fill)
+                .clip_rounded(Dp(4.0))),
+            Box(Modifier::new()
+                .width(Dp(200.0))
+                .height(Dp(12.0))
+                .background(fill)
+                .clip_rounded(Dp(4.0))),
         )),
     ))
 }
 
-pub fn day_divider(text: String) -> View {
+pub fn day_divider(text: String, on_click: impl Fn() + 'static) -> View {
     let th = theme();
-    Row(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(pad_v(theme::spacing::SM))
-            .align_items(AlignItems::CENTER)
-            .gap(theme::spacing::SM),
-    )
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding_values(pad_v(theme::spacing::SM))
+        .align_items(AlignItems::CENTER)
+        .gap(theme::spacing::SM))
     .child((
-        Box(Modifier::new().flex_grow(1.0).height(Dp(1.0)).background(th.outline_variant)),
-        Text(text).size(th.typography.label_small).color(th.on_surface_variant),
-        Box(Modifier::new().flex_grow(1.0).height(Dp(1.0)).background(th.outline_variant)),
+        Box(Modifier::new()
+            .flex_grow(1.0)
+            .height(Dp(1.0))
+            .background(th.outline_variant)),
+        Box(Modifier::new()
+            .clip_rounded(Dp(10.0))
+            .background(th.surface_container_low)
+            .padding_values(pad_hv(Dp(12.0), Dp(4.0)))
+            .on_click(on_click))
+        .child(
+            Text(text)
+                .size(th.typography.label_small)
+                .color(th.on_surface_variant),
+        ),
+        Box(Modifier::new()
+            .flex_grow(1.0)
+            .height(Dp(1.0))
+            .background(th.outline_variant)),
     ))
 }
 
 pub fn unread_divider() -> View {
     let th = theme();
-    Row(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(pad_hv(theme::spacing::XL, theme::spacing::SM))
-            .gap(theme::spacing::MD)
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER),
-    )
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding_values(pad_hv(theme::spacing::XL, theme::spacing::SM))
+        .gap(theme::spacing::MD)
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
     .child((
-        Box(Modifier::new().flex_grow(1.0).height(Dp(1.0)).background(th.outline_variant)),
+        Box(Modifier::new()
+            .flex_grow(1.0)
+            .height(Dp(1.0))
+            .background(th.outline_variant)),
         Surface(
             SurfaceConfig {
                 color: th.primary.with_alpha(20),
@@ -256,7 +302,10 @@ pub fn unread_divider() -> View {
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(10.0), Dp(3.0))))
             },
         ),
-        Box(Modifier::new().flex_grow(1.0).height(Dp(1.0)).background(th.outline_variant)),
+        Box(Modifier::new()
+            .flex_grow(1.0)
+            .height(Dp(1.0))
+            .background(th.outline_variant)),
     ))
 }
 

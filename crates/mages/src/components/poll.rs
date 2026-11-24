@@ -3,6 +3,11 @@ use std::rc::Rc;
 use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
+use repose_material::material3::{
+    Button, ButtonConfig, ButtonDefaults, ModalBottomSheet, OutlinedTextField,
+    OutlinedTextFieldConfig, SheetState, Switch, SwitchConfig, TextButton,
+};
+use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
 use mages_core::{MessageEvent, PollData, PollKind};
@@ -10,6 +15,273 @@ use mages_core::{MessageEvent, PollData, PollKind};
 use crate::l10n;
 use crate::store::{Command, Store};
 use crate::symbols::Symbols;
+
+#[derive(Clone)]
+pub enum PollEditor {
+    Create,
+    Edit(MessageEvent),
+}
+
+pub fn poll_editor_sheet(store: Rc<Store>, room_id: &str) -> View {
+    let state = remember_with_key("room:poll-editor", || SheetState::new(Dp(360.0)));
+    let editor = store.poll_editor.get();
+    super::sheets::sync_sheet_request(&state, editor.is_some(), || store.poll_editor.set(None));
+    let content = editor.map_or_else(
+        || Box(Modifier::new()),
+        |editor| poll_editor_body(store, room_id, editor),
+    );
+    ModalBottomSheet(state, Modifier::new(), content, Default::default())
+}
+
+fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View {
+    let event = match &editor {
+        PollEditor::Edit(event) => Some(event),
+        PollEditor::Create => None,
+    };
+    let initial = event.and_then(|event| event.poll_data.as_ref());
+    let draft_id = event.map(|event| event.item_id.as_str()).unwrap_or("new");
+    let question = remember_with_key(format!("poll:{draft_id}:question"), || {
+        signal(
+            initial
+                .map(|poll| poll.question.clone())
+                .unwrap_or_default(),
+        )
+    });
+    let answers = remember_with_key(format!("poll:{draft_id}:answers"), || {
+        signal(
+            initial
+                .map(|poll| {
+                    poll.options
+                        .iter()
+                        .map(|option| option.text.clone())
+                        .collect()
+                })
+                .unwrap_or_else(|| vec![String::new(), String::new()]),
+        )
+    });
+    let multiple = remember_with_key(format!("poll:{draft_id}:multiple"), || {
+        signal(initial.is_some_and(|poll| poll.max_selections > 1))
+    });
+    let request = remember_with_key(
+        format!("poll:{draft_id}:submit"),
+        crate::request::Request::<()>::new,
+    );
+    let error = remember_with_key(format!("poll:{draft_id}:error"), || signal(None::<String>));
+    if let Some(result) = request.take() {
+        match result {
+            Ok(_) => store.poll_editor.set(None),
+            Err(message) => error.set(Some(message)),
+        }
+    }
+    let pending = request.pending();
+    let editing = event.is_some();
+    let submit_label = if editing { "save_poll" } else { "create_poll" };
+    let title = if editing { "edit_poll" } else { "create_poll" };
+    let th = theme();
+    let mut fields = vec![
+        OutlinedTextField(
+            Modifier::new().fill_max_width(),
+            question.get(),
+            {
+                let question = question.clone();
+                move |value| question.set(value)
+            },
+            OutlinedTextFieldConfig {
+                label: Some(l10n::text("question")),
+                placeholder: Some(l10n::text("ask_something")),
+                single_line: false,
+                ..Default::default()
+            },
+        ),
+        Text(l10n::text("options_minimum_2")).size(th.typography.title_small),
+    ];
+    let snapshot = answers.get();
+    for (index, answer) in snapshot.iter().enumerate() {
+        let change = answers.clone();
+        let remove = answers.clone();
+        fields.push(
+            Row(Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER))
+            .child((
+                OutlinedTextField(
+                    Modifier::new().weight(1.0),
+                    answer.clone(),
+                    move |value| {
+                        let mut items = change.get();
+                        if let Some(item) = items.get_mut(index) {
+                            *item = value;
+                            change.set(items);
+                        }
+                    },
+                    OutlinedTextFieldConfig {
+                        label: Some(l10n::text_with(
+                            "option_number",
+                            &[&(index + 1).to_string()],
+                        )),
+                        single_line: true,
+                        ..Default::default()
+                    },
+                ),
+                (snapshot.len() > 2)
+                    .then(|| {
+                        crate::components::core::icon_button(Symbols::close, move || {
+                            let mut items = remove.get();
+                            if items.len() > 2 && index < items.len() {
+                                items.remove(index);
+                                remove.set(items);
+                            }
+                        })
+                    })
+                    .unwrap_or_else(|| Box(Modifier::new())),
+            )),
+        );
+    }
+    if snapshot.len() < 10 {
+        let answers = answers.clone();
+        fields.push(TextButton(
+            Modifier::new().fill_max_width(),
+            move || {
+                let mut items = answers.get();
+                if items.len() < 10 {
+                    items.push(String::new());
+                    answers.set(items);
+                }
+            },
+            ButtonConfig {
+                content_padding: Some(ButtonDefaults::TEXT_BUTTON_ICON_CONTENT_PADDING),
+                ..Default::default()
+            },
+            || {
+                Row(Modifier::new()
+                    .gap(ButtonDefaults::ICON_SPACING)
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Icon(Symbols::add).size(Sp(18.0)),
+                    Text(l10n::text("add_option")).single_line(),
+                ))
+            },
+        ));
+    }
+    fields.push(
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::SPACE_BETWEEN))
+        .child((
+            Text(l10n::text("allow_multiple_answers")).size(th.typography.body_medium),
+            Switch(
+                multiple.get(),
+                {
+                    let multiple = multiple.clone();
+                    move |checked| multiple.set(checked)
+                },
+                SwitchConfig::default(),
+            ),
+        )),
+    );
+    let form = ScrollArea(
+        Modifier::new().fill_max_width().max_height(Dp(250.0)),
+        remember_scroll_state(format!("poll:{draft_id}:scroll")),
+        Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(fields),
+    );
+    let answer_text = snapshot
+        .into_iter()
+        .map(|answer| answer.trim().to_owned())
+        .filter(|answer| !answer.is_empty())
+        .collect::<Vec<_>>();
+    let question = question.get().trim().to_owned();
+    let enabled = !pending && !question.is_empty() && answer_text.len() >= 2;
+    let definition = mages_core::PollDefinition {
+        question,
+        max_selections: if multiple.get() {
+            answer_text.len() as u32
+        } else {
+            1
+        },
+        answers: answer_text,
+        kind: initial.map_or(PollKind::Disclosed, |poll| poll.kind),
+    };
+    let close = store.clone();
+    let cancel = store.clone();
+    let submit = {
+        let room_id = room_id.to_owned();
+        let event_id = event.map(|event| event.event_id.clone());
+        let error = error.clone();
+        move || {
+            if !enabled {
+                return;
+            }
+            error.set(None);
+            let (room_id, definition, event_id) =
+                (room_id.clone(), definition.clone(), event_id.clone());
+            request.start(&store, move |client| async move {
+                if let Some(event_id) = event_id {
+                    client.edit_poll(room_id, event_id, definition).await
+                } else {
+                    client
+                        .send_poll_start(room_id, definition)
+                        .await
+                        .map(|_| ())
+                }
+            });
+        }
+    };
+    Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding(Dp(16.0))
+            .gap(Dp(12.0)),
+    )
+    .child((
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::SPACE_BETWEEN))
+        .child((
+            Text(l10n::text(title))
+                .size(th.typography.title_large)
+                .font_weight(FontWeight::BOLD),
+            crate::components::core::icon_button(Symbols::close, move || {
+                close.poll_editor.set(None)
+            }),
+        )),
+        form,
+        error
+            .get()
+            .map(|message| Text(message).color(th.error))
+            .unwrap_or_else(|| Box(Modifier::new())),
+        Row(Modifier::new()
+            .fill_max_width()
+            .gap(Dp(8.0))
+            .justify_content(JustifyContent::FLEX_END))
+        .child((
+            TextButton(
+                Modifier::new(),
+                move || cancel.poll_editor.set(None),
+                Default::default(),
+                || Text(l10n::text("cancel")),
+            ),
+            Button(
+                Modifier::new(),
+                submit,
+                ButtonConfig {
+                    enabled,
+                    ..Default::default()
+                },
+                move || {
+                    Row(Modifier::new()
+                        .gap(ButtonDefaults::ICON_SPACING)
+                        .align_items(AlignItems::CENTER))
+                    .child((
+                        Icon(Symbols::send).size(Sp(18.0)),
+                        Text(l10n::text(submit_label)).single_line(),
+                    ))
+                },
+            ),
+        )),
+    ))
+}
 
 pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_mine: bool) -> View {
     let th = theme();
@@ -25,7 +297,11 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
 
     let mut header: Vec<View> = Vec::new();
     if poll.is_ended {
-        header.push(Icon(Symbols::workspace_premium).size(Sp(16.0)).color(winner));
+        header.push(
+            Icon(Symbols::workspace_premium)
+                .size(Sp(16.0))
+                .color(winner),
+        );
         header.push(Space(Modifier::new().width(Dp(6.0))));
     }
     header.push(
@@ -57,10 +333,13 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
 
     if poll.max_selections > 1 && !poll.is_ended {
         children.push(
-            Text(l10n::text_with("select_up_to", &[poll.max_selections.to_string().as_str()]))
-                .size(Sp(11.0))
-                .color(faint)
-                .modifier(Modifier::new().padding(Dp(2.0))),
+            Text(l10n::text_with(
+                "select_up_to",
+                &[poll.max_selections.to_string().as_str()],
+            ))
+            .size(Sp(11.0))
+            .color(faint)
+            .modifier(Modifier::new().padding(Dp(2.0))),
         );
     }
 
@@ -87,9 +366,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     children.push(Space(Modifier::new().height(Dp(8.0))));
 
     let votes_text = l10n::text_count("poll_vote_count", poll.total_votes as u64);
-    let mut footer: Vec<View> = vec![
-        Text(votes_text).size(Sp(11.0)).color(faint),
-    ];
+    let mut footer: Vec<View> = vec![Text(votes_text).size(Sp(11.0)).color(faint)];
     if is_mine && !poll.is_ended {
         let room_id = event.room_id.clone();
         let end_event_id = event.event_id.clone();
@@ -141,7 +418,11 @@ fn poll_option(
 ) -> View {
     let fainter = content.with_alpha_f32(0.3);
     let total = poll.total_votes as f32;
-    let pct = if total > 0.0 { option.votes as f32 / total } else { 0.0 };
+    let pct = if total > 0.0 {
+        option.votes as f32 / total
+    } else {
+        0.0
+    };
     let rounded = (pct * 100.0).round() as u32;
 
     let border = if option.is_winner {
@@ -189,13 +470,11 @@ fn poll_option(
 
     let mut layers: Vec<View> = Vec::new();
     if show_results && pct > 0.0 {
-        layers.push(
-            Box(Modifier::new()
-                .fill_max_height()
-                .fill_max_width_frac(pct)
-                .background(bar_color)
-                .clip_rounded(Dp(8.0))),
-        );
+        layers.push(Box(Modifier::new()
+            .fill_max_height()
+            .fill_max_width_frac(pct)
+            .background(bar_color)
+            .clip_rounded(Dp(8.0))));
     }
 
     let mut row: Vec<View> = vec![
@@ -234,21 +513,23 @@ fn poll_option(
         .with_children(row),
     );
 
-    ZStack(Modifier::new()
-        .fill_max_width()
-        .height(Dp(42.0))
-        .clip_rounded(Dp(8.0))
-        .background(content.with_alpha_f32(0.06))
-        .border(Dp(1.0), border, Dp(8.0))
-        .on_click(move || {
-            if poll_ended {
-                return;
-            }
-            let _ = store.commands.send(Command::VotePoll {
-                room_id: room_id.clone(),
-                event_id: poll_event_id.clone(),
-                answers: selections.clone(),
-            });
-        }))
+    ZStack(
+        Modifier::new()
+            .fill_max_width()
+            .height(Dp(42.0))
+            .clip_rounded(Dp(8.0))
+            .background(content.with_alpha_f32(0.06))
+            .border(Dp(1.0), border, Dp(8.0))
+            .on_click(move || {
+                if poll_ended {
+                    return;
+                }
+                let _ = store.commands.send(Command::VotePoll {
+                    room_id: room_id.clone(),
+                    event_id: poll_event_id.clone(),
+                    answers: selections.clone(),
+                });
+            }),
+    )
     .with_children(layers)
 }

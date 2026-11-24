@@ -5,13 +5,13 @@ use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::{
     Button, ButtonConfig, Card, CardConfig, CircularProgressIndicator,
-    CircularProgressIndicatorConfig, DividerConfig, HorizontalDivider, IconButton, IconButtonConfig,
-    DialogState, OutlinedSecureTextField, OutlinedTextField, OutlinedTextFieldConfig, OutlinedButton,
-    SegmentConfig, SegmentedButton, SegmentedButtonConfig, Surface, SurfaceConfig, TextButton,
-    TextFieldColors, TextFieldDefaults,
+    CircularProgressIndicatorConfig, DialogState, DividerConfig, HorizontalDivider, IconButton,
+    IconButtonConfig, OutlinedButton, OutlinedSecureTextField, OutlinedTextField,
+    OutlinedTextFieldConfig, SegmentConfig, SegmentedButton, SegmentedButtonConfig, Surface,
+    SurfaceConfig, TextButton, TextFieldColors, TextFieldDefaults,
 };
-use repose_ui::*;
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
+use repose_ui::*;
 
 use crate::components::qr_login_dialog::qr_login_dialog;
 use crate::store::{Command, PasswordLoginKind, QrPhase, Store};
@@ -87,7 +87,9 @@ fn start_qr_login(store: &Store) {
     store.qr_user_code.set(None);
     store.qr_check_code.set(String::new());
     let hs = store.homeserver.get().trim().to_string();
-    let _ = store.commands.send(Command::StartQrLogin { homeserver: hs });
+    let _ = store
+        .commands
+        .send(Command::StartQrLogin { homeserver: hs });
 }
 
 fn cancel_sso(store: &Store) {
@@ -178,24 +180,29 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
         || {
-            Box(Modifier::new().fill_max_size().align_items(AlignItems::CENTER).justify_content(JustifyContent::CENTER)).child(
-                Icon(Symbols::chat).size(Sp(48.0)).color(th.on_primary_container),
+            Box(Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(
+                Icon(Symbols::chat)
+                    .size(Sp(48.0))
+                    .color(th.on_primary_container),
             )
         },
     );
 
-    let title_block = Column(Modifier::new().align_items(AlignItems::CENTER))
-        .child((
-            Text(title)
-                .size(th.typography.headline_medium)
-                .font_weight(FontWeight::BOLD)
-                .color(th.on_surface),
-            spacer(8.0),
-            Text(subtitle)
-                .size(th.typography.body_large)
-                .color(th.on_surface_variant)
-                .text_align(TextAlign::Center),
-        ));
+    let title_block = Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+        Text(title)
+            .size(th.typography.headline_medium)
+            .font_weight(FontWeight::BOLD)
+            .color(th.on_surface),
+        spacer(8.0),
+        Text(subtitle)
+            .size(th.typography.body_large)
+            .color(th.on_surface_variant)
+            .text_align(TextAlign::Center),
+    ));
 
     let homeserver_field = OutlinedTextField(
         Modifier::new().fill_max_width(),
@@ -259,8 +266,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             || {
                 Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
                     Icon(Symbols::security).size(Sp(20.0)),
-                    Text(crate::l10n::text("continue_with_oauth"))
-                        .font_weight(FontWeight::MEDIUM),
+                    Text(crate::l10n::text("continue_with_oauth")).font_weight(FontWeight::MEDIUM),
                 ))
             },
         ))
@@ -338,8 +344,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             || {
                 Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
                     Icon(Symbols::open_in_browser).size(Sp(20.0)),
-                    Text(crate::l10n::text("continue_with_sso"))
-                        .font_weight(FontWeight::MEDIUM),
+                    Text(crate::l10n::text("continue_with_sso")).font_weight(FontWeight::MEDIUM),
                 ))
             },
         ))
@@ -403,7 +408,9 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                         if store.busy.get() {
                             return;
                         }
-                        store.show_password_login.set(!store.show_password_login.get());
+                        store
+                            .show_password_login
+                            .set(!store.show_password_login.get());
                     }
                 },
                 ButtonConfig {
@@ -411,12 +418,10 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                     ..Default::default()
                 },
                 || {
-                    Row(
-                        Modifier::new()
-                            .fill_max_width()
-                            .gap(Dp(12.0))
-                            .align_items(AlignItems::CENTER),
-                    )
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .gap(Dp(12.0))
+                        .align_items(AlignItems::CENTER))
                     .child((
                         HorizontalDivider(DividerConfig {
                             modifier: Modifier::new().flex_grow(1.0),
@@ -525,7 +530,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                     single_line: true,
                     enabled: !busy,
                     colors: Some(field_colors.clone()),
-                            ..Default::default()
+                    ..Default::default()
                 },
             ));
 
@@ -607,16 +612,19 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                 ..Default::default()
             },
             || {
-                Row(Modifier::new().padding(Dp(12.0)).gap(Dp(8.0)).align_items(AlignItems::START))
-                    .child((
-                        Icon(Symbols::error)
-                            .size(Sp(20.0))
-                            .color(th.on_error_container),
-                        Text(message)
-                            .size(th.typography.body_small)
-                            .color(th.on_error_container)
-                            .selectable(|_| {}),
-                    ))
+                Row(Modifier::new()
+                    .padding(Dp(12.0))
+                    .gap(Dp(8.0))
+                    .align_items(AlignItems::START))
+                .child((
+                    Icon(Symbols::error)
+                        .size(Sp(20.0))
+                        .color(th.on_error_container),
+                    Text(message)
+                        .size(th.typography.body_small)
+                        .color(th.on_error_container)
+                        .selectable(|_| {}),
+                ))
             },
         )
     });
@@ -696,10 +704,12 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     }
 
     ZStack(
-        Modifier::new().fill_max_size().background_brush(LinearGradient::vertical(
-            th.surface_container_lowest,
-            th.surface_container,
-        )),
+        Modifier::new()
+            .fill_max_size()
+            .background_brush(LinearGradient::vertical(
+                th.surface_container_lowest,
+                th.surface_container,
+            )),
     )
     .child(layout)
     .child(qr_login_dialog(store.clone(), qr_dialog_state))
@@ -723,9 +733,7 @@ fn homeserver_trailing_icon(
     } else if server_known && has_method {
         Icon(Symbols::check_circle).size(Sp(24.0)).color(primary)
     } else if server_known {
-        Icon(Symbols::warning)
-            .size(Sp(24.0))
-            .color(error)
+        Icon(Symbols::warning).size(Sp(24.0)).color(error)
     } else {
         Box(Modifier::new())
     }

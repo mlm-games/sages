@@ -270,13 +270,38 @@ impl PackWrite {
 /// An empty `images` is the spec's signal for removing state, so callers that
 /// mean to delete a pack go through [`remove_image_pack`].
 pub(crate) async fn save_image_pack(room: &Room, write: PackWrite) -> Result<String, FfiError> {
-    let (requested_key, content) = write.into_content()?;
+    let key = (!write.state_key.is_empty()).then(|| write.state_key.clone());
+    write_room_image_pack(room, key, write).await
+}
 
-    let state_key = if requested_key.is_empty() {
-        let taken = existing_state_keys(room).await;
-        assign_state_key(&taken, content.pack.display_name.as_deref().unwrap_or(""))
-    } else {
-        requested_key
+pub(crate) async fn write_room_image_pack(
+    room: &Room,
+    key: Option<String>,
+    write: PackWrite,
+) -> Result<String, FfiError> {
+    let (_, mut content) = write.into_content()?;
+    let state_key = match key {
+        Some(key) => {
+            let client = room.client();
+            let mut cache = StateCache::new(&client);
+            if let Some((_, current)) = cache
+                .by_key::<RoomImagePackEventContent>(
+                    &room.room_id().to_owned(),
+                    &ROOM_IMAGE_PACK,
+                    &key,
+                )
+                .await
+                .pop()
+            {
+                content.pack.avatar_url = current.pack.avatar_url;
+                content.pack.attribution = current.pack.attribution;
+            }
+            key
+        }
+        None => {
+            let taken = existing_state_keys(room).await;
+            assign_state_key(&taken, content.pack.display_name.as_deref().unwrap_or(""))
+        }
     };
 
     room.send_state_event_for_key(&state_key, content)
@@ -352,8 +377,7 @@ pub fn parse_avatar_mime(mime: &str) -> Result<mime::Mime, FfiError> {
 }
 
 pub fn is_tgs_mime(parsed: &mime::Mime) -> bool {
-    (parsed.type_().as_str() == "application"
-        && parsed.subtype().as_str() == "x-tgsticker")
+    (parsed.type_().as_str() == "application" && parsed.subtype().as_str() == "x-tgsticker")
         || (parsed.type_().as_str() == "image" && parsed.subtype().as_str() == "tgs")
 }
 
@@ -434,9 +458,7 @@ fn tgs_dimensions(bytes: &[u8]) -> Result<(u32, u32), FfiError> {
             return Err(FfiError::Msg("tgs animation has too many assets".into()));
         }
         if assets.iter().any(|asset| {
-            asset.get("p").is_some()
-                || asset.get("u").is_some()
-                || asset.get("fFamily").is_some()
+            asset.get("p").is_some() || asset.get("u").is_some() || asset.get("fFamily").is_some()
         }) {
             return Err(FfiError::Msg(
                 "tgs animation references external assets".into(),

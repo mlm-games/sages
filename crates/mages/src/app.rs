@@ -1,17 +1,22 @@
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 
 use repose_core::prelude::*;
 
-use mages_core::TimelineDiffKind;
-use mages_core::MessageEvent;
 use mages_core::ConnectionState;
+use mages_core::MessageEvent;
+use mages_core::TimelineDiffKind;
 
 use repose_core::RenderContext;
 use repose_material::material3::{SnackbarDuration, show_simple_snackbar};
 use repose_ui::overlay::SnackbarController;
 
-use crate::screens::{connect, placeholders, rooms, timeline};
-use crate::store::{Event, QrPhase, Route, Store};
+use crate::screens::{
+    bookmarks, connect, discover, forward_picker, image_pack_editor, join_room, media_cache,
+    media_gallery, message_menu, notification_rules, quick_reactions, room_info, rooms, search,
+    security, settings, space_detail, space_settings, spaces, thread, timeline, wallpaper,
+};
+use crate::store::{Command, Event, QrPhase, Route, Store};
 
 fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffKind) {
     let mut items = messages.get();
@@ -38,16 +43,20 @@ fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffK
                 items.push(value);
             }
         }
-        TimelineDiffKind::RemoveByItemId { item_id } => {
-            items.retain(|m| m.item_id != item_id)
-        }
+        TimelineDiffKind::RemoveByItemId { item_id } => items.retain(|m| m.item_id != item_id),
     }
     messages.set(items);
 }
 
 pub fn show_snackbar(message: String) {
     let controller = SnackbarController::ambient();
-    show_simple_snackbar(&controller, message, None, None, SnackbarDuration::Short.to_millis());
+    show_simple_snackbar(
+        &controller,
+        message,
+        None,
+        None,
+        SnackbarDuration::Short.to_millis(),
+    );
 }
 
 fn clear_login_flow(store: &Store) {
@@ -62,9 +71,9 @@ fn clear_login_flow(store: &Store) {
 
 fn connection_banner(state: &ConnectionState) -> Option<ConnectionState> {
     match state {
-        ConnectionState::Disconnected | ConnectionState::Connecting | ConnectionState::Reconnecting { .. } => {
-            Some(state.clone())
-        }
+        ConnectionState::Disconnected
+        | ConnectionState::Connecting
+        | ConnectionState::Reconnecting { .. } => Some(state.clone()),
         ConnectionState::Connected | ConnectionState::Syncing => None,
     }
 }
@@ -73,6 +82,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     store.set_render_cx(render_cx.clone());
     while let Ok(evt) = store.events.try_recv() {
         match evt {
+            Event::Verification(verification) => {
+                store.verification.set(Some(verification));
+            }
             Event::Connected { user_id, restored } => {
                 log::info!("connected as {user_id} (restored={restored})");
                 clear_login_flow(&store);
@@ -115,18 +127,43 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::TimelineDiff { room_id, diff } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    let previous = store
+                        .messages
+                        .get()
+                        .into_iter()
+                        .rev()
+                        .find(|message| {
+                            message.event_type == mages_core::EventType::RoomPowerLevels
+                        })
+                        .map(|message| message.event_id);
+                    store.timeline_loading.set(false);
                     apply_timeline_diff(&store.messages, diff);
-                    let me = store.active_user_id();
-                    if let Some(me) = me {
-                        let snapshot = store.messages.get();
-                        if let Some(last_own) = snapshot.iter().rev().find(|m| m.sender == me && matches!(m.send_state, Some(mages_core::SendState::Sent))) {
-                            store.maybe_fetch_seen_by(&room_id, &last_own.event_id);
-                        }
+                    let current = store
+                        .messages
+                        .get()
+                        .into_iter()
+                        .rev()
+                        .find(|message| {
+                            message.event_type == mages_core::EventType::RoomPowerLevels
+                        })
+                        .map(|message| message.event_id);
+                    if current.is_some() && current != previous {
+                        let _ = store
+                            .commands
+                            .send(crate::store::Command::LoadChatPermissions { room_id });
                     }
                 }
             }
-            Event::TimelineFailed(msg) => {
-                show_snackbar(msg);
+            Event::ChatPermissionsReady(permissions) => {
+                if store.active_room.get().as_deref() == Some(permissions.room_id.as_str()) {
+                    store.chat_permissions.set(Some(permissions));
+                }
+            }
+            Event::TimelineFailed { room_id, message } => {
+                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    store.timeline_loading.set(false);
+                    store.timeline_error.set(Some(message));
+                }
             }
             Event::LoggedOut => {
                 clear_login_flow(&store);
@@ -142,6 +179,15 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.room_heroes.set(std::collections::HashMap::new());
                 store.offline_banner.set(None);
                 store.nav.set(Vec::new());
+                store.attachments.set(Vec::new());
+                store.attachment_busy.set(None);
+                store.attachment_progress.set(0.0);
+                store
+                    .attachment_stage
+                    .set(crate::store::AttachmentStage::Preparing);
+                store.message_selection.set(false);
+                store.selected_messages.set(Vec::new());
+                store.last_read_ts.set(None);
             }
             Event::QrReady(matrix) => {
                 store.qr_phase.set(QrPhase::Ready);
@@ -194,7 +240,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.create_room_busy.set(false);
                 store.create_room_open.set(false);
                 store.create_room_error.set(None);
-                store.alias_check.set(crate::store::AliasCheckState::Unknown);
+                store
+                    .alias_check
+                    .set(crate::store::AliasCheckState::Unknown);
                 store.open_room(&room_id, None);
             }
             Event::RoomCreateFailed(msg) => {
@@ -207,10 +255,12 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::InviterReady { room_id, name } => {
                 if let Some(decline) = store.decline_invite.get() {
                     if decline.room_id == room_id {
-                        store.decline_invite.set(Some(crate::store::DeclineInviteUi {
-                            inviter_name: name,
-                            ..decline
-                        }));
+                        store
+                            .decline_invite
+                            .set(Some(crate::store::DeclineInviteUi {
+                                inviter_name: name,
+                                ..decline
+                            }));
                     }
                 }
             }
@@ -219,10 +269,12 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.decline_invite.set(None);
                 } else {
                     if let Some(decline) = store.decline_invite.get() {
-                        store.decline_invite.set(Some(crate::store::DeclineInviteUi {
-                            is_loading: false,
-                            ..decline
-                        }));
+                        store
+                            .decline_invite
+                            .set(Some(crate::store::DeclineInviteUi {
+                                is_loading: false,
+                                ..decline
+                            }));
                     }
                     if let Some(msg) = message {
                         show_snackbar(msg);
@@ -236,7 +288,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .as_ref()
                     .is_some_and(|r| r.event_id == event_id)
                 {
-                    store.read_receipts.set(Some(crate::store::ReadReceiptsUi { event_id, entries }));
+                    store
+                        .read_receipts
+                        .set(Some(crate::store::ReadReceiptsUi { event_id, entries }));
                 }
             }
             Event::SeenByFailed { event_id } => {
@@ -262,11 +316,13 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 let known = store.pinned_details.get();
                 for id in ids {
                     if !known.contains_key(&id) {
-                        let _ = store.commands.send(crate::store::Command::FetchEventDetails {
-                            room_id: room_id.clone(),
-                            event_id: id.clone(),
-                            key: id,
-                        });
+                        let _ = store
+                            .commands
+                            .send(crate::store::Command::FetchEventDetails {
+                                room_id: room_id.clone(),
+                                event_id: id.clone(),
+                                key: id,
+                            });
                     }
                 }
             }
@@ -277,22 +333,41 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 map.insert(key, event);
                 store.pinned_details.set(map);
             }
-            Event::AttachmentDownloaded { key, path, open_when_ready } => {
+            Event::AttachmentDownloaded {
+                key,
+                path,
+                destination,
+            } => {
+                use crate::store::AttachmentDownload;
                 store.attachment_busy.set(None);
-                if open_when_ready {
-                    let _ = open::that_detached(&path);
-                } else if store.take_voice_pending().as_deref() == Some(key.as_str()) {
-                    let _ = store.commands.send(crate::store::Command::PlayVoice {
-                        event_id: key,
-                        path,
-                    });
+                match destination {
+                    AttachmentDownload::Open => {
+                        let _ = open::that_detached(&path);
+                    }
+                    AttachmentDownload::Reveal => {
+                        if let Some(parent) = std::path::Path::new(&path).parent() {
+                            let _ = open::that_detached(parent);
+                        }
+                    }
+                    AttachmentDownload::Save(_) => show_snackbar(crate::l10n::text("download")),
+                    AttachmentDownload::PlayVoice => {
+                        if store.take_voice_pending().as_deref() == Some(key.as_str()) {
+                            let _ = store.commands.send(crate::store::Command::PlayVoice {
+                                event_id: key,
+                                path,
+                            });
+                        }
+                    }
                 }
             }
             Event::AttachmentDownloadFailed { .. } => {
                 store.attachment_busy.set(None);
                 show_snackbar(crate::l10n::text("download_failed"));
             }
-            Event::VoiceTick { event_id, position_ms } => {
+            Event::VoiceTick {
+                event_id,
+                position_ms,
+            } => {
                 store.voice_playing.set(Some(event_id));
                 store.voice_position.set(position_ms);
             }
@@ -303,13 +378,399 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::MutationDone => {
                 show_snackbar(crate::l10n::text("content_reported"));
             }
+            Event::ImagePacksReady(packs) => {
+                store.image_packs_loading.set(false);
+                store.image_packs.set(packs);
+            }
+            Event::ImagePacksFailed(msg) => {
+                store.image_packs_loading.set(false);
+                show_snackbar(msg);
+            }
+            Event::BookmarksReady(list) => {
+                store.bookmarks_loading.set(false);
+                store.bookmarks.set(list);
+            }
+            Event::BookmarksFailed(msg) => {
+                store.bookmarks_loading.set(false);
+                show_snackbar(msg);
+            }
+            Event::SearchResults {
+                query,
+                generation,
+                hits,
+                append,
+                next_offset,
+            } => {
+                if generation == store.search_generation.load(Ordering::SeqCst)
+                    && store.search_query.get().trim() == query
+                {
+                    store.search_loading.set(false);
+                    let mut list = if append {
+                        store.search_results.get()
+                    } else {
+                        Vec::new()
+                    };
+                    list.extend(hits);
+                    store.search_results.set(list);
+                    store.search_next_offset.set(next_offset);
+                }
+            }
+            Event::SearchFailed {
+                generation,
+                message,
+            } => {
+                if generation == store.search_generation.load(Ordering::SeqCst) {
+                    store.search_loading.set(false);
+                    store.search_error.set(Some(message));
+                }
+            }
+            Event::ThreadLiveDiff {
+                room_id,
+                root_event_id,
+                diff,
+            } => {
+                if store.thread_room_id.get().as_deref() == Some(room_id.as_str())
+                    && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str())
+                {
+                    apply_timeline_diff(&store.thread_live_messages, diff);
+                }
+            }
+            Event::ThreadLoaded {
+                room_id,
+                root_event_id,
+                messages,
+                next_batch,
+            } => {
+                let same_thread = store.thread_room_id.get().as_deref() == Some(room_id.as_str())
+                    && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str());
+                if same_thread {
+                    store.thread_loading.set(false);
+                    let mut current = store.thread_messages.get();
+                    for message in messages {
+                        if let Some(existing) = current
+                            .iter_mut()
+                            .find(|item| item.event_id == message.event_id)
+                        {
+                            *existing = message;
+                        } else {
+                            current.push(message);
+                        }
+                    }
+                    current.sort_by_key(|message| message.timestamp_ms);
+                    store.thread_messages.set(current);
+                    store.thread_next_batch.set(next_batch);
+                }
+            }
+            Event::NotificationRulesReady {
+                rules,
+                defaults,
+                keywords,
+            } => {
+                store.notification_rules_loading.set(false);
+                store.notification_rules.set(
+                    rules
+                        .into_iter()
+                        .map(|(id, enabled)| (id.clone(), id, enabled))
+                        .collect(),
+                );
+                store.notification_defaults.set(defaults);
+                store.notification_keywords.set(keywords);
+            }
+            Event::NotificationRulesFailed(message) => {
+                store.notification_rules_loading.set(false);
+                show_snackbar(message);
+            }
+            Event::KeywordChanged { keywords } => {
+                store.notification_keywords.set(keywords);
+            }
+            Event::NotificationModeChanged {
+                is_encrypted,
+                is_one_to_one,
+                mode,
+            } => {
+                let slot = match (is_encrypted, is_one_to_one) {
+                    (false, true) => 0,
+                    (true, true) => 1,
+                    (false, false) => 2,
+                    (true, false) => 3,
+                };
+                let mut defaults = store.notification_defaults.get();
+                defaults[slot] = mode;
+                store.notification_defaults.set(defaults);
+            }
+            Event::PushRuleToggled { rule_id, enabled } => {
+                let mut rules = store.notification_rules.get();
+                for rule in rules.iter_mut() {
+                    if rule.0 == rule_id {
+                        rule.2 = enabled;
+                    }
+                }
+                store.notification_rules.set(rules);
+            }
+            Event::WallpaperReady { global, rooms } => {
+                store.wallpaper_loading.set(false);
+                store.wallpaper.set(global);
+                store.room_wallpapers.set(rooms);
+            }
+            Event::PublicRoomsReady(rooms) => {
+                store.public_rooms_loading.set(false);
+                store.public_rooms.set(rooms);
+            }
+            Event::PublicRoomsFailed(message) => {
+                store.public_rooms_loading.set(false);
+                show_snackbar(message);
+            }
+            Event::ForwardComplete { sent, failed } => {
+                let message = format!("Sent to {}, failed {}", sent.len(), failed.len());
+                show_snackbar(message);
+            }
+            Event::JoinRoomResult {
+                room_id,
+                ok,
+                message,
+            } => {
+                if ok {
+                    store.open_room(&room_id, None);
+                } else if let Some(message) = message {
+                    show_snackbar(message);
+                }
+            }
+            Event::MediaGalleryReady { room_id, events } => {
+                if store.current_route().is_some_and(
+                    |r| matches!(r, Route::MediaGallery { room_id: id } if id == room_id),
+                ) {
+                    store.media_gallery_loading.set(false);
+                    store.media_gallery_events.set(events);
+                }
+            }
+            Event::MediaGalleryFailed(message) => {
+                store.media_gallery_loading.set(false);
+                show_snackbar(message);
+            }
+            Event::MediaCacheReady(items) => {
+                store.media_cache_loading.set(false);
+                store.media_items.set(items);
+            }
+            Event::MediaCacheFailed(message) => {
+                store.media_cache_loading.set(false);
+                show_snackbar(message);
+            }
+            Event::SpacesReady(spaces) => {
+                store.spaces_loading.set(false);
+                store.spaces.set(spaces);
+            }
+            Event::SpacesFailed(message) => {
+                store.spaces_loading.set(false);
+                show_snackbar(message);
+            }
+            Event::SpaceCreated { room_id } => {
+                store.create_room_open.set(false);
+                store.spaces_loading.set(true);
+                let _ = store.commands.send(Command::LoadSpaces);
+                store.push_route(Route::SpaceDetail {
+                    space_id: room_id.clone(),
+                    name: room_id,
+                });
+            }
+            Event::SpaceHierarchyReady {
+                space_id,
+                page,
+                append,
+                generation,
+            } => {
+                if store.space_hierarchy_generation.get() == generation
+                    && matches!(store.current_route(), Some(Route::SpaceDetail { space_id: id, .. }) if id == space_id)
+                {
+                    store.space_hierarchy_loading.set(false);
+                    store.space_hierarchy_next.set(page.next_batch);
+                    if append {
+                        store.space_children.update(|children| {
+                            let mut seen: std::collections::HashSet<_> =
+                                children.iter().map(|child| child.room_id.clone()).collect();
+                            children.extend(
+                                page.children
+                                    .into_iter()
+                                    .filter(|child| seen.insert(child.room_id.clone())),
+                            );
+                        });
+                    } else {
+                        store.space_children.set(page.children);
+                    }
+                }
+            }
+            Event::SpaceHierarchyFailed {
+                space_id,
+                generation,
+                message,
+            } => {
+                if store.space_hierarchy_generation.get() == generation
+                    && matches!(store.current_route(), Some(Route::SpaceDetail { space_id: id, .. }) if id == space_id)
+                {
+                    store.space_hierarchy_loading.set(false);
+                    show_snackbar(message);
+                }
+            }
+            Event::WallpaperUploaded { mxc, room_id } => {
+                let _ = store.commands.send(Command::SetWallpaperImage {
+                    mxc_url: mxc,
+                    room_id,
+                });
+            }
+            Event::WallpaperFailed(message) => {
+                store.wallpaper_loading.set(false);
+                show_snackbar(message);
+            }
+            Event::RoomInfoReady(snapshot) => {
+                if matches!(store.current_route(), Some(Route::RoomInfo { room_id } | Route::SpaceSettings { space_id: room_id }) if room_id == snapshot.room_id)
+                {
+                    store.room_info_loading.set(false);
+                    store.room_info.set(Some(snapshot));
+                }
+            }
+            Event::RoomInfoFailed(message) => {
+                store.room_info_loading.set(false);
+                show_snackbar(message);
+            }
+            Event::ThreadFailed(message) => {
+                store.thread_loading.set(false);
+                show_snackbar(message);
+            }
+            Event::LastReadLoaded { room_id, ts_ms } => {
+                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    store.last_read_ts.set(ts_ms);
+                }
+            }
+            Event::AttachmentUploadProgress {
+                index,
+                total,
+                file_name,
+                sent,
+                total_bytes,
+            } => {
+                let bytes = total_bytes.unwrap_or(0);
+                let progress = if bytes > 0 {
+                    (sent as f32 / bytes as f32).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                store
+                    .attachment_busy
+                    .set(Some(format!("{file_name} ({}/{})", index + 1, total)));
+                store.attachment_progress.set(progress);
+                store.attachment_stage.set(if progress >= 1.0 {
+                    crate::store::AttachmentStage::Sending
+                } else if sent == 0 {
+                    crate::store::AttachmentStage::Preparing
+                } else {
+                    crate::store::AttachmentStage::Uploading
+                });
+            }
+            Event::AttachmentUploadFailed { message } => {
+                store.attachment_busy.set(None);
+                store.attachment_progress.set(0.0);
+                store
+                    .attachment_stage
+                    .set(crate::store::AttachmentStage::Preparing);
+                show_snackbar(message);
+            }
+            Event::AttachmentUploadFinished => {
+                store.attachment_busy.set(None);
+                store.attachment_progress.set(0.0);
+                store
+                    .attachment_stage
+                    .set(crate::store::AttachmentStage::Preparing);
+            }
         }
     }
 
-    match store.current_route() {
+    let route = store.current_route();
+    let prefs = store.settings.get();
+    if prefs.split_panes
+        && window_size_class().is_expanded_width()
+        && matches!(route, Some(Route::Rooms | Route::Room { .. }))
+    {
+        use repose_ui::{Box, Row, TextStyle, ViewExt};
+        let percent = prefs.split_room_list_percent.clamp(15, 50) as f32;
+        let pane = |w| {
+            Modifier::new()
+                .weight(w)
+                .min_width(Dp::ZERO)
+                .fill_max_height()
+                .clip_to_bounds()
+        };
+        let list = rooms::rooms_screen(store.clone());
+        let detail = if matches!(route, Some(Route::Room { .. })) {
+            timeline::timeline_screen(store)
+        } else {
+            crate::components::core::empty_state(
+                repose_material::Icon(crate::symbols::Symbols::chat_bubble).size(Sp(64.0)),
+                crate::l10n::text("select_conversation_title"),
+                Some(crate::l10n::text("select_conversation_subtitle")),
+                None,
+            )
+        };
+        return Row(Modifier::new().fill_max_size()).child((
+            Box(pane(percent)).child(list),
+            Box(Modifier::new()
+                .width(Dp(1.0))
+                .fill_max_height()
+                .background(theme().outline_variant)),
+            Box(pane(100.0 - percent)).child(detail),
+        ));
+    }
+
+    match route {
         None => connect::connect_screen(store),
         Some(Route::Rooms) => rooms::rooms_screen(store),
         Some(Route::Room { .. }) => timeline::timeline_screen(store),
-        Some(route) => placeholders::placeholder_screen(store, route),
+        Some(Route::QuickReactions) => quick_reactions::quick_reactions_screen(store),
+        Some(Route::Bookmarks) => bookmarks::bookmarks_screen(store),
+        Some(Route::Search) => search::search_screen(store),
+        Some(Route::Thread { .. }) => thread::thread_screen(store),
+        Some(Route::RoomInfo { room_id }) => room_info::room_info_screen(store, room_id),
+        Some(Route::Wallpaper) => wallpaper::wallpaper_screen(store, None),
+        Some(Route::RoomWallpaper { room_id }) => {
+            wallpaper::wallpaper_screen(store, Some(room_id.clone()))
+        }
+        Some(Route::NotificationRules) => notification_rules::notification_rules_screen(store),
+        Some(Route::MessageMenu) => message_menu::message_menu_screen(store),
+        Some(Route::Security) => security::security_screen(store),
+        Some(Route::Settings) => settings::settings_screen(store),
+        Some(Route::ImagePackEditor { room_id }) => {
+            image_pack_editor::image_pack_editor_screen(store, room_id.clone())
+        }
+        Some(Route::Discover) => discover::discover_screen(store),
+        Some(Route::JoinRoom { room_id_or_alias }) => {
+            join_room::join_room_screen(store, room_id_or_alias)
+        }
+        Some(Route::ForwardPicker { room_id, event_ids }) => {
+            forward_picker::forward_picker_screen(store, room_id.clone(), event_ids.clone())
+        }
+        Some(Route::MediaCache) => media_cache::media_cache_screen(store),
+        Some(Route::MediaGallery { room_id }) => {
+            media_gallery::media_gallery_screen(store, room_id.clone())
+        }
+        Some(Route::Spaces) => spaces::spaces_screen(store),
+        Some(Route::SpaceDetail { space_id, name }) => {
+            space_detail::space_detail_screen(store, space_id.clone(), name.clone())
+        }
+        Some(Route::SpaceSettings { space_id }) => {
+            let name = store
+                .spaces
+                .get()
+                .iter()
+                .find(|s| s.room_id == *space_id)
+                .map(|s| s.name.clone())
+                .or_else(|| {
+                    store
+                        .rooms
+                        .get()
+                        .iter()
+                        .find(|r| r.room_id == *space_id)
+                        .map(|r| r.name.clone())
+                })
+                .unwrap_or_else(|| space_id.clone());
+            space_settings::space_settings_screen(store, space_id.clone(), name)
+        }
     }
 }
