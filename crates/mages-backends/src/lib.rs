@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use mages_chatmail::ChatmailFactory;
 use mages_matrix::MatrixFactory;
 use mages_protocol::{BackendFactory, ProtocolError, ProtocolKind};
 
@@ -20,6 +21,7 @@ impl BackendRegistry {
             factories: HashMap::new(),
         };
         registry.register(Arc::new(MatrixFactory::default()));
+        registry.register(Arc::new(ChatmailFactory));
         registry
     }
 
@@ -50,7 +52,8 @@ mod tests {
     fn registry_exposes_matrix() {
         let registry = BackendRegistry::new();
         assert!(registry.protocols().contains(&ProtocolKind::Matrix));
+        assert!(registry.protocols().contains(&ProtocolKind::Chatmail));
         assert!(registry.factory(ProtocolKind::Matrix).is_ok());
-        assert!(registry.factory(ProtocolKind::Chatmail).is_err());
+        assert!(registry.factory(ProtocolKind::Chatmail).is_ok());
     }
 }

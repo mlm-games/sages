@@ -1,21 +1,19 @@
-[workspace]
-
 [package]
 name = "mages-chatmail"
 version = "0.1.0"
-edition = "2024"
-rust-version = "1.85"
-license = "AGPL-3.0-only"
-repository = "https://github.com/mlm-games/mages-re"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Chatmail backend for the protocol-agnostic Mages API"
 
 [dependencies]
-mages-protocol = { path = "../mages-protocol" }
-deltachat = { git = "https://github.com/chatmail/core.git", rev = "eb05e0c20442af2bcc0f49462e6bc1a2ddc341fb" }
-async-stream = "0.3"
-async-trait = "0.1"
-futures-core = "0.3"
-tokio = { version = "1", features = ["sync", "macros", "rt-multi-thread", "time"] }
+mages-protocol.workspace = true
+deltachat.workspace = true
+async-stream.workspace = true
+async-trait.workspace = true
+futures-core.workspace = true
+tokio.workspace = true
 anyhow = "1"
 serde_json = "1"
 

@@ -10,3 +10,4 @@ description = "Backend factory registry for Mages"
 [dependencies]
 mages-protocol.workspace = true
 mages-matrix.workspace = true
+mages-chatmail.workspace = true

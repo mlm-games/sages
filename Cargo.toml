@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/mages", "crates/mages-core", "crates/mages-protocol", "crates/mages-matrix", "crates/mages-backends"]
+members = ["crates/mages", "crates/mages-core", "crates/mages-protocol", "crates/mages-matrix", "crates/mages-chatmail", "crates/mages-backends"]
 
 [workspace.package]
 edition = "2024"
@@ -21,7 +21,9 @@ repame-l10n = { path = "../repame/crates/repame-l10n" }
 mages-core = { path = "crates/mages-core" }
 mages-protocol = { path = "crates/mages-protocol" }
 mages-matrix = { path = "crates/mages-matrix" }
+mages-chatmail = { path = "crates/mages-chatmail" }
 mages-backends = { path = "crates/mages-backends" }
+deltachat = { git = "https://github.com/chatmail/core.git", rev = "eb05e0c20442af2bcc0f49462e6bc1a2ddc341fb" }
 async-stream = "0.3"
 async-trait = "0.1"
 futures-core = "0.3"
@@ -31,6 +33,7 @@ arboard = "3"
 rfd = "0.17"
 
 [patch.crates-io]
+rusqlite = { path = "vendor/rusqlite" }
 matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
 matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
 matrix-sdk-common = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
