@@ -17,6 +17,7 @@ pub fn toolbar(store: &Rc<Store>, title: String, actions: Vec<View>) -> View {
         Text(title)
             .size(theme().typography.title_large)
             .font_weight(repose_core::FontWeight::SEMI_BOLD)
+            .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX)
             .max_lines(1)
             .overflow_ellipsize(),
         None,

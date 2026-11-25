@@ -195,6 +195,42 @@ Both temporary hooks were removed after capture; neither project retains them.
   ticks are finer, and the Repose permission sheet is a little shorter. These
   are minor styling deltas, not structural gaps.
 
+## Space, join and forward screens
+
+Reached the remaining screens with a temporary file-driven route hook (removed
+afterwards). The primary Matrix account does have three spaces; the two
+alternate stored sessions return HTTP 401, so they cannot be used. The Rust
+SDK's `joined_space_rooms()` does not recognise those spaces even though its
+room-list cache marks them `is_space`, so a temporary hook injected the
+`SpaceInfo` for "Testy" to render the space screens.
+
+- JoinRoom used a real unjoined room (`!mefQhZzgTaxNCNzAeK:kde.org`) on both
+  clients: `/tmp/opencode/v2-joinroom-final-pair.png`. Title, avatar, alias,
+  member count, topic and the "Anyone can join" / Join footer match. This
+  capture also exposed a systemic look difference: Compose's theme sets
+  `titleLarge` to SemiBold, but Repose's static system font silently dropped
+  that weight. The shared `toolbar()` now renders its title with the bundled
+  variable font so the semi-bold actually rasterises.
+- SpaceDetail: `/tmp/opencode/v2-spacedetail-pair.png`. Header actions, profile
+  card and Add FAB match. Compose lists five children; the injected space has
+  no children in the Rust SDK store, so it shows the empty state — a data
+  limitation, not a layout difference.
+- SpaceSettings: `/tmp/opencode/v2-spacesettings-pair.png`. The row structure
+  matches (Actions, People, Notifications, New room, Add rooms, Invite users,
+  Leave space, Rooms in this space). Compose shows Edit details, Remove photo
+  and Roles and permissions because the real space grants those permissions;
+  the injected space has no permission data and hides them.
+- ForwardPicker was exercised with two selected rooms:
+  `/tmp/opencode/v2-rust-forward-chips.png` shows the "Selected rooms" chips,
+  checked checkbox rows and the "Forward to 2 rooms" bar, matching the
+  Compose layout in `ForwardPickerScreen.kt`.
+- RoomInfo permissions could not be recaptured live: the current Rust SDK
+  session does not resolve any room (`require_room` → "Room not found"), so
+  the details request never completes. `git diff bf9bdc4..HEAD -- room_info.rs`
+  shows only the encryption-panel text changed since the earlier capture;
+  `permissions_sheet()` itself is untouched, so
+  `/tmp/opencode/sheet-pair.png` remains valid for that sheet at final state.
+
 ## Remaining screens, recaptured at final state
 
 Rebuilt the committed binary with a temporary file-driven route hook (removed
