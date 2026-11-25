@@ -208,7 +208,11 @@ pub fn form(state: Rc<DialogState>, title: String, body: View, confirm: View) ->
             ButtonConfig::default(),
             || Text(l10n::text("cancel")),
         )),
-        Default::default(),
+        AlertDialogConfig {
+            modifier: Modifier::new().fill_max_width(),
+            max_width: Dp(560.0),
+            ..Default::default()
+        },
     )
 }
 

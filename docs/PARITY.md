@@ -148,6 +148,16 @@ The two earlier deltas are now closed in code and confirmed visually
   system sans-serif face is static. Probe: weight 400 = 1555 opaque pixels,
   weight 700 = 2350; the captured dialog title is visibly bold.
 
+Settings dialogs were aligned with `Security.kt` and captured side by side
+(`/tmp/opencode/settings-field-final-pair.png`,
+`/tmp/opencode/settings-status-final-pair2.png`): the profile-field dialog now
+uses "Add/Edit profile field", disables the name when editing, offers the Time
+zone shortcut, and uses Save at 560dp with a headline-sized title; the status
+dialog is now reachable from the status row (edit and Clear actions) with the
+emoji/text placeholders and Save; the "Profile fields" header carries a compact
+"+ Add" link instead of a full-width button; and `form()` alert dialogs are
+560dp wide, matching the preference editor (`/tmp/opencode/rust-pref-dialog2.png`).
+
 The emoji and done phases were also compared visually
 (`/tmp/opencode/sas-emojis-pair.png`, `/tmp/opencode/sas-done-pair.png`). A real
 SAS exchange needs two distinct devices and the only usable local session is

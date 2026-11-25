@@ -616,6 +616,10 @@ fn profile_tab(s: &Rc<Store>) -> View {
     let field_dialog = remember_with_key("security:profile-field-dialog", DialogState::new);
     let field_name = remember_with_key("security:profile-field-name", || signal(String::new()));
     let field_value = remember_with_key("security:profile-field-value", || signal(String::new()));
+    let editing_field = remember_with_key("security:profile-field-editing", || signal(false));
+    let status_dialog = remember_with_key("security:status-dialog", DialogState::new);
+    let status_emoji = remember_with_key("security:status-emoji", || signal(String::new()));
+    let status_text = remember_with_key("security:status-text", || signal(String::new()));
 
     let ignored = remember_with_key(
         format!("security:ignored:{user}"),
@@ -709,42 +713,105 @@ fn profile_tab(s: &Rc<Store>) -> View {
             }
         })),
     );
+    let status_snapshot = status.borrow().clone();
     let status_line = {
-        let (e, t) = status.borrow().clone();
+        let (e, t) = &status_snapshot;
         if e.is_empty() && t.is_empty() {
             l10n::text("status_not_set")
         } else {
             format!("{e} {t}").trim().to_string()
         }
     };
+    let open_status = {
+        let dialog = status_dialog.clone();
+        let emoji = status_emoji.clone();
+        let text = status_text.clone();
+        Rc::new(move || {
+            emoji.set(status_snapshot.0.clone());
+            text.set(status_snapshot.1.clone());
+            dialog.show();
+        })
+    };
+    let mut status_trailing: Vec<View> = Vec::new();
+    if !status_line.is_empty() && status_line != l10n::text("status_not_set") {
+        let st = s.clone();
+        status_trailing.push(TextButton(
+            Modifier::new(),
+            move || {
+                let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
+                    tokio::spawn(async move {
+                        if let Some(c) = c {
+                            let _ = c.clear_user_status().await;
+                        }
+                    });
+                })));
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("clear_status")),
+        ));
+    }
+    status_trailing.push(IconButton(
+        Icon(Symbols::edit).size(Sp(20.0)),
+        {
+            let open = open_status.clone();
+            move || open()
+        },
+        IconButtonConfig::default(),
+    ));
     items.push(ListItem(
         status_line,
         Some(l10n::text("profile_status")),
         None,
-        Some(Icon(Symbols::tag).size(Sp(24.0))),
-        None,
-        None,
+        Some(
+            Icon(Symbols::tag)
+                .size(Sp(24.0))
+                .color(theme().on_surface_variant),
+        ),
+        Some(Row(Modifier::new().gap(Dp(4.0))).with_children(status_trailing)),
+        Some(open_status),
         None,
         Default::default(),
     ));
-    items.push(section("profile_fields"));
-    items.push(super::layout::button_with_icon(
-        l10n::text("add"),
-        Symbols::add,
-        true,
-        {
-            let state = field_dialog.clone();
-            move || state.show()
-        },
-    ));
+    let open_field_dialog = field_dialog.clone();
+    items.push(
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::SPACE_BETWEEN))
+        .child((
+            section("profile_fields"),
+            TextButton(
+                Modifier::new(),
+                move || open_field_dialog.show(),
+                ButtonConfig::default(),
+                || Text(format!("+ {}", l10n::text("add"))),
+            ),
+        )),
+    );
     if let Some(Ok(list)) = fields.value() {
         for f in list.iter() {
+            let (n, v) = (f.name.clone(), f.value.clone());
+            let (name, value, dialog, editing) = (
+                field_name.clone(),
+                field_value.clone(),
+                field_dialog.clone(),
+                editing_field.clone(),
+            );
             items.push(ListItem(
                 f.name.clone(),
                 Some(f.value.clone()),
                 None,
                 None,
-                None,
+                Some(IconButton(
+                    Icon(Symbols::edit).size(Sp(20.0)),
+                    move || {
+                        name.set(n.clone());
+                        value.set(v.clone());
+                        editing.set(true);
+                        dialog.show();
+                    },
+                    IconButtonConfig::default(),
+                )),
                 None,
                 None,
                 Default::default(),
@@ -794,11 +861,11 @@ fn profile_tab(s: &Rc<Store>) -> View {
             ));
         }
     }
-    let add_field = {
+    let save_field = {
         let (st, state) = (s.clone(), field_dialog.clone());
         let (name, value) = (field_name.clone(), field_value.clone());
         let loaded = fields_loaded.clone();
-        TextButton(
+        Button(
             Modifier::new(),
             move || {
                 let n = name.get();
@@ -822,27 +889,36 @@ fn profile_tab(s: &Rc<Store>) -> View {
                 enabled: !field_name.get().trim().is_empty() && !field_value.get().is_empty(),
                 ..Default::default()
             },
-            || Text(l10n::text("add")),
+            || Text(l10n::text("save")),
         )
     };
     let name_value = field_name.get();
     let value_value = field_value.get();
+    let is_editing = editing_field.get();
     let field_dialog_view = Dialog(
         field_dialog.clone(),
-        Modifier::new(),
-        DialogProperties::default(),
+        Modifier::new().min_width(Dp(560.0)).max_width(Dp(560.0)),
+        DialogProperties {
+            max_width: Some(Dp(560.0)),
+            use_platform_default_width: false,
+            ..Default::default()
+        },
         Surface(
             SurfaceConfig {
                 color: theme().surface_container_high,
                 shape_radius: Dp(24.0),
-                modifier: Modifier::new().padding(Dp(20.0)),
+                modifier: Modifier::new().width(Dp(560.0)).padding(Dp(20.0)),
                 ..Default::default()
             },
             move || {
-                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
-                    Text(l10n::text("profile_fields"))
-                        .size(theme().typography.title_medium)
-                        .font_weight(FontWeight::SEMI_BOLD),
+                let mut children: Vec<View> = vec![
+                    Text(l10n::text(if is_editing {
+                        "edit_profile_field"
+                    } else {
+                        "add_profile_field"
+                    }))
+                    .size(theme().typography.headline_small)
+                    .font_weight(FontWeight::SEMI_BOLD),
                     OutlinedTextField(
                         Modifier::new().fill_max_width(),
                         name_value.clone(),
@@ -853,22 +929,34 @@ fn profile_tab(s: &Rc<Store>) -> View {
                         OutlinedTextFieldConfig {
                             label: Some(l10n::text("profile_field_name")),
                             single_line: true,
+                            enabled: !is_editing,
                             ..Default::default()
                         },
                     ),
-                    OutlinedTextField(
-                        Modifier::new().fill_max_width(),
-                        value_value.clone(),
-                        {
-                            let v = field_value.clone();
-                            move |x| v.set(x)
-                        },
-                        OutlinedTextFieldConfig {
-                            label: Some(l10n::text("profile_field_value")),
-                            single_line: true,
-                            ..Default::default()
-                        },
-                    ),
+                ];
+                if !is_editing && name_value.trim().is_empty() {
+                    let name = field_name.clone();
+                    children.push(TextButton(
+                        Modifier::new().align_self(AlignSelf::START),
+                        move || name.set(l10n::text("time_zone")),
+                        ButtonConfig::default(),
+                        || Text(l10n::text("time_zone")),
+                    ));
+                }
+                children.push(OutlinedTextField(
+                    Modifier::new().fill_max_width(),
+                    value_value.clone(),
+                    {
+                        let v = field_value.clone();
+                        move |x| v.set(x)
+                    },
+                    OutlinedTextFieldConfig {
+                        label: Some(l10n::text("profile_field_value")),
+                        single_line: true,
+                        ..Default::default()
+                    },
+                ));
+                children.push(
                     Row(Modifier::new()
                         .fill_max_width()
                         .gap(Dp(8.0))
@@ -883,7 +971,103 @@ fn profile_tab(s: &Rc<Store>) -> View {
                             ButtonConfig::default(),
                             || Text(l10n::text("cancel")),
                         ),
-                        add_field,
+                        save_field.clone(),
+                    )),
+                );
+                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).with_children(children)
+            },
+        ),
+    );
+    let status_emoji_value = status_emoji.get();
+    let status_text_value = status_text.get();
+    let save_status = {
+        let (st, state) = (s.clone(), status_dialog.clone());
+        let emoji = status_emoji.clone();
+        let text = status_text.clone();
+        Button(
+            Modifier::new(),
+            move || {
+                let e = emoji.get();
+                let t = text.get();
+                if e.trim().is_empty() || t.trim().is_empty() {
+                    return;
+                }
+                let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
+                    tokio::spawn(async move {
+                        if let Some(c) = c {
+                            let _ = c.set_user_status(e, t).await;
+                        }
+                    });
+                })));
+                state.dismiss();
+            },
+            ButtonConfig {
+                enabled: !status_emoji.get().trim().is_empty()
+                    && !status_text.get().trim().is_empty(),
+                ..Default::default()
+            },
+            || Text(l10n::text("save")),
+        )
+    };
+    let status_dialog_view = Dialog(
+        status_dialog.clone(),
+        Modifier::new().min_width(Dp(560.0)).max_width(Dp(560.0)),
+        DialogProperties {
+            max_width: Some(Dp(560.0)),
+            use_platform_default_width: false,
+            ..Default::default()
+        },
+        Surface(
+            SurfaceConfig {
+                color: theme().surface_container_high,
+                shape_radius: Dp(24.0),
+                modifier: Modifier::new().width(Dp(560.0)).padding(Dp(20.0)),
+                ..Default::default()
+            },
+            move || {
+                let cancel_state = status_dialog.clone();
+                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
+                    Text(l10n::text("edit_status"))
+                        .size(theme().typography.headline_small)
+                        .font_weight(FontWeight::SEMI_BOLD),
+                    OutlinedTextField(
+                        Modifier::new().fill_max_width(),
+                        status_emoji_value.clone(),
+                        {
+                            let v = status_emoji.clone();
+                            move |x| v.set(x)
+                        },
+                        OutlinedTextFieldConfig {
+                            placeholder: Some(l10n::text("status_placeholder_emoji")),
+                            single_line: true,
+                            ..Default::default()
+                        },
+                    ),
+                    OutlinedTextField(
+                        Modifier::new().fill_max_width(),
+                        status_text_value.clone(),
+                        {
+                            let v = status_text.clone();
+                            move |x| v.set(x)
+                        },
+                        OutlinedTextFieldConfig {
+                            placeholder: Some(l10n::text("status_placeholder_text")),
+                            single_line: true,
+                            ..Default::default()
+                        },
+                    ),
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .gap(Dp(8.0))
+                        .justify_content(JustifyContent::FLEX_END))
+                    .child((
+                        TextButton(
+                            Modifier::new(),
+                            move || cancel_state.dismiss(),
+                            ButtonConfig::default(),
+                            || Text(l10n::text("cancel")),
+                        ),
+                        save_status.clone(),
                     )),
                 ))
             },
@@ -900,7 +1084,7 @@ fn profile_tab(s: &Rc<Store>) -> View {
             )
             .with_children(items),
         ),
-        ZStack(Modifier::new().fill_max_size()).child(field_dialog_view),
+        ZStack(Modifier::new().fill_max_size()).child((field_dialog_view, status_dialog_view)),
     )
 }
 
