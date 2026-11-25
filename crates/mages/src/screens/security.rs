@@ -1269,11 +1269,28 @@ pub fn security_screen(store: Rc<Store>) -> View {
         for user in matches {
             let set = verify_id.clone();
             let user_id = user.user_id.clone();
-            body_children.push(action_row(
-                user.display_name.unwrap_or_else(|| user.user_id.clone()),
+            let display = user.display_name.unwrap_or_else(|| user.user_id.clone());
+            let pic = crate::components::avatar::avatar(
+                &store,
+                &display,
+                user.avatar_url.as_deref(),
+                Dp(40.0),
+                theme().primary_container,
+                theme().on_primary_container,
+            );
+            body_children.push(ListItem(
+                display,
                 Some(user.user_id),
-                Symbols::person,
-                move || set.set(user_id.clone()),
+                None,
+                Some(pic),
+                None,
+                Some(Rc::new(move || set.set(user_id.clone()))),
+                None,
+                ListItemConfig {
+                    two_line_height: Dp(56.0),
+                    horizontal_padding: Dp(16.0),
+                    ..Default::default()
+                },
             ));
         }
     }
@@ -1296,10 +1313,12 @@ pub fn security_screen(store: Rc<Store>) -> View {
             move || {
                 let cancel_state = verify_state.clone();
                 Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
-                    Row(Modifier::new()
-                        .fill_max_width()
-                        .gap(Dp(12.0))
-                        .align_items(AlignItems::CENTER))
+                    Column(
+                        Modifier::new()
+                            .fill_max_width()
+                            .gap(Dp(12.0))
+                            .align_items(AlignItems::CENTER),
+                    )
                     .child((
                         Icon(Symbols::verified_user)
                             .size(Sp(24.0))

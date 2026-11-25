@@ -158,9 +158,12 @@ emoji/text placeholders and Save; the "Profile fields" header carries a compact
 "+ Add" link instead of a full-width button; and `form()` alert dialogs are
 560dp wide, matching the preference editor (`/tmp/opencode/rust-pref-dialog2.png`).
 The Verify User dialog follows the same pattern — shield icon, headline title,
-User ID field, Cancel/Verify — and was captured at
-`/tmp/opencode/rust-verify-captured2.png`; directory suggestions are loaded via
-`core.search_users` and listed under "People on your server" as in Compose.
+User ID field, Cancel/Verify — and was captured side by side with Compose at
+`/tmp/opencode/verify-suggestions-pair.png`, including a typed `@rage` query:
+both show the centred icon/title, User ID field, "People on your server" label
+and the same five directory matches with avatar, display name and Matrix ID.
+Suggestions are loaded via `core.search_users`; row height was reduced to 56dp
+to match Compose's suggestion rows.
 The Settings search placeholder now uses `titleMedium` weight 500 explicitly,
 because Repose's typography tokens carry sizes only while Compose's carry the
 Medium weight (`/tmp/opencode/placeholder-pair-zoom.png`).
