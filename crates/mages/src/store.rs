@@ -666,6 +666,7 @@ pub enum Event {
         message: String,
     },
     MediaCacheReady(Vec<mages_core::MediaItem>),
+    MediaCacheOverviewReady(mages_core::MediaCacheOverview),
     MediaCacheFailed(String),
     MediaGalleryReady {
         room_id: String,
@@ -1060,6 +1061,7 @@ pub struct Store {
     pub space_hierarchy_next: Signal<Option<String>>,
     pub space_hierarchy_generation: std::cell::Cell<u64>,
     pub media_items: Signal<Vec<mages_core::MediaItem>>,
+    pub media_overview: Signal<Option<mages_core::MediaCacheOverview>>,
     pub media_cache_loading: Signal<bool>,
     pub media_gallery_events: Signal<Vec<mages_core::MessageEvent>>,
     pub media_gallery_loading: Signal<bool>,
@@ -1217,6 +1219,7 @@ impl Store {
             space_hierarchy_next: signal(None),
             space_hierarchy_generation: std::cell::Cell::new(0),
             media_items: signal(Vec::new()),
+            media_overview: signal(None),
             media_cache_loading: signal(false),
             media_gallery_events: signal(Vec::new()),
             media_gallery_loading: signal(false),
@@ -4509,12 +4512,15 @@ async fn background(
                 }
             }
             Command::LoadMediaCache { room_id } => {
-                if let Some((_, core)) = &session {
+                if let Some((account_id, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
+                    let store_dir = base_store_dir().join("accounts").join(account_id);
                     tokio::spawn(async move {
                         let items = core.collect_media_items_public(room_id).await;
                         let _ = tx2.send(Event::MediaCacheReady(items));
+                        let overview = core.media_cache_overview_public(&store_dir).await;
+                        let _ = tx2.send(Event::MediaCacheOverviewReady(overview));
                     });
                 }
             }

@@ -195,6 +195,29 @@ Both temporary hooks were removed after capture; neither project retains them.
   ticks are finer, and the Repose permission sheet is a little shorter. These
   are minor styling deltas, not structural gaps.
 
+## Closing the remaining gaps
+
+- ForwardPicker: reached Compose's real Forward action by long-pressing a
+  message in the "mine" room and choosing Forward. The baseline pair is
+  `/tmp/opencode/v3-forward-pair.png` (search bar, checkbox rows and action
+  bar all match); `/tmp/opencode/v3-forward-chips-pair.png` places the Rust
+  two-room selection beside it, where the "Selected rooms" chips, checked
+  rows and "Forward to 2 rooms" bar match `ForwardPickerScreen.kt`. Compose
+  selection clicks did not register on the harness, hence the split evidence.
+- RoomInfo permissions: the earlier failure was the verification hook calling
+  `nav.set` instead of `push_route`, so `LoadRoomInfo` never ran. Captured live
+  at final state in `/tmp/opencode/v3-perms-final-pair.png`; the sheet title
+  now uses the variable font so its SemiBold weight renders like Compose's
+  `titleLarge`.
+- MediaCache: ported `media_cache_overview()` from the Compose FFI into
+  `CoreClient::media_cache_overview_public`, wired it through
+  `Command::LoadMediaCache` / `Event::MediaCacheOverviewReady` and rendered the
+  Downloaded media / Messages / Thumbnails row plus an overview-derived total
+  in the ring. `/tmp/opencode/v3-mediacache-pair.png` shows the three-column
+  breakdown and "By type · N items" header matching `MediaCacheScreen.kt`.
+  Remaining deltas: Compose's ring uses a gradient arc and the two clients
+  have different cached byte totals.
+
 ## Space, join and forward screens
 
 Reached the remaining screens with a temporary file-driven route hook (removed

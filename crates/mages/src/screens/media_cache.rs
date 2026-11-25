@@ -273,7 +273,7 @@ fn share_bar(bytes: u64, total: u64) -> View {
         .background(theme().primary)))
 }
 
-fn summary_card(total: u64, limit: u64) -> View {
+fn summary_card(total: u64, limit: u64, overview: Option<mages_core::MediaCacheOverview>) -> View {
     let used = format::format_bytes(total);
     let ratio = if limit == 0 || total == 0 {
         0.0
@@ -300,12 +300,7 @@ fn summary_card(total: u64, limit: u64) -> View {
             ..Default::default()
         },
         move || {
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .align_items(AlignItems::CENTER),
-            )
-            .child(
+            let mut children: Vec<View> = vec![
                 ZStack(Modifier::new().size(Dp(180.0), Dp(180.0))).child((
                     Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
                         Some(ratio),
@@ -330,7 +325,51 @@ fn summary_card(total: u64, limit: u64) -> View {
                         ),
                     ),
                 )),
+            ];
+            if let Some(overview) = &overview {
+                let mut stats: Vec<(String, String)> = Vec::new();
+                if let Some(bytes) = overview.store_bytes {
+                    stats.push((
+                        format::format_bytes(bytes),
+                        l10n::text("media_cache_downloaded_media"),
+                    ));
+                }
+                if let Some(bytes) = overview.event_bytes {
+                    stats.push((format::format_bytes(bytes), l10n::text("messages")));
+                }
+                stats.push((
+                    format::format_bytes(overview.thumbnail_bytes),
+                    l10n::text("media_cache_thumbnails"),
+                ));
+                let cells: Vec<View> = stats
+                    .into_iter()
+                    .map(|(value, label)| {
+                        Column(Modifier::new().weight(1.0).align_items(AlignItems::CENTER)).child((
+                            Text(value)
+                                .size(theme().typography.title_medium)
+                                .font_weight(FontWeight::SEMI_BOLD),
+                            Text(label)
+                                .size(theme().typography.label_small)
+                                .color(theme().on_surface_variant),
+                        ))
+                    })
+                    .collect();
+                children.push(
+                    Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
+                        Box(Modifier::new()
+                            .fill_max_width()
+                            .height(Dp(1.0))
+                            .background(theme().outline_variant)),
+                        Row(Modifier::new().fill_max_width()).with_children(cells),
+                    )),
+                );
+            }
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .align_items(AlignItems::CENTER),
             )
+            .with_children(children)
         },
     )
 }
@@ -399,7 +438,11 @@ fn confirm_dialog(
 pub fn media_cache_screen(store: Rc<Store>) -> View {
     let media = store.media_items.get();
     let is_loading = store.media_cache_loading.get();
-    let total: u64 = media.iter().map(|item| item.size).sum();
+    let overview = store.media_overview.get();
+    let total: u64 = overview
+        .as_ref()
+        .map(|o| o.store_bytes.unwrap_or(0) + o.thumbnail_bytes + o.event_bytes.unwrap_or(0))
+        .unwrap_or_else(|| media.iter().map(|item| item.size).sum());
     let rooms = store.rooms.get();
     let room_name = |id: &str| {
         rooms
@@ -434,7 +477,11 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     let selected_uris = remember_with_key("media:list-selected", || signal(Vec::<String>::new()));
     let delete_confirm = remember_with_key("media:list-delete-confirm", DialogState::new);
 
-    let mut body: Vec<View> = vec![summary_card(total, cache_limit.get() * 1024 * 1024)];
+    let mut body: Vec<View> = vec![summary_card(
+        total,
+        cache_limit.get() * 1024 * 1024,
+        overview,
+    )];
 
     let mut types: Vec<(String, u64, usize)> = Vec::new();
     for item in &media {

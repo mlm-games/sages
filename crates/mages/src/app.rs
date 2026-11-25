@@ -551,6 +551,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.media_cache_loading.set(false);
                 store.media_items.set(items);
             }
+            Event::MediaCacheOverviewReady(overview) => {
+                store.media_overview.set(Some(overview));
+            }
             Event::MediaCacheFailed(message) => {
                 store.media_cache_loading.set(false);
                 show_snackbar(message);

@@ -5800,6 +5800,47 @@ impl CoreClient {
         snapshot
     }
 
+    pub async fn media_cache_overview_public(
+        &self,
+        store_dir: &std::path::Path,
+    ) -> crate::MediaCacheOverview {
+        let dir = store_dir.join("media_cache");
+        let thumbnail_bytes = if dir.exists() {
+            std::fs::read_dir(&dir)
+                .map(|entries| {
+                    entries
+                        .flatten()
+                        .filter_map(|entry| entry.metadata().ok())
+                        .filter(|meta| meta.is_file())
+                        .map(|meta| meta.len())
+                        .sum()
+                })
+                .unwrap_or(0)
+        } else {
+            0
+        };
+        let store_bytes = match self.sdk.media_store().lock().await {
+            Ok(store) => store.get_size().await.ok().flatten().map(|b| b as u64),
+            Err(_) => None,
+        };
+        let event_bytes = match self.sdk.event_cache_store().lock().await {
+            Ok(state) => {
+                use matrix_sdk_base::event_cache::store::EventCacheStoreLockState;
+                let store = match state {
+                    EventCacheStoreLockState::Clean(store)
+                    | EventCacheStoreLockState::Dirty(store) => store,
+                };
+                store.get_size().await.ok().flatten().map(|b| b as u64)
+            }
+            Err(_) => None,
+        };
+        crate::MediaCacheOverview {
+            store_bytes,
+            thumbnail_bytes,
+            event_bytes,
+        }
+    }
+
     pub async fn collect_media_items_public(
         &self,
         room_id: Option<String>,

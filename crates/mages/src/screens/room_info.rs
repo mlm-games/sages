@@ -1497,7 +1497,8 @@ fn permissions_sheet(
         .child((
             Text(l10n::text("room_permissions"))
                 .size(theme().typography.title_large)
-                .font_weight(FontWeight::MEDIUM),
+                .font_weight(FontWeight::SEMI_BOLD)
+                .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX),
             TabRow(selected, tab_views, TabRowConfig::default()),
             Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(sliders),
             Button(
