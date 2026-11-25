@@ -253,7 +253,15 @@ spaces correctly, so the final space captures below use real data throughout.
   uses a horizontal card with a 48dp avatar, name and member count. The Rust
   header was rewritten to match; both sides now show the same rows. The only
   remaining difference is that the offscreen harness cannot resolve `mxc://`
-  avatars, so it shows initials.
+  avatars, so it shows initials. A live Compose recapture was attempted on
+  fresh Xwayland displays (:73/:74/:75): the window either stays `IsUnMapped`
+  or renders nothing capturable, so the offscreen harness is the only working
+  route in this environment. Within that harness, `file://` paths, base64 data
+  URIs, an explicit `PlatformContext`, a custom `ImageLoader` and double
+  rendering were all tried; Coil still does not resolve the avatar in a
+  headless `ImageComposeScene`. The search-field fill difference is likewise a
+  component-level default (both screens use `OutlinedTextField`; Compose's M3
+  default fills the container, Repose's is transparent).
 - ForwardPicker was exercised with two selected rooms:
   `/tmp/opencode/v2-rust-forward-chips.png` shows the "Selected rooms" chips,
   checked checkbox rows and the "Forward to 2 rooms" bar, matching the
