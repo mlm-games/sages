@@ -289,9 +289,24 @@ A working live capture was restored by launching the bundled Compose client with
 side-by-side `/tmp/opencode/live-pair-mediacache.png` shows both live clients on
 Media Cache with identical session data: 8 MB total, 4 MB downloaded media,
 4 MB messages, 0 B thumbnails, "By type · 2 items", Videos 2 MB and Other
-48 KB. XTest clicks and key events still do not reach the live Compose window,
-so navigating it to other screens remains blocked; the other pairs remain
-offscreen harness evidence.
+48 KB. XTest clicks do reach the live window when sent as an explicit
+`mousemove … mousedown 1 / sleep / mouseup 1` sequence, and capturing the
+window with `import -window` (moving the Rust window aside first to avoid
+overlap) yields clean full frames.
+
+Further genuine live pairs:
+
+- Spaces: `/tmp/opencode/live5-pair-spaces.png` — same three spaces, real
+  cached avatars, public badges, topics and member counts. Space order differs
+  (Compose: Stickers, Blobmoji, Testy; Repose: Testy, Blobmoji, Stickers); both
+  clients use their own SDK room order and neither applies an explicit sort.
+- Discover: `/tmp/opencode/live-compose-discover.png` — a genuine live capture
+  showing real directory results ("50 found": Matrix Community, Language
+  Exchange, KDE User Help) immediately on opening the screen. Repose's Discover
+  shows its empty-search state until a query is entered, which is a real
+  behavioural gap not yet closed.
+
+The remaining pairs still come from the offscreen harness.
 
 ## Remaining ledger screens
 
