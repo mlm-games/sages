@@ -217,8 +217,11 @@ Both temporary hooks were removed after capture; neither project retains them.
   Downloaded media / Messages / Thumbnails row plus an overview-derived total
   in the ring. `/tmp/opencode/v3-mediacache-pair.png` shows the three-column
   breakdown and "By type · N items" header matching `MediaCacheScreen.kt`.
-  Remaining deltas: Compose's ring uses a gradient arc and the two clients
-  have different cached byte totals.
+  Repose's `CircularProgressIndicator` gained an optional two-colour sweep
+  gradient; MediaCache now uses primary/tertiary like Compose, and its ring
+  reaches full progress when the cache size is known with no limit
+  (`/tmp/opencode/v19b-pair-mediacache.png`). Byte totals still differ by
+  session.
 
 ## Space, join and forward screens
 

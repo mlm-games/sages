@@ -275,10 +275,16 @@ fn share_bar(bytes: u64, total: u64) -> View {
 
 fn summary_card(total: u64, limit: u64, overview: Option<mages_core::MediaCacheOverview>) -> View {
     let used = format::format_bytes(total);
-    let ratio = if limit == 0 || total == 0 {
-        0.0
-    } else {
+    let known = overview
+        .as_ref()
+        .and_then(|overview| overview.store_bytes)
+        .is_some();
+    let ratio = if limit > 0 && known {
         (total as f32 / limit as f32).min(1.0)
+    } else if known {
+        1.0
+    } else {
+        0.0
     };
     let limit_text = if limit == 0 {
         l10n::text("media_cache_unlimited")
@@ -306,6 +312,7 @@ fn summary_card(total: u64, limit: u64, overview: Option<mages_core::MediaCacheO
                         Some(ratio),
                         CircularProgressIndicatorConfig {
                             modifier: Modifier::new().scale(4.5),
+                            arc_gradient: Some((theme().primary, theme().tertiary)),
                             ..Default::default()
                         },
                     )),
