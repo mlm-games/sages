@@ -200,7 +200,7 @@ Both temporary hooks were removed after capture; neither project retains them.
 - ForwardPicker: XTest clicks never registered on the Compose checkboxes, so
   the selected state was rendered with a temporary offscreen Kotlin
   `ImageComposeScene` harness (800x600, real `ForwardPickerScreen` with a
-  controlled two-room state). `/tmp/opencode/v12-forward-matched-pair.png` is a clean side-by-side with the
+  controlled two-room state). `/tmp/opencode/v14-forward-final-pair.png` is a clean side-by-side with the
   Rust chips state. The harness state was mirrored from the running session's
   room-list cache (same ids, names, DM flags, avatar URLs and selected rooms)
   with the same OLED-black theme, so the chips, checked rows, every room label
@@ -248,12 +248,15 @@ spaces correctly, so the final space captures below use real data throughout.
   A clean full-window Compose SpaceSettings (no offset crop) was rendered
   offscreen with state mirrored from the live session — same space id, name,
   member list (4 members), notification mode (All Messages) and permissions:
-  `/tmp/opencode/v12-spacesettings-matched-pair.png`. This exposed a real layout
+  `/tmp/opencode/v13-spacesettings-avatars-pair.png`. This exposed a real layout
   gap: Rust had a centered 80dp header with an extra topic line, while Compose
   uses a horizontal card with a 48dp avatar, name and member count. The Rust
   header was rewritten to match; both sides now show the same rows. The only
-  remaining difference is that the offscreen harness cannot resolve `mxc://`
-  avatars, so it shows initials. A live Compose recapture was attempted on
+  Both pairs were regenerated after fixing the harness image loader (a Coil
+  `Mapper<String, ByteArray>` backed by the cached avatar PNGs): the real
+  Testy and Matrix Rust SDK avatars now render on both sides. The Rust
+  ForwardPicker search field also uses a filled container, matching Compose.
+  A live Compose recapture was attempted on
   fresh Xwayland displays (:73/:74/:75): the window either stays `IsUnMapped`
   or renders nothing capturable, so the offscreen harness is the only working
   route in this environment. Within that harness, `file://` paths, base64 data

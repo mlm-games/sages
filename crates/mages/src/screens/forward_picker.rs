@@ -5,7 +5,8 @@ use repose_material::{
     Icon,
     material3::{
         AssistChip, Button, ButtonConfig, Checkbox, CheckboxConfig, ChipConfig, IconButton,
-        IconButtonConfig, Surface, SurfaceConfig, TopAppBar, TopAppBarConfig,
+        IconButtonConfig, OutlinedTextField, OutlinedTextFieldConfig, Surface, SurfaceConfig,
+        TextFieldDefaults, TopAppBar, TopAppBarConfig,
     },
 };
 use repose_ui::{scroll::HorizontalScrollArea, scroll::remember_horizontal_scroll_state, *};
@@ -102,8 +103,25 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
         );
     }
     top.push(
-        Box(Modifier::new().fill_max_width().padding(Dp(12.0)))
-            .child(super::layout::field("search_rooms", &query)),
+        Box(Modifier::new().fill_max_width().padding(Dp(12.0))).child({
+            let mut colors = TextFieldDefaults::colors();
+            colors.unfocused_container_color = th.surface_container_high;
+            colors.focused_container_color = th.surface_container_high;
+            OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                query.get(),
+                {
+                    let query = query.clone();
+                    move |value| query.set(value)
+                },
+                OutlinedTextFieldConfig {
+                    label: Some(l10n::text("search_rooms")),
+                    single_line: true,
+                    colors: Some(colors),
+                    ..Default::default()
+                },
+            )
+        }),
     );
 
     let filtered: Vec<_> = rooms
