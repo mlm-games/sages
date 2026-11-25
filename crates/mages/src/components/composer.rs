@@ -679,17 +679,20 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             }
         }
         let enter = matches!(event.key, Key::Enter | Key::NumpadEnter);
-        if enter
-            && enter_sends
-            && !event.is_shift_pressed()
-            && !event.is_ctrl_pressed()
-            && !event.is_meta_pressed()
-        {
-            submit();
-            true
-        } else {
-            false
+        if !enter {
+            return false;
         }
+        let modified =
+            event.is_shift_pressed() || event.is_ctrl_pressed() || event.is_meta_pressed();
+        if enter_sends {
+            if modified {
+                return false;
+            }
+        } else if !modified {
+            return false;
+        }
+        submit();
+        true
     };
     let placeholder = if upload_busy.is_some() {
         "uploading"
