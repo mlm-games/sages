@@ -303,7 +303,7 @@ Further genuine live pairs:
 - Discover: Repose's empty-search state was a real behavioural gap. It now
   loads the public directory on open, shows type/alias instead of a member
   count in each row, renders a "N found" header and requests 50 rooms like
-  Compose. `/tmp/opencode/live8b-pair-discover.png` is a genuine live pair with
+  Compose. `/tmp/opencode/live9-pair-discover.png` is a genuine live pair with
   the same rooms (Matrix Community, Language Exchange, KDE User Help), avatars,
   aliases, topics and result counts. Row cards and bold names remain minor
   styling differences.
