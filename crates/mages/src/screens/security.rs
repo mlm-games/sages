@@ -4,7 +4,9 @@ use std::{
     sync::Arc,
 };
 
-use mages_core::{DeviceSummary, OwnProfile, ProfileField, RecoveryState, VerifEvent};
+use mages_core::{
+    DeviceSummary, DirectoryUser, OwnProfile, ProfileField, RecoveryState, VerifEvent,
+};
 use repose_core::prelude::*;
 use repose_core::{FontWeight, PaddingValues, TextAlign};
 use repose_material::Icon;
@@ -1101,6 +1103,16 @@ pub fn security_screen(store: Rc<Store>) -> View {
     let query = search.get();
     let verify_state = remember_with_key("security:verify-user-dialog", DialogState::new);
     let verify_id = remember_with_key("security:verify-user-id", || signal(String::new()));
+    let suggestions = remember_with_key(
+        "security:verify-suggestions",
+        Request::<Vec<DirectoryUser>>::new,
+    );
+    let suggestion_list = remember_with_key("security:verify-suggestions-list", || {
+        RefCell::new(Vec::<DirectoryUser>::new())
+    });
+    let last_suggest_query = remember_with_key("security:verify-suggest-query", || {
+        RefCell::new(String::new())
+    });
     let open_verify: Rc<dyn Fn()> = Rc::new({
         let state = verify_state.clone();
         move || state.show()
@@ -1204,6 +1216,19 @@ pub fn security_screen(store: Rc<Store>) -> View {
         },
     );
     let id = verify_id.get();
+    if let Some(Ok(list)) = suggestions.take() {
+        *suggestion_list.borrow_mut() = (*list).clone();
+    }
+    if id != *last_suggest_query.borrow() {
+        *last_suggest_query.borrow_mut() = id.clone();
+        if !id.trim().is_empty() {
+            let term = id.clone();
+            let _ = suggestions.start(
+                &store,
+                |core| async move { core.search_users(term, 10).await },
+            );
+        }
+    }
     let valid = id.starts_with('@') && id.contains(':');
     let confirm = {
         let st = store.clone();
@@ -1218,7 +1243,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
             state.dismiss();
         })
     };
-    let body = OutlinedTextField(
+    let field = OutlinedTextField(
         Modifier::new().fill_max_width(),
         id,
         {
@@ -1232,11 +1257,74 @@ pub fn security_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
-    let verify_dialog = form(
+    let mut body_children: Vec<View> = vec![field];
+    let matches = suggestion_list.borrow().clone();
+    if !matches.is_empty() {
+        body_children.push(
+            Text(l10n::text("people_on_your_server"))
+                .size(theme().typography.label_medium)
+                .color(theme().primary)
+                .modifier(Modifier::new().padding(Dp(4.0))),
+        );
+        for user in matches {
+            let set = verify_id.clone();
+            let user_id = user.user_id.clone();
+            body_children.push(action_row(
+                user.display_name.unwrap_or_else(|| user.user_id.clone()),
+                Some(user.user_id),
+                Symbols::person,
+                move || set.set(user_id.clone()),
+            ));
+        }
+    }
+    let body = Column(Modifier::new().fill_max_width().gap(Dp(4.0))).with_children(body_children);
+    let verify_dialog = Dialog(
         verify_state.clone(),
-        l10n::text("verify_user"),
-        body,
-        confirm,
+        Modifier::new().min_width(Dp(560.0)).max_width(Dp(560.0)),
+        DialogProperties {
+            max_width: Some(Dp(560.0)),
+            use_platform_default_width: false,
+            ..Default::default()
+        },
+        Surface(
+            SurfaceConfig {
+                color: theme().surface_container_high,
+                shape_radius: Dp(24.0),
+                modifier: Modifier::new().width(Dp(560.0)).padding(Dp(20.0)),
+                ..Default::default()
+            },
+            move || {
+                let cancel_state = verify_state.clone();
+                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .gap(Dp(12.0))
+                        .align_items(AlignItems::CENTER))
+                    .child((
+                        Icon(Symbols::verified_user)
+                            .size(Sp(24.0))
+                            .color(theme().on_surface_variant),
+                        Text(l10n::text("verify_user"))
+                            .size(theme().typography.headline_small)
+                            .font_weight(FontWeight::BOLD),
+                    )),
+                    body.clone(),
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .gap(Dp(8.0))
+                        .justify_content(JustifyContent::FLEX_END))
+                    .child((
+                        TextButton(
+                            Modifier::new(),
+                            move || cancel_state.dismiss(),
+                            ButtonConfig::default(),
+                            || Text(l10n::text("cancel")),
+                        ),
+                        confirm.clone(),
+                    )),
+                ))
+            },
+        ),
     );
     let account_switcher =
         remember_with_key("security:account-switcher", || SheetState::new(Dp(250.0)));
@@ -1291,6 +1379,11 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
                 l10n::text("search_settings"),
                 repose_ui::TextFieldConfig {
                     on_change: Some(Rc::new(move |text| change_query.set(text))),
+                    text_style: repose_core::TextStyle {
+                        font_size: theme().typography.title_medium,
+                        font_weight: Some(FontWeight::MEDIUM.0),
+                        ..Default::default()
+                    },
                     line_limits: repose_core::TextFieldLineLimits::SingleLine,
                     keyboard_options: repose_core::KeyboardOptions {
                         ime_action: repose_core::ImeAction::Search,
