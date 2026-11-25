@@ -147,38 +147,38 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             &store,
             &profile.name,
             profile.avatar_url.as_deref(),
-            Dp(80.0),
+            Dp(48.0),
             theme().primary_container,
             theme().on_primary_container,
         );
-        let mut header = vec![
-            picture,
-            Text(profile.name.clone())
-                .size(theme().typography.title_large)
-                .font_weight(FontWeight::SEMI_BOLD),
-            Text(l10n::text_with(
-                "members",
-                &[&profile.member_count.to_string()],
-            ))
-            .color(theme().on_surface_variant),
-        ];
-        if let Some(topic) = &profile.topic {
-            header.push(
-                Text(topic.clone())
-                    .size(theme().typography.body_medium)
-                    .color(theme().on_surface_variant),
-            );
-        }
-        items.push(
-            Column(
-                Modifier::new()
+        let name = profile.name.clone();
+        let members = l10n::text_with("members", &[&profile.member_count.to_string()]);
+        items.push(Surface(
+            SurfaceConfig {
+                modifier: Modifier::new().fill_max_width().padding(Dp(16.0)),
+                color: theme().surface_container_low,
+                shape_radius: Dp(16.0),
+                ..Default::default()
+            },
+            move || {
+                Row(Modifier::new()
                     .fill_max_width()
                     .padding(Dp(16.0))
-                    .gap(Dp(8.0))
-                    .align_items(AlignItems::CENTER),
-            )
-            .with_children(header),
-        );
+                    .gap(Dp(16.0))
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    picture.clone(),
+                    Column(Modifier::new().weight(1.0)).child((
+                        Text(name.clone())
+                            .size(theme().typography.title_medium)
+                            .font_weight(FontWeight::BOLD),
+                        Text(members.clone())
+                            .size(theme().typography.body_small)
+                            .color(theme().on_surface_variant),
+                    )),
+                ))
+            },
+        ));
     } else if !store.room_info_loading.get() {
         items.push(
             Text(fallback)

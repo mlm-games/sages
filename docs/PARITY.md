@@ -200,9 +200,11 @@ Both temporary hooks were removed after capture; neither project retains them.
 - ForwardPicker: XTest clicks never registered on the Compose checkboxes, so
   the selected state was rendered with a temporary offscreen Kotlin
   `ImageComposeScene` harness (800x600, real `ForwardPickerScreen` with a
-  controlled two-room state). `/tmp/opencode/v11-forward-selected-final-pair.png`
-  is a clean side-by-side with the Rust chips state: "Selected rooms" chips,
-  checked rows and "Forward to 2 rooms" bar all match. The harness was removed.
+  controlled two-room state). `/tmp/opencode/v12-forward-matched-pair.png` is a clean side-by-side with the
+  Rust chips state. The harness state was mirrored from the running session's
+  room-list cache (same ids, names, DM flags, avatar URLs and selected rooms)
+  with the same OLED-black theme, so the chips, checked rows, every room label
+  and "Forward to 2 rooms" bar match. The harness was removed.
   The live baseline from the real Forward action is `/tmp/opencode/v3-forward-pair.png`.
 - RoomInfo permissions: the earlier failure was the verification hook calling
   `nav.set` instead of `push_route`, so `LoadRoomInfo` never ran. Captured live
@@ -243,8 +245,15 @@ spaces correctly, so the final space captures below use real data throughout.
   shows the same header and the Edit details / Remove photo / People /
   Notifications rows — the permission-gated rows are now present. The space
   name uses the variable font so its Bold weight renders as in Compose.
-  A clean full-window Compose SpaceSettings (no offset crop) was also rendered
-  offscreen: `/tmp/opencode/v11-spacesettings-clean-pair.png`.
+  A clean full-window Compose SpaceSettings (no offset crop) was rendered
+  offscreen with state mirrored from the live session — same space id, name,
+  member list (4 members), notification mode (All Messages) and permissions:
+  `/tmp/opencode/v12-spacesettings-matched-pair.png`. This exposed a real layout
+  gap: Rust had a centered 80dp header with an extra topic line, while Compose
+  uses a horizontal card with a 48dp avatar, name and member count. The Rust
+  header was rewritten to match; both sides now show the same rows. The only
+  remaining difference is that the offscreen harness cannot resolve `mxc://`
+  avatars, so it shows initials.
 - ForwardPicker was exercised with two selected rooms:
   `/tmp/opencode/v2-rust-forward-chips.png` shows the "Selected rooms" chips,
   checked checkbox rows and the "Forward to 2 rooms" bar, matching the
