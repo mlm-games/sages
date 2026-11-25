@@ -1,0 +1,56 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use mages_matrix::MatrixFactory;
+use mages_protocol::{BackendFactory, ProtocolError, ProtocolKind};
+
+pub struct BackendRegistry {
+    factories: HashMap<ProtocolKind, Arc<dyn BackendFactory>>,
+}
+
+impl Default for BackendRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BackendRegistry {
+    pub fn new() -> Self {
+        let mut registry = Self {
+            factories: HashMap::new(),
+        };
+        registry.register(Arc::new(MatrixFactory::default()));
+        registry
+    }
+
+    pub fn register(&mut self, factory: Arc<dyn BackendFactory>) {
+        self.factories.insert(factory.protocol(), factory);
+    }
+
+    pub fn factory(
+        &self,
+        protocol: ProtocolKind,
+    ) -> Result<Arc<dyn BackendFactory>, ProtocolError> {
+        self.factories
+            .get(&protocol)
+            .cloned()
+            .ok_or_else(|| ProtocolError::unsupported("unregistered backend"))
+    }
+
+    pub fn protocols(&self) -> Vec<ProtocolKind> {
+        self.factories.keys().cloned().collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn registry_exposes_matrix() {
+        let registry = BackendRegistry::new();
+        assert!(registry.protocols().contains(&ProtocolKind::Matrix));
+        assert!(registry.factory(ProtocolKind::Matrix).is_ok());
+        assert!(registry.factory(ProtocolKind::Chatmail).is_err());
+    }
+}
