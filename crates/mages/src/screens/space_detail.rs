@@ -152,6 +152,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                         Text(space.name.clone())
                             .size(theme().typography.title_large)
                             .font_weight(FontWeight::BOLD)
+                            .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX)
                             .max_lines(2)
                             .overflow_ellipsize(),
                         Text(l10n::text_with(

@@ -220,12 +220,11 @@ Both temporary hooks were removed after capture; neither project retains them.
 
 ## Space, join and forward screens
 
-Reached the remaining screens with a temporary file-driven route hook (removed
-afterwards). The primary Matrix account does have three spaces; the two
-alternate stored sessions return HTTP 401, so they cannot be used. The Rust
-SDK's `joined_space_rooms()` does not recognise those spaces even though its
-room-list cache marks them `is_space`, so a temporary hook injected the
-`SpaceInfo` for "Testy" to render the space screens.
+Reached the remaining screens with a temporary route hook (removed afterwards).
+The primary Matrix account has three spaces; the two alternate stored sessions
+return HTTP 401. An early capture saw "No spaces yet" only because it ran
+before sync completed; once all 66 rooms are loaded the SDK reports the three
+spaces correctly, so the final space captures below use real data throughout.
 
 - JoinRoom used a real unjoined room (`!mefQhZzgTaxNCNzAeK:kde.org`) on both
   clients: `/tmp/opencode/v2-joinroom-final-pair.png`. Title, avatar, alias,
@@ -234,15 +233,16 @@ room-list cache marks them `is_space`, so a temporary hook injected the
   `titleLarge` to SemiBold, but Repose's static system font silently dropped
   that weight. The shared `toolbar()` now renders its title with the bundled
   variable font so the semi-bold actually rasterises.
-- SpaceDetail: `/tmp/opencode/v2-spacedetail-pair.png`. Header actions, profile
-  card and Add FAB match. Compose lists five children; the injected space has
-  no children in the Rust SDK store, so it shows the empty state — a data
-  limitation, not a layout difference.
-- SpaceSettings: `/tmp/opencode/v2-spacesettings-pair.png`. The row structure
-  matches (Actions, People, Notifications, New room, Add rooms, Invite users,
-  Leave space, Rooms in this space). Compose shows Edit details, Remove photo
-  and Roles and permissions because the real space grants those permissions;
-  the injected space has no permission data and hides them.
+- SpaceDetail and SpaceSettings were recaptured with **real, matched data**
+  after waiting for the SDK sync to finish. The earlier empty state was a sync
+  timing issue: with all 66 rooms loaded `joined_space_rooms()` returns the 3
+  spaces and their `m.room.create` state carries `type: m.space`, so no data
+  injection is needed. `/tmp/opencode/v4-spacedetail-final-pair.png` shows the
+  same avatar, name, member count, topic, "Rooms and spaces (5)" and all five
+  children with matching unread counts. `/tmp/opencode/v4-spacesettings-final-pair.png`
+  shows the same header and the Edit details / Remove photo / People /
+  Notifications rows — the permission-gated rows are now present. The space
+  name uses the variable font so its Bold weight renders as in Compose.
 - ForwardPicker was exercised with two selected rooms:
   `/tmp/opencode/v2-rust-forward-chips.png` shows the "Selected rooms" chips,
   checked checkbox rows and the "Forward to 2 rooms" bar, matching the
