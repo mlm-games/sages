@@ -21,7 +21,9 @@ pub fn bookmarks_screen(store: Rc<Store>) -> View {
         items.push(loading());
     } else if list.is_empty() {
         items.push(crate::components::core::empty_state(
-            Icon(Symbols::bookmark).size(Sp(64.0)),
+            Icon(Symbols::bookmark)
+                .size(Sp(64.0))
+                .color(theme().on_surface_variant),
             l10n::text("bookmarks_empty_title"),
             Some(l10n::text("bookmarks_empty_subtitle")),
             None,

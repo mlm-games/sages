@@ -286,9 +286,12 @@ Captured the seven previously unpaired screens with a file-driven route hook
 - MediaGallery, Thread, MessageMenu, Bookmarks:
   `/tmp/opencode/v15-pair-media_gallery.png`, `v15-pair-thread.png`,
   `v15-pair-menu.png`, `v15-pair-bookmarks.png`. Structure and rows match;
-  MediaGallery/Thread show a spinner in the offscreen render because the dummy
-  view-model cannot complete its load, and MessageMenu's arrow affordances and
-  Bookmarks' empty-state icon tint differ slightly.
+  MediaGallery now matches after setting `BackPaginationStatus.TimelineStartReached`
+  in the harness (`/tmp/opencode/v18-compose-media_gallery.png`); Thread still
+  shows Compose's "Loading thread" when no root message is supplied, while
+  Repose renders a blank timeline. MessageMenu uses a drag handle in Compose
+  versus up/down buttons in Repose, and the Bookmarks empty-state icon was
+  retinted to `on_surface_variant` to match Compose's gray.
 - NotificationRules: `/tmp/opencode/v17-pair-notif2.png`. The harness uses a
   real `RustMatrixPort`, which exposed a missing row: Compose shows a Reactions
   toggle that Repose did not render. Added a `reaction_notifications` signal,
