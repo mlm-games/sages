@@ -15,7 +15,7 @@ use mages_core::{
 use mages_protocol::{
     Account, Attachment, AttachmentKind, BackendEvent, BackendFactory, BackendRef, Capabilities,
     Chat as NeutralChat, ChatBackend, ChatKind, Credentials, EventStream, LoginOptions, MediaRef,
-    Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState, Mentions,
+    Mentions, Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState,
     Presence, Profile, ProtocolError, ProtocolKind, Reaction as NeutralReaction, SendMessage,
     Session, Status, TimelineDiff, TrustState, impl_backend_any,
 };
@@ -125,7 +125,12 @@ fn neutral_message(event: &MessageEvent) -> NeutralMessage {
             None
         },
         redacted: event.is_redacted,
-        attachments: event.attachment.as_ref().map(neutral_attachment).into_iter().collect(),
+        attachments: event
+            .attachment
+            .as_ref()
+            .map(neutral_attachment)
+            .into_iter()
+            .collect(),
         reactions: event
             .reactions
             .iter()
@@ -421,7 +426,11 @@ impl ChatBackend for MatrixBackend {
         }
         events.sort_by_key(|event| event.timestamp_ms);
         let skip = events.len().saturating_sub(limit as usize);
-        Ok(events.into_iter().skip(skip).map(|event| neutral_message(&event)).collect())
+        Ok(events
+            .into_iter()
+            .skip(skip)
+            .map(|event| neutral_message(&event))
+            .collect())
     }
 
     async fn send(&self, message: SendMessage) -> Result<(), ProtocolError> {
@@ -434,7 +443,9 @@ impl ChatBackend for MatrixBackend {
                     SendAttachmentRequest {
                         room_id: message.chat_id.clone(),
                         path,
-                        mime: attachment.mime.unwrap_or_else(|| "application/octet-stream".to_owned()),
+                        mime: attachment
+                            .mime
+                            .unwrap_or_else(|| "application/octet-stream".to_owned()),
                         filename: attachment.name,
                         caption: Some(message.body.clone()),
                         formatted_caption: message.formatted_body.clone(),
@@ -451,32 +462,20 @@ impl ChatBackend for MatrixBackend {
             return Ok(());
         }
         match message.reply_to {
-            Some(reply) => {
-                self.core
-                    .reply(
-                        message.chat_id,
-                        reply,
-                        message.body,
-                        message.formatted_body,
-                    )
-                    .await
-                    .map_err(map_error)
-            }
-            None => {
-                self.core
-                    .send_message(message.chat_id, message.body, message.formatted_body)
-                    .await
-                    .map_err(map_error)
-            }
+            Some(reply) => self
+                .core
+                .reply(message.chat_id, reply, message.body, message.formatted_body)
+                .await
+                .map_err(map_error),
+            None => self
+                .core
+                .send_message(message.chat_id, message.body, message.formatted_body)
+                .await
+                .map_err(map_error),
         }
     }
 
-    async fn edit(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-        body: &str,
-    ) -> Result<(), ProtocolError> {
+    async fn edit(&self, chat_id: &str, message_id: &str, body: &str) -> Result<(), ProtocolError> {
         self.core
             .edit(
                 chat_id.to_owned(),
@@ -529,12 +528,7 @@ impl ChatBackend for MatrixBackend {
 
 #[async_trait]
 impl mages_protocol::Reactions for MatrixBackend {
-    async fn react(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-        key: &str,
-    ) -> Result<(), ProtocolError> {
+    async fn react(&self, chat_id: &str, message_id: &str, key: &str) -> Result<(), ProtocolError> {
         self.core
             .react(
                 chat_id.to_owned(),
@@ -707,12 +701,7 @@ impl mages_protocol::Spaces for MatrixBackend {
 
     async fn add_to_space(&self, space_id: &str, chat_id: &str) -> Result<(), ProtocolError> {
         self.core
-            .space_add_child(
-                space_id.to_owned(),
-                chat_id.to_owned(),
-                None,
-                None,
-            )
+            .space_add_child(space_id.to_owned(), chat_id.to_owned(), None, None)
             .await
             .map_err(map_error)
     }
@@ -870,11 +859,10 @@ impl BackendFactory for MatrixFactory {
         let endpoint = self.endpoint.lock().await.clone();
         let homeserver = if endpoint.is_empty() {
             match &credentials {
-                Credentials::Password { user, .. } | Credentials::Token { user, .. } => {
-                    user.rsplit_once(':')
-                        .map(|(_, server)| format!("https://{server}"))
-                        .ok_or_else(|| ProtocolError::Invalid("missing homeserver".to_owned()))?
-                }
+                Credentials::Password { user, .. } | Credentials::Token { user, .. } => user
+                    .rsplit_once(':')
+                    .map(|(_, server)| format!("https://{server}"))
+                    .ok_or_else(|| ProtocolError::Invalid("missing homeserver".to_owned()))?,
                 Credentials::Sso { endpoint } => endpoint.clone(),
                 Credentials::Qr { .. } => {
                     return Err(ProtocolError::unsupported("QR login"));
@@ -910,12 +898,8 @@ impl BackendFactory for MatrixFactory {
     async fn restore(&self, store_dir: &Path) -> Result<BackendRef, ProtocolError> {
         let stored: StoredSession = mages_core::read_stored_session(store_dir)
             .ok_or_else(|| ProtocolError::NotFound("no stored Matrix session".to_owned()))?;
-        let backend = MatrixBackend::open(
-            &stored.homeserver,
-            store_dir,
-            Some(&stored.user_id),
-        )
-        .await?;
+        let backend =
+            MatrixBackend::open(&stored.homeserver, store_dir, Some(&stored.user_id)).await?;
         let outcome = mages_core::restore_session(&backend.core, &backend.store_dir).await;
         if let mages_core::RestoreOutcome::Invalidated { message } = outcome {
             return Err(ProtocolError::Auth(message));
@@ -924,7 +908,10 @@ impl BackendFactory for MatrixFactory {
     }
 
     fn stored_session(&self, store_dir: &Path) -> Option<Session> {
-        let StoredSession { homeserver, user_id } = mages_core::read_stored_session(store_dir)?;
+        let StoredSession {
+            homeserver,
+            user_id,
+        } = mages_core::read_stored_session(store_dir)?;
         let _ = homeserver;
         Some(Session {
             protocol: ProtocolKind::Matrix,

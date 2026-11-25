@@ -10,15 +10,15 @@ use deltachat::config::Config;
 use deltachat::constants::Chattype;
 use deltachat::contact::{Contact, ContactId, Origin};
 use deltachat::context::Context;
-use deltachat::{EventEmitter, EventType};
 use deltachat::message::{self, Message as CoreMessage, MessageState, MsgId, Viewtype};
 use deltachat::reaction;
+use deltachat::{EventEmitter, EventType};
 use mages_protocol::{
     Account, Attachment, AttachmentKind, BackendEvent, BackendFactory, BackendRef, Capabilities,
     Chat as NeutralChat, ChatBackend, ChatKind, Credentials, EventStream, LoginOptions, MediaRef,
     Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState, Profile,
-    ProtocolError, ProtocolKind, Reaction as NeutralReaction, SendMessage,
-    Session, Status, TimelineDiff, TrustState, impl_backend_any,
+    ProtocolError, ProtocolKind, Reaction as NeutralReaction, SendMessage, Session, Status,
+    TimelineDiff, TrustState, impl_backend_any,
 };
 use tokio::sync::RwLock;
 
@@ -168,7 +168,11 @@ impl ChatmailBackend {
     async fn neutral_chat(&self, chat: &Chat) -> Result<NeutralChat, ProtocolError> {
         let context = self.context().await?;
         let id = chat.id.to_u32().to_string();
-        let unread = chat.id.get_fresh_msg_cnt(&context).await.map_err(map_error)?;
+        let unread = chat
+            .id
+            .get_fresh_msg_cnt(&context)
+            .await
+            .map_err(map_error)?;
         let members = get_chat_contacts(&context, chat.id)
             .await
             .map_err(map_error)?
@@ -179,7 +183,10 @@ impl ChatmailBackend {
             .map_err(map_error)?
             .map(|path| MediaRef::Local(path.to_string_lossy().into_owned()));
         let trusted = chat.is_encrypted(&context).await.map_err(map_error)?;
-        let last = chatlist::last_message(&context, chat.id).await.ok().flatten();
+        let last = chatlist::last_message(&context, chat.id)
+            .await
+            .ok()
+            .flatten();
         let preview = match last {
             Some(message) => Some(mages_protocol::MessagePreview {
                 sender: message.get_from_id().to_u32().to_string(),
@@ -208,7 +215,10 @@ impl ChatmailBackend {
         })
     }
 
-    async fn neutral_message(&self, message: &CoreMessage) -> Result<NeutralMessage, ProtocolError> {
+    async fn neutral_message(
+        &self,
+        message: &CoreMessage,
+    ) -> Result<NeutralMessage, ProtocolError> {
         let context = self.context().await?;
         let sender_id = message.get_from_id();
         let contact = Contact::get_by_id(&context, sender_id)
@@ -216,9 +226,9 @@ impl ChatmailBackend {
             .map_err(map_error)?;
         let sender = contact.get_addr().to_owned();
         let sender_name = Some(contact.get_display_name().to_owned());
-        let file = message.get_file(&context).map(|path| {
-            MediaRef::Local(path.to_string_lossy().into_owned())
-        });
+        let file = message
+            .get_file(&context)
+            .map(|path| MediaRef::Local(path.to_string_lossy().into_owned()));
         let attachments = match file {
             Some(media) => vec![Attachment {
                 media,
@@ -529,17 +539,22 @@ impl ChatBackend for ChatmailBackend {
             core.set_text(formatted);
         }
         if let Some(reply) = message.reply_to {
-            let quoted = message::Message::load_from_db_optional(&context, MsgId::new(parse_id(&reply)?))
-                .await
-                .map_err(map_error)?;
+            let quoted =
+                message::Message::load_from_db_optional(&context, MsgId::new(parse_id(&reply)?))
+                    .await
+                    .map_err(map_error)?;
             core.set_quote(&context, quoted.as_ref())
                 .await
                 .map_err(map_error)?;
         }
         for attachment in message.attachments {
             if let MediaRef::Local(path) = attachment.media {
-                core.set_file_and_deduplicate(&context, Path::new(&path), attachment.name.as_deref())
-                    .map_err(map_error)?;
+                core.set_file_and_deduplicate(
+                    &context,
+                    Path::new(&path),
+                    attachment.name.as_deref(),
+                )
+                .map_err(map_error)?;
             } else {
                 return Err(ProtocolError::unsupported("remote media upload"));
             }
@@ -745,13 +760,7 @@ mod tests {
         assert!(backend.capabilities().encryption);
         assert!(!backend.capabilities().threads);
         assert!(backend.chats().await.unwrap().is_empty());
-        assert!(
-            backend
-                .messages("1", None, 10)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(backend.messages("1", None, 10).await.unwrap().is_empty());
         let _stream = ChatBackend::subscribe(&backend);
     }
 }
