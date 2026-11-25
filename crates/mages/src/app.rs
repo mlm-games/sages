@@ -554,6 +554,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::MediaCacheOverviewReady(overview) => {
                 store.media_overview.set(Some(overview));
             }
+            Event::ReactionNotificationsReady(enabled) => {
+                store.reaction_notifications.set(enabled);
+            }
             Event::MediaCacheFailed(message) => {
                 store.media_cache_loading.set(false);
                 show_snackbar(message);

@@ -489,6 +489,9 @@ pub enum Command {
         rule_id: String,
         enabled: bool,
     },
+    SetReactionNotifications {
+        enabled: bool,
+    },
     SetDefaultNotificationMode {
         is_encrypted: bool,
         is_one_to_one: bool,
@@ -628,6 +631,7 @@ pub enum Event {
         keywords: Vec<String>,
     },
     NotificationRulesFailed(String),
+    ReactionNotificationsReady(bool),
     KeywordChanged {
         keywords: Vec<String>,
     },
@@ -1048,6 +1052,7 @@ pub struct Store {
     pub room_info: Signal<Option<mages_core::RoomInfoSnapshot>>,
     pub room_info_loading: Signal<bool>,
     pub notification_rules: Signal<Vec<(String, String, bool)>>,
+    pub reaction_notifications: Signal<bool>,
     pub notification_defaults: Signal<[mages_core::FfiRoomNotificationMode; 4]>,
     pub notification_keywords: Signal<Vec<String>>,
     pub notification_rules_loading: Signal<bool>,
@@ -1201,6 +1206,7 @@ impl Store {
             room_info: signal(None),
             room_info_loading: signal(false),
             notification_rules: signal(Vec::new()),
+            reaction_notifications: signal(false),
             notification_defaults: signal([
                 mages_core::FfiRoomNotificationMode::AllMessages,
                 mages_core::FfiRoomNotificationMode::AllMessages,
@@ -3973,6 +3979,22 @@ async fn background(
                     });
                 }
             }
+            Command::SetReactionNotifications { enabled } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.set_reaction_notifications_enabled(enabled).await {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::ReactionNotificationsReady(enabled));
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
             Command::SetPushRuleEnabled {
                 kind,
                 rule_id,
@@ -4122,6 +4144,11 @@ async fn background(
                             }
                         }
                         let keywords = core.get_notification_keywords().await.unwrap_or_default();
+                        let reactions = core
+                            .is_reaction_notifications_enabled()
+                            .await
+                            .unwrap_or(false);
+                        let _ = tx2.send(Event::ReactionNotificationsReady(reactions));
                         let _ = tx2.send(Event::NotificationRulesReady {
                             rules,
                             defaults,

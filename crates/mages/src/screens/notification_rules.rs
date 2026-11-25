@@ -148,6 +148,28 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
             None,
             ListItemConfig::default(),
         ));
+        if toggle.id == "room_mentions" {
+            let reaction_store = store.clone();
+            let reaction_switch = Switch(
+                store.reaction_notifications.get(),
+                move |value| {
+                    let _ = reaction_store
+                        .commands
+                        .send(Command::SetReactionNotifications { enabled: value });
+                },
+                SwitchConfig::default(),
+            );
+            rows.push(ListItem(
+                l10n::text("reactions"),
+                Some(l10n::text("emoji_reactions_to_messages")),
+                None,
+                None,
+                Some(reaction_switch),
+                None,
+                None,
+                ListItemConfig::default(),
+            ));
+        }
     }
 
     rows.push(divider());

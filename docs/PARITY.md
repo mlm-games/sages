@@ -289,9 +289,12 @@ Captured the seven previously unpaired screens with a file-driven route hook
   MediaGallery/Thread show a spinner in the offscreen render because the dummy
   view-model cannot complete its load, and MessageMenu's arrow affordances and
   Bookmarks' empty-state icon tint differ slightly.
-- NotificationRules: only the Rust capture
-  (`/tmp/opencode/v15-rust-notif.png`) — the offscreen harness cannot construct
-  a real `MatrixPort`, so no Compose side was rendered.
+- NotificationRules: `/tmp/opencode/v17-pair-notif2.png`. The harness uses a
+  real `RustMatrixPort`, which exposed a missing row: Compose shows a Reactions
+  toggle that Repose did not render. Added a `reaction_notifications` signal,
+  a load/set command pair backed by the core's reaction-notification API, and
+  the toggle after @room mentions. Toggle on/off states differ because the
+  harness port has no signed-in client and falls back to defaults.
 
 ## Remaining screens, recaptured at final state
 
