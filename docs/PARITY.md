@@ -220,8 +220,13 @@ Both temporary hooks were removed after capture; neither project retains them.
   Repose's `CircularProgressIndicator` gained an optional two-colour sweep
   gradient; MediaCache now uses primary/tertiary like Compose, and its ring
   reaches full progress when the cache size is known with no limit
-  (`/tmp/opencode/v19b-pair-mediacache.png`). Byte totals still differ by
-  session.
+  (`/tmp/opencode/v19b-pair-mediacache.png`). `format_bytes` now matches
+  Compose's integer-unit formatter exactly, so the same byte counts render the
+  same strings. NotificationRules toggle states were matched by giving the
+  offscreen harness a `MatrixPort` delegate that returns the live session's
+  enabled rules (`/tmp/opencode/v21-pair-notif.png`). The media cache shrank
+  from GB to MB during the session, so later captures show the new data rather
+  than a formatter mismatch.
 
 ## Space, join and forward screens
 

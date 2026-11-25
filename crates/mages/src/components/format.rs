@@ -139,19 +139,13 @@ pub fn format_bytes(bytes: u64) -> String {
     if bytes < 1024 {
         return format!("{bytes} B");
     }
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0usize;
-    while value >= 1024.0 && unit < UNITS.len() - 1 {
-        value /= 1024.0;
-        unit += 1;
+    if bytes < 1024 * 1024 {
+        return format!("{} KB", bytes / 1024);
     }
-    let rounded = if value >= 10.0 {
-        format!("{}", value.round() as u64)
-    } else {
-        format!("{:.1}", value)
-    };
-    format!("{rounded} {}", UNITS[unit])
+    if bytes < 1024 * 1024 * 1024 {
+        return format!("{} MB", bytes / (1024 * 1024));
+    }
+    format!("{} GB", bytes / (1024 * 1024 * 1024))
 }
 
 pub fn format_duration_ms(duration_ms: Option<u64>) -> Option<String> {
