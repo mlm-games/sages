@@ -281,6 +281,18 @@ spaces correctly, so the final space captures below use real data throughout.
   remaining gaps" section above; that earlier hook bypassed `push_route` and
   so never triggered `LoadRoomInfo`.
 
+## Live Compose capture
+
+A working live capture was restored by launching the bundled Compose client with
+`-Dskiko.renderApi=SOFTWARE` on Xwayland, manually mapping its window with
+`xdotool windowmap`, and capturing the X root (crop `+0+0`). The genuine
+side-by-side `/tmp/opencode/live-pair-mediacache.png` shows both live clients on
+Media Cache with identical session data: 8 MB total, 4 MB downloaded media,
+4 MB messages, 0 B thumbnails, "By type · 2 items", Videos 2 MB and Other
+48 KB. XTest clicks and key events still do not reach the live Compose window,
+so navigating it to other screens remains blocked; the other pairs remain
+offscreen harness evidence.
+
 ## Remaining ledger screens
 
 Captured the seven previously unpaired screens with a file-driven route hook
