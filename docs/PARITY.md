@@ -197,13 +197,13 @@ Both temporary hooks were removed after capture; neither project retains them.
 
 ## Closing the remaining gaps
 
-- ForwardPicker: reached Compose's real Forward action by long-pressing a
-  message in the "mine" room and choosing Forward. The baseline pair is
-  `/tmp/opencode/v3-forward-pair.png` (search bar, checkbox rows and action
-  bar all match); `/tmp/opencode/v3-forward-chips-pair.png` places the Rust
-  two-room selection beside it, where the "Selected rooms" chips, checked
-  rows and "Forward to 2 rooms" bar match `ForwardPickerScreen.kt`. Compose
-  selection clicks did not register on the harness, hence the split evidence.
+- ForwardPicker: XTest clicks never registered on the Compose checkboxes, so
+  the selected state was rendered with a temporary offscreen Kotlin
+  `ImageComposeScene` harness (800x600, real `ForwardPickerScreen` with a
+  controlled two-room state). `/tmp/opencode/v11-forward-selected-final-pair.png`
+  is a clean side-by-side with the Rust chips state: "Selected rooms" chips,
+  checked rows and "Forward to 2 rooms" bar all match. The harness was removed.
+  The live baseline from the real Forward action is `/tmp/opencode/v3-forward-pair.png`.
 - RoomInfo permissions: the earlier failure was the verification hook calling
   `nav.set` instead of `push_route`, so `LoadRoomInfo` never ran. Captured live
   at final state in `/tmp/opencode/v3-perms-final-pair.png`; the sheet title
@@ -243,16 +243,15 @@ spaces correctly, so the final space captures below use real data throughout.
   shows the same header and the Edit details / Remove photo / People /
   Notifications rows — the permission-gated rows are now present. The space
   name uses the variable font so its Bold weight renders as in Compose.
+  A clean full-window Compose SpaceSettings (no offset crop) was also rendered
+  offscreen: `/tmp/opencode/v11-spacesettings-clean-pair.png`.
 - ForwardPicker was exercised with two selected rooms:
   `/tmp/opencode/v2-rust-forward-chips.png` shows the "Selected rooms" chips,
   checked checkbox rows and the "Forward to 2 rooms" bar, matching the
   Compose layout in `ForwardPickerScreen.kt`.
-- RoomInfo permissions could not be recaptured live: the current Rust SDK
-  session does not resolve any room (`require_room` → "Room not found"), so
-  the details request never completes. `git diff bf9bdc4..HEAD -- room_info.rs`
-  shows only the encryption-panel text changed since the earlier capture;
-  `permissions_sheet()` itself is untouched, so
-  `/tmp/opencode/sheet-pair.png` remains valid for that sheet at final state.
+- RoomInfo permissions were recaptured live later, see the "Closing the
+  remaining gaps" section above; that earlier hook bypassed `push_route` and
+  so never triggered `LoadRoomInfo`.
 
 ## Remaining screens, recaptured at final state
 

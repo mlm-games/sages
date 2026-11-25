@@ -32,7 +32,10 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
     let submit_events = event_ids.clone();
 
     let bar = TopAppBar(
-        Text(l10n::text("forward")),
+        Text(l10n::text("forward"))
+            .size(th.typography.title_large)
+            .font_weight(repose_core::FontWeight::SEMI_BOLD)
+            .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX),
         Some(
             Text(l10n::text_count(
                 "forward_item_count",
