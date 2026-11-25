@@ -273,12 +273,17 @@ fn share_bar(bytes: u64, total: u64) -> View {
         .background(theme().primary)))
 }
 
-fn summary_card(total: u64, count: usize, limit: u64, loading: bool) -> View {
+fn summary_card(total: u64, limit: u64) -> View {
     let used = format::format_bytes(total);
     let ratio = if limit == 0 || total == 0 {
         0.0
     } else {
         (total as f32 / limit as f32).min(1.0)
+    };
+    let limit_text = if limit == 0 {
+        l10n::text("media_cache_unlimited")
+    } else {
+        l10n::text_with("media_cache_of_limit", &[&format::format_bytes(limit)])
     };
     Surface(
         SurfaceConfig {
@@ -287,49 +292,45 @@ fn summary_card(total: u64, count: usize, limit: u64, loading: bool) -> View {
                 .padding_values(PaddingValues {
                     left: Dp(16.0),
                     right: Dp(16.0),
-                    top: Dp(12.0),
-                    bottom: Dp(12.0),
+                    top: Dp(24.0),
+                    bottom: Dp(24.0),
                 }),
             color: theme().surface_container_low,
             shape_radius: Dp(16.0),
             ..Default::default()
         },
         move || {
-            Row(Modifier::new()
-                .fill_max_width()
-                .gap(Dp(16.0))
-                .align_items(AlignItems::CENTER))
-            .child((
-                Box(Modifier::new().size(Dp(88.0), Dp(88.0))).child(CircularProgressIndicator(
-                    Some(ratio),
-                    CircularProgressIndicatorConfig {
-                        modifier: Modifier::new().scale(2.0),
-                        ..Default::default()
-                    },
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .align_items(AlignItems::CENTER),
+            )
+            .child(
+                ZStack(Modifier::new().size(Dp(180.0), Dp(180.0))).child((
+                    Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
+                        Some(ratio),
+                        CircularProgressIndicatorConfig {
+                            modifier: Modifier::new().scale(4.5),
+                            ..Default::default()
+                        },
+                    )),
+                    Center(Modifier::new().fill_max_size()).child(
+                        Column(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(2.0))).child(
+                            (
+                                Text(used.clone())
+                                    .size(theme().typography.headline_medium)
+                                    .font_weight(FontWeight::BOLD),
+                                Text(l10n::text("media_cache_storage_used"))
+                                    .size(theme().typography.label_large)
+                                    .color(theme().on_surface_variant),
+                                Text(limit_text.clone())
+                                    .size(theme().typography.label_small)
+                                    .color(theme().on_surface_variant),
+                            ),
+                        ),
+                    ),
                 )),
-                Column(Modifier::new().weight(1.0).gap(Dp(4.0))).child((
-                    Text(l10n::text("media_cache_used_by_mages"))
-                        .size(theme().typography.title_medium)
-                        .font_weight(FontWeight::MEDIUM),
-                    Text(used.clone()).size(theme().typography.headline_small),
-                    Text(if limit == 0 {
-                        l10n::text("media_cache_unlimited")
-                    } else {
-                        l10n::text_with("media_cache_of_limit", &[&format::format_bytes(limit)])
-                    })
-                    .size(theme().typography.body_small)
-                    .color(theme().on_surface_variant),
-                    Text(if loading {
-                        l10n::text("media_cache_calculating")
-                    } else if count == 1 {
-                        l10n::text("media_cache_item")
-                    } else {
-                        l10n::text_with("media_cache_items", &[&count.to_string()])
-                    })
-                    .size(theme().typography.body_small)
-                    .color(theme().on_surface_variant),
-                )),
-            ))
+            )
         },
     )
 }
@@ -433,12 +434,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     let selected_uris = remember_with_key("media:list-selected", || signal(Vec::<String>::new()));
     let delete_confirm = remember_with_key("media:list-delete-confirm", DialogState::new);
 
-    let mut body: Vec<View> = vec![summary_card(
-        total,
-        media.len(),
-        cache_limit.get() * 1024 * 1024,
-        is_loading,
-    )];
+    let mut body: Vec<View> = vec![summary_card(total, cache_limit.get() * 1024 * 1024)];
 
     let mut types: Vec<(String, u64, usize)> = Vec::new();
     for item in &media {
@@ -451,10 +447,17 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     }
     types.sort_by(|a, b| b.1.cmp(&a.1));
     let mut type_rows: Vec<View> = vec![
-        Text(l10n::text("media_cache_by_type"))
-            .size(theme().typography.title_medium)
-            .font_weight(FontWeight::MEDIUM)
-            .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(4.0)))),
+        Text(l10n::text_with(
+            "media_cache_by_type_count",
+            &[&if media.len() == 1 {
+                l10n::text("media_cache_item")
+            } else {
+                l10n::text_with("media_cache_items", &[&media.len().to_string()])
+            }],
+        ))
+        .size(theme().typography.title_medium)
+        .font_weight(FontWeight::MEDIUM)
+        .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(4.0)))),
     ];
     for (kind, bytes, count) in &types {
         let label = match kind.as_str() {

@@ -29,7 +29,9 @@ fn stable_u64(s: &str) -> u64 {
 fn mode_label(mode: FfiRoomNotificationMode) -> String {
     match mode {
         FfiRoomNotificationMode::AllMessages => l10n::text("all_messages"),
-        FfiRoomNotificationMode::MentionsAndKeywordsOnly => l10n::text("mentions_and_keywords"),
+        FfiRoomNotificationMode::MentionsAndKeywordsOnly => {
+            l10n::text("mentions_and_keywords_only")
+        }
         FfiRoomNotificationMode::Mute => l10n::text("mute"),
     }
 }

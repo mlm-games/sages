@@ -1022,11 +1022,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     })
                 }),
             );
-            (
-                "encryption",
-                Text(l10n::text("enable_encryption_warning")),
-                enable,
-            )
+            ("encryption", Text(l10n::text("not_enabled")), enable)
         }
         Panel::Report => {
             let (room, reason) = (room_id.clone(), input.get().trim().to_owned());

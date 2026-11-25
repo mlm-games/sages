@@ -117,11 +117,17 @@ pub fn join_room_screen(store: Rc<Store>, target: String) -> View {
             .get()
             .iter()
             .any(|r| r.room_id == target && r.is_space);
-    let bar = toolbar(
-        &store,
-        l10n::text(if is_space { "join_space" } else { "join_room" }),
-        vec![],
-    );
+    let title = result
+        .as_ref()
+        .and_then(|r| r.as_ref().ok())
+        .map(|info| {
+            info.name
+                .clone()
+                .or_else(|| info.canonical_alias.clone())
+                .unwrap_or_else(|| info.room_id.clone())
+        })
+        .unwrap_or_else(|| target.clone());
+    let bar = toolbar(&store, title, vec![]);
     let body = match result {
         None => loading(),
         Some(Err(e)) => error(e, move || reload()),

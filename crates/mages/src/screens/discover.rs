@@ -139,7 +139,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
         let s = store.clone();
         let id = raw.to_owned();
         items.push(action_row(
-            l10n::text("join_room"),
+            l10n::text("join_room_by_address"),
             Some(id.clone()),
             Symbols::arrow_forward,
             move || {

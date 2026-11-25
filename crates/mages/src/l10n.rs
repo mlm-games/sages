@@ -120,10 +120,11 @@ pub fn text_with(key: &str, args: &[&str]) -> String {
 }
 
 pub fn text_count(key: &str, count: u64) -> String {
+    let formatted = count.to_string();
     translator()
         .read()
         .unwrap()
-        .trn(key, count, &Args::new())
+        .trn(key, count, &Args::positional(&[&formatted]))
         .map(|c| c.into_owned())
         .unwrap_or_else(|_| key.to_string())
 }

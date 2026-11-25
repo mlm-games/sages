@@ -379,7 +379,7 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
             .padding(theme::spacing::LG)
             .gap(theme::spacing::SM),
     )
-    .child((header, rows, from_packs));
+    .child((header, from_packs, rows));
 
     let emojis = [
         "😀", "😃", "😄", "😁", "😂", "😊", "😍", "🥰", "😎", "🤔", "👍", "👎", "👏", "🙏", "🎉",

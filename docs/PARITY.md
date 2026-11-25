@@ -195,6 +195,47 @@ Both temporary hooks were removed after capture; neither project retains them.
   ticks are finer, and the Repose permission sheet is a little shorter. These
   are minor styling deltas, not structural gaps.
 
+## Remaining screens, recaptured at final state
+
+Rebuilt the committed binary with a temporary file-driven route hook (removed
+after capture) and recaptured the screens whose earlier evidence predated the
+last commits. Live Compose was driven through its Settings search on `:73`.
+
+- Media Cache: `/tmp/opencode/final-mediacache-pair.png`. The summary card was
+  restructured from a left-aligned 88dp ring plus text column to Compose's
+  centred 180dp ring with "Storage used" and the limit inside it, and the
+  section header now reads "By type · N items" as in `MediaCacheScreen.kt`.
+  Remaining visible deltas are data, not layout: this Rust session has 0 cached
+  items while Compose has 3, and Compose's Downloaded media / Messages /
+  Thumbnails breakdown comes from `MediaCacheOverview`, which the Rust core
+  does not fetch. The share bars and type/chat rows are present in code.
+- Quick reactions: `/tmp/opencode/final-quick-pair.png`. The "Emoji" / "From
+  packs" tonal buttons were rendered after the reaction rows instead of before
+  them; they now sit directly under the glyph strip as in
+  `QuickReactionsScreen.kt`.
+- Wallpaper: `/tmp/opencode/final-wallpaper-pair.png`. Identical layout and copy.
+- Search: `/tmp/opencode/final-search-pair.png` (idle) and
+  `/tmp/opencode/final-search-results-pair.png` (typed `rage`, "No results").
+  Both match; the Rust query was prefilled with a temporary hook (removed)
+  because XTest typing does not reach that field.
+
+Verification also surfaced and fixed four translation defects:
+`forward_item_count` and other plurals rendered as raw keys because
+`text_count` did not pass the count as a positional `{0}` argument (now fixed
+in `l10n.rs`); the JoinRoom title used a nonexistent `join_room` key instead of
+the loaded room name as Compose does; notification rules used
+`mentions_and_keywords` instead of `mentions_and_keywords_only`; Discover's
+join-by-address row used `join_room` instead of `join_room_by_address`; and the
+RoomInfo encryption panel used a nonexistent `enable_encryption_warning` key
+instead of `not_enabled`. A scan of all `l10n::text*` call sites against
+`en.ron` now reports no missing keys.
+
+ForwardPicker and JoinRoom were recaptured at final state
+(`/tmp/opencode/final2-forward.png`, `/tmp/opencode/final2-joinroom.png`) and
+the raw-key fixes are visible there. Live Compose counterparts could not be
+reached: the account has no unjoined preview to open and no spaces, so
+JoinRoom/SpaceDetail/SpaceSettings have no Compose-side capture.
+
 ## Final verification pass
 
 Re-captured after the last commits: the Settings search placeholder now has the
