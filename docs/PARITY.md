@@ -159,7 +159,8 @@ emoji/text placeholders and Save; the "Profile fields" header carries a compact
 560dp wide, matching the preference editor (`/tmp/opencode/rust-pref-dialog2.png`).
 The Verify User dialog follows the same pattern — shield icon, headline title,
 User ID field, Cancel/Verify — and was captured side by side with Compose at
-`/tmp/opencode/verify-suggestions-pair.png`, including a typed `@rage` query:
+`/tmp/opencode/final-suggestions-pair.png` (recaptured at final code state after
+the centred-icon and row-height changes), including a typed `@rage` query:
 both show the centred icon/title, User ID field, "People on your server" label
 and the same five directory matches with avatar, display name and Matrix ID.
 Suggestions are loaded via `core.search_users`; row height was reduced to 56dp
