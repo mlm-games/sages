@@ -194,6 +194,22 @@ Both temporary hooks were removed after capture; neither project retains them.
   ticks are finer, and the Repose permission sheet is a little shorter. These
   are minor styling deltas, not structural gaps.
 
+## Final verification pass
+
+Re-captured after the last commits: the Settings search placeholder now has the
+same Medium weight as Compose (`/tmp/opencode/final-placeholder-zoom.png`); the
+Verify User dialog matches Compose's centred icon/title, User ID field and
+Cancel/Verify actions (`/tmp/opencode/final-verify-base-pair.png`), and with a
+typed `@rage` query both show the same five directory suggestions
+(`/tmp/opencode/verify-suggestions-pair.png`).
+
+ModalBottomSheet scroll was verified behaviourally with a temporary 30-row
+sheet on `:73`: five wheel-down clicks inside the content moved the sheet from
+y≈170 to y≈330 and scrolled the list from section 0 to 17 (diff 30,398 px);
+35 wheel-up clicks restored the sheet to y≈170 and section 0 (diff 0).
+Sequence: `/tmp/opencode/sheet-scroll-sequence.png`. The temporary hook was
+removed afterwards.
+
 ## Desktop visual verification
 
 The isolated Xwayland runs compared Rooms, Devices, Spaces, Search, Bookmarks,
