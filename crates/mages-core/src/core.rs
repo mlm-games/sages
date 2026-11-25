@@ -4631,6 +4631,7 @@ impl CoreClient {
                 canonical_alias: room.canonical_alias().map(|a| a.to_string()),
             });
         }
+        out.sort_by(|a, b| b.member_count.cmp(&a.member_count));
         out
     }
 

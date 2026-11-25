@@ -300,6 +300,9 @@ Further genuine live pairs:
   cached avatars, public badges, topics and member counts. Space order differs
   (Compose: Stickers, Blobmoji, Testy; Repose: Testy, Blobmoji, Stickers); both
   clients use their own SDK room order and neither applies an explicit sort.
+- Notification rules: `/tmp/opencode/live10b-pair-notif.png` — genuine live
+  pair with identical rows and toggle states. Space ordering was aligned by
+  sorting `my_spaces()` by member count descending, matching Compose.
 - Discover: Repose's empty-search state was a real behavioural gap. It now
   loads the public directory on open, shows type/alias instead of a member
   count in each row, renders a "N found" header and requests 50 rooms like
