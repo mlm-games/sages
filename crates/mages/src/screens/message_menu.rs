@@ -28,48 +28,15 @@ fn move_item(order: &[&'static str], from: usize, to: usize) -> Vec<&'static str
     out
 }
 
-fn action_row(
-    store: Rc<Store>,
-    action: &'static str,
-    index: usize,
-    can_up: bool,
-    can_down: bool,
-) -> View {
+fn action_row(store: Rc<Store>, action: &'static str, index: usize) -> View {
     let th = theme();
-    let mut actions: Vec<View> = Vec::new();
-
-    if can_up {
-        let up_store = store.clone();
-        let up_order = parse_message_menu_order(&store.settings.get().message_menu_order);
-        actions.push(IconButton(
-            Icon(Symbols::arrow_upward).size(Sp(20.0)),
-            move || {
-                let next = move_item(&up_order, index, index - 1);
-                let encoded = encode_message_menu_order(&next);
-                up_store.update_settings(|settings| {
-                    settings.message_menu_order = encoded.clone();
-                });
-            },
-            IconButtonConfig::default(),
-        ));
-    }
-
-    if can_down {
-        let down_store = store.clone();
-        let down_order = parse_message_menu_order(&store.settings.get().message_menu_order);
-        actions.push(IconButton(
-            Icon(Symbols::arrow_downward).size(Sp(20.0)),
-            move || {
-                let next = move_item(&down_order, index, index + 1);
-                let encoded = encode_message_menu_order(&next);
-                down_store.update_settings(|settings| {
-                    settings.message_menu_order = encoded.clone();
-                });
-            },
-            IconButtonConfig::default(),
-        ));
-    }
-
+    let drag_store = store.clone();
+    let drop_store = store.clone();
+    let handle = Box(Modifier::new().on_drag_start(move |_| Some(drag_payload(index)))).child(
+        Icon(Symbols::drag_handle)
+            .size(Sp(20.0))
+            .color(th.on_surface_variant),
+    );
     let row = Row(Modifier::new()
         .fill_max_width()
         .height(Dp(56.0))
@@ -88,15 +55,29 @@ fn action_row(
         Text(l10n::text(&action_label_key(action)))
             .size(th.typography.body_large)
             .modifier(Modifier::new().weight(1.0)),
-        Row(Modifier::new().gap(Dp(2.0))).with_children(actions),
+        handle,
     ));
 
     Surface(
         SurfaceConfig {
-            modifier: Modifier::new().fill_max_width(),
+            modifier: Modifier::new().fill_max_width().on_drop(move |event| {
+                let Some(from) = downcast_drag_payload::<usize>(&event.payload) else {
+                    return false;
+                };
+                if *from == index {
+                    return false;
+                }
+                let order = parse_message_menu_order(&drop_store.settings.get().message_menu_order);
+                let next = move_item(&order, *from, index);
+                let encoded = encode_message_menu_order(&next);
+                drop_store.update_settings(|settings| {
+                    settings.message_menu_order = encoded.clone();
+                });
+                true
+            }),
             ..Default::default()
         },
-        move || row,
+        move || row.clone(),
     )
 }
 
@@ -105,7 +86,6 @@ pub fn message_menu_screen(store: Rc<Store>) -> View {
     let order = parse_message_menu_order(&store.settings.get().message_menu_order);
     let back = store.clone();
     let reset_store = store.clone();
-    let count = order.len();
 
     let bar = TopAppBar(
         Text(l10n::text("setting_message_menu_order"))
@@ -145,13 +125,7 @@ pub fn message_menu_screen(store: Rc<Store>) -> View {
             })),
     ];
     for (index, action) in order.iter().enumerate() {
-        children.push(action_row(
-            store.clone(),
-            action,
-            index,
-            index > 0,
-            index + 1 < count,
-        ));
+        children.push(action_row(store.clone(), action, index));
     }
 
     super::layout::page(

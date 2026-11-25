@@ -267,12 +267,20 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         list.scroll_to_item(index, 0.0);
         *applied.borrow_mut() = focused;
     }
-    let thread = if loading && items.is_empty() {
-        Box(Modifier::new()
-            .fill_max_size()
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER))
-        .child(Text(l10n::text("loading_thread")))
+    let thread = if items.is_empty() {
+        Column(
+            Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER)
+                .gap(Dp(16.0)),
+        )
+        .child((
+            super::layout::loading(),
+            Text(l10n::text("loading_thread"))
+                .size(theme().typography.body_medium)
+                .color(theme().on_surface_variant),
+        ))
     } else {
         thread
     };
