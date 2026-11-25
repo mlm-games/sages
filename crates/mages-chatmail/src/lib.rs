@@ -13,7 +13,6 @@ use deltachat::context::Context;
 use deltachat::{EventEmitter, EventType};
 use deltachat::message::{self, Message as CoreMessage, MessageState, MsgId, Viewtype};
 use deltachat::reaction;
-use deltachat::securejoin;
 use mages_protocol::{
     Account, Attachment, AttachmentKind, BackendEvent, BackendFactory, BackendRef, Capabilities,
     Chat as NeutralChat, ChatBackend, ChatKind, Credentials, EventStream, LoginOptions, MediaRef,
@@ -46,8 +45,13 @@ fn message_kind(view: Viewtype, info: bool) -> MessageKind {
     }
     match view {
         Viewtype::Text => MessageKind::Text,
-        Viewtype::Image | Viewtype::Gif | Viewtype::Sticker => MessageKind::Text,
-        Viewtype::Audio | Viewtype::Voice | Viewtype::Video | Viewtype::File => MessageKind::Text,
+        Viewtype::Image
+        | Viewtype::Gif
+        | Viewtype::Sticker
+        | Viewtype::Audio
+        | Viewtype::Voice
+        | Viewtype::Video
+        | Viewtype::File => MessageKind::Other(format!("{view:?}")),
         Viewtype::Call => MessageKind::Call,
         Viewtype::Vcard => MessageKind::Other("vcard".to_owned()),
         Viewtype::Webxdc => MessageKind::Other("webxdc".to_owned()),
@@ -84,23 +88,28 @@ impl ChatmailBackend {
         let accounts = Accounts::new(store_dir.to_path_buf(), true)
             .await
             .map_err(map_error)?;
-        Self::from_accounts(accounts, store_dir).await
+        Self::from_accounts(accounts, true).await
     }
 
     pub async fn restore(store_dir: &Path) -> Result<Self, ProtocolError> {
         let accounts = Accounts::new(store_dir.to_path_buf(), false)
             .await
             .map_err(map_error)?;
-        Self::from_accounts(accounts, store_dir).await
+        Self::from_accounts(accounts, false).await
     }
 
     async fn from_accounts(
         mut accounts: Accounts,
-        _store_dir: &Path,
+        create_if_missing: bool,
     ) -> Result<Self, ProtocolError> {
         let account_id = match accounts.get_selected_account_id() {
             Some(id) => id,
-            None => accounts.add_account().await.map_err(map_error)?,
+            None if create_if_missing => accounts.add_account().await.map_err(map_error)?,
+            None => {
+                return Err(ProtocolError::NotFound(
+                    "no chatmail account in store".to_owned(),
+                ));
+            }
         };
         let emitter = Arc::new(Mutex::new(Some(accounts.get_event_emitter())));
         let context = accounts
@@ -224,17 +233,26 @@ impl ChatmailBackend {
             }],
             None => Vec::new(),
         };
-        let reactions = reaction::get_msg_reactions(&context, message.get_id())
+        let reaction_data = reaction::get_msg_reactions(&context, message.get_id())
             .await
-            .map_err(map_error)?
+            .map_err(map_error)?;
+        let reactions = reaction_data
             .frequencies
-            .into_iter()
+            .iter()
             .map(|entry| NeutralReaction {
                 key: entry.reaction.as_str().to_owned(),
-                senders: Vec::new(),
+                senders: reaction_data
+                    .by_contact
+                    .iter()
+                    .filter(|(_, reaction)| reaction.as_str() == entry.reaction.as_str())
+                    .map(|(contact, _)| contact.to_u32().to_string())
+                    .collect(),
             })
             .collect();
-        let quote = message.quoted_text();
+        let reply_to = match message.quoted_message(&context).await {
+            Ok(Some(quoted)) => Some(quoted.get_id().to_u32().to_string()),
+            _ => None,
+        };
         Ok(NeutralMessage {
             id: message.get_id().to_u32().to_string(),
             chat_id: message.get_chat_id().to_u32().to_string(),
@@ -250,7 +268,7 @@ impl ChatmailBackend {
             } else {
                 TrustState::Unknown
             },
-            reply_to: quote.map(|_| String::new()),
+            reply_to,
             thread_root: None,
             edit_of: if message.is_edited() {
                 Some(message.get_id().to_u32().to_string())
@@ -322,11 +340,14 @@ impl ChatBackend for ChatmailBackend {
     }
 
     fn subscribe(&self) -> EventStream {
-        let Some(emitter) = self.emitter.lock().unwrap().take() else {
+        let Some(emitter) = self
+            .emitter
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .take()
+        else {
             return Box::pin(stream! {
-                if false {
-                    yield BackendEvent::Error(String::new());
-                }
+                yield BackendEvent::Error("chatmail event stream is already subscribed".to_owned());
             });
         };
         let backend = Self {
@@ -675,7 +696,7 @@ impl BackendFactory for ChatmailFactory {
             password: true,
             token: false,
             sso: false,
-            qr: true,
+            qr: false,
         })
     }
 
@@ -692,11 +713,8 @@ impl BackendFactory for ChatmailFactory {
             Credentials::Token { user, token } => {
                 backend.configure(&user, &token).await?;
             }
-            Credentials::Qr { payload } => {
-                let context = backend.context().await?;
-                securejoin::join_securejoin(&context, &payload)
-                    .await
-                    .map_err(map_error)?;
+            Credentials::Qr { .. } => {
+                return Err(ProtocolError::unsupported("QR account provisioning"));
             }
             Credentials::Sso { .. } => {
                 return Err(ProtocolError::unsupported("SSO login"));
@@ -709,20 +727,8 @@ impl BackendFactory for ChatmailFactory {
         Ok(Arc::new(ChatmailBackend::restore(store_dir).await?))
     }
 
-    fn stored_session(&self, store_dir: &Path) -> Option<Session> {
-        let path = store_dir.join("accounts.toml");
-        if !path.is_file() {
-            return None;
-        }
-        let text = std::fs::read_to_string(path).ok()?;
-        let user_id = text.lines().find_map(|line| {
-            line.strip_prefix("addr =").map(|value| value.trim().trim_matches('"').to_owned())
-        })?;
-        Some(Session {
-            protocol: ProtocolKind::Chatmail,
-            user_id,
-            display_name: None,
-        })
+    fn stored_session(&self, _store_dir: &Path) -> Option<Session> {
+        None
     }
 }
 

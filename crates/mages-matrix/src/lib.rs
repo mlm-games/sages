@@ -112,10 +112,10 @@ fn neutral_message(event: &MessageEvent) -> NeutralMessage {
         timestamp_ms: event.timestamp_ms,
         kind: message_kind(event),
         state: message_state(event),
-        trust: if event.shield.is_none() {
-            TrustState::Verified
-        } else {
+        trust: if event.shield.is_some() {
             TrustState::Unverified
+        } else {
+            TrustState::Unknown
         },
         reply_to: event.reply_to_event_id.clone(),
         thread_root: event.thread_root_event_id.clone(),
@@ -224,7 +224,7 @@ impl MatrixBackend {
             sender: event.sender.clone(),
             body: event.body.clone(),
             timestamp_ms: event.timestamp_ms,
-            encrypted: event.shield.is_none(),
+            encrypted: profile.is_encrypted,
         });
         let is_space = self
             .core
@@ -307,9 +307,15 @@ impl ChatBackend for MatrixBackend {
     fn subscribe(&self) -> EventStream {
         let core = self.core.clone();
         let account = self.account.clone();
+        let backend = Self {
+            core: core.clone(),
+            account: account.clone(),
+            store_dir: self.store_dir.clone(),
+        };
         Box::pin(stream! {
             let mut rooms: HashSet<String> = HashSet::new();
             let mut events: HashMap<String, HashSet<String>> = HashMap::new();
+            let mut signatures: HashMap<String, String> = HashMap::new();
             let mut connected = false;
             let mut ticker = tokio::time::interval(Duration::from_millis(300));
             loop {
@@ -330,24 +336,14 @@ impl ChatBackend for MatrixBackend {
                 let current: HashSet<String> = summaries.iter().map(|room| room.id.clone()).collect();
                 if current != rooms {
                     rooms = current;
+                    events.retain(|room_id, _| rooms.contains(room_id));
+                    signatures.retain(|event_id, _| {
+                        events.values().any(|seen| seen.contains(event_id))
+                    });
                     let mut chats = Vec::with_capacity(rooms.len());
                     for room_id in &rooms {
-                        let snapshot = core.room_profile(room_id.clone()).await.ok().flatten();
-                        if let Some(profile) = snapshot {
-                            chats.push(NeutralChat {
-                                id: room_id.clone(),
-                                name: profile.name,
-                                kind: if profile.is_dm { ChatKind::Direct } else { ChatKind::Group },
-                                avatar: profile.avatar_url.map(MediaRef::Url),
-                                topic: profile.topic,
-                                unread: Default::default(),
-                                favourite: false,
-                                muted: false,
-                                last_activity_ms: None,
-                                preview: None,
-                                trusted: profile.is_encrypted,
-                                member_count: profile.member_count as u32,
-                            });
+                        if let Ok(chat) = backend.neutral_chat(room_id).await {
+                            chats.push(chat);
                         }
                     }
                     yield BackendEvent::ChatsChanged(chats);
@@ -357,8 +353,25 @@ impl ChatBackend for MatrixBackend {
                     let seen = events.entry(room_id.clone()).or_default();
                     let mut fresh = Vec::new();
                     for event in &latest {
+                        let signature = format!(
+                            "{}|{}|{}|{:?}|{:?}",
+                            event.body,
+                            event.is_edited,
+                            event.is_redacted,
+                            event.formatted_body,
+                            event.send_state,
+                        );
                         if !event.is_redacted && seen.insert(event.event_id.clone()) {
+                            signatures.insert(event.event_id.clone(), signature);
                             fresh.push(neutral_message(event));
+                        } else if seen.contains(&event.event_id)
+                            && signatures.get(&event.event_id) != Some(&signature)
+                        {
+                            signatures.insert(event.event_id.clone(), signature);
+                            yield BackendEvent::Timeline {
+                                chat_id: room_id.clone(),
+                                diff: TimelineDiff::Update(neutral_message(event)),
+                            };
                         }
                     }
                     if !fresh.is_empty() {
@@ -366,14 +379,6 @@ impl ChatBackend for MatrixBackend {
                             chat_id: room_id.clone(),
                             diff: TimelineDiff::Append(fresh),
                         };
-                    }
-                    for event in &latest {
-                        if seen.contains(&event.event_id) && (event.is_edited || event.send_state.is_some()) {
-                            yield BackendEvent::Timeline {
-                                chat_id: room_id.clone(),
-                                diff: TimelineDiff::Update(neutral_message(event)),
-                            };
-                        }
                     }
                 }
             }
@@ -840,19 +845,20 @@ impl BackendFactory for MatrixFactory {
 
     async fn probe(&self, endpoint: &str) -> Result<LoginOptions, ProtocolError> {
         let dir = std::env::temp_dir().join("mages-matrix-probe");
-        let details = mages_core::probe_homeserver(
-            endpoint,
-            &dir.to_string_lossy(),
-            None,
-        )
-        .await
-        .map_err(map_error)?;
+        let details = mages_core::probe_homeserver(endpoint, &dir.to_string_lossy(), None).await;
+        let details = match details {
+            Ok(details) => details,
+            Err(error) => {
+                *self.endpoint.lock().await = String::new();
+                return Err(map_error(error));
+            }
+        };
         *self.endpoint.lock().await = endpoint.to_owned();
         Ok(LoginOptions {
             password: details.supports_password,
             token: false,
-            sso: details.supports_sso,
-            qr: details.supports_oauth,
+            sso: false,
+            qr: false,
         })
     }
 
