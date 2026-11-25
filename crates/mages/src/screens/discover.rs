@@ -21,6 +21,22 @@ struct Directory {
     next: Option<String>,
 }
 
+fn result_section(key: &str, count: usize) -> View {
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding(Dp(16.0))
+        .justify_content(JustifyContent::SPACE_BETWEEN))
+    .child((
+        Text(l10n::text(key))
+            .size(theme().typography.label_large)
+            .font_weight(repose_core::FontWeight::MEDIUM)
+            .color(theme().primary),
+        Text(format!("{count} found"))
+            .size(theme().typography.body_small)
+            .color(theme().on_surface_variant),
+    ))
+}
+
 fn lookup(
     store: &Store,
     data: &Request<Directory>,
@@ -31,9 +47,6 @@ fn lookup(
     data.start(store, move |core| async move {
         let term = (!query.trim().is_empty()).then(|| query.trim().to_owned());
         let kind = [None, Some("rooms"), Some("spaces")][filter].map(str::to_owned);
-        if term.is_none() && kind.is_none() {
-            return Ok(Directory::default());
-        }
         let first = previous.next.is_none();
         let users = async {
             if first
@@ -47,7 +60,7 @@ fn lookup(
         };
         let (users, rooms) = tokio::join!(
             users,
-            core.public_rooms(None, term.clone(), 30, previous.next, kind)
+            core.public_rooms(None, term.clone(), 50, previous.next, kind)
         );
         let rooms = rooms?;
         previous.rooms.extend(rooms.rooms);
@@ -78,6 +91,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
             lookup(&s, &data, term, kind, Directory::default());
         }
     });
+    if data.value().is_none() && !data.pending() {
+        update(String::new(), filter.get());
+    }
     let term = query.get();
     let kind = filter.get();
     let change = update.clone();
@@ -182,8 +198,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 ));
             }
             if !result.rooms.is_empty() {
-                items.push(section(
+                items.push(result_section(
                     ["rooms_and_spaces", "public_rooms", "spaces"][kind],
+                    result.rooms.len(),
                 ));
             }
             for room in &result.rooms {
@@ -202,13 +219,19 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                     theme().primary_container,
                     theme().on_primary_container,
                 );
+                let mut labels: Vec<String> = Vec::new();
+                if room.is_space {
+                    labels.push(l10n::text("spaces"));
+                }
+                if let Some(alias) = &room.alias
+                    && Some(alias) != room.name.as_ref()
+                {
+                    labels.push(alias.clone());
+                }
                 items.push(ListItem(
                     name,
                     room.topic.clone(),
-                    Some(l10n::text_with(
-                        "members",
-                        &[&room.member_count.to_string()],
-                    )),
+                    Some(labels.join(" · ")).filter(|value| !value.is_empty()),
                     Some(pic),
                     None,
                     Some(Rc::new(move || {

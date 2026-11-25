@@ -300,11 +300,13 @@ Further genuine live pairs:
   cached avatars, public badges, topics and member counts. Space order differs
   (Compose: Stickers, Blobmoji, Testy; Repose: Testy, Blobmoji, Stickers); both
   clients use their own SDK room order and neither applies an explicit sort.
-- Discover: `/tmp/opencode/live-compose-discover.png` — a genuine live capture
-  showing real directory results ("50 found": Matrix Community, Language
-  Exchange, KDE User Help) immediately on opening the screen. Repose's Discover
-  shows its empty-search state until a query is entered, which is a real
-  behavioural gap not yet closed.
+- Discover: Repose's empty-search state was a real behavioural gap. It now
+  loads the public directory on open, shows type/alias instead of a member
+  count in each row, renders a "N found" header and requests 50 rooms like
+  Compose. `/tmp/opencode/live8b-pair-discover.png` is a genuine live pair with
+  the same rooms (Matrix Community, Language Exchange, KDE User Help), avatars,
+  aliases, topics and result counts. Row cards and bold names remain minor
+  styling differences.
 
 The remaining pairs still come from the offscreen harness.
 
