@@ -1,7 +1,7 @@
 use mages_core::{DirectoryUser, PublicRoom};
 use repose_core::prelude::*;
-use repose_material::Icon;
 use repose_material::material3::*;
+use repose_material::{Icon, Symbol};
 use repose_ui::*;
 use std::rc::Rc;
 
@@ -240,15 +240,53 @@ pub fn discover_screen(store: Rc<Store>) -> View {
         _ => {}
     }
     if items.is_empty() {
-        items.push(crate::components::core::empty_state(
-            Icon(Symbols::search).size(Sp(48.0)),
-            l10n::text(if term.is_empty() && kind == 0 {
-                "search_users_or_rooms"
-            } else {
-                "no_rooms_found"
-            }),
-            Some(l10n::text("search_placeholder")),
-            None,
+        let hint = |icon: Symbol, example: &'static str, description: String| {
+            Row(Modifier::new()
+                .fill_max_width()
+                .gap(Dp(12.0))
+                .align_items(AlignItems::CENTER))
+            .child((
+                Icon(icon).size(Sp(20.0)).color(theme().on_surface_variant),
+                Column(Modifier::new().weight(1.0)).child((
+                    Text(example.to_owned()).size(theme().typography.body_large),
+                    Text(description)
+                        .size(theme().typography.body_small)
+                        .color(theme().on_surface_variant),
+                )),
+            ))
+        };
+        items.push(Surface(
+            SurfaceConfig {
+                modifier: Modifier::new().fill_max_width().padding(Dp(16.0)),
+                color: theme().surface_container_low,
+                shape_radius: Dp(16.0),
+                ..Default::default()
+            },
+            move || {
+                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
+                    Text(l10n::text("search_tips")).size(theme().typography.title_medium),
+                    hint(
+                        Symbols::tag,
+                        "#linux:matrix.org",
+                        l10n::text("join_room_by_alias"),
+                    ),
+                    hint(
+                        Symbols::person,
+                        "@username:server.com",
+                        l10n::text("start_dm_with_user"),
+                    ),
+                    hint(
+                        Symbols::search,
+                        "programming",
+                        l10n::text("search_rooms_by_topic"),
+                    ),
+                    hint(
+                        Symbols::link,
+                        "https://matrix.to/#/...",
+                        l10n::text("paste_matrix_link"),
+                    ),
+                ))
+            },
         ));
     }
     page(

@@ -273,6 +273,26 @@ spaces correctly, so the final space captures below use real data throughout.
   remaining gaps" section above; that earlier hook bypassed `push_route` and
   so never triggered `LoadRoomInfo`.
 
+## Remaining ledger screens
+
+Captured the seven previously unpaired screens with a file-driven route hook
+(removed afterwards) and offscreen Compose renders with session-matched state:
+
+- Spaces: `/tmp/opencode/v17-pair-spaces.png` — same three spaces with real
+  cached avatars, public badges, topics and member counts.
+- Discover: `/tmp/opencode/v16-pair-discover.png` — Compose's "Search tips"
+  card was missing in Repose, which showed only an empty state. The Rust empty
+  state was replaced with the same four tips, so both sides now match.
+- MediaGallery, Thread, MessageMenu, Bookmarks:
+  `/tmp/opencode/v15-pair-media_gallery.png`, `v15-pair-thread.png`,
+  `v15-pair-menu.png`, `v15-pair-bookmarks.png`. Structure and rows match;
+  MediaGallery/Thread show a spinner in the offscreen render because the dummy
+  view-model cannot complete its load, and MessageMenu's arrow affordances and
+  Bookmarks' empty-state icon tint differ slightly.
+- NotificationRules: only the Rust capture
+  (`/tmp/opencode/v15-rust-notif.png`) — the offscreen harness cannot construct
+  a real `MatrixPort`, so no Compose side was rendered.
+
 ## Remaining screens, recaptured at final state
 
 Rebuilt the committed binary with a temporary file-driven route hook (removed
