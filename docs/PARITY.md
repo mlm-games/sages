@@ -515,7 +515,7 @@ list/detail panes.
 | `showSenderRole` | none | UI-affecting, deferred: would need new Repose rendering support |
 | `showThreadReplyCount` | **implemented** as `show_thread_reply_count` | controls the bubble reply-count badge |
 | `threadUnreadIndicator` | none | UI-affecting, deferred: would need new Repose rendering support |
-| `showReadReceiptAvatars` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `showReadReceiptAvatars` | **implemented** as `show_read_receipt_avatars` | gates avatars in the seen-by chip |
 | `hideDeletedMessagesAfter` | **implemented** as `hide_deleted_messages_after` | filters redacted messages older than the threshold |
 | `openMessageMenuSettings` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
 | `openQuickReactionsSettings` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
@@ -549,6 +549,12 @@ list/detail panes.
 | `liveLocationMinDistanceMeters` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
 
 ## Side-by-side evidence (Compose left, Repose right)
+
+- Newly implemented `show_read_receipt_avatars`, default ON
+  `/tmp/opencode/pair-read-receipt-avatars.png` and OFF
+  `/tmp/opencode/toggle-read_receipt_avatars_off.png` in both clients.
+
+
 
 - Newly implemented settings, matched in both clients: `show_thread_reply_count`
   default and toggled OFF `/tmp/opencode/pair-new-setting-thread-count.png`,

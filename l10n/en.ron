@@ -1087,6 +1087,8 @@
         "setting_block_invites_description": "Automatically reject every room invite sent to you. Synced to your other devices",
         "setting_block_media_previews": "Media previews",
         "setting_block_media_previews_description": "Automatically download thumbnails, images, voice and video. Synced to your other devices",
+        "setting_show_read_receipt_avatars": "Show read receipt avatars",
+        "setting_show_read_receipt_avatars_description": "Show avatars next to read receipts",
         "setting_show_thread_reply_count": "Show thread reply count",
         "setting_show_thread_reply_count_description": "Show the reply count badge on messages with threads",
         "setting_hide_deleted_messages_after": "Hide deleted messages after",
