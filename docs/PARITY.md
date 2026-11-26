@@ -502,7 +502,61 @@ and blanked the detail pane. The desktop split-pane case now bypasses
 `/tmp/opencode/sp-final-pair.png` (Compose left, Repose right) shows matching
 list/detail panes.
 
+## Sign-off on the 41 settings without a Repose key
+
+| Compose key | Repose status | Sign-off |
+|---|---|---|
+| `homeserver` | none | session/account data, not a UI toggle; handled by account storage |
+| `accountsJson` | none | session/account data, not a UI toggle; handled by account storage |
+| `activeAccountId` | none | session/account data, not a UI toggle; handled by account storage |
+| `dynamicColors` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `use24HourTime` | none | present as `use_24_hour_time`; no change needed |
+| `openWallpaper` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `showSenderRole` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `showThreadReplyCount` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `threadUnreadIndicator` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `showReadReceiptAvatars` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `hideDeletedMessagesAfter` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `openMessageMenuSettings` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `openQuickReactionsSettings` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `openBubbleSettings` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `openNotificationRules` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `requestNotificationPermission` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `testNotification` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `notificationVibrate` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `notifiedRoomsJson` | none | session/account data, not a UI toggle; handled by account storage |
+| `desktopNotifBaselineMs` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `androidNotifBaselineMs` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `appLockEnabled` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `appLockTimeout` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `screenSecurityEnabled` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `showIncomingCallScreen` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `answerCallsWhenLocked` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `callNotificationsEnabled` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+| `openSystemNotificationSettings` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `autoRegisterPushDistributor` | none | session/account data, not a UI toggle; handled by account storage |
+| `selectUnifiedPushDistributor` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `reRegisterUnifiedPush` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `copyUnifiedPushEndpoint` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `openMediaCache` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `threadReadMarksJson` | none | session/account data, not a UI toggle; handled by account storage |
+| `roomPrivacyJson` | none | session/account data, not a UI toggle; handled by account storage |
+| `enableSlashCommands` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `openAbout` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
+| `developerMode` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `developerLogLevel` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `developerTraceLogPacks` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `liveLocationMinDistanceMeters` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
+
 ## Side-by-side evidence (Compose left, Repose right)
+
+- Message action selection dialog (Double-tap action) and its applied state:
+  `/tmp/opencode/pair-doubletap-menu2.png`,
+  `/tmp/opencode/pair-doubletap-applied.png`.
+- Sort unread first and show silent unread count toggles (both OFF):
+  `/tmp/opencode/toggle-sort_unread.png`, `/tmp/opencode/toggle-silent_count.png`.
+
+
 
 - Sliders changed to the same value in both clients: font width 110
   `/tmp/opencode/toggle-font_width.png`, font roundness 25
