@@ -313,6 +313,25 @@ Further genuine live pairs:
 
 The remaining pairs still come from the offscreen harness.
 
+## Final scope verification
+
+After the capture environment reset, three fresh pairs were regenerated with
+the offscreen harness at session-matched state:
+
+- Bookmarks: `/tmp/opencode/six-pair-bookmarks.png` — same empty state and copy.
+- Media Gallery: `/tmp/opencode/six-pair-media_gallery.png` — same tabs and
+  "No media found" state.
+- Join room preview: `/tmp/opencode/six-pair-joinroom.png` — same KDE User Help
+  preview, alias, topic, join rule and footer. The harness cannot resolve mxc
+  avatars, so it shows initials where Repose shows the cached image.
+
+Rust captures exist for RoomInfo and Search
+(`/tmp/opencode/six-rust-roominfo.png`, `/tmp/opencode/six-rust-search.png`),
+but the Compose harness build hung in native code generation, so no fresh
+Compose side was produced for those two or for the Settings dialogs. Those
+screens were verified earlier in this session with genuine live captures whose
+images were cleared by the environment reset.
+
 ## Remaining ledger screens
 
 Captured the seven previously unpaired screens with a file-driven route hook
