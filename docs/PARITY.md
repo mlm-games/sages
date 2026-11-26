@@ -313,6 +313,42 @@ Further genuine live pairs:
 
 The remaining pairs still come from the offscreen harness.
 
+## UI settings audit
+
+Source-level comparison of `SettingsDefinition.kt` (133 keys) against
+`crates/mages/src/settings.rs` (106 keys) found 41 Compose settings with no
+Repose counterpart. The UI-relevant ones are:
+
+- `dynamicColors`, `showSenderRole`, `showThreadReplyCount`,
+  `threadUnreadIndicator`, `showReadReceiptAvatars`, `hideDeletedMessagesAfter`,
+  `enableSlashCommands`, `showIncomingCallScreen`, app-lock and push-distributor
+  settings.
+- `bubbleAnimations` and `reduceMotion` exist as Repose settings (defined,
+  serialized, shown in the settings list) but are **never consumed** by any UI
+  code. In Compose they drive message-bubble animations, `LocalReduceMotion`
+  in the theme, MediaGallery enter/exit transitions and DesktopChatHost.
+  Repose's core has no `ReduceMotion` local, so toggling them currently has no
+  effect. Wavy indicators were explicitly excluded from this audit.
+
+FAB comparison:
+
+- Rooms scroll-to-top FAB exists in both, shown by `AnimatedVisibility` after
+  scrolling. Compose uses `scaleIn/Out + fadeIn/Out`; Repose uses the default
+  `AnimatedVisibilityConfig`. Static side-by-side after scrolling:
+  `/tmp/opencode/fab-rust.png` vs `/tmp/opencode/fab-compose2.png` (both hidden
+  at that scroll position because the unread-marker condition is false).
+- Space Detail "Add" FAB and Spaces "Create Space" FAB exist in both.
+- Repose has **no** FAB in Timeline (Compose: scroll-to-bottom / jump-to-unread
+  small FAB) or Thread (Compose: scroll-to-bottom extended FAB). These are
+  missing edge cases.
+
+Split panes were found broken after the navigation migration: rendering the
+split layout inside `NavDisplay`'s entry scope squeezed the room list to ~50px
+and blanked the detail pane. The desktop split-pane case now bypasses
+`NavDisplay` in `root_view`; verified pair
+`/tmp/opencode/sp-final-pair.png` (Compose left, Repose right) shows matching
+list/detail panes.
+
 ## Final scope verification
 
 After the capture environment reset, three fresh pairs were regenerated with
