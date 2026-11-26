@@ -37,6 +37,7 @@ pub struct BubbleArgs {
     pub show_message_avatars: bool,
     pub show_username_in_dms: bool,
     pub show_reaction_avatars: bool,
+    pub animate_content: bool,
     pub preview_blocked: bool,
     pub use_24_hour: bool,
     pub thread_count: Option<u32>,
@@ -1018,6 +1019,11 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         .background(container)
         .clip_rounded_radii(bubble_radii(is_mine, args.grouped_prev, args.grouped_next))
         .padding(theme::spacing::MD)
+        .then(if args.animate_content {
+            Modifier::new().animate_content_size(repose_core::AnimationSpec::fast())
+        } else {
+            Modifier::new()
+        })
         .then(bubble_interaction(args)))
     .child(
         Column(Modifier::new().align_items(bubble_alignment).gap(Dp(0.0)))

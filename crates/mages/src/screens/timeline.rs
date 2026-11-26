@@ -6,7 +6,12 @@ use std::{
 
 use repose_core::TextAlign;
 use repose_core::prelude::*;
-use repose_material::material3::{IconButton, IconButtonConfig, TopAppBar, TopAppBarConfig};
+use repose_material::material3::{
+    ExtendedFAB, FABConfig, IconButton, IconButtonConfig, TopAppBar, TopAppBarConfig,
+};
+use repose_ui::anim_ext::{
+    AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
+};
 use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::*;
@@ -253,6 +258,7 @@ pub(super) fn message_row(
         show_message_avatars: settings.show_message_avatars,
         show_username_in_dms: settings.show_username_in_dms,
         show_reaction_avatars: settings.show_reaction_avatars,
+        animate_content: settings.bubble_animations && !settings.reduce_motion,
         preview_blocked,
         use_24_hour: settings.use_24_hour_time,
         thread_count: m.thread_reply_count.filter(|count| *count > 0),
@@ -714,6 +720,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let copy_messages = messages.clone();
     let viewer_events = messages.iter().rev().cloned().collect();
     let list = remember_with_key(format!("timeline:list:{room_id}"), LazyColumnState::new);
+    let list_visible = list.visible_range_signal();
     let heights = remember_with_key(
         format!("timeline:heights:{room_id}"),
         RefCell::<HashMap<u64, f32>>::default,
@@ -973,6 +980,42 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         }
     }
     layers.push(timeline);
+    let fab_theme = theme();
+    let fab_list = list.clone();
+    let fab = ExtendedFAB(
+        Some(Icon(Symbols::keyboard_arrow_down).size(Sp(24.0))),
+        l10n::text("jump_to_bottom"),
+        move || fab_list.animate_scroll_to_item(0, -Dp(8.0).to_px().0),
+        FABConfig {
+            container_color: fab_theme.primary_container,
+            content_color: fab_theme.on_primary_container,
+            ..Default::default()
+        },
+    );
+    layers.push(
+        Column(
+            Modifier::new()
+                .fill_max_size()
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp::ZERO,
+                    right: crate::theme::spacing::LG,
+                    top: Dp::ZERO,
+                    bottom: crate::theme::spacing::LG,
+                })
+                .align_items(AlignItems::END)
+                .justify_content(JustifyContent::FLEX_END),
+        )
+        .child(AnimatedVisibility(
+            list_visible.get().0 > 3,
+            fab,
+            AnimatedVisibilityConfig {
+                key: "timeline:scroll-fab".into(),
+                enter: EnterTransition::scale_in(0.6),
+                exit: ExitTransition::scale_out(0.6),
+                ..Default::default()
+            },
+        )),
+    );
     if message_count == 0 {
         let th = theme();
         let state = if let Some(error) = store.timeline_error.get() {

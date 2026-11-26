@@ -1,7 +1,12 @@
 use mages_core::MessageEvent;
 use repose_core::prelude::*;
 use repose_material::Icon;
-use repose_material::material3::{DialogState, SheetState, TextButton, TopAppBar, TopAppBarConfig};
+use repose_material::material3::{
+    DialogState, ExtendedFAB, FABConfig, SheetState, TextButton, TopAppBar, TopAppBarConfig,
+};
+use repose_ui::anim_ext::{
+    AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
+};
 use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::*;
@@ -160,6 +165,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     });
     items.reverse();
     let list = remember_with_key(format!("thread:list:{root_id:?}"), LazyColumnState::new);
+    let list_visible = list.visible_range_signal();
     let heights = remember_with_key(
         format!("thread:heights:{root_id:?}"),
         RefCell::<HashMap<u64, f32>>::default,
@@ -330,8 +336,43 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         .child(thread),
         composer,
     ));
+    let fab_theme = theme();
+    let fab_list = list.clone();
+    let fab = ExtendedFAB(
+        Some(Icon(Symbols::keyboard_arrow_down).size(Sp(24.0))),
+        l10n::text("latest"),
+        move || fab_list.animate_scroll_to_item(0, -Dp(8.0).to_px().0),
+        FABConfig {
+            container_color: fab_theme.primary_container,
+            content_color: fab_theme.on_primary_container,
+            ..Default::default()
+        },
+    );
+    let fab_overlay = Column(
+        Modifier::new()
+            .fill_max_size()
+            .padding_values(repose_core::PaddingValues {
+                left: Dp::ZERO,
+                right: crate::theme::spacing::LG,
+                top: Dp::ZERO,
+                bottom: crate::theme::spacing::LG,
+            })
+            .align_items(AlignItems::END)
+            .justify_content(JustifyContent::FLEX_END),
+    )
+    .child(AnimatedVisibility(
+        list_visible.get().0 > 3 && items.len() > 5,
+        fab,
+        AnimatedVisibilityConfig {
+            key: "thread:scroll-fab".into(),
+            enter: EnterTransition::FadeIn,
+            exit: ExitTransition::FadeOut,
+            ..Default::default()
+        },
+    ));
     ZStack(Modifier::new().fill_max_size()).with_children(vec![
         column,
+        fab_overlay,
         selection_dialog,
         message_action_sheet(store.clone(), actions),
         crate::components::message_sheets::room_member_sheet(store.clone()),

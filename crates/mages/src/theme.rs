@@ -93,6 +93,7 @@ pub fn install(theme_mode: ThemeMode, oled_black: bool, app_font_google_sans: bo
 }
 
 pub fn apply(settings: &crate::settings::Settings) {
+    repose_core::animation::set_reduce_motion(settings.reduce_motion);
     crate::l10n::set_locale_tag(settings.language);
     let dark = resolve_dark(settings.theme_mode, system_is_dark());
     set_theme_default(theme_for(dark, settings.oled_black));

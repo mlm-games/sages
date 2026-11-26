@@ -331,26 +331,29 @@ Repose counterpart. The UI-relevant ones are:
   `threadUnreadIndicator`, `showReadReceiptAvatars`, `hideDeletedMessagesAfter`,
   `enableSlashCommands`, `showIncomingCallScreen`, app-lock and push-distributor
   settings.
-- `bubbleAnimations` and `reduceMotion` exist as Repose settings (defined,
-  serialized, shown in the settings list) but are **never consumed** by any UI
-  code. In Compose they drive message-bubble animations, `LocalReduceMotion`
-  in the theme, MediaGallery enter/exit transitions and DesktopChatHost.
-  Repose's core has no `ReduceMotion` local, so toggling them currently has no
-  effect. Wavy indicators were explicitly excluded from this audit.
+- `bubbleAnimations` and `reduceMotion` are now wired end to end. Repose's core
+  gained a `reduce_motion` flag that makes every `AnimationSpec` effective
+  duration zero; `theme::apply` and `main` set it from settings. Message bubbles
+  apply `Modifier::animate_content_size` only when
+  `bubble_animations && !reduce_motion`, matching Compose's `enableBubbleAnimations`.
+  Golden test: `repose-core` `reduce_motion_collapses_effective_duration`.
+  Wavy indicators were explicitly excluded from this audit.
 
 FAB comparison:
 
 - Rooms scroll-to-top FAB exists in both, shown by `AnimatedVisibility` after
-  scrolling. Compose uses `scaleIn/Out + fadeIn/Out`; Repose uses the default
-  Repose's FAB now uses `EnterTransition::scale_in`/`ExitTransition::scale_out`
-  to match Compose's `scaleIn+fadeIn` / `scaleOut+fadeOut`. Static side-by-side
-  after scrolling:
+  scrolling. Compose uses `scaleIn/Out + fadeIn/Out`; Repose's FAB was switched
+  from the default config to `EnterTransition::scale_in` /
+  `ExitTransition::scale_out`. Static side-by-side after scrolling:
   `/tmp/opencode/fab-rust.png` vs `/tmp/opencode/fab-compose2.png` (both hidden
   at that scroll position because the unread-marker condition is false).
+- Timeline (Room) FAB: added in Repose with the same visibility rule as Compose
+  (`!isNearBottom`, i.e. first visible index > 3), label `jump_to_bottom`,
+  `scale + fade` transition.
+- Thread FAB: added in Repose with Compose's rule (`!isNearBottom && replies > 5`),
+  label `latest`, and `fade`-only transition (Compose uses `fadeIn/fadeOut`, not
+  scale).
 - Space Detail "Add" FAB and Spaces "Create Space" FAB exist in both.
-- Repose has **no** FAB in Timeline (Compose: scroll-to-bottom / jump-to-unread
-  small FAB) or Thread (Compose: scroll-to-bottom extended FAB). These are
-  missing edge cases.
 
 Split panes were found broken after the navigation migration: rendering the
 split layout inside `NavDisplay`'s entry scope squeezed the room list to ~50px
