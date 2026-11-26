@@ -283,6 +283,31 @@ fn sender_info_row(
         row_children.push(Space(Modifier::new().width(theme::spacing::SM)));
     }
     row_children.push(text);
+    if store.settings.get().show_sender_role
+        && let Some(info) = store.room_info.get()
+    {
+        let level = info
+            .power_levels
+            .users
+            .get(&event.sender)
+            .copied()
+            .unwrap_or(info.power_levels.users_default);
+        let role = if level >= 100 {
+            Some(l10n::text("admin"))
+        } else if level >= 50 {
+            Some(l10n::text("moderator"))
+        } else {
+            None
+        };
+        if let Some(role) = role {
+            row_children.push(Space(Modifier::new().width(theme::spacing::XS)));
+            row_children.push(
+                Text(format!("({role})"))
+                    .size(th.typography.label_small)
+                    .color(th.on_surface_variant),
+            );
+        }
+    }
     let modifier = Modifier::new()
         .padding_values(repose_core::PaddingValues {
             left: theme::spacing::MD,

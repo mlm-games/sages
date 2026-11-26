@@ -18,6 +18,7 @@ fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let settings = settings_file::load_settings();
+    theme::apply_log_level(&settings);
     repose_core::animation::set_reduce_motion(settings.reduce_motion);
     theme::install(
         settings.theme_mode,

@@ -92,7 +92,19 @@ pub fn install(theme_mode: ThemeMode, oled_black: bool, app_font_google_sans: bo
     set_theme_default(theme_for(dark, oled_black));
 }
 
+pub fn apply_log_level(settings: &crate::settings::Settings) {
+    let level = match settings.developer_log_level as i64 {
+        0 => log::LevelFilter::Error,
+        1 => log::LevelFilter::Warn,
+        2 => log::LevelFilter::Info,
+        3 => log::LevelFilter::Debug,
+        _ => log::LevelFilter::Trace,
+    };
+    log::set_max_level(level);
+}
+
 pub fn apply(settings: &crate::settings::Settings) {
+    apply_log_level(settings);
     repose_core::animation::set_reduce_motion(settings.reduce_motion);
     crate::l10n::set_locale_tag(settings.language);
     let dark = resolve_dark(settings.theme_mode, system_is_dark());

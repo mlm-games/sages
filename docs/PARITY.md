@@ -509,12 +509,12 @@ list/detail panes.
 | `homeserver` | none | session/account data, not a UI toggle; handled by account storage |
 | `accountsJson` | none | session/account data, not a UI toggle; handled by account storage |
 | `activeAccountId` | none | session/account data, not a UI toggle; handled by account storage |
-| `dynamicColors` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `dynamicColors` | none | blocked: desktop client has no Material You wallpaper color source |
 | `use24HourTime` | none | present as `use_24_hour_time`; no change needed |
 | `openWallpaper` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
-| `showSenderRole` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `showSenderRole` | **implemented** as `show_sender_role`; admin/moderator label from room power levels |
 | `showThreadReplyCount` | **implemented** as `show_thread_reply_count` | controls the bubble reply-count badge |
-| `threadUnreadIndicator` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `threadUnreadIndicator` | none | blocked: store has no per-thread unread counts |
 | `showReadReceiptAvatars` | **implemented** as `show_read_receipt_avatars` | gates avatars in the seen-by chip |
 | `hideDeletedMessagesAfter` | **implemented** as `hide_deleted_messages_after` | filters redacted messages older than the threshold |
 | `openMessageMenuSettings` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
@@ -541,14 +541,22 @@ list/detail panes.
 | `openMediaCache` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
 | `threadReadMarksJson` | none | session/account data, not a UI toggle; handled by account storage |
 | `roomPrivacyJson` | none | session/account data, not a UI toggle; handled by account storage |
-| `enableSlashCommands` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `enableSlashCommands` | **implemented** as `enable_slash_commands`; `/shrug` in composer |
 | `openAbout` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
-| `developerMode` | none | UI-affecting, deferred: would need new Repose rendering support |
-| `developerLogLevel` | none | UI-affecting, deferred: would need new Repose rendering support |
-| `developerTraceLogPacks` | none | UI-affecting, deferred: would need new Repose rendering support |
+| `developerMode` | **implemented** as `developer_mode` |
+| `developerLogLevel` | **implemented** as `developer_log_level`; sets `log::max_level` |
+| `developerTraceLogPacks` | **implemented** as `developer_trace_log_packs` |
 | `liveLocationMinDistanceMeters` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
 
 ## Side-by-side evidence (Compose left, Repose right)
+
+- Newly implemented `show_sender_role`
+  `/tmp/opencode/pair-new-settings2.png`, advanced category rows
+  (`enable_slash_commands`, `developer_mode`, `developer_log_level`,
+  `developer_trace_log_packs`) `/tmp/opencode/pair-advanced-settings4.png`.
+- Pinned messages sheet on Manishankar room: `/tmp/opencode/pair-view-all.png`.
+
+
 
 - Newly implemented `show_read_receipt_avatars`, default ON
   `/tmp/opencode/pair-read-receipt-avatars.png` and OFF

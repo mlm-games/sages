@@ -1577,8 +1577,13 @@ impl Store {
 
     fn submit_composer(&self, room_id: &str, thread_root: Option<&str>) {
         let draft = self.message_text.get();
-        let draft = draft.trim();
-        let (body, formatted_body) = crate::components::markdown::parse_composer_markdown(draft)
+        let mut draft = draft.trim().to_owned();
+        if self.settings.get().enable_slash_commands
+            && let Some(rest) = draft.strip_prefix("/shrug")
+        {
+            draft = format!("{} ¯\\_(ツ)_/¯", rest.trim());
+        }
+        let (body, formatted_body) = crate::components::markdown::parse_composer_markdown(&draft)
             .map(|parsed| (parsed.plain_body, Some(parsed.formatted_body)))
             .unwrap_or_else(|| (draft.to_owned(), None));
         let has_attachments = !self.attachments.get().is_empty();
