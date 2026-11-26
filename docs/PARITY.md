@@ -504,6 +504,15 @@ list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
 
+- Additional toggle attempts on Appearance rows (account button, OLED,
+  24-hour clock) are in `/tmp/opencode/toggle-account_btn.png`,
+  `/tmp/opencode/toggle-oled.png`, `/tmp/opencode/toggle-clock24.png`; these show
+  matched control states but the X11 click routing in this session did not
+  reliably deliver every toggle to both windows, so they are not treated as
+  confirmation of runtime behavior.
+
+
+
 - Thread "Latest" FAB at matched scroll position in a thread with six replies:
   `/tmp/opencode/pair-thread-fab.png`
 - Message action sheet with quick-reactions bar on the same message:
