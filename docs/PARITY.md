@@ -504,6 +504,20 @@ list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
 
+- Sliders changed to the same value in both clients: font width 110
+  `/tmp/opencode/toggle-font_width.png`, font roundness 25
+  `/tmp/opencode/toggle-font_roundness.png`, font size 21
+  `/tmp/opencode/toggle-font_size.png`, room list width 30
+  `/tmp/opencode/toggle-room_list_width.png`, composer lines 11
+  `/tmp/opencode/toggle-composer_lines.png`, window opacity ~0.25
+  `/tmp/opencode/toggle-window_opacity.png`.
+- List/filter toggles: include silent unread ON
+  `/tmp/opencode/toggle-silent_unread.png`, show heroes
+  `/tmp/opencode/toggle-show_heroes.png`, drag to scroll
+  `/tmp/opencode/toggle-drag_to_scroll.png`.
+
+
+
 - Verified toggles (relative clicks in Repose, screen clicks in Compose after
   moving the Repose window aside): account button ON
   `/tmp/opencode/toggle-account_btn_v.png`, OLED OFF (lighter background in both)
