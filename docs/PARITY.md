@@ -504,6 +504,13 @@ list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
 
+- Thread "Latest" FAB at matched scroll position in a thread with six replies:
+  `/tmp/opencode/pair-thread-fab.png`
+- Message action sheet with quick-reactions bar on the same message:
+  `/tmp/opencode/pair-quick-reactions3.png`
+
+
+
 - Settings scroll sweep, eight matched positions (theme/OLED/fonts, avatars,
   composer, timeline state events, swipe actions, quick reactions, notifications,
   link previews, presence, tray, composer keys, proxy):
@@ -522,10 +529,8 @@ list/detail panes.
   `/tmp/opencode/back-custom.png` (predictive back),
   `/tmp/opencode/fab-rust.png` + `/tmp/opencode/fab-compose2.png` (Rooms FAB).
 
-The Thread FAB was added with Compose's visibility rule (`!nearBottom && replies > 5`)
-and `fade`-only transition, but the test account has no thread with more than five
-replies, so no live Thread-FAB pair could be captured. Wavy indicators were ignored
-throughout as requested.
+A thread with six replies was created in the test room so the Thread FAB could be
+captured live. Wavy indicators were ignored throughout as requested.
 
 ## Final scope verification
 
