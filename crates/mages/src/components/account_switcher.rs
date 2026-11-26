@@ -123,7 +123,7 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let on_add: Rc<dyn Fn()> = Rc::new(move || {
         add_store.account_switcher_open.set(false);
         add_store.adding_account.set(true);
-        add_store.reset_nav(crate::store::Route::Connect);
+        add_store.nav.set(Vec::new());
         add_store.busy.set(false);
         add_store.status.set(None);
         add_store.reload_accounts();

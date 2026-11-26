@@ -10,6 +10,7 @@ use mages_core::TimelineDiffKind;
 use repose_core::RenderContext;
 use repose_material::material3::{SnackbarDuration, show_simple_snackbar};
 use repose_ui::overlay::SnackbarController;
+use repose_ui::{Box as UiBox, ViewExt, ZStack};
 
 use crate::screens::{
     bookmarks, connect, discover, forward_picker, image_pack_editor, join_room, media_cache,
@@ -80,7 +81,6 @@ fn connection_banner(state: &ConnectionState) -> Option<ConnectionState> {
 
 pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     store.set_render_cx(render_cx.clone());
-    let stack = store.nav_stack();
     while let Ok(evt) = store.events.try_recv() {
         match evt {
             Event::Verification(verification) => {
@@ -100,7 +100,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.parent_spaces.set(std::collections::HashMap::new());
                 store.room_heroes.set(std::collections::HashMap::new());
                 store.offline_banner.set(None);
-                store.reset_nav(Route::Rooms);
+                store.nav.set(vec![Route::Rooms]);
             }
             Event::LoginFailed(msg) => {
                 clear_login_flow(&store);
@@ -179,7 +179,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.parent_spaces.set(std::collections::HashMap::new());
                 store.room_heroes.set(std::collections::HashMap::new());
                 store.offline_banner.set(None);
-                store.reset_nav(Route::Connect);
+                store.nav.set(Vec::new());
                 store.attachments.set(Vec::new());
                 store.attachment_busy.set(None);
                 store.attachment_progress.set(0.0);
@@ -690,27 +690,35 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
         }
     }
 
+    let nav = store.nav.get();
     let back_store = store.clone();
-    let back_check = stack.clone();
+    let back_check = nav.clone();
     repose_navigation::back::set_checked(
         Some(Rc::new(move || {
             back_store.pop_route();
             true
         })),
-        Some(Rc::new(move || back_check.size() > 1)),
+        Some(Rc::new(move || back_check.len() > 1)),
     );
-    let render_store = store.clone();
-    repose_navigation::NavDisplay(
-        stack,
-        repose_navigation::renderer(move |entry: &repose_navigation::EntryScope<Route>| {
-            render_route(&render_store, entry.key())
-        }),
-        None,
-        repose_navigation::NavTransition::default(),
-    )
+    let route = nav.last().cloned().unwrap_or(Route::Rooms);
+    let current = screen_for_route(&store, &route);
+    let gesture = repose_core::back::gesture();
+    if gesture.progress > 0.0 && nav.len() > 1 {
+        let previous = screen_for_route(&store, &nav[nav.len() - 2]);
+        let width = Dp(800.0).to_px().0;
+        let dx = match gesture.edge {
+            repose_core::back::SwipeEdge::Left => gesture.progress * width,
+            repose_core::back::SwipeEdge::Right => -gesture.progress * width,
+        };
+        return ZStack(Modifier::new().fill_max_size()).child((
+            previous,
+            UiBox(Modifier::new().fill_max_size().translate(dx, 0.0)).child(current),
+        ));
+    }
+    current
 }
 
-fn render_route(store: &Rc<Store>, route: &Route) -> View {
+fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
     let store = store.clone();
     let prefs = store.settings.get();
     if prefs.split_panes
@@ -748,7 +756,6 @@ fn render_route(store: &Rc<Store>, route: &Route) -> View {
     }
 
     match route {
-        Route::Connect => connect::connect_screen(store),
         Route::Rooms => rooms::rooms_screen(store),
         Route::Room { .. } => timeline::timeline_screen(store),
         Route::QuickReactions => quick_reactions::quick_reactions_screen(store),

@@ -217,6 +217,14 @@ Both temporary hooks were removed after capture; neither project retains them.
   Downloaded media / Messages / Thumbnails row plus an overview-derived total
   in the ring. `/tmp/opencode/v3-mediacache-pair.png` shows the three-column
   breakdown and "By type · N items" header matching `MediaCacheScreen.kt`.
+  Predictive back is wired without `NavDisplay`: `back::set_checked` calls
+  `store.pop_route()` (preserving selection/mark-read logic) and root view reads
+  `back::gesture()` to offset the current screen while revealing the previous
+  one. A full `NavBackStack` migration was attempted and reverted because
+  rendering these screens inside `NavDisplay`'s entry scope squeezed the room
+  list to ~50px; verified with a simulated 0.6 gesture
+  (`/tmp/opencode/back-custom.png`).
+
   Repose's `CircularProgressIndicator` gained an optional two-colour sweep
   gradient; MediaCache now uses primary/tertiary like Compose, and its ring
   reaches full progress when the cache size is known with no limit
