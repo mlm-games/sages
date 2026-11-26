@@ -262,6 +262,7 @@ pub(super) fn message_row(
         preview_blocked,
         use_24_hour: settings.use_24_hour_time,
         thread_count: m.thread_reply_count.filter(|count| *count > 0),
+        show_thread_count: settings.show_thread_reply_count,
         on_long_press,
         on_secondary_click,
         on_double_click,
@@ -566,6 +567,15 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
 pub fn timeline_screen(store: Rc<Store>) -> View {
     let title = store.active_room_name.get();
     let mut messages = store.messages.get();
+    let hide_deleted_after = store.settings.get().hide_deleted_messages_after;
+    if hide_deleted_after > 0.0 {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let cutoff = now.saturating_sub((hide_deleted_after * 60_000.0) as u64);
+        messages.retain(|m| !m.is_redacted || m.timestamp_ms >= cutoff);
+    }
     let room_id = store.active_room.get().unwrap_or_default();
     let target = match store.current_route() {
         Some(Route::Room { event_id, .. }) => event_id,

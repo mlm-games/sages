@@ -41,6 +41,7 @@ pub struct BubbleArgs {
     pub preview_blocked: bool,
     pub use_24_hour: bool,
     pub thread_count: Option<u32>,
+    pub show_thread_count: bool,
     pub on_long_press: Rc<dyn Fn()>,
     pub on_secondary_click: Rc<dyn Fn()>,
     pub on_double_click: Option<Rc<dyn Fn()>>,
@@ -858,10 +859,13 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     let show_sender_avatar =
         show_sender_info && args.show_message_avatars && !event.sender.trim().is_empty();
 
-    let thread_badge_view = args
-        .thread_count
-        .filter(|c| *c > 0)
-        .map(|count| thread_badge(count, args.on_open_thread.clone()));
+    let thread_badge_view = if args.show_thread_count {
+        args.thread_count
+            .filter(|c| *c > 0)
+            .map(|count| thread_badge(count, args.on_open_thread.clone()))
+    } else {
+        None
+    };
 
     let has_standalone_body = event.attachment.is_none()
         && event.poll_data.is_none()
