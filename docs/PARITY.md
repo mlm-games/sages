@@ -550,6 +550,14 @@ list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
 
+- Notification/media-preview settings toggled in both: enable notifications
+  OFF `/tmp/opencode/toggle-notifications.png`, show message preview OFF
+  `/tmp/opencode/toggle-message_preview.png` (the dependent row disappears in
+  both), show media preview OFF `/tmp/opencode/toggle-media_preview.png`,
+  sound once per room `/tmp/opencode/toggle-sound_once.png`.
+
+
+
 - Message action selection dialog (Double-tap action) and its applied state:
   `/tmp/opencode/pair-doubletap-menu2.png`,
   `/tmp/opencode/pair-doubletap-applied.png`.
