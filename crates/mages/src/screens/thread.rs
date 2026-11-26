@@ -350,15 +350,10 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     );
     let fab_overlay = Column(
         Modifier::new()
-            .fill_max_size()
-            .padding_values(repose_core::PaddingValues {
-                left: Dp::ZERO,
-                right: crate::theme::spacing::LG,
-                top: Dp::ZERO,
-                bottom: crate::theme::spacing::LG,
-            })
-            .align_items(AlignItems::END)
-            .justify_content(JustifyContent::FLEX_END),
+            .absolute()
+            .offset_right(Dp(16.0))
+            .offset_bottom(Dp(16.0))
+            .align_items(AlignItems::END),
     )
     .child(AnimatedVisibility(
         list_visible.get().0 > 3 && items.len() > 5,

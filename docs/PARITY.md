@@ -323,6 +323,146 @@ The remaining pairs still come from the offscreen harness.
 
 ## UI settings audit
 
+Full per-setting inventory (92 shared, 41 without a Repose key):
+
+| Compose setting | Repose counterpart | UI impact |
+|---|---|---|
+| `homeserver` | none | action/state |
+| `accountsJson` | none | action/state |
+| `activeAccountId` | none | action/state |
+| `showSwitchAccountButton` | yes | ui |
+| `themeMode` | yes | ui |
+| `dynamicColors` | none | missing UI |
+| `oledBlack` | yes | state |
+| `use24HourTime` | none | missing UI |
+| `openWallpaper` | none | missing UI |
+| `language` | yes | state |
+| `appFont` | yes | ui |
+| `appFontWidth` | yes | ui |
+| `appFontRoundness` | yes | ui |
+| `fontSize` | yes | ui |
+| `uiScaleIndex` | yes | ui |
+| `dragToScroll` | yes | animation |
+| `showMessageAvatars` | yes | ui |
+| `showSenderRole` | none | missing UI |
+| `showReactionAvatars` | yes | ui |
+| `showThreadReplyCount` | none | missing UI |
+| `threadUnreadIndicator` | none | missing UI |
+| `showReadReceiptAvatars` | none | missing UI |
+| `showUsernameInDms` | yes | ui |
+| `bubbleAnimations` | yes | animation |
+| `reduceMotion` | yes | animation |
+| `compactPublicRoomMembershipEvents` | yes | state |
+| `compactPublicRoomProfileChangeEvents` | yes | state |
+| `compactPublicRoomTopicEvents` | yes | state |
+| `compactPublicRoomRedactedEvents` | yes | state |
+| `hideDeletedMessagesAfter` | none | missing UI |
+| `compactPublicRoomRoomNameEvents` | yes | state |
+| `compactPublicRoomRoomAvatarEvents` | yes | ui |
+| `compactPublicRoomRoomEncryptionEvents` | yes | state |
+| `compactPublicRoomRoomPinnedEvents` | yes | state |
+| `compactPublicRoomRoomPowerLevelsEvents` | yes | state |
+| `compactPublicRoomRoomCanonicalAliasEvents` | yes | state |
+| `compactPublicRoomJoinRulesEvents` | yes | state |
+| `compactPublicRoomHistoryVisibilityEvents` | yes | state |
+| `compactPublicRoomGuestAccessEvents` | yes | state |
+| `compactPublicRoomServerAclEvents` | yes | state |
+| `compactPublicRoomTombstoneEvents` | yes | state |
+| `compactPublicRoomSpaceChildEvents` | yes | state |
+| `compactPublicRoomOtherStateEvents` | yes | state |
+| `autoBackPagination` | yes | state |
+| `includeSilentUnreadInFilter` | yes | ui |
+| `showSpaceBadgeInRoomList` | yes | ui |
+| `hideSpaceRoomsInRoomList` | yes | state |
+| `swipeRightAction` | yes | ui |
+| `swipeLeftAction` | yes | ui |
+| `messageSwipeRightAction` | yes | ui |
+| `messageSwipeLeftAction` | yes | ui |
+| `messageDoubleTapAction` | yes | ui |
+| `messageDoubleTapReaction` | yes | ui |
+| `messageRightClickAction` | yes | ui |
+| `openMessageMenuSettings` | none | missing UI |
+| `messageMenuOrder` | yes | ui |
+| `openQuickReactionsSettings` | none | missing UI |
+| `quickReactions` | yes | ui |
+| `splitPanes` | yes | ui |
+| `splitRoomListPercent` | yes | ui |
+| `sortByUnread` | yes | ui |
+| `showSilentUnreadCount` | yes | ui |
+| `excludeLowPriorityFromUnreadBadge` | yes | ui |
+| `openAtUnread` | yes | ui |
+| `floatingDate` | yes | ui |
+| `autoMarkReadTrigger` | yes | state |
+| `composerMaxLines` | yes | ui |
+| `composerMaxLinesUnfocused` | yes | ui |
+| `skikoVsync` | yes | animation |
+| `hideWindowDecoration` | yes | ui |
+| `windowBackgroundAlpha` | yes | ui |
+| `openBubbleSettings` | none | missing UI |
+| `openNotificationRules` | none | action/state |
+| `notificationsEnabled` | yes | ui |
+| `requestNotificationPermission` | none | action/state |
+| `testNotification` | none | action/state |
+| `notificationShowPreview` | yes | ui |
+| `notificationShowMedia` | yes | ui |
+| `notificationVibrate` | none | missing UI |
+| `notificationSound` | yes | ui |
+| `notifySoundOncePerRoom` | yes | state |
+| `notifyWhileRoomOpen` | yes | state |
+| `quietHoursEnabled` | yes | state |
+| `quietHoursStartMinutes` | yes | state |
+| `quietHoursEndMinutes` | yes | state |
+| `autoJoinInvites` | yes | state |
+| `notifiedRoomsJson` | none | action/state |
+| `desktopNotifBaselineMs` | none | action/state |
+| `androidNotifBaselineMs` | none | action/state |
+| `sendReadReceipts` | yes | state |
+| `sendTypingIndicators` | yes | state |
+| `shareCallStatus` | yes | ui |
+| `blockInvites` | yes | state |
+| `linkPreviews` | yes | ui |
+| `presence` | yes | ui |
+| `statusMessage` | yes | ui |
+| `appLockEnabled` | none | missing UI |
+| `appLockTimeout` | none | missing UI |
+| `screenSecurityEnabled` | none | missing UI |
+| `statusMessage` | yes | ui |
+| `elementCallUrl` | yes | state |
+| `showIncomingCallScreen` | none | missing UI |
+| `answerCallsWhenLocked` | none | action/state |
+| `callNotificationsEnabled` | none | missing UI |
+| `openSystemNotificationSettings` | none | action/state |
+| `autoRegisterPushDistributor` | none | action/state |
+| `selectUnifiedPushDistributor` | none | action/state |
+| `reRegisterUnifiedPush` | none | action/state |
+| `copyUnifiedPushEndpoint` | none | action/state |
+| `mediaPreviews` | yes | ui |
+| `autoDownloadPhotos` | yes | state |
+| `autoDownloadAudio` | yes | state |
+| `autoDownloadVideo` | yes | state |
+| `autoDownloadDocuments` | yes | state |
+| `openMediaCache` | none | missing UI |
+| `startInTray` | yes | state |
+| `enableTray` | yes | state |
+| `lastOpenedRoomId` | yes | state |
+| `roomDraftsJson` | yes | state |
+| `threadReadMarksJson` | none | action/state |
+| `roomPrivacyJson` | none | action/state |
+| `searchHistoryJson` | yes | state |
+| `spaceNotificationScopesJson` | yes | ui |
+| `enterSendsMessage` | yes | ui |
+| `enableSlashCommands` | none | missing UI |
+| `openAbout` | none | missing UI |
+| `developerMode` | none | missing UI |
+| `developerLogLevel` | none | missing UI |
+| `developerTraceLogPacks` | none | action/state |
+| `editLatestWithUpArrow` | yes | state |
+| `proxyEnabled` | yes | state |
+| `proxyUrl` | yes | state |
+| `liveLocationMinDistanceMeters` | none | missing UI |
+
+
+
 Source-level comparison of `SettingsDefinition.kt` (133 keys) against
 `crates/mages/src/settings.rs` (106 keys) found 41 Compose settings with no
 Repose counterpart. The UI-relevant ones are:
@@ -361,6 +501,22 @@ and blanked the detail pane. The desktop split-pane case now bypasses
 `NavDisplay` in `root_view`; verified pair
 `/tmp/opencode/sp-final-pair.png` (Compose left, Repose right) shows matching
 list/detail panes.
+
+## Side-by-side evidence (Compose left, Repose right)
+
+- Settings screens, top of Appearance: `/tmp/opencode/pair-settings-top.png`
+- Appearance animation controls, both default: `/tmp/opencode/pair-animation-settings.png`
+- `reduceMotion` toggled on in both: `/tmp/opencode/pair-reduce-final.png`
+- `bubbleAnimations` off + `reduceMotion` on in both: `/tmp/opencode/pair-both-off-final.png`
+- Timeline "Jump to bottom" FAB, matched scroll position: `/tmp/opencode/pair-timeline-fab-final.png`
+- Earlier pairs: `/tmp/opencode/sp-final-pair.png` (split panes),
+  `/tmp/opencode/back-custom.png` (predictive back),
+  `/tmp/opencode/fab-rust.png` + `/tmp/opencode/fab-compose2.png` (Rooms FAB).
+
+The Thread FAB was added with Compose's visibility rule (`!nearBottom && replies > 5`)
+and `fade`-only transition, but the test account has no thread with more than five
+replies, so no live Thread-FAB pair could be captured. Wavy indicators were ignored
+throughout as requested.
 
 ## Final scope verification
 

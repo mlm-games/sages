@@ -7,7 +7,7 @@ use std::{
 use repose_core::TextAlign;
 use repose_core::prelude::*;
 use repose_material::material3::{
-    ExtendedFAB, FABConfig, IconButton, IconButtonConfig, TopAppBar, TopAppBarConfig,
+    ExtendedFAB, FABConfig, IconButton, IconButtonConfig, SmallFAB, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
@@ -982,7 +982,21 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     layers.push(timeline);
     let fab_theme = theme();
     let fab_list = list.clone();
-    let fab = ExtendedFAB(
+    let mut fab_children = Vec::new();
+    if !has_context && unread.is_some() {
+        let unread_list = list.clone();
+        let index = unread.unwrap();
+        fab_children.push(SmallFAB(
+            Icon(Symbols::mark_chat_unread).size(Sp(24.0)),
+            move || unread_list.animate_scroll_to_item(index, 0.0),
+            FABConfig {
+                container_color: fab_theme.secondary_container,
+                content_color: fab_theme.on_secondary_container,
+                ..Default::default()
+            },
+        ));
+    }
+    fab_children.push(ExtendedFAB(
         Some(Icon(Symbols::keyboard_arrow_down).size(Sp(24.0))),
         l10n::text("jump_to_bottom"),
         move || fab_list.animate_scroll_to_item(0, -Dp(8.0).to_px().0),
@@ -991,23 +1005,20 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             content_color: fab_theme.on_primary_container,
             ..Default::default()
         },
-    );
+    ));
     layers.push(
         Column(
             Modifier::new()
-                .fill_max_size()
-                .padding_values(repose_core::PaddingValues {
-                    left: Dp::ZERO,
-                    right: crate::theme::spacing::LG,
-                    top: Dp::ZERO,
-                    bottom: crate::theme::spacing::LG,
-                })
-                .align_items(AlignItems::END)
-                .justify_content(JustifyContent::FLEX_END),
+                .absolute()
+                .offset_right(Dp(16.0))
+                .offset_bottom(Dp(16.0))
+                .gap(Dp(8.0))
+                .align_items(AlignItems::END),
         )
         .child(AnimatedVisibility(
             list_visible.get().0 > 3,
-            fab,
+            Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::END))
+                .with_children(fab_children),
             AnimatedVisibilityConfig {
                 key: "timeline:scroll-fab".into(),
                 enter: EnterTransition::scale_in(0.6),
@@ -1052,60 +1063,28 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .child(state),
         );
     }
-    if has_context || last_visible > 0 && last_visible < message_count.saturating_sub(1) {
-        let view_live = store.clone();
-        let room = room_id.clone();
-        let latest_list = list.clone();
-        let mut actions = Vec::new();
-        if !has_context && let Some(index) = unread {
-            let list = list.clone();
-            actions.push(icon_button(Symbols::mark_chat_unread, move || {
-                list.animate_scroll_to_item(index, 0.0)
-            }));
-        }
-        actions.push(repose_material::material3::Button(
-            Modifier::new(),
-            move || {
-                view_live.focus_room_event(&room, None);
-                latest_list.scroll_to_item(0, -Dp(8.0).to_px().0);
-            },
-            Default::default(),
-            || Text(l10n::text("jump_to_bottom")),
-        ));
+    if store.settings.get().floating_date
+        && let Some(epoch) = visible_date
+    {
         layers.push(
-            Column(
-                Modifier::new()
-                    .absolute()
-                    .offset_right(Dp(16.0))
-                    .offset_bottom(Dp(16.0))
-                    .gap(Dp(8.0))
-                    .align_items(AlignItems::END),
-            )
-            .with_children(actions),
+            Row(Modifier::new()
+                .fill_max_width()
+                .absolute()
+                .offset_top(Dp(8.0))
+                .justify_content(JustifyContent::CENTER))
+            .child(repose_material::material3::TextButton(
+                Modifier::new(),
+                move || date_open.set(Some(epoch)),
+                Default::default(),
+                move || {
+                    Text(format::format_timeline_date(
+                        epoch,
+                        &l10n::text("today"),
+                        &l10n::text("yesterday"),
+                    ))
+                },
+            )),
         );
-        if store.settings.get().floating_date
-            && let Some(epoch) = visible_date
-        {
-            layers.push(
-                Row(Modifier::new()
-                    .fill_max_width()
-                    .absolute()
-                    .offset_top(Dp(8.0))
-                    .justify_content(JustifyContent::CENTER))
-                .child(repose_material::material3::TextButton(
-                    Modifier::new(),
-                    move || date_open.set(Some(epoch)),
-                    Default::default(),
-                    move || {
-                        Text(format::format_timeline_date(
-                            epoch,
-                            &l10n::text("today"),
-                            &l10n::text("yesterday"),
-                        ))
-                    },
-                )),
-            );
-        }
     }
     let pins = store.pinned_ids.get();
     let mut header = vec![TopAppBar(
