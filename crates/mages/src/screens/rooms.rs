@@ -10,7 +10,9 @@ use repose_material::material3::{
     LinearProgressIndicatorConfig, MenuState, OutlinedTextField, OutlinedTextFieldConfig, Scaffold,
     ScaffoldConfig, SheetState, TopAppBar, TopAppBarColors, TopAppBarConfig,
 };
-use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
+use repose_ui::anim_ext::{
+    AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
+};
 use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::scroll::HorizontalScrollArea;
@@ -409,7 +411,12 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
     let fab = AnimatedVisibility(
         fab_visible,
         fab,
-        AnimatedVisibilityConfig::with_key("scroll_to_top_fab"),
+        AnimatedVisibilityConfig {
+            key: "scroll_to_top_fab".into(),
+            enter: EnterTransition::scale_in(0.6),
+            exit: ExitTransition::scale_out(0.6),
+            ..Default::default()
+        },
     );
 
     let scaffold_store = store.clone();

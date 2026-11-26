@@ -342,7 +342,9 @@ FAB comparison:
 
 - Rooms scroll-to-top FAB exists in both, shown by `AnimatedVisibility` after
   scrolling. Compose uses `scaleIn/Out + fadeIn/Out`; Repose uses the default
-  `AnimatedVisibilityConfig`. Static side-by-side after scrolling:
+  Repose's FAB now uses `EnterTransition::scale_in`/`ExitTransition::scale_out`
+  to match Compose's `scaleIn+fadeIn` / `scaleOut+fadeOut`. Static side-by-side
+  after scrolling:
   `/tmp/opencode/fab-rust.png` vs `/tmp/opencode/fab-compose2.png` (both hidden
   at that scroll position because the unread-marker condition is false).
 - Space Detail "Add" FAB and Spaces "Create Space" FAB exist in both.
