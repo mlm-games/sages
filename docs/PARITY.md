@@ -488,11 +488,11 @@ FAB comparison:
   `/tmp/opencode/fab-rust.png` vs `/tmp/opencode/fab-compose2.png` (both hidden
   at that scroll position because the unread-marker condition is false).
 - Timeline (Room) FAB: added in Repose with the same visibility rule as Compose
-  (`!isNearBottom`, i.e. first visible index > 3), label `jump_to_bottom`,
-  `scale + fade` transition.
-- Thread FAB: added in Repose with Compose's rule (`!isNearBottom && replies > 5`),
-  label `latest`, and `fade`-only transition (Compose uses `fadeIn/fadeOut`, not
-  scale).
+  (`!isNearBottom`, i.e. `last_visible < message_count` in Repose's reverse
+  layout), label `jump_to_bottom`, `scale + fade` transition.
+- Thread FAB: added in Repose with Compose's rule (`!isNearBottom && replies > 5`,
+  expressed as `last_visible < items.len()`), label `latest`, and `fade`-only
+  transition (Compose uses `fadeIn/fadeOut`, not scale).
 - Space Detail "Add" FAB and Spaces "Create Space" FAB exist in both.
 
 Split panes were found broken after the navigation migration: rendering the
@@ -503,6 +503,15 @@ and blanked the detail pane. The desktop split-pane case now bypasses
 list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
+
+- Settings scroll sweep, eight matched positions (theme/OLED/fonts, avatars,
+  composer, timeline state events, swipe actions, quick reactions, notifications,
+  link previews, presence, tray, composer keys, proxy):
+  `/tmp/opencode/settings-pairs/pair-1.png` … `/tmp/opencode/settings-pairs/pair-8.png`
+- Timeline FAB visible at matched scroll position (final visibility rule):
+  `/tmp/opencode/pair-timeline-fab-correct6.png`
+
+
 
 - Settings screens, top of Appearance: `/tmp/opencode/pair-settings-top.png`
 - Appearance animation controls, both default: `/tmp/opencode/pair-animation-settings.png`

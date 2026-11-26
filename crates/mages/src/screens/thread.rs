@@ -356,7 +356,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             .align_items(AlignItems::END),
     )
     .child(AnimatedVisibility(
-        list_visible.get().0 > 3 && items.len() > 5,
+        list_visible.get().1 < items.len() && items.len() > 5,
         fab,
         AnimatedVisibilityConfig {
             key: "thread:scroll-fab".into(),

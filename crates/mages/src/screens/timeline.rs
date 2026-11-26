@@ -1016,7 +1016,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 .align_items(AlignItems::END),
         )
         .child(AnimatedVisibility(
-            list_visible.get().0 > 3,
+            list_visible.get().1 < message_count,
             Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::END))
                 .with_children(fab_children),
             AnimatedVisibilityConfig {
