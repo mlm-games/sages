@@ -504,12 +504,16 @@ list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
 
-- Additional toggle attempts on Appearance rows (account button, OLED,
-  24-hour clock) are in `/tmp/opencode/toggle-account_btn.png`,
-  `/tmp/opencode/toggle-oled.png`, `/tmp/opencode/toggle-clock24.png`; these show
-  matched control states but the X11 click routing in this session did not
-  reliably deliver every toggle to both windows, so they are not treated as
-  confirmation of runtime behavior.
+- Verified toggles (relative clicks in Repose, screen clicks in Compose after
+  moving the Repose window aside): account button ON
+  `/tmp/opencode/toggle-account_btn_v.png`, OLED OFF (lighter background in both)
+  `/tmp/opencode/pair-oled-off-verified.png`, 24-hour clock
+  `/tmp/opencode/toggle-clock24_v.png`, message avatars OFF
+  `/tmp/opencode/toggle-message_avatars.png`, reaction avatars ON
+  `/tmp/opencode/toggle-reaction_avatars.png`, username in DMs ON
+  `/tmp/opencode/toggle-username_dm.png`. Split panes OFF at the rooms screen,
+  matching in both: `/tmp/opencode/pair-split-panes-off.png`; the account button
+  is visible in both toolbars in that pair, confirming that toggle at runtime.
 
 
 
