@@ -550,6 +550,25 @@ list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
 
+- Media & Files screen reached through Room Info in the Manishankar room:
+  `/tmp/opencode/pair-media-files.png` (Images tab) and
+  `/tmp/opencode/pair-videos-tab.png` (Videos tab). Both clients show the same
+  counts (Images 1, Videos 1, Files 0, Links 0) and tab selection; thumbnail
+  grids are empty in both because the attachments are not in the local media
+  cache, so no image-viewer pair could be produced.
+
+Blocked settings, with the evidence for the missing data source:
+
+- `dynamicColors`: `grep -rniE "dynamic.?color|material.?you|wallpaper.?color|extract.?color"`
+  over `crates/` and `../repose/crates/` returns no matches. Neither client has a
+  wallpaper color extraction path, so real dynamic color cannot be produced from
+  available data without adding a new image-color extraction feature.
+- `threadUnreadIndicator`: `grep -rniE "thread.*unread|unread.*thread"` over the same
+  trees returns no data field. `MessageEvent` carries only `thread_reply_count`;
+  `Store` carries room-level unread state but no per-thread unread map.
+
+
+
 - Newly implemented `show_sender_role`
   `/tmp/opencode/pair-new-settings2.png`, advanced category rows
   (`enable_slash_commands`, `developer_mode`, `developer_log_level`,
