@@ -80,6 +80,7 @@ fn connection_banner(state: &ConnectionState) -> Option<ConnectionState> {
 
 pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     store.set_render_cx(render_cx.clone());
+    let stack = store.nav_stack();
     while let Ok(evt) = store.events.try_recv() {
         match evt {
             Event::Verification(verification) => {
@@ -99,7 +100,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.parent_spaces.set(std::collections::HashMap::new());
                 store.room_heroes.set(std::collections::HashMap::new());
                 store.offline_banner.set(None);
-                store.nav.set(vec![Route::Rooms]);
+                store.reset_nav(Route::Rooms);
             }
             Event::LoginFailed(msg) => {
                 clear_login_flow(&store);
@@ -178,7 +179,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.parent_spaces.set(std::collections::HashMap::new());
                 store.room_heroes.set(std::collections::HashMap::new());
                 store.offline_banner.set(None);
-                store.nav.set(Vec::new());
+                store.reset_nav(Route::Connect);
                 store.attachments.set(Vec::new());
                 store.attachment_busy.set(None);
                 store.attachment_progress.set(0.0);
@@ -689,11 +690,32 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
         }
     }
 
-    let route = store.current_route();
+    let back_store = store.clone();
+    let back_check = stack.clone();
+    repose_navigation::back::set_checked(
+        Some(Rc::new(move || {
+            back_store.pop_route();
+            true
+        })),
+        Some(Rc::new(move || back_check.size() > 1)),
+    );
+    let render_store = store.clone();
+    repose_navigation::NavDisplay(
+        stack,
+        repose_navigation::renderer(move |entry: &repose_navigation::EntryScope<Route>| {
+            render_route(&render_store, entry.key())
+        }),
+        None,
+        repose_navigation::NavTransition::default(),
+    )
+}
+
+fn render_route(store: &Rc<Store>, route: &Route) -> View {
+    let store = store.clone();
     let prefs = store.settings.get();
     if prefs.split_panes
         && window_size_class().is_expanded_width()
-        && matches!(route, Some(Route::Rooms | Route::Room { .. }))
+        && matches!(route, Route::Rooms | Route::Room { .. })
     {
         use repose_ui::{Box, Row, TextStyle, ViewExt};
         let percent = prefs.split_room_list_percent.clamp(15, 50) as f32;
@@ -705,7 +727,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 .clip_to_bounds()
         };
         let list = rooms::rooms_screen(store.clone());
-        let detail = if matches!(route, Some(Route::Room { .. })) {
+        let detail = if matches!(route, Route::Room { .. }) {
             timeline::timeline_screen(store)
         } else {
             crate::components::core::empty_state(
@@ -726,41 +748,41 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     }
 
     match route {
-        None => connect::connect_screen(store),
-        Some(Route::Rooms) => rooms::rooms_screen(store),
-        Some(Route::Room { .. }) => timeline::timeline_screen(store),
-        Some(Route::QuickReactions) => quick_reactions::quick_reactions_screen(store),
-        Some(Route::Bookmarks) => bookmarks::bookmarks_screen(store),
-        Some(Route::Search) => search::search_screen(store),
-        Some(Route::Thread { .. }) => thread::thread_screen(store),
-        Some(Route::RoomInfo { room_id }) => room_info::room_info_screen(store, room_id),
-        Some(Route::Wallpaper) => wallpaper::wallpaper_screen(store, None),
-        Some(Route::RoomWallpaper { room_id }) => {
+        Route::Connect => connect::connect_screen(store),
+        Route::Rooms => rooms::rooms_screen(store),
+        Route::Room { .. } => timeline::timeline_screen(store),
+        Route::QuickReactions => quick_reactions::quick_reactions_screen(store),
+        Route::Bookmarks => bookmarks::bookmarks_screen(store),
+        Route::Search => search::search_screen(store),
+        Route::Thread { .. } => thread::thread_screen(store),
+        Route::RoomInfo { room_id } => room_info::room_info_screen(store, room_id.clone()),
+        Route::Wallpaper => wallpaper::wallpaper_screen(store, None),
+        Route::RoomWallpaper { room_id } => {
             wallpaper::wallpaper_screen(store, Some(room_id.clone()))
         }
-        Some(Route::NotificationRules) => notification_rules::notification_rules_screen(store),
-        Some(Route::MessageMenu) => message_menu::message_menu_screen(store),
-        Some(Route::Security) => security::security_screen(store),
-        Some(Route::Settings) => settings::settings_screen(store),
-        Some(Route::ImagePackEditor { room_id }) => {
+        Route::NotificationRules => notification_rules::notification_rules_screen(store),
+        Route::MessageMenu => message_menu::message_menu_screen(store),
+        Route::Security => security::security_screen(store),
+        Route::Settings => settings::settings_screen(store),
+        Route::ImagePackEditor { room_id } => {
             image_pack_editor::image_pack_editor_screen(store, room_id.clone())
         }
-        Some(Route::Discover) => discover::discover_screen(store),
-        Some(Route::JoinRoom { room_id_or_alias }) => {
-            join_room::join_room_screen(store, room_id_or_alias)
+        Route::Discover => discover::discover_screen(store),
+        Route::JoinRoom { room_id_or_alias } => {
+            join_room::join_room_screen(store, room_id_or_alias.clone())
         }
-        Some(Route::ForwardPicker { room_id, event_ids }) => {
+        Route::ForwardPicker { room_id, event_ids } => {
             forward_picker::forward_picker_screen(store, room_id.clone(), event_ids.clone())
         }
-        Some(Route::MediaCache) => media_cache::media_cache_screen(store),
-        Some(Route::MediaGallery { room_id }) => {
+        Route::MediaCache => media_cache::media_cache_screen(store),
+        Route::MediaGallery { room_id } => {
             media_gallery::media_gallery_screen(store, room_id.clone())
         }
-        Some(Route::Spaces) => spaces::spaces_screen(store),
-        Some(Route::SpaceDetail { space_id, name }) => {
+        Route::Spaces => spaces::spaces_screen(store),
+        Route::SpaceDetail { space_id, name } => {
             space_detail::space_detail_screen(store, space_id.clone(), name.clone())
         }
-        Some(Route::SpaceSettings { space_id }) => {
+        Route::SpaceSettings { space_id } => {
             let name = store
                 .spaces
                 .get()

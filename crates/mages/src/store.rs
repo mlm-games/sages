@@ -52,8 +52,9 @@ impl mages_core::ProgressObserver for UploadProgress {
     }
 }
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, PartialEq, Debug, Serialize, Deserialize)]
 pub enum Route {
+    Connect,
     Rooms,
     Room {
         room_id: String,
@@ -984,7 +985,7 @@ pub struct Store {
     pub verification: Signal<Option<Verification>>,
     pub commands: Sender<Command>,
     pub events: Receiver<Event>,
-    pub nav: Signal<Vec<Route>>,
+    pub nav: std::cell::OnceCell<Rc<repose_navigation::NavBackStack<Route>>>,
     pub settings: Signal<Settings>,
     pub homeserver: Signal<String>,
     pub username: Signal<String>,
@@ -1138,7 +1139,7 @@ impl Store {
             verification: signal(None),
             commands: cmd_tx,
             events: evt_rx,
-            nav: signal(Vec::new()),
+            nav: std::cell::OnceCell::new(),
             settings: signal(settings),
             homeserver: signal(restore_default_homeserver(&accounts_file)),
             username: signal(String::new()),
@@ -1749,6 +1750,19 @@ impl Store {
         });
     }
 
+    pub fn nav_stack(&self) -> Rc<repose_navigation::NavBackStack<Route>> {
+        self.nav
+            .get_or_init(|| {
+                repose_navigation::remember_back_stack_with_key("mages:root", Route::Connect)
+            })
+            .clone()
+    }
+
+    pub fn reset_nav(&self, route: Route) {
+        let json = serde_json::to_string(&vec![route]).unwrap_or_default();
+        self.nav_stack().from_json(&json);
+    }
+
     pub fn push_route(&self, route: Route) {
         if let Route::RoomInfo { room_id } | Route::SpaceSettings { space_id: room_id } = &route {
             self.room_info.set(None);
@@ -1791,18 +1805,17 @@ impl Store {
                 room_id: room_id.clone(),
             });
         }
-        let mut stack = self.nav.get();
-        stack.push(route);
-        self.nav.set(stack);
+        repose_navigation::Navigator {
+            stack: (*self.nav_stack()).clone(),
+        }
+        .push(route);
     }
 
     pub fn replace_top_route(&self, route: Route) {
-        let mut stack = self.nav.get();
-        match stack.last_mut() {
-            Some(top) => *top = route,
-            None => stack.push(route),
+        repose_navigation::Navigator {
+            stack: (*self.nav_stack()).clone(),
         }
-        self.nav.set(stack);
+        .replace(route);
     }
 
     pub fn pop_route(&self) {
@@ -1815,18 +1828,21 @@ impl Store {
             self.clear_message_selection();
             return;
         }
-        let mut stack = self.nav.get();
-        if stack.len() > 1 {
-            if let Some(Route::Room { room_id, .. }) = stack.pop()
+        let stack = self.nav_stack();
+        if stack.size() > 1 {
+            if let Some((_, Route::Room { room_id, .. }, _, _)) = stack.top()
                 && self.settings.get().auto_mark_read_trigger
                     == crate::settings::AutoMarkReadTrigger::OnRoomClose
             {
                 self.mark_room_read(&room_id);
             }
-            if let Some(route) = stack.last() {
-                self.load_space_detail(route);
+            repose_navigation::Navigator {
+                stack: (*stack).clone(),
             }
-            self.nav.set(stack);
+            .pop();
+            if let Some((_, route, _, _)) = stack.top() {
+                self.load_space_detail(&route);
+            }
         }
     }
 
@@ -1850,7 +1866,7 @@ impl Store {
     }
 
     pub fn current_route(&self) -> Option<Route> {
-        self.nav.get().last().cloned()
+        self.nav_stack().top().map(|(_, route, _, _)| route)
     }
 
     pub fn open_room_search(&self, room: String) {
@@ -1926,18 +1942,23 @@ impl Store {
             self.open_room(room_id, event_id);
             return;
         }
-        let mut stack = self.nav.get();
-        if let Some(index) = stack.iter().rposition(|route| {
-            matches!(route,
-            Route::Room { room_id: id, .. } if id == room_id)
-        }) {
-            stack.truncate(index + 1);
-            stack[index] = Route::Room {
+        let stack = self.nav_stack();
+        let exists = stack.snapshot().iter().rposition(
+            |(_, route, _, _)| matches!(route, Route::Room { room_id: id, .. } if id == room_id),
+        );
+        let navigator = repose_navigation::Navigator {
+            stack: (*stack).clone(),
+        };
+        if exists.is_some() {
+            navigator.pop_to(
+                |route| matches!(route, Route::Room { room_id: id, .. } if id == room_id),
+                true,
+            );
+            navigator.replace(Route::Room {
                 room_id: room_id.to_owned(),
                 name: self.active_room_name.get(),
                 event_id,
-            };
-            self.nav.set(stack);
+            });
         } else {
             self.open_room(room_id, event_id);
         }
@@ -1994,15 +2015,20 @@ impl Store {
             name,
             event_id,
         };
-        let mut stack = self.nav.get();
-        match stack.iter().rposition(|r| matches!(r, Route::Room { .. })) {
-            Some(index) => {
-                stack.truncate(index + 1);
-                stack[index] = route;
-            }
-            None => stack.push(route),
+        let stack = self.nav_stack();
+        let on_room = stack
+            .snapshot()
+            .iter()
+            .any(|(_, route, _, _)| matches!(route, Route::Room { .. }));
+        let navigator = repose_navigation::Navigator {
+            stack: (*stack).clone(),
+        };
+        if on_room {
+            navigator.pop_to(|route| matches!(route, Route::Room { .. }), true);
+            navigator.replace(route);
+        } else {
+            navigator.push(route);
         }
-        self.nav.set(stack);
         self.chat_permissions.set(None);
         self.reload_room_timeline(room_id);
         let _ = self.commands.send(Command::LoadChatPermissions {
