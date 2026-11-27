@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use mages_chatmail::ChatmailFactory;
 use mages_matrix::MatrixFactory;
+use mages_nostr::NostrFactory;
 use mages_protocol::{BackendFactory, ProtocolError, ProtocolKind};
 
 pub struct BackendRegistry {
@@ -22,6 +23,7 @@ impl BackendRegistry {
         };
         registry.register(Arc::new(MatrixFactory::default()));
         registry.register(Arc::new(ChatmailFactory));
+        registry.register(Arc::new(NostrFactory));
         registry
     }
 
@@ -53,7 +55,9 @@ mod tests {
         let registry = BackendRegistry::new();
         assert!(registry.protocols().contains(&ProtocolKind::Matrix));
         assert!(registry.protocols().contains(&ProtocolKind::Chatmail));
+        assert!(registry.protocols().contains(&ProtocolKind::Nostr));
         assert!(registry.factory(ProtocolKind::Matrix).is_ok());
         assert!(registry.factory(ProtocolKind::Chatmail).is_ok());
+        assert!(registry.factory(ProtocolKind::Nostr).is_ok());
     }
 }

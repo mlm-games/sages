@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/mages", "crates/mages-core", "crates/mages-protocol", "crates/mages-matrix", "crates/mages-chatmail", "crates/mages-backends"]
+members = ["crates/mages", "crates/mages-core", "crates/mages-protocol", "crates/mages-matrix", "crates/mages-chatmail", "crates/mages-nostr", "crates/mages-backends"]
 
 [workspace.package]
 edition = "2024"
@@ -22,6 +22,7 @@ mages-core = { path = "crates/mages-core" }
 mages-protocol = { path = "crates/mages-protocol" }
 mages-matrix = { path = "crates/mages-matrix" }
 mages-chatmail = { path = "crates/mages-chatmail" }
+mages-nostr = { path = "crates/mages-nostr" }
 mages-backends = { path = "crates/mages-backends" }
 deltachat = { git = "https://github.com/chatmail/core.git", rev = "eb05e0c20442af2bcc0f49462e6bc1a2ddc341fb" }
 async-stream = "0.3"
