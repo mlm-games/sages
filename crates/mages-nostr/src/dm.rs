@@ -28,6 +28,8 @@ pub struct DecryptedDm {
     pub body: String,
     pub scheme: EncryptionScheme,
     pub reply_to: Option<EventId>,
+    pub timestamp_ms: u64,
+    pub kind: u16,
 }
 
 pub fn nip04_dm(
@@ -121,6 +123,8 @@ pub fn decrypt(keys: &Keys, event: &Event) -> Result<DecryptedDm, nostr::error::
                 body,
                 scheme: EncryptionScheme::Nip17,
                 reply_to,
+                timestamp_ms: unwrapped.rumor.created_at.as_secs() * 1000,
+                kind: unwrapped.rumor.kind.as_u16(),
             })
         }
         KIND_NIP04_DM => Ok(DecryptedDm {
@@ -128,6 +132,8 @@ pub fn decrypt(keys: &Keys, event: &Event) -> Result<DecryptedDm, nostr::error::
             body: nip04::decrypt(keys.secret_key(), &event.pubkey, &event.content)?,
             scheme: EncryptionScheme::Nip04,
             reply_to: first_event_tag(event),
+            timestamp_ms: event.created_at.as_secs() * 1000,
+            kind: event.kind.as_u16(),
         }),
         KIND_NIP44_DM => {
             let body = match nip44::decrypt(keys.secret_key(), &event.pubkey, &event.content) {
@@ -139,6 +145,8 @@ pub fn decrypt(keys: &Keys, event: &Event) -> Result<DecryptedDm, nostr::error::
                 body,
                 scheme: EncryptionScheme::Nip44,
                 reply_to: first_event_tag(event),
+                timestamp_ms: event.created_at.as_secs() * 1000,
+                kind: event.kind.as_u16(),
             })
         }
         _ => Err(nostr::error::Error::with_static_message(

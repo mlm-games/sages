@@ -205,21 +205,26 @@ pub fn reply_event(
     builder
 }
 
-pub fn reaction_event(event_id: EventId, pubkey: PublicKey, emoji: &str) -> EventBuilder {
+pub fn reaction_event(
+    event_id: EventId,
+    pubkey: PublicKey,
+    emoji: &str,
+    reacted_kind: u16,
+) -> EventBuilder {
     EventBuilder::new(Kind::Custom(KIND_REACTION), emoji)
         .tag(tag(&["e", &event_id.to_hex()]))
         .tag(tag(&["p", &pubkey.to_hex()]))
-        .tag(tag(&["k", &KIND_TEXT_NOTE.to_string()]))
+        .tag(tag(&["k", &reacted_kind.to_string()]))
 }
 
 pub fn repost_event(event: &Event, relay: Option<&str>) -> EventBuilder {
-    let mut builder = EventBuilder::new(Kind::Repost, event.as_json())
-        .tag(tag(&["e", &event.id.to_hex()]))
-        .tag(tag(&["p", &event.pubkey.to_hex()]));
-    if let Some(relay) = relay {
-        builder = builder.tag(tag(&["e", &event.id.to_hex(), relay]));
-    }
-    builder
+    let e_tag = match relay {
+        Some(relay) => tag(&["e", &event.id.to_hex(), relay]),
+        None => tag(&["e", &event.id.to_hex()]),
+    };
+    EventBuilder::new(Kind::Repost, event.as_json())
+        .tag(e_tag)
+        .tag(tag(&["p", &event.pubkey.to_hex()]))
 }
 
 pub fn quote_event(body: &str, quoted: EventId, pubkey: PublicKey) -> EventBuilder {
@@ -457,7 +462,12 @@ pub fn zap_request(
     let mut builder = EventBuilder::new(Kind::Custom(KIND_ZAP_REQUEST), comment)
         .tag(tag(&["p", &recipient.to_hex()]))
         .tag(tag(&["amount", &amount_msats.to_string()]))
-        .tag(tag(&["relays", &relays.join("\" , \"")]));
+        .tag({
+            let mut values = vec!["relays".to_owned()];
+            values.extend(relays.iter().cloned());
+            let refs: Vec<&str> = values.iter().map(String::as_str).collect();
+            tag(&refs)
+        });
     if let Some(event) = event {
         builder = builder.tag(tag(&["e", &event.to_hex()]));
     }
@@ -628,7 +638,7 @@ mod tests {
             .finalize(&keys)
             .unwrap();
         assert_eq!(first_tag(&reply, "e"), Some(root.id.to_hex().as_str()));
-        let reaction = reaction_event(root.id, keys.public_key(), "+")
+        let reaction = reaction_event(root.id, keys.public_key(), "+", KIND_TEXT_NOTE)
             .finalize(&keys)
             .unwrap();
         assert_eq!(first_tag(&reaction, "k"), Some("1"));
@@ -660,24 +670,89 @@ pub fn file_metadata_event_for(
 }
 
 pub fn channel_moderation_event(chat_id: &str, action: &str, user_id: &str) -> EventBuilder {
-    EventBuilder::new(Kind::Custom(9000), action)
-        .tag(tag(&["e", chat_id]))
+    let kind = match action {
+        "add" => 9002,
+        "remove" => 9003,
+        "ban" => 9001,
+        _ => 9000,
+    };
+    EventBuilder::new(Kind::Custom(kind), action)
+        .tag(tag(&["h", chat_id]))
         .tag(tag(&["p", user_id]))
-        .tag(tag(&["action", action]))
 }
 
 pub fn space_membership_event(space_id: &str, chat_id: &str, add: bool) -> EventBuilder {
-    EventBuilder::new(Kind::Custom(if add { 9021 } else { 9022 }), "")
+    EventBuilder::new(Kind::Custom(if add { 9002 } else { 9003 }), "")
         .tag(tag(&["h", space_id]))
-        .tag(tag(&["e", chat_id]))
+        .tag(tag(&["p", chat_id]))
 }
 
 pub fn channel_invite_event(chat_id: &str, user_id: &str) -> EventBuilder {
-    EventBuilder::new(Kind::Custom(9021), "")
-        .tag(tag(&["e", chat_id]))
+    EventBuilder::new(Kind::Custom(9023), "")
+        .tag(tag(&["h", chat_id]))
         .tag(tag(&["p", user_id]))
 }
 
 pub fn group_leave_event(group: &str) -> EventBuilder {
     EventBuilder::new(Kind::Custom(KIND_GROUP_LEAVE), "").tag(tag(&["h", group]))
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use std::str::FromStr;
+
+    fn keys() -> Keys {
+        Keys::new(
+            SecretKey::from_str("6b911fd37cdf5c81d4c0adb1ab7fa822ed253ab0ad9aa18d77257c88b29b718e")
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn zap_relays_are_separate_tag_elements() {
+        let recipient = Keys::generate().public_key();
+        let event = zap_request(
+            recipient,
+            1000,
+            &["wss://a".into(), "wss://b".into()],
+            None,
+            "",
+        )
+        .finalize(&keys())
+        .unwrap();
+        let tag = event
+            .tags
+            .iter()
+            .find(|t| t.kind() == "relays")
+            .expect("relays tag");
+        assert_eq!(tag.as_slice(), &["relays", "wss://a", "wss://b"]);
+    }
+
+    #[test]
+    fn moderation_uses_nip29_kinds_and_group_tag() {
+        let event = channel_moderation_event("group-id", "ban", "user-id")
+            .finalize(&keys())
+            .unwrap();
+        assert_eq!(event.kind.as_u16(), 9001);
+        assert_eq!(first_tag(&event, "h"), Some("group-id"));
+        assert_eq!(first_tag(&event, "p"), Some("user-id"));
+    }
+
+    #[test]
+    fn reaction_kind_is_preserved() {
+        let target = Keys::generate().public_key();
+        let event = reaction_event(
+            EventId::from_hex(&"00".repeat(32)).unwrap(),
+            target,
+            "+",
+            KIND_CHANNEL_MESSAGE,
+        )
+        .finalize(&keys())
+        .unwrap();
+        assert_eq!(
+            first_tag(&event, "k"),
+            Some(KIND_CHANNEL_MESSAGE.to_string().as_str())
+        );
+    }
 }

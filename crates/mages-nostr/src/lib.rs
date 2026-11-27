@@ -14,7 +14,8 @@ use mages_protocol::{
     Account, BackendEvent, BackendFactory, BackendRef, Capabilities, Chat as NeutralChat,
     ChatBackend, ChatKind, Credentials, EventStream, LoginOptions, MediaRef,
     Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState, Presence, Profile,
-    ProtocolError, ProtocolKind, SendMessage, Session, Status, TrustState, impl_backend_any,
+    ProtocolError, ProtocolKind, Reaction as NeutralReaction, SendMessage, Session, Status,
+    TrustState, impl_backend_any,
 };
 use nostr::prelude::*;
 use nostr_sdk::prelude::Client;
@@ -37,7 +38,10 @@ pub struct NostrBackend {
     pool: RelayPool,
     conversations: Arc<RwLock<HashMap<String, Conversation>>>,
     profiles: Arc<RwLock<HashMap<String, Profile>>>,
-    events: Arc<RwLock<Vec<Event>>>,
+    events: Arc<RwLock<HashMap<EventId, Event>>>,
+    since: Arc<RwLock<u64>>,
+    last_emitted: Arc<tokio::sync::Mutex<Vec<NeutralChat>>>,
+    file_server: String,
 }
 
 impl NostrBackend {
@@ -67,7 +71,10 @@ impl NostrBackend {
             pool,
             conversations: Arc::new(RwLock::new(HashMap::new())),
             profiles: Arc::new(RwLock::new(HashMap::new())),
-            events: Arc::new(RwLock::new(Vec::new())),
+            events: Arc::new(RwLock::new(HashMap::new())),
+            since: Arc::new(RwLock::new(0)),
+            last_emitted: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            file_server: "https://nostr.build".to_owned(),
         })
     }
 
@@ -140,7 +147,74 @@ impl NostrBackend {
             }
             _ => {}
         }
-        self.events.write().await.push(event.clone());
+        if nips::is_expired(event) {
+            return;
+        }
+        let mut events = self.events.write().await;
+        if event.kind.as_u16() == nips::KIND_DELETION {
+            for tag in event.tags.iter().filter(|t| t.kind() == "e") {
+                if let Some(id) = tag.content().and_then(|v| EventId::from_hex(v).ok()) {
+                    events.remove(&id);
+                }
+            }
+            drop(events);
+            let mut conversations = self.conversations.write().await;
+            for conversation in conversations.values_mut() {
+                conversation.messages.retain(|m| {
+                    EventId::from_hex(&m.id)
+                        .map(|id| {
+                            !event.tags.iter().any(|t| {
+                                t.kind() == "e" && t.content() == Some(id.to_hex().as_str())
+                            })
+                        })
+                        .unwrap_or(true)
+                });
+            }
+            return;
+        }
+        if event.kind.as_u16() == nips::KIND_REACTION {
+            if let (Some(id), Some(key)) = (
+                event
+                    .tags
+                    .iter()
+                    .find(|t| t.kind() == "e")
+                    .and_then(|t| t.content()),
+                Some(event.content.as_str()),
+            ) {
+                if let Ok(target) = EventId::from_hex(id) {
+                    let mut conversations = self.conversations.write().await;
+                    for conversation in conversations.values_mut() {
+                        if let Some(message) = conversation
+                            .messages
+                            .iter_mut()
+                            .find(|m| m.id == target.to_hex())
+                        {
+                            if let Some(reaction) =
+                                message.reactions.iter_mut().find(|r| r.key == key)
+                            {
+                                if !reaction.senders.contains(&event.pubkey.to_hex()) {
+                                    reaction.senders.push(event.pubkey.to_hex());
+                                }
+                            } else {
+                                message.reactions.push(NeutralReaction {
+                                    key: key.to_owned(),
+                                    senders: vec![event.pubkey.to_hex()],
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        events.insert(event.id, event.clone());
+        const MAX_EVENTS: usize = 5000;
+        if events.len() > MAX_EVENTS {
+            let excess = events.len() - MAX_EVENTS;
+            let keys: Vec<EventId> = events.keys().take(excess).copied().collect();
+            for key in keys {
+                events.remove(&key);
+            }
+        }
     }
 
     async fn ingest_dm(&self, event: &Event, decrypted: &DecryptedDm) {
@@ -169,7 +243,7 @@ impl NostrBackend {
                     unread: Default::default(),
                     favourite: false,
                     muted: false,
-                    last_activity_ms: Some(event.created_at.as_secs()),
+                    last_activity_ms: Some(decrypted.timestamp_ms),
                     preview: None,
                     trusted: true,
                     member_count: 2,
@@ -190,7 +264,7 @@ impl NostrBackend {
             sender_name: None,
             body: decrypted.body.clone(),
             formatted_body: None,
-            timestamp_ms: (event.created_at.as_secs()) * 1000,
+            timestamp_ms: decrypted.timestamp_ms,
             kind: MessageKind::Text,
             state: NeutralMessageState::Sent,
             trust: if decrypted.scheme == EncryptionScheme::Nip17 {
@@ -207,19 +281,22 @@ impl NostrBackend {
             mentions: Default::default(),
         });
         conversation.messages.sort_by_key(|m| m.timestamp_ms);
-        conversation.chat.last_activity_ms = Some(event.created_at.as_secs());
+        conversation.chat.last_activity_ms = Some(decrypted.timestamp_ms);
         conversation.chat.preview = Some(mages_protocol::MessagePreview {
             sender: decrypted.sender.to_hex(),
             body: decrypted.body.clone(),
-            timestamp_ms: (event.created_at.as_secs()) * 1000,
+            timestamp_ms: decrypted.timestamp_ms,
             encrypted: true,
         });
     }
 
     async fn ingest_channel(&self, event: &Event) {
-        let chat_id = nips::first_tag(event, "e")
-            .map(str::to_owned)
-            .unwrap_or_else(|| event.id.to_hex());
+        let chat_id = format!(
+            "channel:{}",
+            nips::first_tag(event, "e")
+                .map(str::to_owned)
+                .unwrap_or_else(|| event.id.to_hex())
+        );
         let mut conversations = self.conversations.write().await;
         let conversation = conversations
             .entry(chat_id.clone())
@@ -261,7 +338,7 @@ impl NostrBackend {
             sender_name: None,
             body: event.content.clone(),
             formatted_body: None,
-            timestamp_ms: (event.created_at.as_secs()) * 1000,
+            timestamp_ms: event.created_at.as_secs() * 1000,
             kind: MessageKind::Text,
             state: NeutralMessageState::Sent,
             trust: TrustState::Unknown,
@@ -278,8 +355,25 @@ impl NostrBackend {
 
     pub async fn refresh(&self) -> Result<(), ProtocolError> {
         let pubkey = self.keys.public_key();
-        let filter = Filter::new().pubkey(pubkey).limit(200);
-        let _ = self.fetch(filter).await?;
+        let since = Timestamp::from(*self.since.read().await);
+        let inbox = Filter::new()
+            .pubkey(pubkey)
+            .kinds([
+                Kind::Custom(nips::KIND_GIFT_WRAP),
+                Kind::Custom(nips::KIND_NIP04_DM),
+                Kind::Custom(nips::KIND_NIP44_DM),
+            ])
+            .since(since)
+            .limit(200);
+        let outbound = Filter::new().author(pubkey).since(since).limit(200);
+        let mut latest = *self.since.read().await;
+        for filter in [inbox, outbound] {
+            let events = self.fetch(filter).await?;
+            for event in &events {
+                latest = latest.max(event.created_at.as_secs());
+            }
+        }
+        *self.since.write().await = latest.max(1);
         Ok(())
     }
 }
@@ -336,13 +430,13 @@ impl ChatBackend for NostrBackend {
                 if backend.refresh().await.is_err() {
                     continue;
                 }
-                let conversations = backend.conversations.read().await;
-                let chats: Vec<NeutralChat> = conversations
-                    .values()
-                    .map(|c| c.chat.clone())
-                    .collect();
-                drop(conversations);
-                yield BackendEvent::ChatsChanged(chats);
+                let chats = backend.chats().await.unwrap_or_default();
+                let mut last = backend.last_emitted.lock().await;
+                if *last != chats {
+                    *last = chats.clone();
+                    drop(last);
+                    yield BackendEvent::ChatsChanged(chats);
+                }
             }
         })
     }
@@ -396,6 +490,54 @@ impl ChatBackend for NostrBackend {
         } else {
             return Err(ProtocolError::NotFound(message.chat_id));
         };
+        let now = nostr::types::Timestamp::now().as_secs() * 1000;
+        let message_id = event.id.to_hex();
+        {
+            let mut conversations = self.conversations.write().await;
+            let conversation = conversations
+                .entry(message.chat_id.clone())
+                .or_insert_with(|| Conversation {
+                    chat: NeutralChat {
+                        id: message.chat_id.clone(),
+                        name: message.chat_id.clone(),
+                        kind: if message.chat_id.starts_with("channel:") {
+                            ChatKind::Channel
+                        } else {
+                            ChatKind::Direct
+                        },
+                        avatar: None,
+                        topic: None,
+                        unread: Default::default(),
+                        favourite: false,
+                        muted: false,
+                        last_activity_ms: Some(now),
+                        preview: None,
+                        trusted: true,
+                        member_count: 2,
+                    },
+                    messages: Vec::new(),
+                });
+            conversation.messages.push(NeutralMessage {
+                id: message_id,
+                chat_id: message.chat_id.clone(),
+                sender: self.keys.public_key().to_hex(),
+                sender_name: None,
+                body: message.body.clone(),
+                formatted_body: message.formatted_body.clone(),
+                timestamp_ms: now,
+                kind: MessageKind::Text,
+                state: NeutralMessageState::Sent,
+                trust: TrustState::Verified,
+                reply_to: message.reply_to.clone(),
+                thread_root: message.thread_root.clone(),
+                edit_of: None,
+                redacted: false,
+                attachments: Vec::new(),
+                reactions: Vec::new(),
+                mentions: Default::default(),
+            });
+            conversation.chat.last_activity_ms = Some(now);
+        }
         self.publish(event).await
     }
 
@@ -480,6 +622,9 @@ impl NostrBackend {
             conversations: self.conversations.clone(),
             profiles: self.profiles.clone(),
             events: self.events.clone(),
+            since: self.since.clone(),
+            last_emitted: self.last_emitted.clone(),
+            file_server: self.file_server.clone(),
         })
     }
 }
@@ -499,10 +644,10 @@ impl mages_protocol::Reactions for NostrBackend {
             .read()
             .await
             .iter()
-            .find(|event| event.id == id)
-            .map(|event| event.pubkey)
-            .unwrap_or(self.keys.public_key());
-        let event = nips::reaction_event(id, author, key)
+            .find(|(_, event)| event.id == id)
+            .map(|(_, event)| (event.pubkey, event.kind.as_u16()))
+            .unwrap_or((self.keys.public_key(), nips::KIND_TEXT_NOTE));
+        let event = nips::reaction_event(id, author.0, key, author.1)
             .finalize(&self.keys)
             .map_err(|e| ProtocolError::Other(e.to_string()))?;
         self.publish(event).await
@@ -611,24 +756,80 @@ impl mages_protocol::Threads for NostrBackend {
 impl mages_protocol::MediaTransfer for NostrBackend {
     async fn upload(&self, path: &str, mime: Option<&str>) -> Result<MediaRef, ProtocolError> {
         let bytes = std::fs::read(path).map_err(|e| ProtocolError::Transport(e.to_string()))?;
-        let hash = sha256_hex(&bytes);
         let name = Path::new(path)
             .file_name()
             .and_then(|n| n.to_str())
-            .unwrap_or("upload");
-        let event = nips::file_metadata_event_for(name, mime, Some(&hash))
+            .unwrap_or("upload")
+            .to_owned();
+        let config_url = format!("{}/.well-known/nostr/nip96.json", self.file_server);
+        let config: serde_json::Value = reqwest::get(&config_url)
+            .await
+            .map_err(|e| ProtocolError::Transport(e.to_string()))?
+            .json()
+            .await
+            .map_err(|e| ProtocolError::Transport(e.to_string()))?;
+        let api_url = config
+            .get("api_url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(&self.file_server)
+            .to_owned();
+        let part = reqwest::multipart::Part::bytes(bytes)
+            .file_name(name.clone())
+            .mime_str(mime.unwrap_or("application/octet-stream"))
+            .map_err(|e| ProtocolError::Invalid(e.to_string()))?;
+        let form = reqwest::multipart::Form::new().part("file", part);
+        let response: serde_json::Value = reqwest::Client::new()
+            .post(api_url)
+            .multipart(form)
+            .send()
+            .await
+            .map_err(|e| ProtocolError::Transport(e.to_string()))?
+            .json()
+            .await
+            .map_err(|e| ProtocolError::Transport(e.to_string()))?;
+        let url = response
+            .get("nip94_event")
+            .and_then(|event| event.get("tags"))
+            .and_then(serde_json::Value::as_array)
+            .and_then(|tags| {
+                tags.iter()
+                    .find(|tag| {
+                        tag.as_array()
+                            .and_then(|a| a.first())
+                            .and_then(serde_json::Value::as_str)
+                            == Some("url")
+                    })
+                    .and_then(|tag| tag.as_array()?.get(1)?.as_str())
+                    .map(str::to_owned)
+            })
+            .ok_or_else(|| ProtocolError::Transport("NIP-96 response has no url".to_owned()))?;
+        let hash = sha256_hex(
+            std::fs::read(path)
+                .map_err(|e| ProtocolError::Transport(e.to_string()))?
+                .as_slice(),
+        );
+        let event = nips::file_metadata_event_for(&name, mime, Some(&hash))
             .finalize(&self.keys)
             .map_err(|e| ProtocolError::Other(e.to_string()))?;
         self.publish(event).await?;
-        Ok(MediaRef::Local(path.to_owned()))
+        Ok(MediaRef::Url(url))
     }
 
     async fn download(&self, media: &MediaRef, path: &str) -> Result<(), ProtocolError> {
-        if let MediaRef::Local(source) = media {
-            std::fs::copy(source, path).map_err(|e| ProtocolError::Transport(e.to_string()))?;
-            return Ok(());
-        }
-        Err(ProtocolError::unsupported("remote media download"))
+        let url = match media {
+            MediaRef::Url(url) | MediaRef::Encrypted { url, .. } => url.clone(),
+            MediaRef::Local(source) => {
+                std::fs::copy(source, path).map_err(|e| ProtocolError::Transport(e.to_string()))?;
+                return Ok(());
+            }
+        };
+        let bytes = reqwest::get(url)
+            .await
+            .map_err(|e| ProtocolError::Transport(e.to_string()))?
+            .bytes()
+            .await
+            .map_err(|e| ProtocolError::Transport(e.to_string()))?;
+        std::fs::write(path, bytes).map_err(|e| ProtocolError::Transport(e.to_string()))
     }
 }
 
@@ -754,11 +955,8 @@ impl mages_protocol::Encryption for NostrBackend {
                 .iter()
                 .any(|t| t.kind() == "p" && t.content() == Some(pubkey.to_hex().as_str()))
         });
-        Ok(if is_followed {
-            TrustState::Verified
-        } else {
-            TrustState::Unverified
-        })
+        let _ = is_followed;
+        Ok(TrustState::Unverified)
     }
 
     async fn devices(&self) -> Result<Vec<mages_protocol::Device>, ProtocolError> {
@@ -816,7 +1014,7 @@ impl mages_protocol::Recipients for NostrBackend {
         }
         self.publish(event).await?;
         Ok(NeutralChat {
-            id: id.clone(),
+            id: format!("channel:{id}"),
             name: name.unwrap_or("New channel").to_owned(),
             kind: ChatKind::Group,
             avatar: None,
@@ -875,11 +1073,10 @@ impl BackendFactory for NostrFactory {
     async fn login(
         &self,
         credentials: Credentials,
-        _store_dir: &Path,
+        store_dir: &Path,
     ) -> Result<BackendRef, ProtocolError> {
         let secret = match credentials {
             Credentials::Token { token, .. } => token,
-            Credentials::Password { password, .. } => password,
             other => {
                 return Err(ProtocolError::Invalid(format!(
                     "unsupported Nostr credentials: {other:?}"
@@ -887,15 +1084,31 @@ impl BackendFactory for NostrFactory {
             }
         };
         let keys = nostr_secret_from_string(&secret)?;
+        std::fs::create_dir_all(store_dir).map_err(|e| ProtocolError::Transport(e.to_string()))?;
+        std::fs::write(
+            store_dir.join("nostr.key"),
+            keys.secret_key().to_secret_hex(),
+        )
+        .map_err(|e| ProtocolError::Transport(e.to_string()))?;
         Ok(Arc::new(NostrBackend::open(keys, default_relays()).await?))
     }
 
-    async fn restore(&self, _store_dir: &Path) -> Result<BackendRef, ProtocolError> {
-        Err(ProtocolError::Auth("no stored Nostr session".to_owned()))
+    async fn restore(&self, store_dir: &Path) -> Result<BackendRef, ProtocolError> {
+        let secret = std::fs::read_to_string(store_dir.join("nostr.key"))
+            .map_err(|e| ProtocolError::Auth(format!("no stored Nostr session: {e}")))?;
+        let keys = nostr_secret_from_string(secret.trim())?;
+        Ok(Arc::new(NostrBackend::open(keys, default_relays()).await?))
     }
 
-    fn stored_session(&self, _store_dir: &Path) -> Option<Session> {
-        None
+    fn stored_session(&self, store_dir: &Path) -> Option<Session> {
+        let secret = std::fs::read_to_string(store_dir.join("nostr.key")).ok()?;
+        let keys = nostr_secret_from_string(secret.trim()).ok()?;
+        let user_id = keys.public_key().to_hex();
+        Some(Session {
+            protocol: ProtocolKind::Nostr,
+            user_id: user_id.clone(),
+            display_name: Some(user_id),
+        })
     }
 }
 
@@ -970,5 +1183,36 @@ mod tests {
         let relays = default_relays();
         assert!(relays.len() >= 3);
         assert!(relays.iter().all(|r| r.read && r.write));
+    }
+}
+
+#[cfg(test)]
+mod factory_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn factory_persists_and_restores_session() {
+        let dir = std::env::temp_dir().join(format!("mages-nostr-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let factory = NostrFactory;
+        let credentials = Credentials::Token {
+            user: String::new(),
+            token: "6b911fd37cdf5c81d4c0adb1ab7fa822ed253ab0ad9aa18d77257c88b29b718e".into(),
+        };
+        assert!(factory.login(credentials, &dir).await.is_ok());
+        assert!(factory.stored_session(&dir).is_some());
+        assert!(factory.restore(&dir).await.is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn factory_rejects_password_credentials() {
+        let dir = std::env::temp_dir().join(format!("mages-nostr-pw-test-{}", std::process::id()));
+        let factory = NostrFactory;
+        let credentials = Credentials::Password {
+            user: String::new(),
+            password: "secret".into(),
+        };
+        assert!(factory.login(credentials, &dir).await.is_err());
     }
 }
