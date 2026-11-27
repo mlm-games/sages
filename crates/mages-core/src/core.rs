@@ -2240,6 +2240,27 @@ impl CoreClient {
             .collect())
     }
 
+    pub async fn thread_unread_counts(
+        &self,
+        room_id: String,
+    ) -> Vec<crate::types::ThreadUnreadCount> {
+        let Some(room) = self.room(&room_id) else {
+            return Vec::new();
+        };
+        let Ok(counts) = room.thread_unread_counts().await else {
+            return Vec::new();
+        };
+        counts
+            .into_iter()
+            .map(|c| crate::types::ThreadUnreadCount {
+                thread_id: c.thread_id.to_string(),
+                messages: c.unread_messages as u64,
+                notifications: c.unread_notifications as u64,
+                mentions: c.unread_mentions as u64,
+            })
+            .collect()
+    }
+
     pub async fn room_unread_stats(
         &self,
         room_id: String,

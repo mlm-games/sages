@@ -42,6 +42,8 @@ pub struct BubbleArgs {
     pub use_24_hour: bool,
     pub thread_count: Option<u32>,
     pub show_thread_count: bool,
+    pub thread_unread: Option<mages_core::ThreadUnreadCount>,
+    pub thread_unread_indicator: crate::settings::ThreadUnreadIndicator,
     pub on_long_press: Rc<dyn Fn()>,
     pub on_secondary_click: Rc<dyn Fn()>,
     pub on_double_click: Option<Rc<dyn Fn()>>,
@@ -892,6 +894,33 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         None
     };
 
+    let thread_unread_view = args
+        .thread_unread
+        .as_ref()
+        .filter(|unread| unread.has_unread())
+        .filter(|_| args.thread_unread_indicator != crate::settings::ThreadUnreadIndicator::Off)
+        .map(|unread| match args.thread_unread_indicator {
+            crate::settings::ThreadUnreadIndicator::Dot => Box(Modifier::new()
+                .size(Dp(8.0), Dp(8.0))
+                .background(theme().error)
+                .clip_rounded(Dp(4.0))),
+            crate::settings::ThreadUnreadIndicator::Count => Box(Modifier::new()
+                .background(theme().error)
+                .clip_rounded(Dp(10.0))
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp(6.0),
+                    right: Dp(6.0),
+                    top: Dp(2.0),
+                    bottom: Dp(2.0),
+                }))
+            .child(
+                Text(unread.messages.to_string())
+                    .size(theme().typography.label_small)
+                    .color(theme().on_error),
+            ),
+            crate::settings::ThreadUnreadIndicator::Off => Box(Modifier::new()),
+        });
+
     let has_standalone_body = event.attachment.is_none()
         && event.poll_data.is_none()
         && !is_redacted
@@ -1066,10 +1095,18 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
                 v.push(badge);
                 v.push(Space(Modifier::new().width(theme::spacing::XS)));
             }
+            if let Some(badge) = thread_unread_view {
+                v.push(badge);
+                v.push(Space(Modifier::new().width(theme::spacing::XS)));
+            }
             v.push(bubble);
         } else {
             v.push(bubble);
             if let Some(badge) = thread_badge_view {
+                v.push(Space(Modifier::new().width(theme::spacing::XS)));
+                v.push(badge);
+            }
+            if let Some(badge) = thread_unread_view {
                 v.push(Space(Modifier::new().width(theme::spacing::XS)));
                 v.push(badge);
             }

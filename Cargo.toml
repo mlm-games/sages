@@ -34,12 +34,12 @@ rfd = "0.17"
 
 [patch.crates-io]
 rusqlite = { path = "vendor/rusqlite" }
-matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
-matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
-matrix-sdk-common = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
-matrix-sdk-crypto = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
-matrix-sdk-sqlite = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
-matrix-sdk-store-encryption = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
-matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
-matrix-sdk-search = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
-matrix-sdk-indexeddb = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics" }
+matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }
+matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }
+matrix-sdk-common = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }
+matrix-sdk-crypto = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }
+matrix-sdk-sqlite = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }
+matrix-sdk-store-encryption = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }
+matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }
+matrix-sdk-search = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }
+matrix-sdk-indexeddb = { git = "https://github.com/mlm-games/matrix-rust-sdk", branch = "media-metrics-redaction" }

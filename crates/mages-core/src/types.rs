@@ -158,6 +158,20 @@ pub struct UtdInfo {
     pub is_megolm: bool,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ThreadUnreadCount {
+    pub thread_id: String,
+    pub messages: u64,
+    pub notifications: u64,
+    pub mentions: u64,
+}
+
+impl ThreadUnreadCount {
+    pub fn has_unread(&self) -> bool {
+        self.messages > 0 || self.notifications > 0 || self.mentions > 0
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SeenByEntry {
     pub user_id: String,

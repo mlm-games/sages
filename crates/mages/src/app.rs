@@ -155,6 +155,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     }
                 }
             }
+            Event::ThreadUnread(counts) => {
+                store.thread_unread.set(counts);
+            }
             Event::ChatPermissionsReady(permissions) => {
                 if store.active_room.get().as_deref() == Some(permissions.room_id.as_str()) {
                     store.chat_permissions.set(Some(permissions));

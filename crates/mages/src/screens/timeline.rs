@@ -263,6 +263,8 @@ pub(super) fn message_row(
         use_24_hour: settings.use_24_hour_time,
         thread_count: m.thread_reply_count.filter(|count| *count > 0),
         show_thread_count: settings.show_thread_reply_count,
+        thread_unread: store.thread_unread.get().get(&m.event_id).cloned(),
+        thread_unread_indicator: settings.thread_unread_indicator,
         on_long_press,
         on_secondary_click,
         on_double_click,

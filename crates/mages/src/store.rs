@@ -13,7 +13,7 @@ use mages_core::driver::{
     run_sync_state, run_thread_timeline, run_timeline, run_typing,
 };
 use mages_core::qr_login::{QrLoginEvent, QrLoginSession, QrMatrix};
-use mages_core::{AttachmentInfo, ImagePackSummary, SeenByEntry};
+use mages_core::{AttachmentInfo, ImagePackSummary, SeenByEntry, ThreadUnreadCount};
 use mages_core::{ConnectionState, RoomHeroInfo, SpaceParentInfo};
 use mages_core::{CoreClient, TimelineDiffKind};
 use mages_core::{HomeserverLoginDetails, MessageEvent, RoomListEntry};
@@ -201,6 +201,9 @@ pub enum Command {
         room_id: String,
         event_id: String,
         send_public_receipt: bool,
+    },
+    LoadThreadUnread {
+        room_id: String,
     },
     MarkUnread {
         room_id: String,
@@ -525,6 +528,7 @@ pub enum Event {
         message: String,
     },
     ChatPermissionsReady(mages_core::RoomActionState),
+    ThreadUnread(std::collections::HashMap<String, ThreadUnreadCount>),
     LoggedOut,
     ImageLoaded {
         key: String,
@@ -1077,6 +1081,7 @@ pub struct Store {
     pub join_room_input: Signal<String>,
     pub read_receipts: Signal<Option<ReadReceiptsUi>>,
     pub pinned_ids: Signal<Vec<String>>,
+    pub thread_unread: Signal<std::collections::HashMap<String, ThreadUnreadCount>>,
     pub last_read_ts: Signal<Option<u64>>,
     pub message_selection: Signal<bool>,
     pub selected_messages: Signal<Vec<String>>,
@@ -1236,6 +1241,7 @@ impl Store {
             join_room_input: signal(String::new()),
             read_receipts: signal(None),
             pinned_ids: signal(Vec::new()),
+            thread_unread: signal(std::collections::HashMap::new()),
             last_read_ts: signal(None),
             message_selection: signal(false),
             selected_messages: signal(Vec::new()),
@@ -2031,6 +2037,9 @@ impl Store {
     pub fn reload_room_timeline(&self, room_id: &str) {
         self.timeline_loading.set(true);
         self.timeline_error.set(None);
+        let _ = self.commands.send(Command::LoadThreadUnread {
+            room_id: room_id.to_owned(),
+        });
         let _ = self.commands.send(Command::OpenRoom {
             room_id: room_id.to_owned(),
         });
@@ -4553,6 +4562,20 @@ async fn background(
                         let _ = tx2.send(Event::MediaCacheReady(items));
                         let overview = core.media_cache_overview_public(&store_dir).await;
                         let _ = tx2.send(Event::MediaCacheOverviewReady(overview));
+                    });
+                }
+            }
+            Command::LoadThreadUnread { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let counts = core.thread_unread_counts(room_id).await;
+                        let map: std::collections::HashMap<_, _> = counts
+                            .into_iter()
+                            .map(|c| (c.thread_id.clone(), c))
+                            .collect();
+                        let _ = tx2.send(Event::ThreadUnread(map));
                     });
                 }
             }

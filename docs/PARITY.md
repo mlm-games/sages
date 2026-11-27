@@ -514,7 +514,7 @@ list/detail panes.
 | `openWallpaper` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
 | `showSenderRole` | **implemented** as `show_sender_role`; admin/moderator label from room power levels |
 | `showThreadReplyCount` | **implemented** as `show_thread_reply_count` | controls the bubble reply-count badge |
-| `threadUnreadIndicator` | none | blocked: store has no per-thread unread counts |
+| `threadUnreadIndicator` | **implemented** as `thread_unread_indicator` (Off/Dot/Count) | reads matrix-sdk `thread_unread_counts` from the `media-metrics-redaction` fork, same source Mages uses |
 | `showReadReceiptAvatars` | **implemented** as `show_read_receipt_avatars` | gates avatars in the seen-by chip |
 | `hideDeletedMessagesAfter` | **implemented** as `hide_deleted_messages_after` | filters redacted messages older than the threshold |
 | `openMessageMenuSettings` | none | one-shot action, not a persisted UI setting; no desktop counterpart needed |
@@ -563,9 +563,14 @@ Blocked settings, with the evidence for the missing data source:
   over `crates/` and `../repose/crates/` returns no matches. Neither client has a
   wallpaper color extraction path, so real dynamic color cannot be produced from
   available data without adding a new image-color extraction feature.
-- `threadUnreadIndicator`: `grep -rniE "thread.*unread|unread.*thread"` over the same
-  trees returns no data field. `MessageEvent` carries only `thread_reply_count`;
-  `Store` carries room-level unread state but no per-thread unread map.
+- `dynamicColors`: the Kotlin client's `MatrixPort.threadUnreadCounts` comes from
+  the native core's `room.thread_unread_counts()`. Repose locked the
+  `media-metrics` fork of matrix-sdk, which lacks that API; switching the patch
+  to the same `media-metrics-redaction` branch Mages uses exposes it, and
+  `CoreClient::thread_unread_counts` now feeds a store signal consumed by the
+  bubble. Verified in `/tmp/opencode/pair-thread-unread-setting.png`,
+  `/tmp/opencode/pair-thread-unread-dropdown.png`, and
+  `/tmp/opencode/pair-thread-unread-count.png`.
 
 
 

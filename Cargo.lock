@@ -6196,7 +6196,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "anymap2",
  "as_variant",
@@ -6255,7 +6255,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-base"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "as_variant",
  "async-trait",
@@ -6282,7 +6282,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-common"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "eyeball-im",
  "futures-core",
@@ -6305,7 +6305,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-crypto"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "aes 0.9.4",
  "as_variant",
@@ -6345,7 +6345,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-indexeddb"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6377,7 +6377,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-qrcode"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "byteorder",
  "qrcode",
@@ -6389,7 +6389,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-search"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "aes 0.9.4",
  "byteorder",
@@ -6410,7 +6410,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-sqlite"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "as_variant",
  "async-trait",
@@ -6438,7 +6438,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-store-encryption"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -6460,7 +6460,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-ui"
 version = "0.19.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics#594ef8b5bcd50fb2d773c39d396bdfc46bd38feb"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?branch=media-metrics-redaction#dc6349ef7f6f6a84b5f644dca572556d963b96a5"
 dependencies = [
  "as_variant",
  "async-rx",

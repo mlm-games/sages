@@ -23,6 +23,7 @@ choices! {
     MessageDoubleTapAction: [React, Reply, Pin, Copy, Nothing]; MessageRightClickAction: [Menu, Copy, Reply, Pin, Nothing];
     AutoMarkReadTrigger: [OnSend, WhileOpen, OnRoomClose, Never]; LinkPreviewsMode: [On, UnencryptedOnly, Off];
     PresenceMode: [Online, Offline, Unavailable]; MediaPreviewsMode: [On, Private, Off];
+    ThreadUnreadIndicator: [Off, Dot, Count];
 }
 macro_rules! fields {
     ($s:expr, $id:expr, $($name:ident),+ $(,)?) => {match $id {
@@ -62,7 +63,8 @@ fn choice<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut dyn Choice> {
         auto_mark_read_trigger,
         link_previews,
         presence,
-        media_previews
+        media_previews,
+        thread_unread_indicator
     )
 }
 pub(super) fn index(s: &mut Settings, id: &str) -> usize {

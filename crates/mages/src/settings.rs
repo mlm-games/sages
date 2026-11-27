@@ -60,6 +60,12 @@ pub enum HideInRoomsMode {
     Always,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum ThreadUnreadIndicator {
+    Off,
+    Dot,
+    Count,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum LinkPreviewsMode {
     On,
     UnencryptedOnly,
@@ -156,6 +162,7 @@ pub struct Settings {
     pub show_sender_role: bool,
     pub developer_mode: bool,
     pub enable_slash_commands: bool,
+    pub thread_unread_indicator: ThreadUnreadIndicator,
     pub developer_log_level: f64,
     pub developer_trace_log_packs: bool,
     pub hide_deleted_messages_after: f64,
@@ -262,6 +269,7 @@ impl Default for Settings {
             show_sender_role: false,
             developer_mode: false,
             enable_slash_commands: false,
+            thread_unread_indicator: ThreadUnreadIndicator::Off,
             developer_log_level: 2.0,
             developer_trace_log_packs: false,
             hide_deleted_messages_after: 0.0,
@@ -639,6 +647,21 @@ pub const ROWS: &[SettingRow] = &[
         options_key: None,
         inline_options: None,
         options_count: 0,
+        min: 0.0,
+        max: 1.0,
+        step: 1.0,
+        depends_on: None,
+        action: None,
+    },
+    SettingRow {
+        id: "thread_unread_indicator",
+        category: CATEGORY_APPEARANCE,
+        title_key: "setting_thread_unread_indicator",
+        description_key: Some("setting_thread_unread_indicator_description"),
+        control: SettingControl::Dropdown,
+        options_key: Some("setting_thread_unread_indicator_options"),
+        inline_options: None,
+        options_count: 3,
         min: 0.0,
         max: 1.0,
         step: 1.0,
