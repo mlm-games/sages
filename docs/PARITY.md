@@ -548,6 +548,93 @@ list/detail panes.
 | `developerTraceLogPacks` | **implemented** as `developer_trace_log_packs` |
 | `liveLocationMinDistanceMeters` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
 
+## All side-by-side evidence (Compose left, Repose right)
+
+| Pair | Size |
+|---|---|
+| `view-create_room_menu.png` | 1600x600 |
+| `view-create_room_menu2.png` | 1600x600 |
+| `view-files.png` | 1600x600 |
+| `view-fresh_rooms.png` | 1600x600 |
+| `view-images.png` | 1600x600 |
+| `view-links.png` | 1600x600 |
+| `view-media_links.png` | 1600x600 |
+| `view-message_actions.png` | 1600x600 |
+| `view-message_sheet.png` | 1600x600 |
+| `view-message_sheet2.png` | 1600x600 |
+| `view-pinned_sheet.png` | 1600x600 |
+| `view-room_info.png` | 1600x600 |
+| `view-room_info_advanced.png` | 1600x600 |
+| `view-room_info_media.png` | 1600x600 |
+| `view-room_info_members.png` | 1600x600 |
+| `view-room_info_permissions.png` | 1600x600 |
+| `view-room_info_top.png` | 1600x600 |
+| `view-room_timeline.png` | 1600x600 |
+| `view-rooms.png` | 1600x600 |
+| `view-settings.png` | 1600x600 |
+| `view-settings_appearance_top.png` | 1600x600 |
+| `view-settings_avatars_anim.png` | 1600x600 |
+| `view-settings_fonts.png` | 1600x600 |
+| `view-settings_notifications.png` | 1600x600 |
+| `view-settings_storage_advanced.png` | 1600x600 |
+| `view-settings_swipe_actions.png` | 1600x600 |
+| `view-settings_timeline_events.png` | 1600x600 |
+| `view-videos.png` | 1600x600 |
+| `pair-advanced-settings.png` | 1600x600 |
+| `pair-advanced-settings2.png` | 1600x600 |
+| `pair-advanced-settings3.png` | 1600x600 |
+| `pair-advanced-settings4.png` | 1600x600 |
+| `pair-animation-settings.png` | 1600x600 |
+| `pair-both-off-final.png` | 1600x600 |
+| `pair-both-off.png` | 1600x600 |
+| `pair-bubble-off.png` | 1600x600 |
+| `pair-doubletap-applied.png` | 1600x600 |
+| `pair-doubletap-menu2.png` | 1600x600 |
+| `pair-media-files.png` | 1600x600 |
+| `pair-media-files2.png` | 1600x600 |
+| `pair-media-gallery-fixed.png` | 1600x600 |
+| `pair-media-gallery.png` | 1600x600 |
+| `pair-media-viewer.png` | 1600x600 |
+| `pair-new-setting-thread-count.png` | 1600x600 |
+| `pair-new-settings.png` | 1600x600 |
+| `pair-new-settings2.png` | 1600x600 |
+| `pair-oled-off-final.png` | 1600x600 |
+| `pair-oled-off-verified.png` | 1600x600 |
+| `pair-oled-off.png` | 1600x600 |
+| `pair-oled-off2.png` | 1600x600 |
+| `pair-oled-verified.png` | 1600x600 |
+| `pair-quick-reactions.png` | 1600x600 |
+| `pair-quick-reactions2.png` | 1600x600 |
+| `pair-quick-reactions3.png` | 1600x600 |
+| `pair-read-receipt-avatars.png` | 1600x600 |
+| `pair-reduce-final.png` | 1600x600 |
+| `pair-reduce-on.png` | 1600x600 |
+| `pair-reduce-on2.png` | 1600x600 |
+| `pair-room-info.png` | 1600x600 |
+| `pair-room-info2.png` | 1600x600 |
+| `pair-room-info3.png` | 1600x600 |
+| `pair-room-info4.png` | 1600x600 |
+| `pair-room-info5.png` | 1600x600 |
+| `pair-room-info6.png` | 1600x600 |
+| `pair-room-info7.png` | 1600x600 |
+| `pair-settings-top.png` | 1600x600 |
+| `pair-split-panes-off.png` | 1600x600 |
+| `pair-split-panes-on.png` | 1600x600 |
+| `pair-theme-menu.png` | 1600x600 |
+| `pair-thread-fab.png` | 1600x600 |
+| `pair-thread-unread-count.png` | 1600x600 |
+| `pair-thread-unread-dropdown.png` | 1600x600 |
+| `pair-thread-unread-setting.png` | 1600x600 |
+| `pair-timeline-fab-correct.png` | 1600x600 |
+| `pair-timeline-fab-correct2.png` | 1600x600 |
+| `pair-timeline-fab-correct3.png` | 1600x600 |
+| `pair-timeline-fab-correct4.png` | 1600x600 |
+| `pair-timeline-fab-correct6.png` | 1600x600 |
+| `pair-timeline-fab-final.png` | 1600x600 |
+| `pair-timeline-fab.png` | 1600x600 |
+| `pair-videos-tab.png` | 1600x600 |
+| `pair-view-all.png` | 1600x600 |
+
 ## Side-by-side evidence (Compose left, Repose right)
 
 Pixel-identical view pairs captured with the aligned two-window method
