@@ -552,9 +552,8 @@ list/detail panes.
 
 | Pair | Size |
 |---|---|
-| `view-create_room_menu.png` | 1600x600 |
-| `view-create_room_menu2.png` | 1600x600 |
 | `view-create_sheet.png` | 1600x600 |
+| `view-discover2.png` | 1600x600 |
 | `view-discover_rooms.png` | 1600x600 |
 | `view-discover_search.png` | 1600x600 |
 | `view-files.png` | 1600x600 |
@@ -564,22 +563,17 @@ list/detail panes.
 | `view-images.png` | 1600x600 |
 | `view-invites_filter.png` | 1600x600 |
 | `view-invites_tab.png` | 1600x600 |
+| `view-join_room_screen.png` | 1600x600 |
 | `view-kcry_room.png` | 1600x600 |
 | `view-links.png` | 1600x600 |
 | `view-manish_image_visible.png` | 1600x600 |
 | `view-manish_media_search.png` | 1600x600 |
 | `view-manish_scrolled.png` | 1600x600 |
-| `view-media_links.png` | 1600x600 |
-| `view-message_actions.png` | 1600x600 |
 | `view-message_ctx_thread.png` | 1600x600 |
-| `view-message_sheet.png` | 1600x600 |
-| `view-message_sheet2.png` | 1600x600 |
 | `view-permissions_sheet.png` | 1600x600 |
 | `view-pinned_sheet.png` | 1600x600 |
 | `view-room_info.png` | 1600x600 |
 | `view-room_info_advanced.png` | 1600x600 |
-| `view-room_info_bottom.png` | 1600x600 |
-| `view-room_info_media.png` | 1600x600 |
 | `view-room_info_members.png` | 1600x600 |
 | `view-room_info_permissions.png` | 1600x600 |
 | `view-room_info_perms_pos.png` | 1600x600 |
