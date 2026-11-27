@@ -118,17 +118,14 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         let items = filtered.clone();
         let s = store.clone();
         let sel = selected.clone();
-        let room = room_id.clone();
-        LazyVerticalGrid(
-            cols,
-            items.clone(),
-            116.0,
-            move |e: MessageEvent, _| {
+        let mut rows_children: Vec<View> = Vec::new();
+        for chunk in items.chunks(cols) {
+            let mut cells: Vec<View> = Vec::new();
+            for e in chunk {
                 let is_sel = sel.get().contains(&e.item_id);
-                let s2 = s.clone();
                 let selected2 = sel.clone();
                 let id = e.item_id.clone();
-                let handle = thumb(&s, &e);
+                let handle = thumb(&s, e);
                 let image = match handle {
                     Some(h) => Image(Modifier::new().fill_max_size(), h)
                         .image_fit(repose_core::ImageFit::Cover),
@@ -137,36 +134,38 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         .background(theme().surface_container))
                     .child(Icon(Symbols::image).size(Sp(32.0))),
                 };
-                Box(Modifier::new()
-                    .fill_max_size()
-                    .clip_rounded(Dp(8.0))
-                    .on_click(move || {
-                        let mut ids = selected2.get();
-                        if ids.contains(&id) {
-                            ids.retain(|x| x != &id)
-                        } else {
-                            ids.push(id.clone())
-                        }
-                        selected2.set(ids);
-                        let _ = &s2;
-                    }))
-                .child(ZStack(Modifier::new().fill_max_size()).child((
-                    image,
-                    if is_sel {
-                        Box(Modifier::new()
-                            .fill_max_size()
-                            .background(theme().primary.with_alpha_f32(0.28))
-                            .border(Dp(2.0), theme().primary, Dp(8.0)))
-                    } else {
-                        Box(Modifier::new())
-                    },
-                )))
-            },
-            LazyGridConfig {
-                state: remember_with_key(format!("gallery:grid:{room_id}"), LazyGridState::new),
-                ..Default::default()
-            },
-        )
+                cells.push(
+                    Box(Modifier::new()
+                        .width(Dp(116.0))
+                        .height(Dp(116.0))
+                        .clip_rounded(Dp(8.0))
+                        .on_click(move || {
+                            let mut ids = selected2.get();
+                            if ids.contains(&id) {
+                                ids.retain(|x| x != &id)
+                            } else {
+                                ids.push(id.clone())
+                            }
+                            selected2.set(ids);
+                        }))
+                    .child(
+                        ZStack(Modifier::new().fill_max_size()).child((
+                            image,
+                            if is_sel {
+                                Box(Modifier::new()
+                                    .fill_max_size()
+                                    .background(theme().primary.with_alpha_f32(0.28))
+                                    .border(Dp(2.0), theme().primary, Dp(8.0)))
+                            } else {
+                                Box(Modifier::new())
+                            },
+                        )),
+                    ),
+                );
+            }
+            rows_children.push(Row(Modifier::new().gap(Dp(8.0))).with_children(cells));
+        }
+        scrolling("gallery:grid", rows(rows_children))
     } else {
         let mut items = Vec::new();
         for e in &filtered {

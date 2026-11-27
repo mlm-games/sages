@@ -1648,6 +1648,54 @@ impl CoreClient {
         Ok(ForwardResult { sent, failed })
     }
 
+    pub async fn recent_media_events(&self, room_id: String, limit: usize) -> Vec<MessageEvent> {
+        let Ok(rid) = OwnedRoomId::try_from(room_id.as_str()) else {
+            return Vec::new();
+        };
+        let Some(tl) = self.timeline_mgr.timeline_for(&rid).await else {
+            return Vec::new();
+        };
+        let me = self.user_id_str();
+        let mut out: Vec<MessageEvent> = Vec::new();
+        for round in 0..40 {
+            let (items, _) = tl.subscribe().await;
+            for it in items.iter() {
+                let Some(event) = it.as_event() else { continue };
+                let Some(mapped) = map_timeline_event(
+                    event,
+                    rid.as_str(),
+                    Some(&it.unique_id().0.to_string()),
+                    &me,
+                ) else {
+                    continue;
+                };
+                if mapped.attachment.is_none() {
+                    continue;
+                }
+                if out
+                    .iter()
+                    .any(|e| e.event_id == mapped.event_id && !e.event_id.is_empty())
+                {
+                    continue;
+                }
+                out.push(mapped);
+                if out.len() >= limit {
+                    break;
+                }
+            }
+            if out.len() >= limit {
+                break;
+            }
+            let more = tl.paginate_backwards(50).await.unwrap_or(false);
+            if !more {
+                break;
+            }
+        }
+        out.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
+        out.truncate(limit);
+        out
+    }
+
     pub async fn recent_events(&self, room_id: String, limit: u32) -> Vec<MessageEvent> {
         let Ok(rid) = OwnedRoomId::try_from(room_id) else {
             return vec![];

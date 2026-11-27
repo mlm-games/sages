@@ -550,6 +550,15 @@ list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
 
+- Media gallery thumbnails, now rendered in both clients:
+  `/tmp/opencode/pair-media-gallery-fixed.png`. The Repose gallery was blank
+  because it used `recent_events`, which only sees messages currently loaded in
+  the live timeline; it now uses `recent_media_events`, which walks the timeline
+  backwards to collect attachments. The grid also moved from `LazyVerticalGrid`
+  (zero viewport) to fixed-size rows so tiles actually paint.
+
+
+
 - Media & Files screen reached through Room Info in the Manishankar room:
   `/tmp/opencode/pair-media-files.png` (Images tab) and
   `/tmp/opencode/pair-videos-tab.png` (Videos tab). Both clients show the same

@@ -4637,7 +4637,7 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     tokio::spawn(async move {
-                        let events = core.recent_events(room_id.clone(), 200).await;
+                        let events = core.recent_media_events(room_id.clone(), 200).await;
                         let _ = tx2.send(Event::MediaGalleryReady { room_id, events });
                     });
                 }
