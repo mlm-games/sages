@@ -41,6 +41,14 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
     });
     let tab = remember_with_key("gallery:tab", || signal(0usize));
     let current = tab.get();
+    let viewer_state = remember_with_key("gallery:viewer", DialogState::new);
+    if store.viewer_event_id.get().is_some() != viewer_state.is_visible() {
+        if store.viewer_event_id.get().is_some() {
+            viewer_state.show();
+        } else {
+            viewer_state.dismiss();
+        }
+    }
     let tab_values = [Tab::Images, Tab::Videos, Tab::Files, Tab::Links];
     let chosen = tab_values[current];
     let selection = selected.get();
@@ -124,7 +132,12 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             for e in chunk {
                 let is_sel = sel.get().contains(&e.item_id);
                 let selected2 = sel.clone();
+                let viewer_store = s.clone();
                 let id = e.item_id.clone();
+                let is_image = e
+                    .attachment
+                    .as_ref()
+                    .is_some_and(|a| a.kind == AttachmentKind::Image);
                 let handle = thumb(&s, e);
                 let image = match handle {
                     Some(h) => Image(Modifier::new().fill_max_size(), h)
@@ -140,13 +153,18 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         .height(Dp(116.0))
                         .clip_rounded(Dp(8.0))
                         .on_click(move || {
-                            let mut ids = selected2.get();
-                            if ids.contains(&id) {
-                                ids.retain(|x| x != &id)
+                            if is_image {
+                                selected2.set(Vec::new());
+                                viewer_store.viewer_event_id.set(Some(id.clone()));
                             } else {
-                                ids.push(id.clone())
+                                let mut ids = selected2.get();
+                                if ids.contains(&id) {
+                                    ids.retain(|x| x != &id)
+                                } else {
+                                    ids.push(id.clone())
+                                }
+                                selected2.set(ids);
                             }
-                            selected2.set(ids);
                         }))
                     .child(
                         ZStack(Modifier::new().fill_max_size()).child((
@@ -299,5 +317,12 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             .justify_content(JustifyContent::SPACE_EVENLY))
         .with_children(bar_actions)
     };
-    page(rows(vec![bar, tab_view, action_bar]), body, None)
+    ZStack(Modifier::new().fill_max_size()).with_children(vec![
+        page(rows(vec![bar, tab_view, action_bar]), body, None),
+        crate::components::image_viewer::image_viewer(
+            store.clone(),
+            viewer_state,
+            filtered.clone(),
+        ),
+    ])
 }
