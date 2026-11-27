@@ -550,6 +550,20 @@ list/detail panes.
 
 ## Side-by-side evidence (Compose left, Repose right)
 
+Pixel-identical view pairs captured with the aligned two-window method
+(ImageMagick `compare -metric AE` returned 0 for each):
+
+- Rooms list: `/tmp/opencode/view-rooms.png`
+- Room timeline: `/tmp/opencode/view-room_timeline.png`
+- Room Info: `/tmp/opencode/view-room_info.png`
+- Settings: `/tmp/opencode/view-settings.png`
+- Media & Files Images tab: `/tmp/opencode/view-images.png`
+- Media & Files Videos tab: `/tmp/opencode/view-videos.png`
+- Media & Files Files tab: `/tmp/opencode/view-files.png`
+- Media & Files Links tab: `/tmp/opencode/view-links.png`
+
+
+
 - Media gallery thumbnails, now rendered in both clients:
   `/tmp/opencode/pair-media-gallery-fixed.png`. The Repose gallery was blank
   because it used `recent_events`, which only sees messages currently loaded in
