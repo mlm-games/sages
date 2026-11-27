@@ -563,8 +563,8 @@ Blocked settings, with the evidence for the missing data source:
   over `crates/` and `../repose/crates/` returns no matches. Neither client has a
   wallpaper color extraction path, so real dynamic color cannot be produced from
   available data without adding a new image-color extraction feature.
-- `dynamicColors`: the Kotlin client's `MatrixPort.threadUnreadCounts` comes from
-  the native core's `room.thread_unread_counts()`. Repose locked the
+- `threadUnreadIndicator`: the Kotlin client's `MatrixPort.threadUnreadCounts`
+  comes from the native core's `room.thread_unread_counts()`. Repose locked the
   `media-metrics` fork of matrix-sdk, which lacks that API; switching the patch
   to the same `media-metrics-redaction` branch Mages uses exposes it, and
   `CoreClient::thread_unread_counts` now feeds a store signal consumed by the
