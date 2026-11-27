@@ -183,9 +183,18 @@ pub fn parse_mentions(content: &str) -> Mentions {
     for word in content.split_whitespace() {
         let token =
             word.trim_matches(|c: char| !c.is_alphanumeric() && c != ':' && c != '@' && c != '#');
-        if let Some(value) = token.strip_prefix("nostr:") {
-            if let Some(Nip19::Pubkey(pubkey)) = crate::nips::bech32_decode(value) {
-                users.push(pubkey);
+        let candidate = token.strip_prefix("nostr:").unwrap_or(token);
+        if let Some(decoded) = crate::nips::bech32_decode(candidate) {
+            match decoded {
+                Nip19::Pubkey(pubkey) => users.push(pubkey),
+                Nip19::Profile(profile) => users.push(profile.public_key),
+                Nip19::Event(event) => {
+                    if let Some(author) = event.author {
+                        users.push(author);
+                    }
+                }
+                Nip19::Coordinate(coordinate) => users.push(coordinate.public_key),
+                Nip19::Secret(_) | Nip19::EncryptedSecret(_) | Nip19::EventId(_) => {}
             }
         }
         if let Some(topic) = token.strip_prefix('#') {
@@ -320,5 +329,25 @@ mod tests {
         assert_eq!(mentions.users, vec![key.public_key()]);
         assert_eq!(mentions.topics, vec!["nostr"]);
         assert_eq!(parse_nostr_uri(&uri), Some(Nip19::Pubkey(key.public_key())));
+    }
+}
+
+#[cfg(test)]
+mod mention_tests {
+    use super::*;
+
+    #[test]
+    fn bare_npub_and_nprofile_are_mentions() {
+        let keys = Keys::generate();
+        let npub = crate::nips::npub(keys.public_key()).unwrap();
+        let mentions = parse_mentions(&format!("hey {npub}"));
+        assert_eq!(mentions.users, vec![keys.public_key()]);
+        let profile = nostr::nips::nip19::Nip19Profile::new(
+            keys.public_key(),
+            Vec::<nostr::types::RelayUrl>::new(),
+        );
+        let nprofile = crate::nips::bech32_encode(&Nip19::Profile(profile)).unwrap();
+        let mentions = parse_mentions(&format!("nostr:{nprofile}"));
+        assert_eq!(mentions.users, vec![keys.public_key()]);
     }
 }

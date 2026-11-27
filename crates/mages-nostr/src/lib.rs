@@ -353,6 +353,27 @@ impl NostrBackend {
         conversation.messages.sort_by_key(|m| m.timestamp_ms);
     }
 
+    pub async fn handle_relay_message(&self, raw: &str) -> Result<Option<Event>, ProtocolError> {
+        let Some(challenge) = nips::auth_challenge(raw) else {
+            return Ok(None);
+        };
+        let relay = self
+            .relay_pool()
+            .state
+            .read()
+            .await
+            .all()
+            .first()
+            .map(|r| r.url.clone())
+            .unwrap_or_else(|| "wss://relay.nostr.band".to_owned());
+        let event = nips::client_auth_event(&challenge, &relay)
+            .map_err(|e| ProtocolError::Other(e.to_string()))?
+            .finalize(&self.keys)
+            .map_err(|e| ProtocolError::Other(e.to_string()))?;
+        self.publish(event.clone()).await?;
+        Ok(Some(event))
+    }
+
     pub async fn refresh(&self) -> Result<(), ProtocolError> {
         let pubkey = self.keys.public_key();
         let since = Timestamp::from(*self.since.read().await);

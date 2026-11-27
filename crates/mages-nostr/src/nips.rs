@@ -756,3 +756,151 @@ mod review_tests {
         );
     }
 }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListTag {
+    People(String),
+    Event(String),
+    Coordinate(String),
+    Group(String),
+    Hashtag(String),
+    Word(String),
+}
+
+impl ListTag {
+    fn as_parts(&self) -> (&'static str, &str) {
+        match self {
+            Self::People(v) => ("p", v),
+            Self::Event(v) => ("e", v),
+            Self::Coordinate(v) => ("a", v),
+            Self::Group(v) => ("h", v),
+            Self::Hashtag(v) => ("t", v),
+            Self::Word(v) => ("word", v),
+        }
+    }
+}
+
+pub fn categorized_list_event(kind: u16, identifier: &str, entries: &[ListTag]) -> EventBuilder {
+    let mut builder = EventBuilder::new(Kind::Custom(kind), "").tag(tag(&["d", identifier]));
+    for entry in entries {
+        let (name, value) = entry.as_parts();
+        builder = builder.tag(tag(&[name, value]));
+    }
+    builder
+}
+
+pub fn parse_categorized_list(event: &Event) -> Vec<ListTag> {
+    event
+        .tags
+        .iter()
+        .filter_map(|t| {
+            let value = t.content()?.to_owned();
+            Some(match t.kind() {
+                "p" => ListTag::People(value),
+                "e" => ListTag::Event(value),
+                "a" => ListTag::Coordinate(value),
+                "h" => ListTag::Group(value),
+                "t" => ListTag::Hashtag(value),
+                "word" => ListTag::Word(value),
+                _ => return None,
+            })
+        })
+        .collect()
+}
+
+pub fn encrypted_remote_signer_request(
+    keys: &Keys,
+    signer: PublicKey,
+    request: &nostr::nips::nip46::NostrConnectRequest,
+) -> Result<Event, nostr::error::Error> {
+    let message = nostr::nips::nip46::NostrConnectMessage::request(request);
+    let json = serde_json::to_string(&message).map_err(|e| nostr::error::Error::other(e))?;
+    let content = nostr::nips::nip44::encrypt(
+        keys.secret_key(),
+        &signer,
+        json,
+        nostr::nips::nip44::Version::default(),
+    )?;
+    EventBuilder::new(Kind::Custom(KIND_REMOTE_SIGNER), content)
+        .tag(tag(&["p", &signer.to_hex()]))
+        .finalize(keys)
+}
+
+pub fn parse_remote_signer_event(
+    keys: &Keys,
+    event: &Event,
+) -> Result<nostr::nips::nip46::NostrConnectMessage, nostr::error::Error> {
+    let json = match nostr::nips::nip44::decrypt(keys.secret_key(), &event.pubkey, &event.content) {
+        Ok(json) => json,
+        Err(_) => nostr::nips::nip04::decrypt(keys.secret_key(), &event.pubkey, &event.content)?,
+    };
+    serde_json::from_str(&json).map_err(|e| nostr::error::Error::other(e))
+}
+
+pub fn client_auth_event(
+    challenge: &str,
+    relay: &str,
+) -> Result<EventBuilder, nostr::error::Error> {
+    let url = nostr::types::RelayUrl::parse(relay).map_err(|e| nostr::error::Error::other(e))?;
+    Ok(nostr::nips::nip42::ClientAuthentication::new(challenge, url).into_event_builder())
+}
+
+pub fn auth_challenge(relay_message: &str) -> Option<String> {
+    match nostr::message::RelayMessage::from_json(relay_message).ok()? {
+        nostr::message::RelayMessage::Auth { challenge } => Some(challenge.into_owned()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod protocol_gap_tests {
+    use super::*;
+    use nostr::nips::nip46::{NostrConnectMethod, NostrConnectRequest};
+    use std::str::FromStr;
+
+    fn keys() -> Keys {
+        Keys::new(
+            SecretKey::from_str("6b911fd37cdf5c81d4c0adb1ab7fa822ed253ab0ad9aa18d77257c88b29b718e")
+                .unwrap(),
+        )
+    }
+
+    #[test]
+    fn nip51_list_uses_kind_specific_tags() {
+        let entries = vec![
+            ListTag::People("aa".repeat(32)),
+            ListTag::Event("bb".repeat(32)),
+            ListTag::Coordinate("30023:cc:slug".into()),
+            ListTag::Group("group".into()),
+        ];
+        let event = categorized_list_event(KIND_BOOKMARKS, "books", &entries)
+            .finalize(&keys())
+            .unwrap();
+        let parsed = parse_categorized_list(&event);
+        assert_eq!(parsed, entries);
+    }
+
+    #[test]
+    fn nip46_request_is_encrypted_and_parses() {
+        let signer = Keys::generate();
+        let request = NostrConnectRequest::GetPublicKey;
+        let event =
+            encrypted_remote_signer_request(&keys(), signer.public_key(), &request).unwrap();
+        assert_eq!(event.kind.as_u16(), KIND_REMOTE_SIGNER);
+        assert_ne!(event.content, "get_public_key");
+        let parsed = parse_remote_signer_event(&signer, &event).unwrap();
+        match parsed {
+            nostr::nips::nip46::NostrConnectMessage::Request { method, .. } => {
+                assert_eq!(method, NostrConnectMethod::GetPublicKey);
+            }
+            _ => panic!("expected request"),
+        }
+    }
+
+    #[test]
+    fn nip42_auth_challenge_is_extracted() {
+        let message = r#"["AUTH","challenge-abc"]"#;
+        assert_eq!(auth_challenge(message).as_deref(), Some("challenge-abc"));
+        assert!(auth_challenge(r#"["EOSE","sub"]"#).is_none());
+    }
+}
