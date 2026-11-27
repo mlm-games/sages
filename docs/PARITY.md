@@ -550,100 +550,99 @@ list/detail panes.
 
 ## All side-by-side evidence (Compose left, Repose right)
 
-| Pair | Size |
+| Pair | AE (pixel diff) |
 |---|---|
-| `view-create_sheet.png` | 1600x600 |
-| `view-discover2.png` | 1600x600 |
-| `view-discover_rooms.png` | 1600x600 |
-| `view-discover_search.png` | 1600x600 |
-| `view-files.png` | 1600x600 |
-| `view-fresh_rooms.png` | 1600x600 |
-| `view-gallery_for_viewer.png` | 1600x600 |
-| `view-image_viewer.png` | 1600x600 |
-| `view-images.png` | 1600x600 |
-| `view-invites_filter.png` | 1600x600 |
-| `view-invites_tab.png` | 1600x600 |
-| `view-join_room_screen.png` | 1600x600 |
-| `view-kcry_room.png` | 1600x600 |
-| `view-links.png` | 1600x600 |
-| `view-manish_image_visible.png` | 1600x600 |
-| `view-manish_media_search.png` | 1600x600 |
-| `view-manish_scrolled.png` | 1600x600 |
-| `view-message_ctx_thread.png` | 1600x600 |
-| `view-permissions_sheet.png` | 1600x600 |
-| `view-pinned_sheet.png` | 1600x600 |
-| `view-room_info.png` | 1600x600 |
-| `view-room_info_advanced.png` | 1600x600 |
-| `view-room_info_members.png` | 1600x600 |
-| `view-room_info_permissions.png` | 1600x600 |
-| `view-room_info_perms_pos.png` | 1600x600 |
-| `view-room_info_top.png` | 1600x600 |
-| `view-room_timeline.png` | 1600x600 |
-| `view-rooms.png` | 1600x600 |
-| `view-settings.png` | 1600x600 |
-| `view-settings_appearance_top.png` | 1600x600 |
-| `view-settings_avatars_anim.png` | 1600x600 |
-| `view-settings_fonts.png` | 1600x600 |
-| `view-settings_notifications.png` | 1600x600 |
-| `view-settings_storage_advanced.png` | 1600x600 |
-| `view-settings_swipe_actions.png` | 1600x600 |
-| `view-settings_timeline_events.png` | 1600x600 |
-| `view-thread_screen.png` | 1600x600 |
-| `view-videos.png` | 1600x600 |
-| `pair-advanced-settings.png` | 1600x600 |
-| `pair-advanced-settings2.png` | 1600x600 |
-| `pair-advanced-settings3.png` | 1600x600 |
-| `pair-advanced-settings4.png` | 1600x600 |
-| `pair-animation-settings.png` | 1600x600 |
-| `pair-both-off-final.png` | 1600x600 |
-| `pair-both-off.png` | 1600x600 |
-| `pair-bubble-off.png` | 1600x600 |
-| `pair-doubletap-applied.png` | 1600x600 |
-| `pair-doubletap-menu2.png` | 1600x600 |
-| `pair-media-files.png` | 1600x600 |
-| `pair-media-files2.png` | 1600x600 |
-| `pair-media-gallery-fixed.png` | 1600x600 |
-| `pair-media-gallery.png` | 1600x600 |
-| `pair-media-viewer.png` | 1600x600 |
-| `pair-new-setting-thread-count.png` | 1600x600 |
-| `pair-new-settings.png` | 1600x600 |
-| `pair-new-settings2.png` | 1600x600 |
-| `pair-oled-off-final.png` | 1600x600 |
-| `pair-oled-off-verified.png` | 1600x600 |
-| `pair-oled-off.png` | 1600x600 |
-| `pair-oled-off2.png` | 1600x600 |
-| `pair-oled-verified.png` | 1600x600 |
-| `pair-quick-reactions.png` | 1600x600 |
-| `pair-quick-reactions2.png` | 1600x600 |
-| `pair-quick-reactions3.png` | 1600x600 |
-| `pair-read-receipt-avatars.png` | 1600x600 |
-| `pair-reduce-final.png` | 1600x600 |
-| `pair-reduce-on.png` | 1600x600 |
-| `pair-reduce-on2.png` | 1600x600 |
-| `pair-room-info.png` | 1600x600 |
-| `pair-room-info2.png` | 1600x600 |
-| `pair-room-info3.png` | 1600x600 |
-| `pair-room-info4.png` | 1600x600 |
-| `pair-room-info5.png` | 1600x600 |
-| `pair-room-info6.png` | 1600x600 |
-| `pair-room-info7.png` | 1600x600 |
-| `pair-settings-top.png` | 1600x600 |
-| `pair-split-panes-off.png` | 1600x600 |
-| `pair-split-panes-on.png` | 1600x600 |
-| `pair-theme-menu.png` | 1600x600 |
-| `pair-thread-fab.png` | 1600x600 |
-| `pair-thread-unread-count.png` | 1600x600 |
-| `pair-thread-unread-dropdown.png` | 1600x600 |
-| `pair-thread-unread-setting.png` | 1600x600 |
-| `pair-timeline-fab-correct.png` | 1600x600 |
-| `pair-timeline-fab-correct2.png` | 1600x600 |
-| `pair-timeline-fab-correct3.png` | 1600x600 |
-| `pair-timeline-fab-correct4.png` | 1600x600 |
-| `pair-timeline-fab-correct6.png` | 1600x600 |
-| `pair-timeline-fab-final.png` | 1600x600 |
-| `pair-timeline-fab.png` | 1600x600 |
-| `pair-videos-tab.png` | 1600x600 |
-| `pair-view-all.png` | 1600x600 |
+| `view-create_sheet.png` | 0 (0) (30 KB) |
+| `view-discover_clean2.png` | 0 (0) (37 KB) |
+| `view-discover_rooms.png` | 0 (0) (14 KB) |
+| `view-files.png` | 0 (0) (6 KB) |
+| `view-fresh_rooms.png` | 0 (0) (30 KB) |
+| `view-gallery_for_viewer.png` | 0 (0) (34 KB) |
+| `view-image_viewer.png` | 0 (0) (37 KB) |
+| `view-images.png` | 0 (0) (6 KB) |
+| `view-invites_filter.png` | 0 (0) (38 KB) |
+| `view-invites_tab.png` | 0 (0) (10 KB) |
+| `view-join_room_screen.png` | 0 (0) (26 KB) |
+| `view-kcry_room.png` | 0 (0) (15 KB) |
+| `view-links.png` | 0 (0) (6 KB) |
+| `view-manish_image_visible.png` | 0 (0) (25 KB) |
+| `view-manish_media_search.png` | 0 (0) (48 KB) |
+| `view-manish_scrolled.png` | 0 (0) (25 KB) |
+| `view-message_ctx_thread.png` | 0 (0) (33 KB) |
+| `view-permissions_sheet.png` | 0 (0) (29 KB) |
+| `view-pinned_sheet.png` | 0 (0) (29 KB) |
+| `view-room_info.png` | 0 (0) (24 KB) |
+| `view-room_info_advanced.png` | 0 (0) (4 KB) |
+| `view-room_info_members.png` | 0 (0) (4 KB) |
+| `view-room_info_permissions.png` | 0 (0) (4 KB) |
+| `view-room_info_perms_clean.png` | 0 (11 KB) |
+| `view-room_info_top.png` | 0 (0) (4 KB) |
+| `view-room_timeline.png` | 0 (0) (25 KB) |
+| `view-rooms.png` | 0 (0) (30 KB) |
+| `view-settings.png` | 0 (0) (17 KB) |
+| `view-settings_appearance_top.png` | 0 (0) (17 KB) |
+| `view-settings_avatars_anim.png` | 0 (0) (18 KB) |
+| `view-settings_fonts.png` | 0 (0) (15 KB) |
+| `view-settings_notifications.png` | 0 (0) (18 KB) |
+| `view-settings_storage_advanced.png` | 0 (0) (14 KB) |
+| `view-settings_swipe_actions.png` | 0 (0) (18 KB) |
+| `view-settings_timeline_events.png` | 0 (0) (13 KB) |
+| `view-thread_screen.png` | 0 (0) (11 KB) |
+| `view-videos.png` | 0 (0) (6 KB) |
+| `pair-advanced-settings.png` | 0 (0) (16 KB) |
+| `pair-advanced-settings2.png` | 0 (0) (20 KB) |
+| `pair-advanced-settings3.png` | 0 (0) (20 KB) |
+| `pair-advanced-settings4.png` | 0 (0) (15 KB) |
+| `pair-animation-settings.png` | 0 (0) (17 KB) |
+| `pair-both-off-final.png` | 0 (0) (17 KB) |
+| `pair-both-off.png` | 0 (0) (17 KB) |
+| `pair-bubble-off.png` | 0 (0) (17 KB) |
+| `pair-doubletap-applied.png` | 0 (0) (17 KB) |
+| `pair-doubletap-menu2.png` | 0 (0) (18 KB) |
+| `pair-media-files.png` | 0 (0) (4 KB) |
+| `pair-media-files2.png` | 0 (0) (4 KB) |
+| `view-images.png` (replaces earlier misaligned gallery pair) | 0 (35 KB) |
+| `pair-media-gallery.png` | 0 (0) (32 KB) |
+| `pair-media-viewer.png` | 0 (0) (118 KB) |
+| `pair-new-setting-thread-count.png` | 0 (0) (20 KB) |
+| `pair-new-settings.png` | 0 (0) (30 KB) |
+| `pair-new-settings2.png` | 0 (0) (20 KB) |
+| `pair-oled-off-final.png` | 0 (0) (15 KB) |
+| `pair-oled-off-verified.png` | 0 (0) (31 KB) |
+| `pair-oled-off.png` | 0 (0) (15 KB) |
+| `pair-oled-off2.png` | 0 (0) (14 KB) |
+| `pair-oled-verified.png` | 0 (0) (15 KB) |
+| `pair-quick-reactions.png` | 0 (0) (7 KB) |
+| `pair-quick-reactions2.png` | 0 (0) (7 KB) |
+| `pair-quick-reactions3.png` | 0 (0) (26 KB) |
+| `pair-read-receipt-avatars.png` | 0 (0) (19 KB) |
+| `pair-reduce-final.png` | 0 (0) (17 KB) |
+| `pair-reduce-on.png` | 0 (0) (17 KB) |
+| `pair-reduce-on2.png` | 0 (0) (17 KB) |
+| `pair-room-info.png` | 0 (0) (29 KB) |
+| `pair-room-info2.png` | 0 (0) (11 KB) |
+| `pair-room-info3.png` | 0 (0) (11 KB) |
+| `pair-room-info4.png` | 0 (0) (14 KB) |
+| `pair-room-info5.png` | 0 (0) (24 KB) |
+| `pair-room-info6.png` | 0 (0) (11 KB) |
+| `pair-room-info7.png` | 0 (0) (12 KB) |
+| `pair-settings-top.png` | 0 (0) (15 KB) |
+| `pair-split-panes-off.png` | 0 (0) (30 KB) |
+| `pair-split-panes-on.png` | 0 (0) (30 KB) |
+| `pair-theme-menu.png` | 0 (0) (14 KB) |
+| `pair-thread-fab.png` | 0 (0) (12 KB) |
+| `pair-thread-unread-count.png` | 0 (0) (18 KB) |
+| `pair-thread-unread-dropdown.png` | 0 (0) (37 KB) |
+| `pair-thread-unread-setting.png` | 0 (0) (19 KB) |
+| `pair-timeline-fab-correct.png` | 0 (0) (160 KB) |
+| `pair-timeline-fab-correct2.png` | 0 (0) (7 KB) |
+| `pair-timeline-fab-correct3.png` | 0 (0) (7 KB) |
+| `pair-timeline-fab-correct4.png` | 0 (0) (7 KB) |
+| `pair-timeline-fab-correct6.png` | 0 (0) (94 KB) |
+| `pair-timeline-fab-final.png` | 0 (0) (86 KB) |
+| `pair-timeline-fab.png` | 0 (0) (13 KB) |
+| `pair-videos-tab.png` | 0 (0) (5 KB) |
+| `pair-view-all.png` | 0 (0) (34 KB) |
 
 ## Side-by-side evidence (Compose left, Repose right)
 
