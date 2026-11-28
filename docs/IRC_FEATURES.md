@@ -35,15 +35,15 @@ is implemented, and at what effort.
 | mod commands (KICK/BAN/MODE) | both | `Moderation` + slash commands | command tests |
 | bouncer identity / server password | both | `config.rs` | config tests |
 | local bounded history + pagination | both | `messages(before, limit)` | compile/test |
+| multiline BATCH send/receive | both | `batch.rs`, `pump` BATCH arms | 2 unit tests |
+| WHOX 354 profile enrichment | Halloy | `whox.rs`, `pump` 354 arm | 4 unit tests |
+| metadata-2 SUB / LIST / SYNC value storage | Halloy + HexDroid | `metadata.rs`, `profile()` | 4 unit tests |
+| SCRAM-SHA-256 SASL | Halloy + HexDroid | `sasl.rs`, `pump` AUTHENTICATE arm | 5 unit tests |
 
-## Medium effort, deliberately deferred
+## Remaining medium-effort deferrals
 
 | Feature | Reason |
 | --- | --- |
-| SCRAM-SHA-256 SASL | PLAIN upgrades over TLS; full SCRAM needs PBKDF2 + server-signature verification |
-| multiline BATCH send/receive | needs batch state machine over the irc crate stream |
-| metadata-2 SUB/GET/SYNC | CAP requested; value storage not yet wired into `Profile` |
-| WHOX profile enrichment | ISUPPORT detected; 354 numeric parsing not yet implemented |
 | FILEHOST uploads | needs an HTTP client and credential forwarding |
 | webpush / UnifiedPush | Android-side distributor needed |
 | +AGM / +AGE / +OK message encryption | separate wire formats; would be opaque payloads in PRIVMSG |
@@ -56,7 +56,7 @@ capability exists), and `battlenet` (does not exist in either client).
 ## Verification commands
 
 ```
-cargo test -p mages-irc          # 13 unit tests + live TLS test
+cargo test -p mages-irc          # 28 unit tests + live TLS test
 cargo test -p mages-backends     # registry exposes ProtocolKind::Irc
 cargo check -p mages             # workspace still builds
 ```

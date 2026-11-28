@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 pub enum SaslMechanism {
     Plain,
     External,
+    ScramSha256,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

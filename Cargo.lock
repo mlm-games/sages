@@ -6439,10 +6439,13 @@ dependencies = [
  "base64 0.22.1",
  "chrono",
  "futures-util",
+ "hmac 0.12.1",
  "irc",
  "mages-protocol",
+ "pbkdf2 0.12.2",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tracing",
 ]
@@ -6746,7 +6749,7 @@ dependencies = [
  "js_option",
  "matrix-sdk-common",
  "matrix-sdk-qrcode",
- "pbkdf2",
+ "pbkdf2 0.13.0",
  "rand 0.10.3",
  "rmp-serde",
  "ruma",
@@ -6820,7 +6823,7 @@ dependencies = [
  "hkdf 0.13.0",
  "hmac 0.13.0",
  "once_cell",
- "pbkdf2",
+ "pbkdf2 0.13.0",
  "rand 0.10.3",
  "ruma",
  "sha2 0.11.0",
@@ -6869,7 +6872,7 @@ dependencies = [
  "getrandom 0.4.3",
  "hkdf 0.13.0",
  "hmac 0.13.0",
- "pbkdf2",
+ "pbkdf2 0.13.0",
  "rand 0.10.3",
  "rmp-serde",
  "serde",
@@ -8552,6 +8555,16 @@ name = "pastey"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35fb2e5f958ec131621fdd531e9fc186ed768cbe395337403ae56c17a74c68ec"
+
+[[package]]
+name = "pbkdf2"
+version = "0.12.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f8ed6a7761f76e3b9f92dfb0a60a6a6477c61024b775147ff0973a02653abaf2"
+dependencies = [
+ "digest 0.10.7",
+ "hmac 0.12.1",
+]
 
 [[package]]
 name = "pbkdf2"
@@ -10874,7 +10887,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d87af57419b594aa23fa95f09f0e06d80d84ba01c26148c43844cad6ff4485f0"
 dependencies = [
  "cfg-if 1.0.5",
- "pbkdf2",
+ "pbkdf2 0.13.0",
  "salsa20 0.11.0",
  "sha2 0.11.0",
 ]
