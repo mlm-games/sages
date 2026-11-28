@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/mages", "crates/mages-core", "crates/mages-protocol", "crates/mages-matrix", "crates/mages-chatmail", "crates/mages-nostr", "crates/mages-backends"]
+members = ["crates/mages", "crates/mages-core", "crates/mages-protocol", "crates/mages-matrix", "crates/mages-chatmail", "crates/mages-nostr", "crates/mages-irc", "crates/mages-backends"]
 
 [workspace.package]
 edition = "2024"
@@ -23,6 +23,7 @@ mages-protocol = { path = "crates/mages-protocol" }
 mages-matrix = { path = "crates/mages-matrix" }
 mages-chatmail = { path = "crates/mages-chatmail" }
 mages-nostr = { path = "crates/mages-nostr" }
+mages-irc = { path = "crates/mages-irc" }
 mages-backends = { path = "crates/mages-backends" }
 mages-call = { path = "../mages-call/crates/mages-call", features = ["fake"] }
 mages-call-repose = { path = "../mages-call/crates/mages-call-repose" }

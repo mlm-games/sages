@@ -1,0 +1,21 @@
+[package]
+name = "mages-irc"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "HexDroid-style IRCv3 backend for Mages"
+
+[dependencies]
+mages-protocol.workspace = true
+irc = { version = "1.1", default-features = false, features = ["tls-rust", "ctcp", "encoding"] }
+async-stream.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+futures-util = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+chrono = "0.4"
+tracing = "0.1"
