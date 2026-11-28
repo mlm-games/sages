@@ -2,6 +2,7 @@
 
 mod accounts;
 mod app;
+mod call_capture;
 mod components;
 mod drafts;
 mod l10n;

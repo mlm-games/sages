@@ -721,10 +721,15 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
         current
     };
     match store.call.get() {
-        Some(session) => ZStack(Modifier::new().fill_max_size()).child((
-            base,
-            mages_call_repose::call_screen_avatar_only(session.handle.clone()),
-        )),
+        Some(session) => {
+            let screen = match session.preview() {
+                Some(slot) => {
+                    mages_call_repose::call_screen_with_local_preview(session.handle.clone(), slot)
+                }
+                None => mages_call_repose::call_screen_avatar_only(session.handle.clone()),
+            };
+            ZStack(Modifier::new().fill_max_size()).child((base, screen))
+        }
         None => base,
     }
 }

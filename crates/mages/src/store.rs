@@ -988,6 +988,14 @@ impl mages_core::VerificationInboxObserver for VerificationInbox {
 pub struct CallSession {
     pub handle: mages_call::CallHandle,
     runtime: std::sync::Arc<tokio::runtime::Runtime>,
+    capture: Option<std::sync::Arc<crate::call_capture::CallCapture>>,
+    preview: Option<std::rc::Rc<mages_call::FrameSlot>>,
+}
+
+impl CallSession {
+    pub fn preview(&self) -> Option<std::rc::Rc<mages_call::FrameSlot>> {
+        self.preview.clone()
+    }
 }
 
 pub struct Store {
@@ -1315,11 +1323,36 @@ impl Store {
         let sink: std::sync::Arc<dyn mages_call::AudioSink> =
             std::sync::Arc::new(mages_call::NullAudioSink::default());
         let config = mages_call::FakeConfig {
-            publish_camera: false,
+            publish_camera: true,
             ..Default::default()
         };
         match runtime.block_on(mages_call::open_fake_call(handle, config, sink)) {
-            Ok(handle) => self.call.set(Some(CallSession { handle, runtime })),
+            Ok(handle) => {
+                let enabled = runtime.block_on(async {
+                    let mic = handle.set_microphone_enabled(true).await;
+                    let camera = handle.set_camera_enabled(true).await;
+                    mic.and(camera)
+                });
+                if let Err(error) = enabled {
+                    log::error!("failed to enable local media: {error}");
+                }
+                let capture = match crate::call_capture::start(handle.clone()) {
+                    Ok(capture) => Some(std::sync::Arc::new(capture)),
+                    Err(error) => {
+                        log::error!("failed to start call capture: {error}");
+                        None
+                    }
+                };
+                let preview = capture
+                    .as_ref()
+                    .map(|capture| std::rc::Rc::new(capture.slot()));
+                self.call.set(Some(CallSession {
+                    handle,
+                    runtime,
+                    capture,
+                    preview,
+                }));
+            }
             Err(error) => log::error!("failed to open call: {error}"),
         }
     }
@@ -1328,6 +1361,9 @@ impl Store {
         if let Some(session) = self.call.peek() {
             let handle = session.handle.clone();
             let runtime = session.runtime.clone();
+            if let Some(capture) = session.capture.as_ref() {
+                capture.stop();
+            }
             self.call.set(None);
             std::thread::spawn(move || {
                 let _ = runtime.block_on(handle.leave());
