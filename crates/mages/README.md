@@ -1,4 +1,90 @@
-# Parity ledger
+# mages
+
+Matrix client for desktop (Linux, macOS, Windows), Android and the web, built
+on [Repose](https://github.com/mlm-games/repose). Successor to the
+Compose Multiplatform Mages app.
+
+## Status
+
+Rewrite in progress. Feature work is tracked against the old app's surface;
+the old Kotlin implementation is the reference until parity is reached.
+
+## Layout
+
+- `crates/mages` — the application (binary)
+- `l10n/` — generated localization catalogs (`*.ron`, see below)
+- `tools/i18n_gen.py` — converter for `values*/strings.xml` -> `l10n/*.ron`
+
+## Localization
+Source strings live in the old app's `shared/src/commonMain/composeResources/values*/strings.xml`.
+Regenerate catalogs after any source change:
+
+```sh
+python3 tools/i18n_gen.py /path/to/Mages/shared/src/commonMain/composeResources
+```
+
+Catalogs are loaded with `repame-l10n` (`Catalog::from_ron`). A missing key is
+reported by `MissingLog` and never falls back to the key itself.
+
+## Visual parity debugging method
+
+This is the workflow used for the Mages rewrite. Keep it for every agent so
+parity fixes are based on side-by-side evidence, not guesses.
+
+### Two windows, two stacks
+
+- The Compose MP reference is a JVM/X11 window. Put it on an isolated
+  Xwayland display so XTest clicks work:
+  `Xwayland :73 -auth <xauth> -geometry 1280x900 -noreset`, then launch
+  `desktopApp/build/compose/binaries/main/app/Mages/bin/Mages` with
+  `DISPLAY=:73`, `XAUTHORITY=<xauth>` and `WAYLAND_DISPLAY` unset.
+- The Repose rewrite is a native Wayland window. `xdotool` clicks do **not**
+  reach it. Only the user should click through its screens and report overlaps.
+
+### Find and focus the native window
+
+The Mages window UUID changes on every restart. Get it with:
+
+```sh
+DISPLAY=:0 xdotool mousemove 600 400
+gdbus call --session --dest org.kde.KWin --object-path /KWin \
+  --method org.kde.KWin.queryWindowInfo
+```
+
+Activate the native window through KWin:
+
+```sh
+gdbus call --session --dest org.kde.KWin \
+  --object-path /org/kde/KWin/Effect/WindowView1 \
+  --method org.kde.KWin.Effect.WindowView1.activate "['<UUID>']"
+```
+
+### Capture
+
+Use `spectacle` in active-window mode. Full-screen capture comes out black:
+
+```sh
+DISPLAY=:0 WAYLAND_DISPLAY=wayland-1 spectacle -b -a -o <path>
+```
+
+### Input injection does not work here
+
+An earlier attempt built a `uinput` injector under `/tmp/opencode/`. It has
+ACL access (`/dev/uinput` user `ymsr:rw-`) and the device registers, but KWin
+does not apply its relative pointer events — the pointer stays at
+`x:1416 y:583`. Keyboard shortcuts such as Ctrl+Shift+I (inspector) also
+cannot be injected. Do not spend time on this again; ask the user to click the
+screen and describe the overlap.
+
+### Fix rule
+
+Compare against the Kotlin source and
+`~/temp/compose-multiplatform-core` (Material 3 / Scaffold contract). Fix the
+app first. Change Repose only when its behavior demonstrably differs from
+Compose MP. Record the state in `crates/mages/README.md#parity-ledger`; never add a placeholder
+screen or a hack.
+
+## Parity ledger
 
 Definition of complete: every screen in the old Compose app has a Repose
 equivalent with the same UI structure, reachable by the same route. The old
@@ -12,13 +98,13 @@ Comparison workflow: `docs/DEBUG_METHOD.md`.
 Screens are routed in `crates/mages/src/app.rs`. No route renders a placeholder
 screen; `screens/placeholders.rs` has been removed.
 
-## Screens (22)
+### Screens (22)
 
 | Old screen | LOC | Repose target | State |
 |---|---:|---|---|
 | LoginScreen.kt | 576 | `screens/connect.rs` | ported |
 | RoomsScreen.kt | 673 | `screens/rooms.rs` | ported (padding + avatar width + invitations) |
-| RoomScreen.kt | 2417 | `screens/timeline.rs` | partial (timeline, composer, history paging with explicit Load earlier button, selection, pinned messages with timestamps/reactions/empty state, event sheets, remove-caption action, blocked-preview Show button, expanded message-info details, attachment progress, two-line reply preview and DM "Seen <time>" status implemented; per-message read receipts outside DMs, swipe actions, clipboard paste, seek state, verified badge and call/location surfaces still differ) |
+| RoomScreen.kt | 2417 | `screens/timeline.rs` | partial (main timeline excludes thread replies; thread-linked jumps open the thread; scaffold FABs use first visible data item and offset; timeline, composer, history paging with explicit Load earlier button, selection, pinned messages with timestamps/reactions/empty state, event sheets, remove-caption action, blocked-preview Show button, expanded message-info details, attachment progress, two-line reply preview and DM "Seen <time>" status implemented; per-message read receipts outside DMs, swipe actions, clipboard paste, seek state, verified badge and call/location surfaces still differ) |
 | ThreadScreen.kt | 1561 | `screens/thread.rs` | ported (root card, measured replies, paging, focus, mark-read, composer and shared sheets; root card reserves its full height so replies no longer overlap it) |
 | Security.kt | 1440 | `screens/security.rs` | ported (3 tabs, devices, profile, full preferences, SAS/recovery) |
 | RoomInfoScreen.kt | 1287 | `screens/room_info.rs` | ported (details, members, notifications, inline join-rule/history/directory settings, permissions section, tabbed editable permission sliders, advanced and danger rows) |
@@ -39,7 +125,7 @@ screen; `screens/placeholders.rs` has been removed.
 | BookmarksScreen.kt | 190 | `screens/bookmarks.rs` | ported |
 | DesktopChatHost.kt | 130 | `app.rs` split-pane | ported (percent-based panes, empty detail state) |
 
-## Components
+### Components
 
 | Old bucket | LOC | Repose file | State |
 |---|---:|---|---|
@@ -53,13 +139,13 @@ screen; `screens/placeholders.rs` has been removed.
 | components/voice | 637 | `components/message_bubble.rs` | partial (desktop recorder with waveform, playback and send implemented; microphone and send flow unverified) |
 | components/attachment | 255 | `components/composer.rs` | partial (progress/preparing/uploading/sending shown; cancel upload not wired) |
 | components/location | 230 | — | feature-gated (no Rust map renderer) |
-| components/settings | 206 | `screens/settings.rs` | ported (all rows typed and searchable) |
+| components/settings | 206 | `screens/settings.rs` | ported (all rows typed and searchable; dependent rows stay visible but disabled; numeric rows use staged slider dialogs; single- and multi-select choices commit on confirmation) |
 | components/sticker | 170 | `components/sticker_picker.rs` | ported |
 | components/snackbar | 163 | `app.rs` | ported via Scaffold |
 | components/timeline | 90 | `screens/timeline.rs` | ported |
 | components/wallpaper | 41 | `screens/wallpaper.rs` | ported |
 
-## Known blockers
+### Known blockers
 
 - Live location maps: maplibre has no Repose equivalent. Feature-gate the
   entry points, keep the rest of the location plumbing.
@@ -73,7 +159,7 @@ screen; `screens/placeholders.rs` has been removed.
   maplibre blocker above.
 
 
-## Visual parity follow-up
+### Visual parity follow-up
 
 Two passes against the Compose sources closed the small look differences and
 then the structural look gaps in Rooms, Security, NotificationRules, Search,
@@ -105,7 +191,7 @@ Remaining structural gaps:
 - Join-rule subtitle counting allowed spaces is not shown in the RoomInfo
   dropdown (the data is not present in `RoomInfoSnapshot`).
 
-## Live X11 side-by-side verification
+### Live X11 side-by-side verification
 
 Both clients were launched together on an isolated Xwayland harness (`:73`,
 800x600 each) with the same Matrix account and captured with ImageMagick
@@ -195,7 +281,7 @@ Both temporary hooks were removed after capture; neither project retains them.
   ticks are finer, and the Repose permission sheet is a little shorter. These
   are minor styling deltas, not structural gaps.
 
-## Closing the remaining gaps
+### Closing the remaining gaps
 
 - ForwardPicker: XTest clicks never registered on the Compose checkboxes, so
   the selected state was rendered with a temporary offscreen Kotlin
@@ -236,7 +322,7 @@ Both temporary hooks were removed after capture; neither project retains them.
   from GB to MB during the session, so later captures show the new data rather
   than a formatter mismatch.
 
-## Space, join and forward screens
+### Space, join and forward screens
 
 Reached the remaining screens with a temporary route hook (removed afterwards).
 The primary Matrix account has three spaces; the two alternate stored sessions
@@ -289,7 +375,7 @@ spaces correctly, so the final space captures below use real data throughout.
   remaining gaps" section above; that earlier hook bypassed `push_route` and
   so never triggered `LoadRoomInfo`.
 
-## Live Compose capture
+### Live Compose capture
 
 A working live capture was restored by launching the bundled Compose client with
 `-Dskiko.renderApi=SOFTWARE` on Xwayland, manually mapping its window with
@@ -321,7 +407,7 @@ Further genuine live pairs:
 
 The remaining pairs still come from the offscreen harness.
 
-## UI settings audit
+### UI settings audit
 
 Full per-setting inventory (92 shared, 41 without a Repose key):
 
@@ -502,7 +588,7 @@ and blanked the detail pane. The desktop split-pane case now bypasses
 `/tmp/opencode/sp-final-pair.png` (Compose left, Repose right) shows matching
 list/detail panes.
 
-## Sign-off on the 41 settings without a Repose key
+### Sign-off on the 41 settings without a Repose key
 
 | Compose key | Repose status | Sign-off |
 |---|---|---|
@@ -548,7 +634,7 @@ list/detail panes.
 | `developerTraceLogPacks` | **implemented** as `developer_trace_log_packs` |
 | `liveLocationMinDistanceMeters` | none | mobile/call/platform-only; not applicable to the desktop Repose client |
 
-## All side-by-side evidence (Compose left, Repose right)
+### All side-by-side evidence (Compose left, Repose right)
 
 | Pair | AE (pixel diff) |
 |---|---|
@@ -644,7 +730,7 @@ list/detail panes.
 | `pair-videos-tab.png` | 0 (0) (5 KB) |
 | `pair-view-all.png` | 0 (0) (34 KB) |
 
-## Side-by-side evidence (Compose left, Repose right)
+### Side-by-side evidence (Compose left, Repose right)
 
 Pixel-identical view pairs captured with the aligned two-window method
 (ImageMagick `compare -metric AE` returned 0 for each):
@@ -785,7 +871,7 @@ Blocked settings, with the evidence for the missing data source:
 A thread with six replies was created in the test room so the Thread FAB could be
 captured live. Wavy indicators were ignored throughout as requested.
 
-## Final scope verification
+### Final scope verification
 
 After the capture environment reset, three fresh pairs were regenerated with
 the offscreen harness at session-matched state:
@@ -804,7 +890,7 @@ Compose side was produced for those two or for the Settings dialogs. Those
 screens were verified earlier in this session with genuine live captures whose
 images were cleared by the environment reset.
 
-## Remaining ledger screens
+### Remaining ledger screens
 
 Captured the seven previously unpaired screens with a file-driven route hook
 (removed afterwards) and offscreen Compose renders with session-matched state:
@@ -831,7 +917,7 @@ Captured the seven previously unpaired screens with a file-driven route hook
   the toggle after @room mentions. Toggle on/off states differ because the
   harness port has no signed-in client and falls back to defaults.
 
-## Remaining screens, recaptured at final state
+### Remaining screens, recaptured at final state
 
 Rebuilt the committed binary with a temporary file-driven route hook (removed
 after capture) and recaptured the screens whose earlier evidence predated the
@@ -872,7 +958,7 @@ the raw-key fixes are visible there. Live Compose counterparts could not be
 reached: the account has no unjoined preview to open and no spaces, so
 JoinRoom/SpaceDetail/SpaceSettings have no Compose-side capture.
 
-## Final verification pass
+### Final verification pass
 
 Re-captured after the last commits: the Settings search placeholder now has the
 same Medium weight as Compose (`/tmp/opencode/final-placeholder-zoom.png`); the
@@ -888,7 +974,7 @@ y≈170 to y≈330 and scrolled the list from section 0 to 17 (diff 30,398 px);
 Sequence: `/tmp/opencode/sheet-scroll-sequence.png`. The temporary hook was
 removed afterwards.
 
-## Desktop visual verification
+### Desktop visual verification
 
 The isolated Xwayland runs compared Rooms, Devices, Spaces, Search, Bookmarks,
 the image pack draft, and the room timeline. On the room timeline, the harness
@@ -906,3 +992,8 @@ user scrolls now clear the stale anchor so content no longer jumps back.
 The same room still showed different media and delivery states between the
 two clients. A successful build or an implemented row does not certify visual
 parity.
+
+## License
+
+
+AGPL-3.0, same as the original Mages app.

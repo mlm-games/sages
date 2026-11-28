@@ -1,4 +1,4 @@
-# IRC features: HexDroid + Halloy reference
+# mages-irc
 
 `mages-irc` implements a protocol backend, not a UI. The feature targets are
 HexDroid's negotiated capability set (hexdroid.org/reference#ircv3) and the

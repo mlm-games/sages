@@ -1,4 +1,4 @@
-# Port manifest: mages_ffi → mages-core
+# mages-core
 
 The old app's Rust core (`/tmp/opencode/Mages/rust`, i.e. `mages_ffi`) is ~21k
 lines but only ~13k are real client logic; the rest is UniFFI glue that the
