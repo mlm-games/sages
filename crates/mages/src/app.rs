@@ -706,19 +706,27 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     let route = nav.last().cloned().unwrap_or(Route::Rooms);
     let current = screen_for_route(&store, &route);
     let gesture = repose_core::back::gesture();
-    if gesture.progress > 0.0 && nav.len() > 1 {
+    let base = if gesture.progress > 0.0 && nav.len() > 1 {
         let previous = screen_for_route(&store, &nav[nav.len() - 2]);
         let width = Dp(800.0).to_px().0;
         let dx = match gesture.edge {
             repose_core::back::SwipeEdge::Left => gesture.progress * width,
             repose_core::back::SwipeEdge::Right => -gesture.progress * width,
         };
-        return ZStack(Modifier::new().fill_max_size()).child((
+        ZStack(Modifier::new().fill_max_size()).child((
             previous,
             UiBox(Modifier::new().fill_max_size().translate(dx, 0.0)).child(current),
-        ));
+        ))
+    } else {
+        current
+    };
+    match store.call.get() {
+        Some(session) => ZStack(Modifier::new().fill_max_size()).child((
+            base,
+            mages_call_repose::call_screen_avatar_only(session.handle.clone()),
+        )),
+        None => base,
     }
-    current
 }
 
 fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {

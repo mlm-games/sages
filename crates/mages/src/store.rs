@@ -984,8 +984,15 @@ impl mages_core::VerificationInboxObserver for VerificationInbox {
     }
 }
 
+#[derive(Clone)]
+pub struct CallSession {
+    pub handle: mages_call::CallHandle,
+    runtime: std::sync::Arc<tokio::runtime::Runtime>,
+}
+
 pub struct Store {
     pub verification: Signal<Option<Verification>>,
+    pub call: Signal<Option<CallSession>>,
     pub commands: Sender<Command>,
     pub events: Receiver<Event>,
     pub nav: Signal<Vec<Route>>,
@@ -1141,6 +1148,7 @@ impl Store {
             serde_json::from_str(&settings.search_history_json).unwrap_or_default();
         Rc::new(Self {
             verification: signal(None),
+            call: signal(None),
             commands: cmd_tx,
             events: evt_rx,
             nav: signal(Vec::new()),
@@ -1287,6 +1295,44 @@ impl Store {
 
     pub fn set_render_cx(&self, cx: RenderContext) {
         let _ = self.render_cx.set(cx);
+    }
+
+    pub fn start_fake_call(&self) {
+        if self.call.peek().is_some() {
+            return;
+        }
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => std::sync::Arc::new(runtime),
+            Err(error) => {
+                log::error!("failed to start call runtime: {error}");
+                return;
+            }
+        };
+        let handle = runtime.handle().clone();
+        let sink: std::sync::Arc<dyn mages_call::AudioSink> =
+            std::sync::Arc::new(mages_call::NullAudioSink::default());
+        let config = mages_call::FakeConfig {
+            publish_camera: false,
+            ..Default::default()
+        };
+        match runtime.block_on(mages_call::open_fake_call(handle, config, sink)) {
+            Ok(handle) => self.call.set(Some(CallSession { handle, runtime })),
+            Err(error) => log::error!("failed to open call: {error}"),
+        }
+    }
+
+    pub fn end_call(&self) {
+        if let Some(session) = self.call.peek() {
+            let handle = session.handle.clone();
+            let runtime = session.runtime.clone();
+            self.call.set(None);
+            std::thread::spawn(move || {
+                let _ = runtime.block_on(handle.leave());
+            });
+        }
     }
 
     pub fn image_handle(&self, key: &str) -> Option<ImageHandle> {

@@ -12,6 +12,8 @@ default-run = "mages"
 nokhwa = { version = "0.10", features = ["input-native"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 mages-core.workspace = true
+mages-call.workspace = true
+mages-call-repose.workspace = true
 repose-core.workspace = true
 repose-ui.workspace = true
 repose-material.workspace = true

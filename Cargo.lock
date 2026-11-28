@@ -1151,6 +1151,12 @@ checksum = "022dfe9eb35f19ebbcb51e0b40a5ab759f46ad60cadf7297e0bd085afb50e076"
 
 [[package]]
 name = "base64"
+version = "0.21.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9d297deb1925b89f2ccc13d7635fa0714f12c87adce1c75356b39ca9b7178567"
+
+[[package]]
+name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
@@ -2229,7 +2235,7 @@ dependencies = [
  "jni 0.21.1",
  "js-sys",
  "libc",
- "mach2",
+ "mach2 0.5.0",
  "ndk",
  "ndk-context",
  "num-derive",
@@ -2245,6 +2251,36 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "windows 0.62.2",
+]
+
+[[package]]
+name = "cpal"
+version = "0.18.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f02e8d0327b42d3e2e4ab2119af397344eb9fc54a34bf0ddeaa1277af8681f1"
+dependencies = [
+ "alsa",
+ "block2 0.6.2",
+ "coreaudio-rs",
+ "dasp_sample",
+ "jni 0.22.4",
+ "js-sys",
+ "libc",
+ "mach2 0.6.0",
+ "ndk",
+ "ndk-context",
+ "num-derive",
+ "num-traits",
+ "objc2 0.6.5",
+ "objc2-audio-toolbox",
+ "objc2-avf-audio",
+ "objc2-core-audio",
+ "objc2-core-audio-types",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "web-sys",
+ "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -6056,6 +6092,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "mach2"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
+
+[[package]]
 name = "macroific"
 version = "2.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6157,13 +6199,15 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "chrono",
- "cpal",
+ "cpal 0.17.3",
  "crossbeam-channel",
  "dirs",
  "ego-tree",
  "env_logger",
  "image",
  "log",
+ "mages-call",
+ "mages-call-repose",
  "mages-core",
  "nokhwa",
  "open",
@@ -6196,6 +6240,39 @@ dependencies = [
  "mages-matrix",
  "mages-nostr",
  "mages-protocol",
+]
+
+[[package]]
+name = "mages-call"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "matrix-rtc-core",
+ "matrix-rtc-media",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "web-workers",
+]
+
+[[package]]
+name = "mages-call-repose"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "cpal 0.18.2",
+ "mages-call",
+ "qrcode",
+ "repose-core",
+ "repose-material",
+ "repose-platform",
+ "repose-render-wgpu",
+ "repose-ui",
+ "tokio",
+ "tracing",
+ "wgpu",
 ]
 
 [[package]]
@@ -6384,6 +6461,41 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "matrix-rtc-core"
+version = "0.4.0-rc.1"
+source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.4.0-rc.1#a889df4e8a2e5ff328cadc985b6647288a104704"
+dependencies = [
+ "async-trait",
+ "base64 0.21.7",
+ "getrandom 0.2.17",
+ "log",
+ "rand 0.8.8",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "unicode-segmentation",
+ "web-time",
+]
+
+[[package]]
+name = "matrix-rtc-media"
+version = "0.4.0-rc.1"
+source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.4.0-rc.1#a889df4e8a2e5ff328cadc985b6647288a104704"
+dependencies = [
+ "async-trait",
+ "futures-core",
+ "futures-util",
+ "gloo-timers 0.3.0",
+ "log",
+ "matrix-rtc-core",
+ "thiserror 2.0.21",
+ "tokio",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]
@@ -7692,6 +7804,7 @@ version = "0.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "13a380031deed8e99db00065c45937da434ca987c034e13b87e4441f9e4090be"
 dependencies = [
+ "bitflags 2.13.2",
  "objc2 0.6.5",
  "objc2-foundation 0.3.2",
 ]
@@ -10076,7 +10189,7 @@ version = "0.22.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0a536bb79db59098ef71a4dd4246c02eb87b316deceb1b68e0cde7167ec01eb"
 dependencies = [
- "cpal",
+ "cpal 0.17.3",
  "dasp_sample",
  "num-rational",
  "rand 0.10.3",

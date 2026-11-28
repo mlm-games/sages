@@ -1124,6 +1124,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             icon_button(Symbols::search, move || {
                 search.open_room_search(search_id.clone())
             }),
+            icon_button(Symbols::videocam, {
+                let store = store.clone();
+                move || store.start_fake_call()
+            }),
         ],
         TopAppBarConfig::default(),
     )];

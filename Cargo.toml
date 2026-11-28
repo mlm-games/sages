@@ -24,6 +24,8 @@ mages-matrix = { path = "crates/mages-matrix" }
 mages-chatmail = { path = "crates/mages-chatmail" }
 mages-nostr = { path = "crates/mages-nostr" }
 mages-backends = { path = "crates/mages-backends" }
+mages-call = { path = "../mages-call/crates/mages-call", features = ["fake"] }
+mages-call-repose = { path = "../mages-call/crates/mages-call-repose" }
 deltachat = { git = "https://github.com/chatmail/core.git", rev = "eb05e0c20442af2bcc0f49462e6bc1a2ddc341fb" }
 async-stream = "0.3"
 async-trait = "0.1"
