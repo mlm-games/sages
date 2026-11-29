@@ -171,13 +171,51 @@ fn sender_label(m: &MessageEvent) -> String {
         .unwrap_or_else(|| crate::components::format::format_display_name(&m.sender))
 }
 
-fn system_row(m: &MessageEvent) -> View {
-    let text = if m.is_redacted {
-        crate::l10n::text("message_deleted")
-    } else {
-        m.body.trim().to_owned()
-    };
+fn system_row(store: &Store, m: &MessageEvent) -> View {
     let th = theme();
+    let content: View = if m.event_type == EventType::CallNotification {
+        let video = m.call_type.as_deref() == Some("video");
+        let audio = m.call_type.as_deref() == Some("audio");
+        let icon = if m.call_declined && video {
+            Symbols::videocam_off
+        } else if m.call_declined {
+            Symbols::call_missed
+        } else if video {
+            Symbols::videocam
+        } else {
+            Symbols::call
+        };
+        let tint = if m.call_declined { th.error } else { th.on_surface_variant };
+        let text = if m.call_declined && video {
+            l10n::text("video_call_declined")
+        } else if m.call_declined && audio {
+            l10n::text("voice_call_declined")
+        } else if m.call_declined {
+            l10n::text("call_declined")
+        } else if video {
+            l10n::text("video_call")
+        } else if audio {
+            l10n::text("voice_call")
+        } else {
+            m.body.trim().to_owned()
+        };
+        let time = format::format_time(m.timestamp_ms, store.settings.get().use_24_hour_time);
+        Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+            Icon(icon).size(Sp(16.0)).color(tint),
+            Text(text).size(th.typography.body_medium).color(th.on_surface_variant),
+            Text(time).size(th.typography.label_small).color(th.on_surface_variant),
+        ))
+    } else {
+        let text = if m.is_redacted {
+            l10n::text("message_deleted")
+        } else {
+            m.body.trim().to_owned()
+        };
+        Text(text)
+            .size(th.typography.body_medium)
+            .color(th.colors.on_surface_variant)
+            .text_align(TextAlign::Center)
+    };
     Center(Modifier::new()
         .fill_max_width()
         .padding_values(repose_core::PaddingValues {
@@ -196,12 +234,7 @@ fn system_row(m: &MessageEvent) -> View {
                 top: Dp(2.0),
                 bottom: Dp(2.0),
             }))
-        .child(
-            Text(text)
-                .size(th.typography.body_medium)
-                .color(th.colors.on_surface_variant)
-                .text_align(TextAlign::Center),
-        ),
+        .child(content),
     )
 }
 
@@ -214,7 +247,7 @@ pub(super) fn message_row(
     on_reply_jump: Option<Rc<dyn Fn(String)>>,
 ) -> View {
     if is_system_like(m) {
-        return system_row(m);
+        return system_row(&store, m);
     }
     let event_id = m.event_id.clone();
     let room_id = m.room_id.clone();
