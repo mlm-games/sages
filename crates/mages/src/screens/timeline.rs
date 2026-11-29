@@ -1296,6 +1296,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let chip = Box(Modifier::new()
             .on_click(chip_click)
             .clip_rounded(Dp(999.0))
+            .elevation(Dp(3.0))
+            .shadow(Dp(2.0), Dp(1.0))
             .background(theme().colors.surface_container_low)
             .padding_values(repose_core::PaddingValues {
                 left: Dp(10.0),
