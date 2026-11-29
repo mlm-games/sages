@@ -49,6 +49,28 @@ enum Panel {
 
 pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let snapshot = store.room_info.get().filter(|info| info.room_id == room_id);
+    let allowed_spaces = remember_with_key(
+        format!("room-info:allowed-spaces:{room_id}"),
+        || signal(Vec::<String>::new()),
+    );
+    let allowed_done = remember_with_key(
+        format!("room-info:allowed-spaces-done:{room_id}"),
+        || std::cell::Cell::new(false),
+    );
+    let allowed_request = remember_with_key(
+        format!("room-info:allowed-spaces-request:{room_id}"),
+        crate::request::Request::<Vec<String>>::new,
+    );
+    if !allowed_done.get() && !allowed_request.pending() {
+        let room = room_id.clone();
+        allowed_request.start(&store, move |client| async move {
+            client.room_join_rule_allow_list(room).await
+        });
+    }
+    if let Some(result) = allowed_request.take() {
+        allowed_spaces.set(result.map(|value| (*value).clone()).unwrap_or_default());
+        allowed_done.set(true);
+    }
     let refresh = {
         let (store, room) = (store.clone(), room_id.clone());
         move || {
@@ -576,10 +598,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .iter()
                 .map(|rule| (join_rule_display(rule), join_rule.as_ref() == Some(rule)))
                 .collect();
-            let current = join_rule
-                .as_ref()
-                .map(join_rule_room_display)
-                .unwrap_or_else(|| l10n::text("unknown"));
+            let current = match join_rule.as_ref() {
+                Some(rule @ (RoomJoinRule::Restricted | RoomJoinRule::KnockRestricted)) => {
+                    let count = allowed_spaces.get().len();
+                    let word = if count == 1 { "space" } else { "spaces" };
+                    l10n::text_with(
+                        "join_rule_n_spaces_allowed",
+                        &[&join_rule_room_display(rule), &count.to_string(), word],
+                    )
+                }
+                Some(rule) => join_rule_room_display(rule),
+                None => l10n::text("unknown"),
+            };
             let selected_rules = rules.to_vec();
             let st = store.clone();
             let room = room_id.clone();

@@ -718,6 +718,25 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         messages.retain(|m| !m.is_redacted || m.timestamp_ms >= cutoff);
     }
     let room_id = store.active_room.get().unwrap_or_default();
+    let verified = remember_with_key(format!("timeline:verified:{room_id}"), || signal(false));
+    let verified_done = remember_with_key(format!("timeline:verified-done:{room_id}"), || {
+        std::cell::Cell::new(false)
+    });
+    let verified_request = remember_with_key(
+        format!("timeline:verified-request:{room_id}"),
+        crate::request::Request::<bool>::new,
+    );
+    if !verified_done.get() && !verified_request.pending() {
+        let room = room_id.clone();
+        verified_request.start(&store, move |client| async move {
+            Ok(client.all_users_verified(room).await)
+        });
+    }
+    if let Some(result) = verified_request.take() {
+        let value = result.ok().map(|value| *value).unwrap_or(false);
+        verified.set(value);
+        verified_done.set(true);
+    }
     let target = match store.current_route() {
         Some(Route::Room { event_id, .. }) => event_id,
         _ => None,
@@ -990,12 +1009,23 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     );
     let info_title = store.clone();
     let title_id = room_id.clone();
-    let mut labels = vec![
-        Text(title)
-            .size(theme().typography.title_medium)
-            .single_line()
-            .overflow_ellipsize(),
-    ];
+    let title_text = Text(title.clone())
+        .size(theme().typography.title_medium)
+        .single_line()
+        .overflow_ellipsize();
+    let mut labels = vec![if verified.get() {
+        Row(Modifier::new()
+            .gap(Dp(4.0))
+            .align_items(AlignItems::CENTER))
+        .child((
+            Icon(Symbols::verified)
+                .size(Sp(16.0))
+                .color(crate::theme::VERIFIED),
+            title_text,
+        ))
+    } else {
+        title_text
+    }];
     let typing = store.typing_users.get();
     if !typing.is_empty() {
         labels.push(
