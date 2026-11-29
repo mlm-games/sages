@@ -7,7 +7,8 @@ use std::{
 use repose_core::TextAlign;
 use repose_core::prelude::*;
 use repose_material::material3::{
-    ExtendedFAB, FABConfig, IconButton, IconButtonConfig, SmallFAB, TopAppBar, TopAppBarConfig,
+    CircularProgressIndicator, ExtendedFAB, FABConfig, IconButton, IconButtonConfig, OutlinedButton,
+    SmallFAB, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
@@ -56,21 +57,111 @@ fn stable_u64(s: &str) -> u64 {
 }
 
 fn is_system_like(m: &MessageEvent) -> bool {
-    !m.is_redacted
-        && matches!(
-            m.event_type,
-            EventType::MembershipChange
-                | EventType::ProfileChange
-                | EventType::RoomName
-                | EventType::RoomTopic
-                | EventType::RoomAvatar
-                | EventType::RoomEncryption
-                | EventType::RoomPinnedEvents
-                | EventType::RoomPowerLevels
-                | EventType::RoomCanonicalAlias
-                | EventType::OtherState
-                | EventType::Unsupported
-        )
+    matches!(
+        m.event_type,
+        EventType::MembershipChange
+            | EventType::ProfileChange
+            | EventType::RoomName
+            | EventType::RoomTopic
+            | EventType::RoomAvatar
+            | EventType::RoomEncryption
+            | EventType::RoomPinnedEvents
+            | EventType::RoomPowerLevels
+            | EventType::RoomCanonicalAlias
+            | EventType::OtherState
+            | EventType::CallInvite
+            | EventType::CallNotification
+            | EventType::Unsupported
+    ) && !m.body.trim().is_empty()
+}
+
+fn system_visibility_key(m: &MessageEvent) -> Option<&'static str> {
+    if m.is_redacted {
+        return Some("redacted");
+    }
+    Some(match m.event_type {
+        EventType::MembershipChange => "membership",
+        EventType::ProfileChange => "profile",
+        EventType::RoomName => "room_name",
+        EventType::RoomTopic => "room_topic",
+        EventType::RoomAvatar => "room_avatar",
+        EventType::RoomEncryption => "room_encryption",
+        EventType::RoomPinnedEvents => "room_pinned",
+        EventType::RoomPowerLevels => "power_levels",
+        EventType::RoomCanonicalAlias => "canonical_alias",
+        EventType::OtherState => match m.state_event_type.as_deref() {
+            Some("m.room.join_rules") => "join_rules",
+            Some("m.room.history_visibility") => "history_visibility",
+            Some("m.room.guest_access") => "guest_access",
+            Some("m.room.server_acl") => "server_acl",
+            Some("m.room.tombstone") => "tombstone",
+            Some("m.space.child") => "space_child",
+            _ => "other_state",
+        },
+        _ => return None,
+    })
+}
+
+fn hidden_by_system_visibility(
+    m: &MessageEvent,
+    settings: &crate::settings::Settings,
+    is_dm: bool,
+    is_public: bool,
+) -> bool {
+    let Some(key) = system_visibility_key(m) else {
+        return false;
+    };
+    use crate::settings::HideInRoomsMode;
+    let mode = match key {
+        "redacted" => settings.compact_public_room_redacted_events,
+        "membership" => settings.compact_public_room_membership_events,
+        "profile" => settings.compact_public_room_profile_change_events,
+        "room_topic" => settings.compact_public_room_topic_events,
+        "room_name" => settings.compact_public_room_room_name_events,
+        "room_avatar" => settings.compact_public_room_room_avatar_events,
+        "room_encryption" => settings.compact_public_room_room_encryption_events,
+        "room_pinned" => settings.compact_public_room_room_pinned_events,
+        "power_levels" => settings.compact_public_room_room_power_levels_events,
+        "canonical_alias" => settings.compact_public_room_room_canonical_alias_events,
+        "join_rules" => settings.compact_public_room_join_rules_events,
+        "history_visibility" => settings.compact_public_room_history_visibility_events,
+        "guest_access" => settings.compact_public_room_guest_access_events,
+        "server_acl" => settings.compact_public_room_server_acl_events,
+        "tombstone" => settings.compact_public_room_tombstone_events,
+        "space_child" => settings.compact_public_room_space_child_events,
+        _ => settings.compact_public_room_other_state_events,
+    };
+    visibility_mode_matches(mode, is_dm, is_public)
+}
+
+fn visibility_mode_matches(
+    mode: crate::settings::HideInRoomsMode,
+    is_dm: bool,
+    is_public: bool,
+) -> bool {
+    use crate::settings::HideInRoomsMode;
+    match mode {
+        HideInRoomsMode::Never => false,
+        HideInRoomsMode::PublicRooms => is_public,
+        HideInRoomsMode::NonDMs => !is_dm,
+        HideInRoomsMode::Always => true,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::HideInRoomsMode as Mode;
+
+    #[test]
+    fn system_event_visibility_matches_compose_rules() {
+        assert!(!visibility_mode_matches(Mode::Never, false, true));
+        assert!(visibility_mode_matches(Mode::PublicRooms, false, true));
+        assert!(!visibility_mode_matches(Mode::PublicRooms, false, false));
+        assert!(visibility_mode_matches(Mode::NonDMs, false, false));
+        assert!(!visibility_mode_matches(Mode::NonDMs, true, false));
+        assert!(visibility_mode_matches(Mode::Always, true, true));
+    }
 }
 
 fn sender_label(m: &MessageEvent) -> String {
@@ -82,15 +173,12 @@ fn sender_label(m: &MessageEvent) -> String {
 
 fn system_row(m: &MessageEvent) -> View {
     let text = if m.is_redacted {
-        format!(
-            "{} {}",
-            sender_label(m),
-            crate::l10n::text("message_deleted")
-        )
+        crate::l10n::text("message_deleted")
     } else {
-        format!("{} {}", sender_label(m), m.body.trim())
+        m.body.trim().to_owned()
     };
-    Box(Modifier::new()
+    let th = theme();
+    Center(Modifier::new()
         .fill_max_width()
         .padding_values(repose_core::PaddingValues {
             left: Dp(16.0),
@@ -98,7 +186,23 @@ fn system_row(m: &MessageEvent) -> View {
             top: Dp(4.0),
             bottom: Dp(4.0),
         }))
-    .child(Text(text).size(Sp(12.0)).text_align(TextAlign::Center))
+    .child(
+        Box(Modifier::new()
+            .min_width(Dp(80.0)).max_width(Dp(320.0))
+            .clip_rounded(Dp(8.0))
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(8.0),
+                right: Dp(8.0),
+                top: Dp(2.0),
+                bottom: Dp(2.0),
+            }))
+        .child(
+            Text(text)
+                .size(th.typography.body_medium)
+                .color(th.colors.on_surface_variant)
+                .text_align(TextAlign::Center),
+        ),
+    )
 }
 
 pub(super) fn message_row(
@@ -107,6 +211,7 @@ pub(super) fn message_row(
     is_mine: bool,
     grouped_prev: bool,
     grouped_next: bool,
+    on_reply_jump: Option<Rc<dyn Fn(String)>>,
 ) -> View {
     if is_system_like(m) {
         return system_row(m);
@@ -274,7 +379,13 @@ pub(super) fn message_row(
         on_reply_preview_click: m.reply_to_event_id.clone().map(|reply| {
             let store = store.clone();
             let room_id = room_id.clone();
-            Rc::new(move || store.focus_room_event(&room_id, Some(reply.clone()))) as Rc<dyn Fn()>
+            Rc::new(move || {
+                if let Some(jump) = &on_reply_jump {
+                    jump(reply.clone());
+                } else {
+                    store.focus_room_event(&room_id, Some(reply.clone()));
+                }
+            }) as Rc<dyn Fn()>
         }),
         on_open_thread,
         on_sender_click: (!is_mine).then(|| {
@@ -569,6 +680,34 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
 pub fn timeline_screen(store: Rc<Store>) -> View {
     let title = store.active_room_name.get();
     let mut messages = store.messages.get();
+    messages.retain(|event| event.thread_root_event_id.is_none());
+    let room_profile = store
+        .room_info
+        .get()
+        .map(|snapshot| snapshot.profile)
+        .unwrap_or_else(|| mages_core::RoomProfile {
+            room_id: String::new(),
+            name: String::new(),
+            topic: None,
+            topic_html: None,
+            member_count: 0,
+            is_encrypted: false,
+            is_dm: false,
+            is_public: false,
+            avatar_url: None,
+            canonical_alias: None,
+            alt_aliases: Vec::new(),
+            room_version: None,
+        });
+    let settings_snapshot = store.settings.get();
+    messages.retain(|event| {
+        !hidden_by_system_visibility(
+            event,
+            &settings_snapshot,
+            room_profile.is_dm,
+            room_profile.is_public,
+        )
+    });
     let hide_deleted_after = store.settings.get().hide_deleted_messages_after;
     if hide_deleted_after > 0.0 {
         let now = std::time::SystemTime::now()
@@ -603,7 +742,22 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         }
         if let Some(result) = context.value() {
             match result {
-                Ok(events) => messages = events.as_ref().clone(),
+                Ok(events) => {
+                    if let Some(root) = events
+                        .iter()
+                        .find(|event| event.event_id == *id)
+                        .and_then(|event| event.thread_root_event_id.clone())
+                    {
+                        store.focus_room_event(&room_id, None);
+                        store.open_thread(room_id.clone(), root, title.clone(), Some(id.clone()));
+                    } else {
+                        messages = events
+                            .iter()
+                            .filter(|event| event.thread_root_event_id.is_none())
+                            .cloned()
+                            .collect();
+                    }
+                }
                 Err(_) => {
                     if let Some(Err(error)) = context.take() {
                         crate::app::show_snackbar(error);
@@ -732,7 +886,32 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let copy_messages = messages.clone();
     let viewer_events = messages.iter().rev().cloned().collect();
     let list = remember_with_key(format!("timeline:list:{room_id}"), LazyColumnState::new);
-    let list_visible = list.visible_range_signal();
+    let return_position = remember_with_key(format!("timeline:return:{room_id}"), || {
+        signal(None::<usize>)
+    });
+    let pending_return = remember_with_key(format!("timeline:pending-return:{room_id}"), || {
+        signal(None::<usize>)
+    });
+    let reply_jump: Rc<dyn Fn(String)> = Rc::new({
+        let store = store.clone();
+        let room_id = room_id.clone();
+        let list = list.clone();
+        let return_position = return_position.clone();
+        move |event_id| {
+            if let Some((index, _)) = list.first_visible_item() {
+                return_position.set(Some(index));
+            }
+            store.focus_room_event(&room_id, Some(event_id));
+        }
+    });
+    let first_item = list.first_visible_item();
+    let near_bottom = first_item.is_none_or(|(index, offset)| {
+        if index == 0 {
+            offset >= -Dp(8.0).to_px().0.round()
+        } else {
+            index <= 3
+        }
+    });
     let heights = remember_with_key(
         format!("timeline:heights:{room_id}"),
         RefCell::<HashMap<u64, f32>>::default,
@@ -769,7 +948,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     });
     if !has_context
         && target.is_none()
-        && last_visible == message_count
+        && first_item.is_some()
+        && near_bottom
         && store.settings.get().auto_mark_read_trigger
             == crate::settings::AutoMarkReadTrigger::WhileOpen
         && let Some(event_id) = newest_event_id
@@ -859,7 +1039,14 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             if unread {
                 nodes.push(unread_divider());
             }
-            nodes.push(message_row(render_store.clone(), &m, mine, prev, next));
+            nodes.push(message_row(
+                render_store.clone(),
+                &m,
+                mine,
+                prev,
+                next,
+                Some(reply_jump.clone()),
+            ));
             use mages_core::SendState;
             let sending = |state| matches!(state, Some(SendState::Sending | SendState::Retrying));
             let status = if sending(m.edit_send_state) {
@@ -914,12 +1101,12 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         .margin_horizontal(Dp(12.0))
                         .margin_vertical(Dp(2.0))
                         .clip_rounded(Dp(12.0))
-                        .background(th.surface_container)
-                        .padding_values(crate::components::core::pad_hv(Dp(8.0), Dp(3.0))))
+                        .background(th.primary.with_alpha(20))
+                        .padding_values(crate::components::core::pad_hv(Dp(10.0), Dp(4.0))))
                     .child(
                         Text(status)
                             .size(th.typography.label_small)
-                            .color(th.on_surface_variant),
+                            .color(th.on_primary_container.with_alpha_f32(0.85)),
                     ),
                 );
             }
@@ -947,14 +1134,22 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
-    if let Some(index) = focus_index
-        && last_visible > 0
+    if target.is_none()
+        && message_count > 0
+        && let Some(index) = pending_return.get()
     {
-        let applied = remember_with_key(format!("timeline:focus:{room_id}"), || RefCell::new(None));
-        if *applied.borrow() != target {
-            list.scroll_to_item(index, 0.0);
-            *applied.borrow_mut() = target.clone();
-        }
+        list.animate_scroll_to_item(index.min(message_count - 1), 0.0);
+        pending_return.set(None);
+    }
+    let applied = remember_with_key(format!("timeline:focus:{room_id}"), || RefCell::new(None));
+    if target.is_none() {
+        applied.borrow_mut().take();
+    } else if let Some(index) = focus_index
+        && last_visible > 0
+        && *applied.borrow() != target
+    {
+        list.scroll_to_item(index, 0.0);
+        *applied.borrow_mut() = target.clone();
     }
     let opened_unread = remember_with_key(format!("timeline:opened-unread:{room_id}"), || {
         Cell::new(false)
@@ -995,12 +1190,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let fab_theme = theme();
     let fab_list = list.clone();
     let mut fab_children = Vec::new();
-    if !has_context && unread.is_some() {
+    let return_index = target.as_ref().and(return_position.get());
+    if !has_context
+        && return_index.is_none()
+        && let Some(index) = unread
+        && first_item.is_some_and(|(visible, _)| visible.abs_diff(index) > 2)
+    {
         let unread_list = list.clone();
-        let index = unread.unwrap();
         fab_children.push(SmallFAB(
             Icon(Symbols::mark_chat_unread).size(Sp(24.0)),
-            move || unread_list.animate_scroll_to_item(index, 0.0),
+            move || unread_list.animate_scroll_to_item(index, -Dp(80.0).to_px().0),
             FABConfig {
                 container_color: fab_theme.secondary_container,
                 content_color: fab_theme.on_secondary_container,
@@ -1008,36 +1207,48 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             },
         ));
     }
+    let fab_store = store.clone();
+    let fab_room = room_id.clone();
+    let focused = target.is_some();
     fab_children.push(ExtendedFAB(
-        Some(Icon(Symbols::keyboard_arrow_down).size(Sp(24.0))),
-        l10n::text("jump_to_bottom"),
-        move || fab_list.animate_scroll_to_item(0, -Dp(8.0).to_px().0),
+        Some(
+            Icon(if return_index.is_some() {
+                Symbols::keyboard_arrow_up
+            } else {
+                Symbols::keyboard_arrow_down
+            })
+            .size(Sp(24.0)),
+        ),
+        l10n::text(if return_index.is_some() {
+            "return_to_position"
+        } else {
+            "jump_to_bottom"
+        }),
+        move || {
+            if focused {
+                pending_return.set(Some(return_index.unwrap_or(0)));
+                return_position.set(None);
+                fab_store.focus_room_event(&fab_room, None);
+            } else {
+                fab_list.animate_scroll_to_item(0, 0.0);
+            }
+        },
         FABConfig {
             container_color: fab_theme.primary_container,
             content_color: fab_theme.on_primary_container,
             ..Default::default()
         },
     ));
-    layers.push(
-        Column(
-            Modifier::new()
-                .absolute()
-                .offset_right(Dp(16.0))
-                .offset_bottom(Dp(16.0))
-                .gap(Dp(8.0))
-                .align_items(AlignItems::END),
-        )
-        .child(AnimatedVisibility(
-            list_visible.get().1 < message_count,
-            Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::END))
-                .with_children(fab_children),
-            AnimatedVisibilityConfig {
-                key: "timeline:scroll-fab".into(),
-                enter: EnterTransition::scale_in(0.6),
-                exit: ExitTransition::scale_out(0.6),
-                ..Default::default()
-            },
-        )),
+    let fab = AnimatedVisibility(
+        first_item.is_some() && (!near_bottom || has_context),
+        Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::END))
+            .with_children(fab_children),
+        AnimatedVisibilityConfig {
+            key: "timeline:scroll-fab".into(),
+            enter: EnterTransition::scale_in(0.6).and(EnterTransition::fade_in()),
+            exit: ExitTransition::scale_out(0.6).and(ExitTransition::fade_out()),
+            ..Default::default()
+        },
     );
     if message_count == 0 {
         let th = theme();
@@ -1078,24 +1289,43 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     if store.settings.get().floating_date
         && let Some(epoch) = visible_date
     {
+        let chip_click = {
+            let date_open = date_open.clone();
+            move || date_open.set(Some(epoch))
+        };
+        let chip = Box(Modifier::new()
+            .on_click(chip_click)
+            .clip_rounded(Dp(999.0))
+            .background(theme().colors.surface_container_low)
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(10.0),
+                right: Dp(10.0),
+                top: Dp(6.0),
+                bottom: Dp(6.0),
+            }))
+        .child(Text(format::format_timeline_date(
+            epoch,
+            &l10n::text("today"),
+            &l10n::text("yesterday"),
+        ))
+        .size(theme().typography.body_small)
+        .color(theme().colors.on_surface_variant));
         layers.push(
-            Row(Modifier::new()
-                .fill_max_width()
-                .absolute()
-                .offset_top(Dp(8.0))
-                .justify_content(JustifyContent::CENTER))
-            .child(repose_material::material3::TextButton(
-                Modifier::new(),
-                move || date_open.set(Some(epoch)),
-                Default::default(),
-                move || {
-                    Text(format::format_timeline_date(
-                        epoch,
-                        &l10n::text("today"),
-                        &l10n::text("yesterday"),
-                    ))
+            AnimatedVisibility(
+                true,
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .absolute()
+                    .offset_top(Dp(12.0))
+                    .justify_content(JustifyContent::CENTER))
+                .child(chip),
+                AnimatedVisibilityConfig {
+                    key: "timeline:floating-date".to_owned(),
+                    enter: EnterTransition::fade_in()
+                        .and(EnterTransition::scale_in(0.92)),
+                    ..Default::default()
                 },
-            )),
+            ),
         );
     }
     let pins = store.pinned_ids.get();
@@ -1134,10 +1364,22 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     if !oldest_item_id.is_empty() {
         if history_end.get() {
             header.push(
-                Box(Modifier::new().fill_max_width().padding(Dp(8.0))).child(
-                    Text(l10n::text("beginning_of_conversation"))
-                        .size(theme().typography.label_small)
-                        .color(theme().on_surface_variant),
+                Center(Modifier::new().fill_max_width().padding(Dp(8.0))).child(
+                    Box(Modifier::new()
+                        .clip_rounded(Dp(20.0))
+                        .background(theme().colors.surface_container_low)
+                        .border(Dp(1.0), theme().outline.with_alpha_f32(0.5), Dp(20.0))
+                        .padding_values(repose_core::PaddingValues {
+                            left: Dp(16.0),
+                            right: Dp(16.0),
+                            top: Dp(8.0),
+                            bottom: Dp(8.0),
+                        }))
+                    .child(
+                        Text(l10n::text("beginning_of_conversation"))
+                            .size(theme().typography.label_large)
+                            .color(theme().on_surface_variant),
+                    ),
                 ),
             );
         } else {
@@ -1148,10 +1390,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             let p_end = history_end.clone();
             let oldest = oldest_item_id.clone();
             let p_page_label = p_page.clone();
+            let pending = p_page.pending();
             header.push(
-                Box(Modifier::new().fill_max_width().padding(Dp(4.0))).child(
-                    repose_material::material3::TextButton(
-                        Modifier::new(),
+                Center(Modifier::new().fill_max_width().padding(Dp(16.0))).child({
+                    let click = {
+                        let p_page = p_page.clone();
+                        let p_prev = previous_page.clone();
+                        let p_end = history_end.clone();
+                        let p_store = p_store.clone();
+                        let p_room = room_id.clone();
+                        let oldest = oldest_item_id.clone();
                         move || {
                             if p_page.pending()
                                 || p_end.get()
@@ -1161,20 +1409,23 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                             }
                             *p_prev.borrow_mut() = Some(oldest.clone());
                             let room = p_room.clone();
-                            p_page.start(&p_store, move |client| async move {
+                            let store = p_store.clone();
+                            p_page.start(&store, move |client| async move {
                                 client.paginate_backwards(room, 20).await
                             });
-                        },
-                        Default::default(),
-                        move || {
-                            Text(if p_page_label.pending() {
-                                l10n::text("loading")
-                            } else {
-                                l10n::text("load_earlier_messages")
-                            })
-                        },
-                    ),
-                ),
+                        }
+                    };
+                    if pending {
+                        CircularProgressIndicator(None, Default::default())
+                    } else {
+                        OutlinedButton(
+                            Modifier::new(),
+                            click,
+                            Default::default(),
+                            move || Text(l10n::text("load_earlier_messages")),
+                        )
+                    }
+                }),
             );
         }
     }
@@ -1441,18 +1692,20 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             Box(Modifier::new()),
         )
     };
-    let column = Column(Modifier::new().fill_max_size()).child((
-        super::layout::rows(header),
-        ZStack(
-            Modifier::new()
-                .fill_max_width()
-                .weight(1.0)
-                .min_height(Dp::ZERO)
-                .clip_to_bounds(),
-        )
-        .with_children(layers),
-        composer,
-    ));
+    let column = repose_material::material3::Scaffold(
+        move |padding| {
+            Box(Modifier::new().fill_max_size().padding_values(padding)).child(
+                ZStack(Modifier::new().fill_max_size().clip_to_bounds())
+                    .with_children(layers.clone()),
+            )
+        },
+        repose_material::material3::ScaffoldConfig {
+            top_bar: Some(super::layout::rows(header)),
+            bottom_bar: Some(composer),
+            floating_action_button: Some(fab),
+            ..Default::default()
+        },
+    );
 
     ZStack(Modifier::new().fill_max_size()).with_children(vec![
         column,
