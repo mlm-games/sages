@@ -1454,6 +1454,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         );
     }
     let pins = store.pinned_ids.get();
+    let mut live_banner: Option<View> = None;
+    let mut beginning_chip: Option<View> = None;
+    let mut load_row: Option<View> = None;
+    let mut pinned_banner: Option<View> = None;
+    let mut offline_banner: Option<View> = None;
     let mut header = vec![TopAppBar(
         Row(Modifier::new()
             .fill_max_width()
@@ -1512,7 +1517,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 )),
             );
         }
-        header.push(
+        live_banner = Some(
             Row(Modifier::new()
                 .fill_max_width()
                 .background(th.colors.surface_container_low)
@@ -1542,7 +1547,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     }
     if !oldest_item_id.is_empty() {
         if history_end.get() {
-            header.push(
+            beginning_chip = Some(
                 Center(Modifier::new().fill_max_width().padding(Dp(8.0))).child(
                     Box(Modifier::new()
                         .clip_rounded(Dp(20.0))
@@ -1570,7 +1575,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             let oldest = oldest_item_id.clone();
             let p_page_label = p_page.clone();
             let pending = p_page.pending();
-            header.push(
+            load_row = Some(
                 Center(Modifier::new().fill_max_width().padding(Dp(16.0))).child({
                     let click = {
                         let p_page = p_page.clone();
@@ -1656,7 +1661,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 })
                 .collect(),
         );
-        header.push(
+        pinned_banner = Some(
             Row(Modifier::new()
                 .fill_max_width()
                 .background(th.surface_container_low)
@@ -1852,7 +1857,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     );
 
     if store.offline_banner.get().is_some() {
-        header.push(
+        offline_banner = Some(
             Box(Modifier::new()
                 .fill_max_width()
                 .background(th.error_container)
@@ -1860,6 +1865,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .child(Text(l10n::text("offline_queued")).color(th.on_error_container)),
         );
     }
+    let content_header: Vec<View> = [
+        pinned_banner,
+        offline_banner,
+        live_banner,
+        beginning_chip,
+        load_row,
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
 
     let (composer, selection_dialog) = if store.message_selection.get() {
         let (top, bottom, dialog) = selected_message_bars(&store, &room_id, &copy_messages);
@@ -1873,9 +1888,15 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     };
     let column = repose_material::material3::Scaffold(
         move |padding| {
+            let header_views = content_header.clone();
             Box(Modifier::new().fill_max_size().padding_values(padding)).child(
-                ZStack(Modifier::new().fill_max_size().clip_to_bounds())
-                    .with_children(layers.clone()),
+                Column(Modifier::new().fill_max_size()).child((
+                    Column(Modifier::new().fill_max_width()).with_children(header_views),
+                    Box(Modifier::new().weight(1.0)).child(
+                        ZStack(Modifier::new().fill_max_size().clip_to_bounds())
+                            .with_children(layers.clone()),
+                    ),
+                )),
             )
         },
         repose_material::material3::ScaffoldConfig {
