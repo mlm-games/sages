@@ -3,6 +3,7 @@ use std::rc::Rc;
 use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
+use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::*;
 
 use mages_core::{
@@ -317,8 +318,12 @@ fn sender_info_row(
             top: Dp(2.0),
             bottom: Dp(2.0),
         })
+        .clip_rounded(Dp(6.0))
         .then(match on_sender_click {
-            Some(f) => Modifier::new().on_click(move || f()),
+            Some(f) => Modifier::new()
+                .indication(ripple(RippleConfig::default()))
+                .clickable()
+                .on_click(move || f()),
             None => Modifier::new(),
         });
     Row(modifier.align_items(AlignItems::CENTER)).with_children(row_children)
@@ -1074,6 +1079,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         horizontal_alignment
     };
     let bubble = Box(Modifier::new()
+        .min_width(Dp::ZERO)
         .background(container)
         .clip_rounded_radii(bubble_radii(is_mine, args.grouped_prev, args.grouped_next))
         .padding(theme::spacing::MD)
@@ -1115,6 +1121,8 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     };
     column_children.push(
         Row(Modifier::new()
+            .max_width_frac(0.9)
+            .min_width(Dp::ZERO)
             .align_items(AlignItems::CENTER)
             .justify_content(if is_mine {
                 JustifyContent::END
