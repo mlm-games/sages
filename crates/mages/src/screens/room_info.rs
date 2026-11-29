@@ -599,15 +599,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .map(|rule| (join_rule_display(rule), join_rule.as_ref() == Some(rule)))
                 .collect();
             let current = match join_rule.as_ref() {
-                Some(rule @ (RoomJoinRule::Restricted | RoomJoinRule::KnockRestricted)) => {
-                    let count = allowed_spaces.get().len();
-                    let word = if count == 1 { "space" } else { "spaces" };
-                    l10n::text_with(
-                        "join_rule_n_spaces_allowed",
-                        &[&join_rule_room_display(rule), &count.to_string(), word],
-                    )
-                }
-                Some(rule) => join_rule_room_display(rule),
+                Some(rule) => join_rule_subtitle(rule, allowed_spaces.get().len()),
                 None => l10n::text("unknown"),
             };
             let selected_rules = rules.to_vec();
@@ -1186,6 +1178,18 @@ fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + '
     )
 }
 
+fn join_rule_subtitle(rule: &RoomJoinRule, count: usize) -> String {
+    if matches!(rule, RoomJoinRule::Restricted | RoomJoinRule::KnockRestricted) {
+        let word = if count == 1 { "space" } else { "spaces" };
+        l10n::text_with(
+            "join_rule_n_spaces_allowed",
+            &[&join_rule_room_display(rule), &count.to_string(), word],
+        )
+    } else {
+        join_rule_room_display(rule)
+    }
+}
+
 fn join_rule_display(rule: &RoomJoinRule) -> String {
     let key = match rule {
         RoomJoinRule::Public => "public_anyone_can_join",
@@ -1692,4 +1696,20 @@ fn pick_avatar(store: &Store, request: &Request<bool>, room: &str) {
         core.set_room_avatar(room, bytes, mime.to_owned()).await?;
         Ok(false)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restricted_join_rule_counts_allowed_spaces() {
+        let subtitle = join_rule_subtitle(&RoomJoinRule::Restricted, 2);
+        assert!(subtitle.contains('2'));
+        assert!(subtitle.contains("spaces"));
+        assert_eq!(
+            join_rule_subtitle(&RoomJoinRule::Invite, 3),
+            join_rule_room_display(&RoomJoinRule::Invite)
+        );
+    }
 }
