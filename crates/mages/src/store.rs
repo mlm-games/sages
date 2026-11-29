@@ -2116,6 +2116,12 @@ impl Store {
         });
     }
 
+    pub fn mark_room_unread(&self, room_id: &str) {
+        let _ = self.commands.send(Command::MarkUnread {
+            room_id: room_id.to_owned(),
+        });
+    }
+
     pub fn reload_room_timeline(&self, room_id: &str) {
         self.timeline_loading.set(true);
         self.timeline_error.set(None);

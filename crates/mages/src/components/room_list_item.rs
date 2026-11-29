@@ -244,7 +244,7 @@ fn request_preview(store: &Store, mxc: &str) -> Option<repose_core::ImageHandle>
 
 /// mxc ref + image fit for the preview thumbnail of media messages, if any.
 fn preview_thumbnail(
-    store: &Store,
+    store: &std::rc::Rc<Store>,
     entry: &RoomListEntry,
 ) -> Option<(repose_core::ImageHandle, ImageFit)> {
     if !allows_media_previews(store.settings.get().media_previews, entry.is_dm) {
@@ -339,7 +339,7 @@ fn hero_stack(store: &Store, heroes: &[mages_core::RoomHeroInfo]) -> View {
 }
 
 pub fn room_list_item(
-    store: &Store,
+    store: &std::rc::Rc<Store>,
     entry: &RoomListEntry,
     on_click: Rc<dyn Fn()>,
     on_long_click: Option<Rc<dyn Fn()>>,
@@ -665,7 +665,38 @@ pub fn room_list_item(
             .fill_max_width()
             .clickable_ext(true, None, None, move || (*on_click)()),
     };
-    Box(m).child(content)
+    let row = Box(m).child(content);
+    if selection_mode {
+        return row;
+    }
+    let settings = store.settings.get();
+    let unread = entry.messages > 0 || entry.marked_unread || entry.notifications > 0;
+    let action = Rc::new({
+        let store = store.clone();
+        let room = entry.room_id.clone();
+        move |swipe: crate::settings::RoomSwipeAction| {
+            use crate::settings::RoomSwipeAction;
+            match swipe {
+                RoomSwipeAction::MarkRead => store.mark_room_read(&room),
+                RoomSwipeAction::MarkUnread => store.mark_room_unread(&room),
+                RoomSwipeAction::ToggleUnread => {
+                    if unread {
+                        store.mark_room_read(&room);
+                    } else {
+                        store.mark_room_unread(&room);
+                    }
+                }
+                RoomSwipeAction::Nothing => {}
+            }
+        }
+    });
+    crate::components::core::swipe_action_row(
+        &format!("room-swipe:{}", entry.room_id),
+        settings.swipe_right_action,
+        settings.swipe_left_action,
+        action,
+        row,
+    )
 }
 
 pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn()>) -> View {

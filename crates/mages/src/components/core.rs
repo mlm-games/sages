@@ -1,3 +1,4 @@
+use std::rc::Rc;
 use std::time::Duration;
 
 use repose_core::animation::{Easing, RepeatableSpec};
@@ -7,6 +8,7 @@ use repose_material::Icon;
 use repose_material::material3::{
     Badge, BadgeConfig, DividerConfig, HorizontalDivider, Surface, SurfaceConfig,
 };
+use repose_ui::anim::animate_f32_from;
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::*;
 
@@ -307,6 +309,123 @@ pub fn unread_divider() -> View {
     ))
 }
 
+
+/// Horizontal swipe actions for room rows, matching Compose's
+/// `SwipeActionRow`: a colour reveal behind the row and a 72dp threshold.
+pub fn swipe_action_row(
+    key: &str,
+    right: crate::settings::RoomSwipeAction,
+    left: crate::settings::RoomSwipeAction,
+    on_action: Rc<dyn Fn(crate::settings::RoomSwipeAction)>,
+    content: View,
+) -> View {
+    use crate::settings::RoomSwipeAction;
+    let right_enabled = right != RoomSwipeAction::Nothing;
+    let left_enabled = left != RoomSwipeAction::Nothing;
+    if !right_enabled && !left_enabled {
+        return Box(Modifier::new().fill_max_width()).child(content);
+    }
+    let offset = remember_with_key(format!("{key}:offset"), || signal(0f32));
+    let threshold = Dp(72.0).to_px().0 as f32;
+    let cap = threshold * 1.2;
+    let max = if right_enabled { cap } else { 0.0 };
+    let min = if left_enabled { -cap } else { 0.0 };
+
+    let on_drag = {
+        let offset = offset.clone();
+        move |delta: repose_core::Vec2| {
+            let current = offset.get();
+            offset.set((current + delta.x).clamp(min, max));
+        }
+    };
+    let on_end = {
+        let offset = offset.clone();
+        let on_action = on_action.clone();
+        move |_velocity: f32| {
+            let committed = offset.get();
+            let triggered = swipe_action_at(committed, threshold, right_enabled, left_enabled, right, left);
+            offset.set(0.0);
+            if triggered != RoomSwipeAction::Nothing {
+                on_action(triggered);
+            }
+        }
+    };
+
+    let animated = animate_f32_from(
+        format!("{key}:swipe"),
+        0.0,
+        offset.get(),
+        repose_core::animation::AnimationSpec::spring_gentle(),
+    );
+    let progress = (animated.abs() / threshold).clamp(0.0, 1.0);
+    let action = if animated > 0.0 { right } else { left };
+    let (colour, icon, label) = match action {
+        RoomSwipeAction::MarkRead => (theme().primary_container, Symbols::done, "mark_read"),
+        RoomSwipeAction::MarkUnread => (
+            theme().secondary_container,
+            Symbols::mark_email_unread,
+            "mark_as_unread",
+        ),
+        RoomSwipeAction::ToggleUnread => (
+            theme().tertiary_container,
+            Symbols::swap_horiz,
+            "toggle_read_unread",
+        ),
+        RoomSwipeAction::Nothing => (Color::TRANSPARENT, Symbols::done, ""),
+    };
+    let reveal = Row(Modifier::new()
+        .align_items(AlignItems::CENTER)
+        .justify_content(if animated > 0.0 {
+            JustifyContent::FLEX_START
+        } else {
+            JustifyContent::FLEX_END
+        })
+        .padding(Dp(16.0)))
+    .child((
+        Icon(icon)
+            .size(Sp(20.0))
+            .color(colour.with_alpha_f32(progress)),
+        Box(Modifier::new().width(Dp(8.0))),
+        Text(crate::l10n::text(label))
+            .size(theme().typography.label_medium)
+            .color(colour.with_alpha_f32(progress)),
+    ));
+    ZStack(Modifier::new().fill_max_width()).child((
+        Box(Modifier::new()
+            .fill_max_size()
+            .background(colour.with_alpha_f32(progress)))
+        .child(reveal),
+        Box(Modifier::new()
+            .fill_max_width()
+            .translate(animated, 0.0)
+            .draggable_with_config(
+                repose_core::gesture::DragOrientation::horizontal(),
+                || {},
+                on_drag,
+                on_end,
+            ))
+        .child(content),
+    ))
+}
+
+fn swipe_action_at(
+    offset: f32,
+    threshold: f32,
+    right_enabled: bool,
+    left_enabled: bool,
+    right: crate::settings::RoomSwipeAction,
+    left: crate::settings::RoomSwipeAction,
+) -> crate::settings::RoomSwipeAction {
+    use crate::settings::RoomSwipeAction;
+    if offset >= threshold && right_enabled {
+        right
+    } else if offset <= -threshold && left_enabled {
+        left
+    } else {
+        RoomSwipeAction::Nothing
+    }
+}
+
 pub fn list_item_divider() -> View {
     let th = theme();
     HorizontalDivider(DividerConfig {
@@ -322,4 +441,30 @@ pub fn icon_button(symbol: repose_material::Symbol, on_click: impl Fn() + 'stati
         on_click,
         repose_material::material3::IconButtonConfig::default(),
     )
+}
+
+#[cfg(test)]
+mod swipe_action_tests {
+    use super::*;
+    use crate::settings::RoomSwipeAction as Action;
+
+    #[test]
+    fn threshold_decides_the_action() {
+        assert_eq!(
+            swipe_action_at(80.0, 72.0, true, true, Action::MarkRead, Action::MarkUnread),
+            Action::MarkRead
+        );
+        assert_eq!(
+            swipe_action_at(-80.0, 72.0, true, true, Action::MarkRead, Action::MarkUnread),
+            Action::MarkUnread
+        );
+        assert_eq!(
+            swipe_action_at(40.0, 72.0, true, true, Action::MarkRead, Action::MarkUnread),
+            Action::Nothing
+        );
+        assert_eq!(
+            swipe_action_at(80.0, 72.0, false, true, Action::MarkRead, Action::MarkUnread),
+            Action::Nothing
+        );
+    }
 }
