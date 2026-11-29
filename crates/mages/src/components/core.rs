@@ -310,18 +310,26 @@ pub fn unread_divider() -> View {
 }
 
 
-/// Horizontal swipe actions for room rows, matching Compose's
-/// `SwipeActionRow`: a colour reveal behind the row and a 72dp threshold.
-pub fn swipe_action_row(
+/// Visual descriptor for one side of a swipe reveal.
+#[derive(Clone, Copy)]
+pub struct SwipeVisual {
+    pub colour: Color,
+    pub icon: repose_material::Symbol,
+    pub label: &'static str,
+}
+
+/// Generic horizontal swipe reveal: a colour + icon + label behind the row,
+/// a 72dp commit threshold and a spring settle. `on_action` receives `true`
+/// for a right swipe.
+pub fn swipe_row(
     key: &str,
-    right: crate::settings::RoomSwipeAction,
-    left: crate::settings::RoomSwipeAction,
-    on_action: Rc<dyn Fn(crate::settings::RoomSwipeAction)>,
+    right: Option<SwipeVisual>,
+    left: Option<SwipeVisual>,
+    on_action: Rc<dyn Fn(bool)>,
     content: View,
 ) -> View {
-    use crate::settings::RoomSwipeAction;
-    let right_enabled = right != RoomSwipeAction::Nothing;
-    let left_enabled = left != RoomSwipeAction::Nothing;
+    let right_enabled = right.is_some();
+    let left_enabled = left.is_some();
     if !right_enabled && !left_enabled {
         return Box(Modifier::new().fill_max_width()).child(content);
     }
@@ -343,10 +351,11 @@ pub fn swipe_action_row(
         let on_action = on_action.clone();
         move |_velocity: f32| {
             let committed = offset.get();
-            let triggered = swipe_action_at(committed, threshold, right_enabled, left_enabled, right, left);
+            let fired = (committed >= threshold && right_enabled)
+                || (committed <= -threshold && left_enabled);
             offset.set(0.0);
-            if triggered != RoomSwipeAction::Nothing {
-                on_action(triggered);
+            if fired {
+                on_action(committed >= threshold);
             }
         }
     };
@@ -358,21 +367,10 @@ pub fn swipe_action_row(
         repose_core::animation::AnimationSpec::spring_gentle(),
     );
     let progress = (animated.abs() / threshold).clamp(0.0, 1.0);
-    let action = if animated > 0.0 { right } else { left };
-    let (colour, icon, label) = match action {
-        RoomSwipeAction::MarkRead => (theme().primary_container, Symbols::done, "mark_read"),
-        RoomSwipeAction::MarkUnread => (
-            theme().secondary_container,
-            Symbols::mark_email_unread,
-            "mark_as_unread",
-        ),
-        RoomSwipeAction::ToggleUnread => (
-            theme().tertiary_container,
-            Symbols::swap_horiz,
-            "toggle_read_unread",
-        ),
-        RoomSwipeAction::Nothing => (Color::TRANSPARENT, Symbols::done, ""),
-    };
+    let visual = if animated > 0.0 { right } else { left };
+    let (colour, icon, label) = visual
+        .map(|v| (v.colour, v.icon, v.label))
+        .unwrap_or((Color::TRANSPARENT, Symbols::done, ""));
     let reveal = Row(Modifier::new()
         .align_items(AlignItems::CENTER)
         .justify_content(if animated > 0.0 {
@@ -406,6 +404,63 @@ pub fn swipe_action_row(
             ))
         .child(content),
     ))
+}
+
+pub fn message_swipe_visual(
+    action: crate::settings::MessageSwipeAction,
+) -> Option<SwipeVisual> {
+    use crate::settings::MessageSwipeAction;
+    let (icon, label) = match action {
+        MessageSwipeAction::Reply => (Symbols::reply, "reply_action"),
+        MessageSwipeAction::React => (Symbols::add_reaction, "reactions"),
+        MessageSwipeAction::Pin => (Symbols::push_pin, "pin"),
+        MessageSwipeAction::Copy => (Symbols::content_copy, "copy"),
+        MessageSwipeAction::Nothing => return None,
+    };
+    Some(SwipeVisual {
+        colour: theme().primary_container,
+        icon,
+        label,
+    })
+}
+
+/// Room-row swipe actions, matching Compose's `SwipeActionRow`.
+pub fn swipe_action_row(
+    key: &str,
+    right: crate::settings::RoomSwipeAction,
+    left: crate::settings::RoomSwipeAction,
+    on_action: Rc<dyn Fn(crate::settings::RoomSwipeAction)>,
+    content: View,
+) -> View {
+    use crate::settings::RoomSwipeAction;
+    let visual = |action: RoomSwipeAction| match action {
+        RoomSwipeAction::MarkRead => Some(SwipeVisual {
+            colour: theme().primary_container,
+            icon: Symbols::done,
+            label: "mark_read",
+        }),
+        RoomSwipeAction::MarkUnread => Some(SwipeVisual {
+            colour: theme().secondary_container,
+            icon: Symbols::mark_email_unread,
+            label: "mark_as_unread",
+        }),
+        RoomSwipeAction::ToggleUnread => Some(SwipeVisual {
+            colour: theme().tertiary_container,
+            icon: Symbols::swap_horiz,
+            label: "toggle_read_unread",
+        }),
+        RoomSwipeAction::Nothing => None,
+    };
+    let (right_action, left_action) = (right, left);
+    swipe_row(
+        key,
+        visual(right),
+        visual(left),
+        Rc::new(move |is_right| {
+            on_action(if is_right { right_action } else { left_action });
+        }),
+        content,
+    )
 }
 
 fn swipe_action_at(
@@ -466,5 +521,15 @@ mod swipe_action_tests {
             swipe_action_at(80.0, 72.0, false, true, Action::MarkRead, Action::MarkUnread),
             Action::Nothing
         );
+    }
+
+    #[test]
+    fn message_swipe_actions_have_a_reveal() {
+        use crate::settings::MessageSwipeAction as MessageAction;
+        assert!(message_swipe_visual(MessageAction::Reply).is_some());
+        assert!(message_swipe_visual(MessageAction::React).is_some());
+        assert!(message_swipe_visual(MessageAction::Pin).is_some());
+        assert!(message_swipe_visual(MessageAction::Copy).is_some());
+        assert!(message_swipe_visual(MessageAction::Nothing).is_none());
     }
 }

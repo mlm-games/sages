@@ -405,8 +405,10 @@ pub(super) fn message_row(
     } else {
         message_bubble(store.clone(), m, &args)
     };
-    if store.message_selection.get() && !event_id.is_empty() {
+    let bubble = if store.message_selection.get() && !event_id.is_empty() {
         let selected = store.selected_messages.get().contains(&event_id);
+        let select_store = store.clone();
+        let select_id = event_id.clone();
         ZStack(Modifier::new().fill_max_width().background(if selected {
             theme().primary.with_alpha_f32(0.14)
         } else {
@@ -417,11 +419,53 @@ pub(super) fn message_row(
             Box(Modifier::new()
                 .fill_max_size()
                 .absolute()
-                .on_click(move || store.toggle_message_selection(&event_id))),
+                .on_click(move || select_store.toggle_message_selection(&select_id))),
         ))
     } else {
         bubble
+    };
+    if store.message_selection.get() || event_id.is_empty() {
+        return bubble;
     }
+    use crate::settings::MessageSwipeAction;
+    let settings = store.settings.get();
+    let right = settings.message_swipe_right_action;
+    let left = settings.message_swipe_left_action;
+    let visual = crate::components::core::message_swipe_visual;
+    let action = Rc::new({
+        let store = store.clone();
+        let event = m.clone();
+        let room = room_id.clone();
+        let id = event_id.clone();
+        move |is_right: bool| {
+            let action = if is_right { right } else { left };
+            match action {
+                MessageSwipeAction::Reply => store.reply_to.set(Some(event.clone())),
+                MessageSwipeAction::React => store.message_actions.set(Some(event.clone())),
+                MessageSwipeAction::Pin => {
+                    let pinned = store.pinned_ids.get().contains(&id);
+                    let _ = store.commands.send(Command::PinEvent {
+                        room_id: room.clone(),
+                        event_id: id.clone(),
+                        pin: !pinned,
+                    });
+                }
+                MessageSwipeAction::Copy => {
+                    if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                        let _ = clipboard.set_text(event.body.clone());
+                    }
+                }
+                MessageSwipeAction::Nothing => {}
+            }
+        }
+    });
+    crate::components::core::swipe_row(
+        &format!("message-swipe:{event_id}"),
+        visual(right),
+        visual(left),
+        action,
+        bubble,
+    )
 }
 
 pub(super) fn selected_message_bars(
