@@ -1048,6 +1048,7 @@ fn rooms_top_bar(
         },
         OutlinedTextFieldConfig {
             placeholder: Some(l10n::text("search_rooms")),
+            center_placeholder_when_empty: true,
             shape_radius: Some(th.shapes.large),
             single_line: true,
             leading_icon: Some(Icon(Symbols::search).size(Sp(20.0))),

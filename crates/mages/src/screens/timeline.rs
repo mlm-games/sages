@@ -506,6 +506,7 @@ pub(super) fn message_row(
         visual(left),
         action,
         bubble,
+        true,
     )
 }
 

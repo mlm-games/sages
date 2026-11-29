@@ -336,6 +336,7 @@ pub fn swipe_row(
     left: Option<SwipeVisual>,
     on_action: Rc<dyn Fn(bool)>,
     content: View,
+    icon_only: bool,
 ) -> View {
     let right_enabled = right.is_some();
     let left_enabled = left.is_some();
@@ -380,28 +381,49 @@ pub fn swipe_row(
     let (colour, icon, label) = visual
         .map(|v| (v.colour, v.icon, v.label))
         .unwrap_or((Color::TRANSPARENT, Symbols::done, ""));
-    let reveal = Row(Modifier::new()
-        .align_items(AlignItems::CENTER)
-        .justify_content(if animated > 0.0 {
-            JustifyContent::FLEX_START
-        } else {
-            JustifyContent::FLEX_END
-        })
-        .padding(Dp(16.0)))
-    .child((
-        Icon(icon)
-            .size(Sp(20.0))
-            .color(colour.with_alpha_f32(progress)),
-        Box(Modifier::new().width(Dp(8.0))),
-        Text(crate::l10n::text(label))
-            .size(theme().typography.label_medium)
-            .color(colour.with_alpha_f32(progress)),
-    ));
-    ZStack(Modifier::new().fill_max_width()).child((
+    let reveal = if icon_only {
+        Box(Modifier::new()
+            .fill_max_width()
+            .padding(Dp(16.0))
+            .align_items(if animated > 0.0 {
+                AlignItems::START
+            } else {
+                AlignItems::END
+            }))
+        .child(
+            Icon(icon)
+                .size(Sp(24.0))
+                .color(colour.with_alpha_f32(progress)),
+        )
+    } else {
+        Row(Modifier::new()
+            .align_items(AlignItems::CENTER)
+            .justify_content(if animated > 0.0 {
+                JustifyContent::FLEX_START
+            } else {
+                JustifyContent::FLEX_END
+            })
+            .padding(Dp(16.0)))
+        .child((
+            Icon(icon)
+                .size(Sp(20.0))
+                .color(colour.with_alpha_f32(progress)),
+            Box(Modifier::new().width(Dp(8.0))),
+            Text(crate::l10n::text(label))
+                .size(theme().typography.label_medium)
+                .color(colour.with_alpha_f32(progress)),
+        ))
+    };
+    let behind = if icon_only {
+        reveal
+    } else {
         Box(Modifier::new()
             .fill_max_size()
             .background(colour.with_alpha_f32(progress)))
-        .child(reveal),
+        .child(reveal)
+    };
+    ZStack(Modifier::new().fill_max_width()).child((
+        behind,
         Box(Modifier::new()
             .fill_max_width()
             .translate(animated, 0.0)
@@ -427,7 +449,7 @@ pub fn message_swipe_visual(
         MessageSwipeAction::Nothing => return None,
     };
     Some(SwipeVisual {
-        colour: theme().primary_container,
+        colour: theme().primary,
         icon,
         label,
     })
@@ -469,6 +491,7 @@ pub fn swipe_action_row(
             on_action(if is_right { right_action } else { left_action });
         }),
         content,
+        false,
     )
 }
 
