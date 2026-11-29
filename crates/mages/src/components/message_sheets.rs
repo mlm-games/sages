@@ -1249,7 +1249,7 @@ pub fn seen_by_chip(
     let mut avatars: Vec<View> = Vec::new();
     let show_avatars = store.settings.get().show_read_receipt_avatars;
     for (index, entry) in shown.iter().enumerate().filter(|_| show_avatars) {
-        let offset = 6.0 * index as f32;
+        let offset = 4.0 * index as f32;
         let name = entry
             .display_name
             .clone()
@@ -1259,7 +1259,7 @@ pub fn seen_by_chip(
                 &store,
                 &name,
                 entry.avatar_url.as_deref(),
-                Dp(20.0),
+                Dp(16.0),
                 th.surface_container_high,
                 th.on_surface,
             )),
@@ -1276,7 +1276,7 @@ pub fn seen_by_chip(
         .collect();
     let mut text_children: Vec<View> = vec![
         Row(Modifier::new().width(if show_avatars {
-            Dp(20.0 + 12.0 * shown.len().saturating_sub(1) as f32)
+            Dp(16.0 + 8.0 * shown.len().saturating_sub(1) as f32)
         } else {
             Dp::ZERO
         }))
@@ -1291,32 +1291,25 @@ pub fn seen_by_chip(
         text_children.push(
             Text(format!("+{overflow}"))
                 .size(th.typography.label_small)
-                .color(th.on_surface_variant.with_alpha_f32(0.7)),
+                .color(th.on_surface_variant.with_alpha_f32(0.8)),
         );
     }
 
-    Surface(
-        SurfaceConfig {
-            color: th.surface_container_low,
-            shape_radius: Dp(14.0),
-            modifier: Modifier::new()
-                .margin(theme::spacing::XS)
-                .clip_rounded(Dp(14.0))
-                .on_click(move || on_click()),
-            ..Default::default()
-        },
-        || {
-            Row(Modifier::new()
-                .padding_values(repose_core::PaddingValues {
-                    left: Dp(10.0),
-                    right: Dp(10.0),
-                    top: Dp(6.0),
-                    bottom: Dp(6.0),
-                })
-                .align_items(AlignItems::CENTER)
-                .gap(Dp(8.0)))
-            .with_children(text_children)
-        },
+    Box(Modifier::new()
+        .clip_rounded(Dp(10.0))
+        .padding(Dp(2.0))
+        .on_click(move || on_click()))
+    .child(
+        Row(Modifier::new()
+            .padding_values(repose_core::PaddingValues {
+                left: theme::spacing::LG,
+                right: theme::spacing::LG,
+                top: Dp(2.0),
+                bottom: Dp(2.0),
+            })
+            .align_items(AlignItems::CENTER)
+            .gap(Dp(4.0)))
+        .with_children(text_children),
     )
 }
 
