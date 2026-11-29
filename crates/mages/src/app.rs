@@ -308,6 +308,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.read_receipts.set(None);
                 }
             }
+            Event::LiveLocationShares { shares, .. } => {
+                store.live_location.set(shares);
+            }
             Event::TypingUsers { room_id, users } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
                     store.typing_users.set(users);

@@ -154,6 +154,14 @@ mod tests {
     use crate::settings::HideInRoomsMode as Mode;
 
     #[test]
+    #[test]
+    fn live_location_banner_label_uses_plural_form() {
+        let single = live_location_label(1, "Alice");
+        assert!(single.contains("Alice"));
+        let many = live_location_label(3, "Alice");
+        assert!(many.contains('3'));
+    }
+
     fn system_event_visibility_matches_compose_rules() {
         assert!(!visibility_mode_matches(Mode::Never, false, true));
         assert!(visibility_mode_matches(Mode::PublicRooms, false, true));
@@ -752,6 +760,14 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
         },
         content,
     )
+}
+
+fn live_location_label(count: usize, name: &str) -> String {
+    if count == 1 {
+        l10n::text_with("banner_is_sharing", &[name])
+    } else {
+        l10n::text_with("banner_people_sharing", &[&count.to_string()])
+    }
 }
 
 pub fn timeline_screen(store: Rc<Store>) -> View {
@@ -1470,6 +1486,60 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         ],
         TopAppBarConfig::default(),
     )];
+    let live_shares: Vec<_> = store
+        .live_location
+        .get()
+        .into_iter()
+        .filter(|share| share.is_live)
+        .collect();
+    if !live_shares.is_empty() {
+        let th = theme();
+        let name = live_shares
+            .first()
+            .map(|share| format::format_display_name(&share.user_id))
+            .unwrap_or_default();
+        let label = live_location_label(live_shares.len(), &name);
+        let mut avatars: Vec<View> = Vec::new();
+        for (index, share) in live_shares.iter().take(3).enumerate() {
+            avatars.push(
+                Box(Modifier::new().offset_left(Dp(-8.0 * index as f32))).child(avatar(
+                    &store,
+                    &format::format_display_name(&share.user_id),
+                    None,
+                    Dp(24.0),
+                    th.primary_container,
+                    th.on_primary_container,
+                )),
+            );
+        }
+        header.push(
+            Row(Modifier::new()
+                .fill_max_width()
+                .background(th.colors.surface_container_low)
+                .padding_values(crate::components::core::pad_hv(
+                    crate::theme::spacing::LG,
+                    crate::theme::spacing::SM,
+                ))
+                .gap(crate::theme::spacing::SM)
+                .align_items(AlignItems::CENTER))
+            .child((
+                Icon(Symbols::my_location)
+                    .size(Sp(24.0))
+                    .color(th.colors.on_secondary_container),
+                Row(Modifier::new()).with_children(avatars),
+                Column(Modifier::new().weight(1.0)).child(
+                    Text(label)
+                        .size(th.typography.body_small)
+                        .color(th.colors.on_secondary_container)
+                        .max_lines(2)
+                        .overflow_ellipsize(),
+                ),
+                icon_button(Symbols::map, move || {
+                    crate::app::show_snackbar(l10n::text("live_location_web_foreground_desc"))
+                }),
+            )),
+        );
+    }
     if !oldest_item_id.is_empty() {
         if history_end.get() {
             header.push(

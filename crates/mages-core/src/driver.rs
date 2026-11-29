@@ -15,7 +15,7 @@ use tracing::{info, warn};
 use crate::CoreClient;
 use crate::observe::drive_timeline;
 use crate::platform;
-use crate::types::{RoomListEntry, TimelineDiffKind, TimelineObserver};
+use crate::types::{LiveLocationObserver, LiveLocationShareInfo, RoomListEntry, TimelineDiffKind, TimelineObserver};
 
 pub enum RoomListUpdate {
     Reset(Vec<RoomListEntry>),
@@ -267,4 +267,49 @@ pub async fn run_typing(
         }
     }
     drop(subscription_guard);
+}
+
+/// Live-location shares forwarded as a full snapshot on every change.
+pub struct LiveLocationUpdate {
+    pub room_id: String,
+    pub shares: Vec<LiveLocationShareInfo>,
+}
+
+struct LiveLocationForwarder {
+    room_id: String,
+    tx: Sender<LiveLocationUpdate>,
+    guard: SessionGuard,
+}
+
+impl LiveLocationObserver for LiveLocationForwarder {
+    fn on_update(&self, shares: Vec<LiveLocationShareInfo>) {
+        if self.guard.is_current()
+            && self
+                .tx
+                .send(LiveLocationUpdate {
+                    room_id: self.room_id.clone(),
+                    shares,
+                })
+                .is_err()
+        {
+            // Receiver gone; the driver will end on the next stream event.
+        }
+    }
+}
+
+pub async fn run_live_location(
+    core: Arc<CoreClient>,
+    room_id: String,
+    tx: Sender<LiveLocationUpdate>,
+    guard: SessionGuard,
+) {
+    let Ok(parsed) = OwnedRoomId::try_from(room_id.as_str()) else {
+        return;
+    };
+    let forwarder = Arc::new(LiveLocationForwarder {
+        room_id,
+        tx,
+        guard,
+    });
+    core.drive_live_location(&parsed, forwarder).await;
 }

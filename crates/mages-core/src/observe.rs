@@ -153,7 +153,7 @@ impl CoreClient {
         }
     }
 
-    pub(crate) async fn drive_live_location(
+    pub async fn drive_live_location(
         &self,
         room_id: &OwnedRoomId,
         obs: Arc<dyn LiveLocationObserver>,

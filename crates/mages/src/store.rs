@@ -9,7 +9,7 @@ use repose_core::signal::signal;
 use serde::{Deserialize, Serialize};
 
 use mages_core::driver::{
-    RoomListUpdate, SessionGuard, SyncStateUpdate, TimelineUpdate, TypingUpdate, run_room_list,
+    LiveLocationUpdate, RoomListUpdate, SessionGuard, SyncStateUpdate, TimelineUpdate, TypingUpdate, run_room_list,
     run_sync_state, run_thread_timeline, run_timeline, run_typing,
 };
 use mages_core::qr_login::{QrLoginEvent, QrLoginSession, QrMatrix};
@@ -576,6 +576,10 @@ pub enum Event {
         room_id: String,
         users: Vec<String>,
     },
+    LiveLocationShares {
+        room_id: String,
+        shares: Vec<mages_core::LiveLocationShareInfo>,
+    },
     PinnedReady {
         room_id: String,
         ids: Vec<String>,
@@ -1051,6 +1055,7 @@ pub struct Store {
     pub active_room_name: Signal<String>,
     pub message_text: Signal<String>,
     pub typing_users: Signal<Vec<String>>,
+    pub live_location: Signal<Vec<mages_core::LiveLocationShareInfo>>,
     pub reply_to: Signal<Option<MessageEvent>>,
     pub editing: Signal<Option<MessageEvent>>,
     pub message_actions: Signal<Option<MessageEvent>>,
@@ -1207,6 +1212,7 @@ impl Store {
             active_room_name: signal(String::new()),
             message_text: signal(String::new()),
             typing_users: signal(Vec::new()),
+            live_location: signal(Vec::new()),
             reply_to: signal(None),
             editing: signal(None),
             message_actions: signal(None),
@@ -2351,6 +2357,30 @@ fn start_room_list(
     );
 }
 
+fn start_live_location(
+    core: &Arc<CoreClient>,
+    room_id: String,
+    tx: &EventSender,
+    guard: SessionGuard,
+) -> tokio::task::JoinHandle<()> {
+    let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<LiveLocationUpdate>();
+    let core2 = core.clone();
+    let forward_guard = guard.clone();
+    let task = tokio::spawn(async move {
+        mages_core::driver::run_live_location(core2, room_id, upd_tx, guard).await;
+    });
+    start_forwarder(
+        upd_rx,
+        |upd| Event::LiveLocationShares {
+            room_id: upd.room_id,
+            shares: upd.shares,
+        },
+        tx.clone(),
+        forward_guard,
+    );
+    task
+}
+
 fn start_typing(
     core: &Arc<CoreClient>,
     room_id: String,
@@ -2744,6 +2774,7 @@ async fn background(
     let mut session_guard: Option<SessionGuard> = restored.as_ref().map(|(_, _, g)| g.clone());
     let mut session: Option<(String, Arc<CoreClient>)> = restored.map(|(id, core, _)| (id, core));
     let mut thread_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut live_task: Option<tokio::task::JoinHandle<()>> = None;
     let mut timeline_tasks: Option<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>)> =
         None;
     let mut qr_session: Option<(String, QrLoginSession)> = None;
@@ -3205,10 +3236,15 @@ async fn background(
                     timeline.abort();
                     typing.abort();
                 }
+                if let Some(task) = live_task.take() {
+                    task.abort();
+                }
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let timeline = start_timeline(core, room_id.clone(), &tx, guard.clone());
-                    let typing = start_typing(core, room_id, &tx, guard.clone());
+                    let typing = start_typing(core, room_id.clone(), &tx, guard.clone());
+                    let live = start_live_location(core, room_id, &tx, guard.clone());
                     timeline_tasks = Some((timeline, typing));
+                    live_task = Some(live);
                 } else {
                     let _ = tx.send(Event::TimelineFailed {
                         room_id,
