@@ -260,9 +260,7 @@ pub fn day_divider(text: String, on_click: impl Fn() + 'static) -> View {
             .height(Dp(1.0))
             .background(th.outline_variant)),
         Box(Modifier::new()
-            .clip_rounded(Dp(10.0))
-            .background(th.surface_container_low)
-            .padding_values(pad_hv(Dp(12.0), Dp(4.0)))
+            .padding_values(pad_hv(theme::spacing::SM, Dp(0.0)))
             .on_click(on_click))
         .child(
             Text(text)
