@@ -190,18 +190,6 @@ pub fn format_typing_text(users: &[String]) -> String {
     }
 }
 
-pub fn format_seen_by(names: &[String]) -> String {
-    match names.len() {
-        0 => String::new(),
-        1 => l10n::text_with("seen_by_one", &[names[0].as_str()]),
-        2 => l10n::text_with("seen_by_two", &[names[0].as_str(), names[1].as_str()]),
-        n => l10n::text_with(
-            "seen_by_many",
-            &[names[0].as_str(), names[1].as_str(), &(n - 2).to_string()],
-        ),
-    }
-}
-
 pub fn format_timeline_date(epoch_ms: u64, today_label: &str, yesterday_label: &str) -> String {
     let dt = local_datetime(epoch_ms);
     let today = Local::now().date_naive();

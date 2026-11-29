@@ -1321,11 +1321,13 @@ pub fn seen_by_chip(
     on_click: Rc<dyn Fn()>,
 ) -> View {
     let th = theme();
+    if !store.settings.get().show_read_receipt_avatars {
+        return Box(Modifier::new());
+    }
     let shown: Vec<_> = entries.iter().take(3).cloned().collect();
     let overflow = entries.len().saturating_sub(shown.len());
     let mut avatars: Vec<View> = Vec::new();
-    let show_avatars = store.settings.get().show_read_receipt_avatars;
-    for (index, entry) in shown.iter().enumerate().filter(|_| show_avatars) {
+    for (index, entry) in shown.iter().enumerate() {
         let offset = 4.0 * index as f32;
         let name = entry
             .display_name
@@ -1342,28 +1344,10 @@ pub fn seen_by_chip(
             )),
         );
     }
-    let names: Vec<String> = entries
-        .iter()
-        .map(|entry| {
-            entry
-                .display_name
-                .clone()
-                .unwrap_or_else(|| entry.user_id.clone())
-        })
-        .collect();
-    let mut text_children: Vec<View> = vec![
-        Row(Modifier::new().width(if show_avatars {
-            Dp(16.0 + 8.0 * shown.len().saturating_sub(1) as f32)
-        } else {
-            Dp::ZERO
-        }))
-        .with_children(avatars),
-        Text(format::format_seen_by(&names))
-            .size(th.typography.label_small)
-            .color(th.on_surface_variant)
-            .max_lines(1)
-            .overflow_ellipsize(),
-    ];
+    let mut text_children: Vec<View> = vec![Row(
+        Modifier::new().width(Dp(16.0 + 8.0 * shown.len().saturating_sub(1) as f32)),
+    )
+    .with_children(avatars)];
     if overflow > 0 {
         text_children.push(
             Text(format!("+{overflow}"))

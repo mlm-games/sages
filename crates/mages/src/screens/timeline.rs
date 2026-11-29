@@ -973,10 +973,17 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             let prev = index.checked_sub(1).map(|i| &messages[i]);
             let date = format::format_date(m.timestamp_ms);
             let day = prev.is_none_or(|p| format::format_date(p.timestamp_ms) != date);
-            let unread = last_read
-                .is_some_and(|t| m.timestamp_ms > t && prev.is_some_and(|p| p.timestamp_ms <= t));
+            let is_from_me = me.as_deref() == Some(m.sender.as_str());
+            let prev_is_from_me = prev.is_some_and(|p| me.as_deref() == Some(p.sender.as_str()));
+            let unread = !is_from_me
+                && last_read.is_some_and(|t| {
+                    m.timestamp_ms > t
+                        && (prev.is_none()
+                            || prev_is_from_me
+                            || prev.is_some_and(|p| p.timestamp_ms <= t))
+                });
             (
-                me.as_deref() == Some(m.sender.as_str()),
+                is_from_me,
                 grouped_prev && !day,
                 grouped_next,
                 day,
@@ -1274,7 +1281,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     if is_dm {
                         Some(l10n::text_with(
                             "seen",
-                            &[&format::format_time(m.timestamp_ms, false)],
+                            &[&format::format_time(
+                                m.timestamp_ms,
+                                render_store.settings.get().use_24_hour_time,
+                            )],
                         ))
                     } else {
                         let store = render_store.clone();
@@ -1658,8 +1668,15 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let jump = store.clone();
         let room = room_id.clone();
         let show_all = store.clone();
+        let visible_pins = pins.len().min(3);
+        let first_visible_pin = pins.len().saturating_sub(3);
+        let shown_pins = if active_pin >= first_visible_pin {
+            visible_pins
+        } else {
+            visible_pins.min(active_pin + 1)
+        };
         let indicators = Column(Modifier::new().gap(Dp(2.0))).with_children(
-            (pins.len().saturating_sub(3)..pins.len())
+            (first_visible_pin..pins.len())
                 .map(|index| {
                     let select = pin_index.clone();
                     Box(Modifier::new()
@@ -1670,7 +1687,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         .width(Dp(2.0))
                         .fill_max_height()
                         .clip_rounded(Dp(1.0))
-                        .background(if index == active_pin {
+                        .background(if index == active_pin || index - first_visible_pin < shown_pins {
                             th.primary
                         } else {
                             th.outline_variant

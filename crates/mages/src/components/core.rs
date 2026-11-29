@@ -253,21 +253,30 @@ pub fn day_divider(text: String, on_click: impl Fn() + 'static) -> View {
     let th = theme();
     Row(Modifier::new()
         .fill_max_width()
-        .padding_values(pad_v(theme::spacing::SM))
+        .padding_values(pad_hv(theme::spacing::XXL, theme::spacing::LG))
         .align_items(AlignItems::CENTER)
-        .gap(theme::spacing::SM))
+        .gap(theme::spacing::MD))
     .child((
         Box(Modifier::new()
             .flex_grow(1.0)
             .height(Dp(1.0))
             .background(th.outline_variant)),
-        Box(Modifier::new()
-            .padding_values(pad_hv(theme::spacing::SM, Dp(0.0)))
-            .on_click(on_click))
-        .child(
-            Text(text)
-                .size(th.typography.label_small)
-                .color(th.on_surface_variant),
+        Surface(
+            SurfaceConfig {
+                color: th.colors.surface_container_low,
+                shape_radius: th.shapes.small,
+                ..Default::default()
+            },
+            || {
+                Box(Modifier::new()
+                    .on_click(on_click)
+                    .padding_values(pad_hv(theme::spacing::MD, Dp(4.0))))
+                .child(
+                    Text(text)
+                        .size(th.typography.label_small)
+                        .color(th.on_surface_variant),
+                )
+            },
         ),
         Box(Modifier::new()
             .flex_grow(1.0)
