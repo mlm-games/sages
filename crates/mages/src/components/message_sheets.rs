@@ -5,7 +5,8 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    AlertDialog, AlertDialogConfig, Button, ButtonConfig, DialogState, HorizontalDivider, ListItem,
+    AlertDialog, AlertDialogConfig, Button, ButtonConfig, CircularProgressIndicator, DialogState,
+    HorizontalDivider, ListItem,
     ListItemConfig, ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig, SheetState,
     Surface, SurfaceConfig, TextButton,
 };
@@ -955,6 +956,26 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
     let state = remember_with_key("room:message_info", || SheetState::new(Dp(320.0)));
     let snapshot = store.message_info.get();
     sync_sheet_request(&state, snapshot.is_some(), || store.message_info.set(None));
+    let readers = remember_with_key(
+        "room:message_info:readers",
+        crate::request::Request::<Vec<mages_core::SeenByEntry>>::new,
+    );
+    let readers_key = remember_with_key("room:message_info:readers-key", || {
+        std::cell::RefCell::new(None::<(String, String)>)
+    });
+    if let Some(event) = snapshot.as_ref() {
+        if !event.event_id.is_empty() {
+            let key = (event.room_id.clone(), event.event_id.clone());
+            if readers_key.borrow().as_ref() != Some(&key) && !readers.pending() {
+                *readers_key.borrow_mut() = Some(key.clone());
+                let (room, id) = key;
+                readers.start(&store, move |client| async move {
+                    client.seen_by_for_event(room, id, 20).await
+                });
+            }
+        }
+    }
+    let readers_state = readers.value();
     let th = theme();
     let section = |title, children| {
         let mut rows = vec![Text(l10n::text(title)).size(th.typography.title_medium)];
@@ -1138,6 +1159,62 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                 .collect()
         };
         children.push(section("reactions", reactions));
+
+        let reader_rows: Vec<View> = if readers.pending() && readers_state.is_none() {
+            vec![
+                Row(Modifier::new()
+                    .align_items(AlignItems::CENTER)
+                    .gap(theme::spacing::MD))
+                .child((
+                    CircularProgressIndicator(None, Default::default()),
+                    Text(l10n::text("loading_read_receipts"))
+                        .size(th.typography.body_medium)
+                        .color(th.on_surface_variant),
+                )),
+            ]
+        } else {
+            match readers_state.as_ref() {
+                Some(Err(error)) => {
+                    let retry_key = readers_key.clone();
+                    vec![
+                        Text(if error.is_empty() {
+                            l10n::text("failed_to_load_read_receipts")
+                        } else {
+                            error.clone()
+                        })
+                        .size(th.typography.body_medium)
+                        .color(th.error),
+                        TextButton(
+                            Modifier::new(),
+                            move || {
+                                *retry_key.borrow_mut() = None;
+                            },
+                            Default::default(),
+                            || Text(l10n::text("retry")),
+                        ),
+                    ]
+                }
+                Some(Ok(entries)) if entries.is_empty() => {
+                    vec![Text(l10n::text("no_read_receipts_yet"))
+                        .size(th.typography.body_medium)
+                        .color(th.on_surface_variant)]
+                }
+                Some(Ok(entries)) => entries
+                    .iter()
+                    .map(|entry| {
+                        let name = entry
+                            .display_name
+                            .clone()
+                            .unwrap_or_else(|| entry.user_id.clone());
+                        Text(name).size(th.typography.body_medium)
+                    })
+                    .collect(),
+                None => vec![Text(l10n::text("no_read_receipts_yet"))
+                    .size(th.typography.body_medium)
+                    .color(th.on_surface_variant)],
+            }
+        };
+        children.push(section("read_receipts", reader_rows));
         if let Some(json) = event.raw_json {
             children.push(section(
                 "raw_json",
