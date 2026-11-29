@@ -1134,17 +1134,104 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .last()
         .map(|message| message.item_id.clone())
         .unwrap_or_default();
+    let mut beginning_chip: Option<View> = None;
+    let mut load_row: Option<View> = None;
+    if !oldest_item_id.is_empty() {
+        if history_end.get() {
+            beginning_chip = Some(
+                Center(Modifier::new().fill_max_width().padding(Dp(8.0))).child(
+                    Box(Modifier::new()
+                        .clip_rounded(Dp(20.0))
+                        .background(theme().colors.surface_container_low)
+                        .border(Dp(1.0), theme().outline.with_alpha_f32(0.5), Dp(20.0))
+                        .padding_values(repose_core::PaddingValues {
+                            left: Dp(16.0),
+                            right: Dp(16.0),
+                            top: Dp(8.0),
+                            bottom: Dp(8.0),
+                        }))
+                    .child(
+                        Text(l10n::text("beginning_of_conversation"))
+                            .size(theme().typography.label_large)
+                            .color(theme().on_surface_variant),
+                    ),
+                ),
+            );
+        } else {
+            let p_page = page.clone();
+            let p_store = store.clone();
+            let p_room = room_id.clone();
+            let p_prev = previous_page.clone();
+            let p_end = history_end.clone();
+            let oldest = oldest_item_id.clone();
+            let p_page_label = p_page.clone();
+            let pending = p_page.pending();
+            load_row = Some(
+                Center(Modifier::new().fill_max_width().padding(Dp(16.0))).child({
+                    let click = {
+                        let p_page = p_page.clone();
+                        let p_prev = previous_page.clone();
+                        let p_end = history_end.clone();
+                        let p_store = p_store.clone();
+                        let p_room = room_id.clone();
+                        let oldest = oldest_item_id.clone();
+                        move || {
+                            if p_page.pending()
+                                || p_end.get()
+                                || p_prev.borrow().as_ref() == Some(&oldest)
+                            {
+                                return;
+                            }
+                            *p_prev.borrow_mut() = Some(oldest.clone());
+                            let room = p_room.clone();
+                            let store = p_store.clone();
+                            p_page.start(&store, move |client| async move {
+                                client.paginate_backwards(room, 20).await
+                            });
+                        }
+                    };
+                    if pending {
+                        CircularProgressIndicator(None, Default::default())
+                    } else {
+                        OutlinedButton(
+                            Modifier::new(),
+                            click,
+                            Default::default(),
+                            move || Text(l10n::text("load_earlier_messages")),
+                        )
+                    }
+                }),
+            );
+        }
+    }
+    let history_banner = if history_end.get() {
+        beginning_chip.clone()
+    } else {
+        load_row.clone()
+    };
+    let mut list_items: Vec<Option<MessageEvent>> = messages.iter().cloned().map(Some).collect();
+    if history_banner.is_some() {
+        list_items.push(None);
+    }
+    let banner_view = history_banner.clone();
     let timeline = LazyColumn(
-        messages,
-        move |m: &MessageEvent| {
-            sizes
+        list_items,
+        move |item: &Option<MessageEvent>| match item {
+            Some(m) => sizes
                 .borrow()
                 .get(&stable_u64(&m.item_id))
                 .copied()
-                .unwrap_or(76.0)
+                .unwrap_or(76.0),
+            None => 76.0,
         },
-        |m: &MessageEvent| stable_u64(&m.item_id),
-        move |m: MessageEvent, index: usize| {
+        |item: &Option<MessageEvent>| match item {
+            Some(m) => stable_u64(&m.item_id),
+            None => stable_u64("timeline:history-banner"),
+        },
+        move |item: Option<MessageEvent>, index: usize| {
+            let Some(m) = item else {
+                return banner_view.clone().unwrap_or_else(|| Box(Modifier::new()));
+            };
             let (mine, prev, next, day, unread) = grouping[index];
             let mut nodes = Vec::new();
             if day {
@@ -1455,8 +1542,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     }
     let pins = store.pinned_ids.get();
     let mut live_banner: Option<View> = None;
-    let mut beginning_chip: Option<View> = None;
-    let mut load_row: Option<View> = None;
     let mut pinned_banner: Option<View> = None;
     let mut offline_banner: Option<View> = None;
     let mut header = vec![TopAppBar(
@@ -1476,6 +1561,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         None,
         Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
         vec![
+            icon_button(Symbols::videocam, {
+                let store = store.clone();
+                move || store.start_fake_call()
+            }),
             icon_button(Symbols::info, move || {
                 info.push_route(Route::RoomInfo {
                     room_id: info_id.clone(),
@@ -1483,10 +1572,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             }),
             icon_button(Symbols::search, move || {
                 search.open_room_search(search_id.clone())
-            }),
-            icon_button(Symbols::videocam, {
-                let store = store.clone();
-                move || store.start_fake_call()
             }),
         ],
         TopAppBarConfig::default(),
@@ -1544,74 +1629,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 }),
             )),
         );
-    }
-    if !oldest_item_id.is_empty() {
-        if history_end.get() {
-            beginning_chip = Some(
-                Center(Modifier::new().fill_max_width().padding(Dp(8.0))).child(
-                    Box(Modifier::new()
-                        .clip_rounded(Dp(20.0))
-                        .background(theme().colors.surface_container_low)
-                        .border(Dp(1.0), theme().outline.with_alpha_f32(0.5), Dp(20.0))
-                        .padding_values(repose_core::PaddingValues {
-                            left: Dp(16.0),
-                            right: Dp(16.0),
-                            top: Dp(8.0),
-                            bottom: Dp(8.0),
-                        }))
-                    .child(
-                        Text(l10n::text("beginning_of_conversation"))
-                            .size(theme().typography.label_large)
-                            .color(theme().on_surface_variant),
-                    ),
-                ),
-            );
-        } else {
-            let p_page = page.clone();
-            let p_store = store.clone();
-            let p_room = room_id.clone();
-            let p_prev = previous_page.clone();
-            let p_end = history_end.clone();
-            let oldest = oldest_item_id.clone();
-            let p_page_label = p_page.clone();
-            let pending = p_page.pending();
-            load_row = Some(
-                Center(Modifier::new().fill_max_width().padding(Dp(16.0))).child({
-                    let click = {
-                        let p_page = p_page.clone();
-                        let p_prev = previous_page.clone();
-                        let p_end = history_end.clone();
-                        let p_store = p_store.clone();
-                        let p_room = room_id.clone();
-                        let oldest = oldest_item_id.clone();
-                        move || {
-                            if p_page.pending()
-                                || p_end.get()
-                                || p_prev.borrow().as_ref() == Some(&oldest)
-                            {
-                                return;
-                            }
-                            *p_prev.borrow_mut() = Some(oldest.clone());
-                            let room = p_room.clone();
-                            let store = p_store.clone();
-                            p_page.start(&store, move |client| async move {
-                                client.paginate_backwards(room, 20).await
-                            });
-                        }
-                    };
-                    if pending {
-                        CircularProgressIndicator(None, Default::default())
-                    } else {
-                        OutlinedButton(
-                            Modifier::new(),
-                            click,
-                            Default::default(),
-                            move || Text(l10n::text("load_earlier_messages")),
-                        )
-                    }
-                }),
-            );
-        }
     }
     let can_unpin = store
         .chat_permissions
@@ -1869,8 +1886,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         pinned_banner,
         offline_banner,
         live_banner,
-        beginning_chip,
-        load_row,
     ]
     .into_iter()
     .flatten()
