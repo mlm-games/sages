@@ -498,8 +498,11 @@ pub(super) fn message_row(
     }
     use crate::settings::MessageSwipeAction;
     let settings = store.settings.get();
-    let right = settings.message_swipe_right_action;
-    let left = settings.message_swipe_left_action;
+    let (right, left) = if is_mine {
+        (settings.message_swipe_left_action, settings.message_swipe_right_action)
+    } else {
+        (settings.message_swipe_right_action, settings.message_swipe_left_action)
+    };
     let visual = crate::components::core::message_swipe_visual;
     let action = Rc::new({
         let store = store.clone();
