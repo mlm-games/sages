@@ -3,7 +3,6 @@ use std::rc::Rc;
 use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
-use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::*;
 
 use mages_core::{
@@ -12,6 +11,7 @@ use mages_core::{
 };
 
 use crate::components::avatar::avatar;
+use crate::components::core::{ripple_clickable, secondary_click};
 use crate::components::format;
 use crate::components::message::{body_text, bubble_radii, redacted_body};
 use crate::components::poll::poll_bubble;
@@ -187,6 +187,7 @@ fn reply_preview(
     store: &Store,
     event: &MessageEvent,
     on_click: Option<Rc<dyn Fn()>>,
+    content_color: Color,
 ) -> Option<View> {
     let preview = event.reply_preview.as_ref()?;
     let body = event
@@ -246,16 +247,15 @@ fn reply_preview(
         .push(Column(Modifier::new().weight(1.0).gap(Dp(2.0))).with_children(text_children));
 
     let modifier = match on_click {
-        Some(f) => Modifier::new().on_click(move || f()),
+        Some(f) => ripple_clickable(content_color).on_click(move || f()),
         None => Modifier::new(),
     };
     Some(
         Box(Modifier::new()
             .background(th.surface.with_alpha_f32(0.5))
             .clip_rounded(Dp(8.0))
-            .padding(theme::spacing::SM)
-            .then(modifier))
-        .child(Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(row_children)),
+            .padding(theme::spacing::SM))
+        .child(Row(modifier.align_items(AlignItems::CENTER)).with_children(row_children)),
     )
 }
 
@@ -275,17 +275,24 @@ fn sender_info_row(
         .overflow_ellipsize();
     let mut row_children: Vec<View> = Vec::new();
     if show_avatar {
-        row_children.push(avatar(
+        let image = avatar(
             store,
             sender_name,
             event.sender_avatar_url.as_deref(),
             Dp(36.0),
             th.primary_container,
             th.on_primary_container,
-        ));
+        );
+        row_children.push(match on_sender_click.clone() {
+            Some(f) => Box(ripple_clickable(th.on_surface)
+                .clip_rounded(Dp(18.0))
+                .on_click(move || f()))
+            .child(image),
+            None => image,
+        });
         row_children.push(Space(Modifier::new().width(theme::spacing::SM)));
     }
-    row_children.push(text);
+    let mut label_children = vec![text];
     if store.settings.get().show_sender_role
         && let Some(info) = store.room_info.get()
     {
@@ -303,30 +310,31 @@ fn sender_info_row(
             None
         };
         if let Some(role) = role {
-            row_children.push(Space(Modifier::new().width(theme::spacing::XS)));
-            row_children.push(
+            label_children.push(Space(Modifier::new().width(theme::spacing::XS)));
+            label_children.push(
                 Text(format!("({role})"))
                     .size(th.typography.label_small)
                     .color(th.on_surface_variant),
             );
         }
     }
-    let modifier = Modifier::new()
+    let label = match on_sender_click {
+        Some(f) => ripple_clickable(th.on_surface).on_click(move || f()),
+        None => Modifier::new(),
+    };
+    let padding = Modifier::new()
         .padding_values(repose_core::PaddingValues {
             left: theme::spacing::MD,
             right: theme::spacing::MD,
             top: Dp(2.0),
             bottom: Dp(2.0),
-        })
-        .clip_rounded(Dp(6.0))
-        .then(match on_sender_click {
-            Some(f) => Modifier::new()
-                .indication(ripple(RippleConfig::default()))
-                .clickable()
-                .on_click(move || f()),
-            None => Modifier::new(),
         });
-    Row(modifier.align_items(AlignItems::CENTER)).with_children(row_children)
+    if !show_avatar {
+        return Row(label.then(padding).align_items(AlignItems::CENTER))
+            .with_children(label_children);
+    }
+    row_children.push(Row(label.align_items(AlignItems::CENTER)).with_children(label_children));
+    Row(padding.align_items(AlignItems::CENTER)).with_children(row_children)
 }
 
 fn failed_indicator(text: String) -> View {
@@ -466,7 +474,8 @@ fn media_tile(
         );
     }
 
-    let tile_modifier = Modifier::new()
+    let (_, content_color) = bubble_colors(&th, args.is_mine, event.is_redacted);
+    let tile_modifier = ripple_clickable(content_color)
         .width(width)
         .height(height)
         .clip_rounded(Dp(8.0))
@@ -603,7 +612,7 @@ fn file_bubble(
         );
     }
 
-    Box(Modifier::new()
+    Box(ripple_clickable(content)
         .max_width(FILE_MAX_WIDTH)
         .clip_rounded(Dp(10.0))
         .background(content.with_alpha_f32(0.08))
@@ -703,10 +712,10 @@ fn voice_bubble(
             bottom: Dp(2.0),
         }))
     .child((
-        Box(Modifier::new()
-            .size(Dp(40.0), Dp(40.0))
-            .clip_rounded(Dp(20.0))
-            .background(content.with_alpha_f32(0.15))
+        Box(ripple_clickable(content)
+            .size(Dp(38.0), Dp(38.0))
+            .clip_rounded(Dp(19.0))
+            .background(th.primary)
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER)
             .on_click(move || on_toggle()))
@@ -717,7 +726,7 @@ fn voice_bubble(
                 Symbols::play_arrow
             })
             .size(Sp(22.0))
-            .color(content),
+            .color(th.on_primary),
         ),
         Column(Modifier::new().gap(Dp(2.0))).child((
             Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(2.0))).with_children(bars),
@@ -732,22 +741,17 @@ fn voice_bubble(
     ))
 }
 
-fn thread_badge(count: u32, show_count: bool, on_click: Option<Rc<dyn Fn()>>) -> View {
+fn thread_badge(count: u32, args: &BubbleArgs, on_click: Rc<dyn Fn()>) -> View {
+    use crate::settings::ThreadUnreadIndicator;
+
     let th = theme();
+    let show_count = args.show_thread_count;
     let shape = if show_count { Dp(999.0) } else { Dp(12.0) };
-    let modifier = Modifier::new()
+    let modifier = ripple_clickable(th.on_secondary_container)
         .background(th.secondary_container)
         .clip_rounded(shape)
-        .indication(ripple(RippleConfig {
-            color: Some(th.on_secondary_container),
-            ..Default::default()
-        }))
-        .clickable()
-        .then(match on_click {
-            Some(f) => Modifier::new().on_click(move || f()),
-            None => Modifier::new(),
-        });
-    if show_count {
+        .on_click(move || on_click());
+    let badge = if show_count {
         Box(modifier.padding_values(repose_core::PaddingValues {
             left: Dp(7.0),
             right: Dp(7.0),
@@ -769,7 +773,39 @@ fn thread_badge(count: u32, show_count: bool, on_click: Option<Rc<dyn Fn()>>) ->
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
         .child(Icon(Symbols::gesture).size(Sp(16.0)).color(th.on_secondary_container))
-    }
+    };
+    let Some(unread) = args.thread_unread.as_ref().filter(|unread| unread.messages > 0) else {
+        return badge;
+    };
+    let (label, background, content) = match args.thread_unread_indicator {
+        ThreadUnreadIndicator::Count => {
+            let cap = theme::limits::UNREAD_BADGE_CAP;
+            let count = unread.messages;
+            let label = if count > cap {
+                format!("{cap}+")
+            } else {
+                count.to_string()
+            };
+            (label, th.error, th.on_error)
+        }
+        ThreadUnreadIndicator::Dot => ("•".to_owned(), th.surface_variant, th.on_surface_variant),
+        ThreadUnreadIndicator::Off => return badge,
+    };
+    Box(Modifier::new()).child((
+        badge,
+        Box(Modifier::new()
+            .absolute()
+            .offset_right(Dp(-4.0))
+            .offset_top(Dp(-4.0))
+            .min_width(Dp(16.0))
+            .min_height(Dp(16.0))
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER)
+            .padding_values(crate::components::core::pad_h(Dp(4.0)))
+            .background(background)
+            .clip_rounded(Dp(999.0)))
+        .child(Text(label).size(th.typography.label_small).color(content)),
+    ))
 }
 
 fn time_and_status(
@@ -832,39 +868,15 @@ fn content_and_time(body: View, timestamp: View, inline: bool) -> View {
     }
 }
 
-fn bubble_interaction(args: &BubbleArgs, event_id: &str) -> Modifier {
-    let source = repose_core::remember_with_key(
-        format!("bubble:interaction:{event_id}"),
-        repose_core::modifier::MutableInteractionSource::new,
-    );
-    let mut m = Modifier::new()
-        .interaction_source(&source)
-        .indication(ripple(RippleConfig {
-            color: Some(theme().on_surface.with_alpha_f32(0.12)),
-            ..Default::default()
-        }))
-        .clickable()
-        .on_long_click({
+fn bubble_interaction(args: &BubbleArgs, color: Color) -> Modifier {
+    let mut m = ripple_clickable(color).on_long_click({
         let cb = args.on_long_press.clone();
         move || cb()
-    });
-    m = m.on_pointer_down({
-        let cb = args.on_secondary_click.clone();
-        move |event| {
-            if matches!(
-                event.event,
-                repose_core::input::PointerEventKind::Down(
-                    repose_core::input::PointerButton::Secondary
-                )
-            ) {
-                cb();
-            }
-        }
     });
     if let Some(dbl) = args.on_double_click.clone() {
         m = m.on_double_click(move || dbl());
     }
-    m
+    secondary_click(m, args.on_secondary_click.clone())
 }
 
 fn reactions_row(
@@ -908,35 +920,9 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         show_sender_info && args.show_message_avatars && !event.sender.trim().is_empty();
 
     let thread_badge_view = args.thread_count
-        .filter(|count| *count > 0 && args.on_open_thread.is_some())
-        .map(|count| thread_badge(count, args.show_thread_count, args.on_open_thread.clone()));
-
-    let thread_unread_view = args
-        .thread_unread
-        .as_ref()
-        .filter(|unread| unread.has_unread())
-        .filter(|_| args.thread_unread_indicator != crate::settings::ThreadUnreadIndicator::Off)
-        .map(|unread| match args.thread_unread_indicator {
-            crate::settings::ThreadUnreadIndicator::Dot => Box(Modifier::new()
-                .size(Dp(8.0), Dp(8.0))
-                .background(theme().error)
-                .clip_rounded(Dp(4.0))),
-            crate::settings::ThreadUnreadIndicator::Count => Box(Modifier::new()
-                .background(theme().error)
-                .clip_rounded(Dp(10.0))
-                .padding_values(repose_core::PaddingValues {
-                    left: Dp(6.0),
-                    right: Dp(6.0),
-                    top: Dp(2.0),
-                    bottom: Dp(2.0),
-                }))
-            .child(
-                Text(unread.messages.to_string())
-                    .size(theme().typography.label_small)
-                    .color(theme().on_error),
-            ),
-            crate::settings::ThreadUnreadIndicator::Off => Box(Modifier::new()),
-        });
+        .filter(|count| *count > 0)
+        .zip(args.on_open_thread.clone())
+        .map(|(count, on_click)| thread_badge(count, args, on_click));
 
     let has_standalone_body = event.attachment.is_none()
         && event.poll_data.is_none()
@@ -954,7 +940,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         ));
     }
 
-    let reply = reply_preview(&store, event, args.on_reply_preview_click.clone());
+    let reply = reply_preview(&store, event, args.on_reply_preview_click.clone(), content);
 
     let mut bubble_children: Vec<View> = Vec::new();
     if let Some(reply) = reply {
@@ -1100,7 +1086,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         } else {
             Modifier::new()
         })
-        .then(bubble_interaction(args, &event.event_id)))
+        .then(bubble_interaction(args, content)))
     .child(
         Column(Modifier::new().align_items(bubble_alignment).gap(Dp(0.0)))
             .with_children(bubble_children),
@@ -1113,18 +1099,10 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
                 v.push(badge);
                 v.push(Space(Modifier::new().width(theme::spacing::XS)));
             }
-            if let Some(badge) = thread_unread_view {
-                v.push(badge);
-                v.push(Space(Modifier::new().width(theme::spacing::XS)));
-            }
             v.push(bubble);
         } else {
             v.push(bubble);
             if let Some(badge) = thread_badge_view {
-                v.push(Space(Modifier::new().width(theme::spacing::XS)));
-                v.push(badge);
-            }
-            if let Some(badge) = thread_unread_view {
                 v.push(Space(Modifier::new().width(theme::spacing::XS)));
                 v.push(badge);
             }
@@ -1147,8 +1125,8 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     if let Some(reactions) = reactions_row(&store, event, args.show_reaction_avatars) {
         column_children.push(
             Box(Modifier::new()
-                .padding(theme::spacing::XS)
-                .offset_top(Dp(-10.0))
+                .padding_values(crate::components::core::pad_h(theme::spacing::XS))
+                .translate(0.0, Dp(-10.0).to_px().0)
                 .align_self(if is_mine {
                     AlignSelf::END
                 } else {
@@ -1208,13 +1186,18 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
                 bottom: Dp(2.0),
             })
             .then(match args.on_sender_click.clone() {
-                Some(f) => Modifier::new().on_click(move || f()),
+                Some(f) => ripple_clickable(th.on_surface).on_click(move || f()),
                 None => Modifier::new(),
             });
         column_children.push(Row(modifier).child(label));
     }
 
-    if let Some(reply) = reply_preview(&store, event, args.on_reply_preview_click.clone()) {
+    if let Some(reply) = reply_preview(
+        &store,
+        event,
+        args.on_reply_preview_click.clone(),
+        th.on_surface,
+    ) {
         column_children.push(reply);
         column_children.push(Space(Modifier::new().height(Dp(4.0))));
     }
@@ -1254,29 +1237,14 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
         STICKER_PX,
     );
 
-    let open = args.on_open_attachment.clone();
-    let long_press = args.on_long_press.clone();
-    let dbl = args.on_double_click.clone();
-    let secondary = args.on_secondary_click.clone();
-    let sticker_box = Box(Modifier::new()
+    let open = args
+        .on_show_preview
+        .clone()
+        .unwrap_or_else(|| args.on_open_attachment.clone());
+    let sticker_box = Box(bubble_interaction(args, th.on_surface)
         .width(Dp(tile_w))
         .height(Dp(tile_h))
-        .on_click(move || open())
-        .on_long_click(move || long_press())
-        .then(match dbl {
-            Some(f) => Modifier::new().on_double_click(move || f()),
-            None => Modifier::new(),
-        })
-        .on_pointer_down(move |event| {
-            if matches!(
-                event.event,
-                repose_core::input::PointerEventKind::Down(
-                    repose_core::input::PointerButton::Secondary
-                )
-            ) {
-                secondary();
-            }
-        }))
+        .on_click(move || open()))
     .child(match sticker_handle {
         Some(handle) => {
             Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
@@ -1321,7 +1289,10 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
         .push(ZStack(Modifier::new().width(Dp(tile_w)).height(Dp(tile_h))).with_children(layers));
 
     if let Some(reactions) = reactions_row(&store, event, args.show_reaction_avatars) {
-        column_children.push(Box(Modifier::new().padding(theme::spacing::XS)).child(reactions));
+        column_children.push(Box(Modifier::new()
+            .padding_values(crate::components::core::pad_h(theme::spacing::XS))
+            .translate(0.0, Dp(-10.0).to_px().0))
+        .child(reactions));
     }
 
     Column(

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -5,6 +6,7 @@ use repose_core::animation::{Easing, RepeatableSpec};
 use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
+use repose_material::ripple::{RippleConfig, ripple};
 use repose_material::material3::{
     Badge, BadgeConfig, DividerConfig, HorizontalDivider, Surface, SurfaceConfig,
 };
@@ -16,6 +18,30 @@ use crate::symbols::Symbols;
 use crate::theme;
 
 use repose_core::PaddingValues;
+
+pub(crate) fn ripple_clickable(color: Color) -> Modifier {
+    Modifier::new()
+        .indication(ripple(RippleConfig {
+            color: Some(color),
+            enable_hover: false,
+            ..Default::default()
+        }))
+        .clickable()
+}
+
+pub(crate) fn secondary_click(modifier: Modifier, action: Rc<dyn Fn()>) -> Modifier {
+    modifier.on_pointer_down(move |event| {
+        if matches!(
+            event.event,
+            repose_core::input::PointerEventKind::Down(
+                repose_core::input::PointerButton::Secondary
+            )
+        ) {
+            event.consume();
+            action();
+        }
+    })
+}
 
 pub fn pad_h(d: Dp) -> PaddingValues {
     PaddingValues {
@@ -331,6 +357,7 @@ pub struct SwipeVisual {
 /// a 72dp commit threshold and a spring settle. `on_action` receives `true`
 /// for a right swipe.
 pub fn swipe_row(
+    mut modifier: Modifier,
     key: &str,
     right: Option<SwipeVisual>,
     left: Option<SwipeVisual>,
@@ -338,10 +365,11 @@ pub fn swipe_row(
     content: View,
     icon_only: bool,
 ) -> View {
+    modifier = modifier.fill_max_width();
     let right_enabled = right.is_some();
     let left_enabled = left.is_some();
     if !right_enabled && !left_enabled {
-        return Box(Modifier::new().fill_max_width()).child(content);
+        return Box(modifier).child(content);
     }
     let offset = remember_with_key(format!("{key}:offset"), || signal(0f32));
     let swipe_scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
@@ -350,6 +378,7 @@ pub fn swipe_row(
     let cap = threshold * 1.2;
     let max = if right_enabled { cap } else { 0.0 };
     let min = if left_enabled { -cap } else { 0.0 };
+    let cancelling = Rc::new(Cell::new(false));
 
     let on_drag = {
         let offset = offset.clone();
@@ -368,13 +397,14 @@ pub fn swipe_row(
         let target = settle_target.clone();
         let scope = swipe_scope.clone();
         let on_action = on_action.clone();
+        let cancelling = cancelling.clone();
         move |_velocity: f32| {
             let committed = offset.get();
             let fired = (committed >= threshold && right_enabled)
                 || (committed <= -threshold && left_enabled);
             target.set(0.0);
             repose_core::scope_cache::mark_scope_dirty(&scope);
-            if fired {
+            if fired && !cancelling.get() {
                 on_action(committed >= threshold);
             }
         }
@@ -437,17 +467,34 @@ pub fn swipe_row(
             .background(colour.with_alpha_f32(progress)))
         .child(reveal)
     };
-    ZStack(Modifier::new().fill_max_width()).child((
+    let on_pointer_down = modifier.on_pointer_down.take();
+    let mut modifier = modifier.clip_to_bounds().draggable_with_config(
+        repose_core::gesture::DragOrientation::horizontal(),
+        || {},
+        on_drag,
+        on_end,
+    );
+    let drag_down = modifier.on_pointer_down.take().unwrap();
+    let drag_cancel = modifier.on_pointer_cancel.take().unwrap();
+    let modifier = modifier
+        .on_pointer_down(move |event| {
+            if let Some(on_pointer_down) = &on_pointer_down {
+                on_pointer_down(event.clone());
+            }
+            if !event.is_consumed() {
+                drag_down(event);
+            }
+        })
+        .on_pointer_cancel(move |event| {
+            cancelling.set(true);
+            drag_cancel(event);
+            cancelling.set(false);
+        });
+    ZStack(modifier).child((
         behind,
         Box(Modifier::new()
             .fill_max_width()
-            .translate(animated, 0.0)
-            .draggable_with_config(
-                repose_core::gesture::DragOrientation::horizontal(),
-                || {},
-                on_drag,
-                on_end,
-            ))
+            .translate(animated, 0.0))
         .child(content),
     ))
 }
@@ -499,6 +546,7 @@ pub fn swipe_action_row(
     };
     let (right_action, left_action) = (right, left);
     swipe_row(
+        Modifier::new(),
         key,
         visual(right),
         visual(left),

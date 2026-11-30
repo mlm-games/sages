@@ -12,6 +12,7 @@ use repose_ui::*;
 
 use mages_core::{MessageEvent, PollData, PollKind};
 
+use crate::components::core::ripple_clickable;
 use crate::l10n;
 use crate::store::{Command, Store};
 use crate::symbols::Symbols;
@@ -376,7 +377,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
                 .font_weight(FontWeight(600))
                 .color(th.error)
                 .modifier(
-                    Modifier::new()
+                    ripple_clickable(th.on_primary_container)
                         .clip_rounded(Dp(4.0))
                         .padding_values(repose_core::PaddingValues {
                             left: Dp(6.0),
@@ -513,23 +514,26 @@ fn poll_option(
         .with_children(row),
     );
 
-    ZStack(
+    let modifier = if poll_ended {
         Modifier::new()
-            .fill_max_width()
-            .height(Dp(42.0))
-            .clip_rounded(Dp(8.0))
-            .background(content.with_alpha_f32(0.06))
-            .border(Dp(1.0), border, Dp(8.0))
+    } else {
+        let th = theme();
+        ripple_clickable(if is_mine { th.on_primary_container } else { th.on_surface })
             .on_click(move || {
-                if poll_ended {
-                    return;
-                }
                 let _ = store.commands.send(Command::VotePoll {
                     room_id: room_id.clone(),
                     event_id: poll_event_id.clone(),
                     answers: selections.clone(),
                 });
-            }),
+            })
+    };
+    ZStack(
+        modifier
+            .fill_max_width()
+            .height(Dp(42.0))
+            .clip_rounded(Dp(8.0))
+            .background(content.with_alpha_f32(0.06))
+            .border(Dp(1.0), border, Dp(8.0)),
     )
     .with_children(layers)
 }

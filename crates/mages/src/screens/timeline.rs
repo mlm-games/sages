@@ -29,7 +29,7 @@ use crate::store::{Command, Store};
 use crate::{
     components::{
         avatar::avatar,
-        core::{day_divider, icon_button, unread_divider},
+        core::{day_divider, icon_button, ripple_clickable, secondary_click, unread_divider},
         format,
     },
     l10n,
@@ -395,6 +395,36 @@ pub(super) fn message_row(
             store.revealed_media.set(revealed);
         }) as Rc<dyn Fn()>
     });
+    let selecting = store.message_selection.get();
+    let select: Rc<dyn Fn()> = {
+        let store = store.clone();
+        let id = event_id.clone();
+        Rc::new(move || {
+            if !id.is_empty() {
+                store.toggle_message_selection(&id);
+            }
+        })
+    };
+    let on_secondary_click = if selecting {
+        select.clone()
+    } else {
+        on_secondary_click
+    };
+    let on_double_click = if selecting { None } else { on_double_click };
+    let row_long_press = if selecting {
+        select.clone()
+    } else {
+        on_long_press.clone()
+    };
+    let mut row_modifier = secondary_click(
+        ripple_clickable(theme().on_surface)
+            .fill_max_width()
+            .on_long_click(move || row_long_press()),
+        on_secondary_click.clone(),
+    );
+    if let Some(on_double_click) = on_double_click.clone() {
+        row_modifier = row_modifier.on_double_click(move || on_double_click());
+    }
     let args = BubbleArgs {
         is_mine,
         grouped_prev,
@@ -429,7 +459,7 @@ pub(super) fn message_row(
             }) as Rc<dyn Fn()>
         }),
         on_open_thread,
-        on_sender_click: (!is_mine).then(|| {
+        on_sender_click: (!is_mine && !selecting).then(|| {
             let store = store.clone();
             let target = RoomMemberTarget {
                 room_id: room_id.clone(),
@@ -446,27 +476,25 @@ pub(super) fn message_row(
     } else {
         message_bubble(store.clone(), m, &args)
     };
-    let bubble = if store.message_selection.get() && !event_id.is_empty() {
+    if selecting && !event_id.is_empty() {
         let selected = store.selected_messages.get().contains(&event_id);
-        let select_store = store.clone();
-        let select_id = event_id.clone();
-        ZStack(Modifier::new().fill_max_width().background(if selected {
-            theme().primary.with_alpha_f32(0.14)
+        let long_select = select.clone();
+        return Box(row_modifier.background(if selected {
+            theme().primary.with_alpha_f32(0.08)
         } else {
             Color::TRANSPARENT
         }))
         .child((
             bubble,
             Box(Modifier::new()
-                .fill_max_size()
                 .absolute()
-                .on_click(move || select_store.toggle_message_selection(&select_id))),
-        ))
-    } else {
-        bubble
-    };
-    if store.message_selection.get() || event_id.is_empty() {
-        return bubble;
+                .inset(Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO))
+                .on_click(move || select())
+                .on_long_click(move || long_select())),
+        ));
+    }
+    if selecting || event_id.is_empty() {
+        return Box(row_modifier).child(bubble);
     }
     use crate::settings::MessageSwipeAction;
     let settings = store.settings.get();
@@ -501,6 +529,7 @@ pub(super) fn message_row(
         }
     });
     crate::components::core::swipe_row(
+        row_modifier,
         &format!("message-swipe:{event_id}"),
         visual(right),
         visual(left),
@@ -1934,6 +1963,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             )
         },
         repose_material::material3::ScaffoldConfig {
+            container_color: theme().surface_container,
+            content_color: theme().on_surface,
             top_bar: Some(super::layout::rows(header)),
             bottom_bar: Some(composer),
             floating_action_button: Some(fab),

@@ -13,7 +13,9 @@ use repose_ui::*;
 use mages_core::RoomListEntry;
 
 use crate::components::avatar::avatar;
-use crate::components::core::{pad_hv, silent_unread_dot, unread_badge_count};
+use crate::components::core::{
+    pad_hv, ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
+};
 use crate::l10n;
 use crate::store::Store;
 use crate::symbols::Symbols;
@@ -633,39 +635,31 @@ pub fn room_list_item(
         .with_children(trailing),
     ));
 
-    let background = if selected {
-        th.secondary_container
+    let (background, content_color) = if selected {
+        (th.secondary_container, th.on_secondary_container)
     } else {
-        th.surface_container
+        (th.surface_container, th.on_surface)
     };
-    let content = Surface(
+    let modifier = ripple_clickable(content_color)
+        .fill_max_width()
+        .on_click(move || on_click());
+    let modifier = match on_long_click {
+        Some(long_click) => {
+            let press = long_click.clone();
+            secondary_click(modifier.on_long_click(move || press()), long_click)
+        }
+        None => modifier,
+    };
+    let row = Surface(
         SurfaceConfig {
             color: background,
+            content_color,
             shape_radius: Dp(0.0),
-            modifier: Modifier::new().fill_max_width(),
+            modifier,
             ..Default::default()
         },
         move || row_content,
     );
-
-    let m = match on_long_click {
-        Some(long_click) => {
-            let on_click_inner = on_click.clone();
-            Modifier::new().fill_max_width().combined_clickable(
-                true,
-                None,
-                None,
-                None,
-                move || (*on_click_inner)(),
-                Some(move || (*long_click)()),
-                None::<fn()>,
-            )
-        }
-        None => Modifier::new()
-            .fill_max_width()
-            .clickable_ext(true, None, None, move || (*on_click)()),
-    };
-    let row = Box(m).child(content);
     if selection_mode {
         return row;
     }
