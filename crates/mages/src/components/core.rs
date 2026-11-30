@@ -345,7 +345,6 @@ pub fn swipe_row(
     }
     let offset = remember_with_key(format!("{key}:offset"), || signal(0f32));
     let swipe_scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
-    let dragging = remember_with_key(format!("{key}:dragging"), || signal(false));
     let settle_target = remember_with_key(format!("{key}:settle"), || signal(0f32));
     let threshold = Dp(72.0).to_px().0 as f32;
     let cap = threshold * 1.2;
@@ -354,11 +353,9 @@ pub fn swipe_row(
 
     let on_drag = {
         let offset = offset.clone();
-        let dragging = dragging.clone();
         let target = settle_target.clone();
         let scope = swipe_scope.clone();
         move |delta: repose_core::Vec2| {
-            dragging.set(true);
             let current = offset.get();
             let next = (current + delta.x).clamp(min, max);
             target.set(next);
@@ -368,7 +365,6 @@ pub fn swipe_row(
     };
     let on_end = {
         let offset = offset.clone();
-        let dragging = dragging.clone();
         let target = settle_target.clone();
         let scope = swipe_scope.clone();
         let on_action = on_action.clone();
@@ -376,7 +372,6 @@ pub fn swipe_row(
             let committed = offset.get();
             let fired = (committed >= threshold && right_enabled)
                 || (committed <= -threshold && left_enabled);
-            dragging.set(false);
             target.set(0.0);
             repose_core::scope_cache::mark_scope_dirty(&scope);
             if fired {
@@ -386,19 +381,15 @@ pub fn swipe_row(
     };
 
     let raw = offset.get();
-    let animated = if dragging.get() {
-        raw
-    } else {
-        animate_f32_from(
-            format!("{key}:swipe"),
-            raw,
-            settle_target.get(),
-            repose_core::animation::AnimationSpec::tween(
-                Duration::from_millis(180),
-                Easing::EaseOut,
-            ),
-        )
-    };
+    let animated = animate_f32_from(
+        format!("{key}:swipe"),
+        raw,
+        settle_target.get(),
+        repose_core::animation::AnimationSpec::tween(
+            Duration::from_millis(180),
+            Easing::EaseOut,
+        ),
+    );
     let progress = (animated.abs() / threshold).clamp(0.0, 1.0);
     let visual = if animated > 0.0 { right } else { left };
     let (colour, icon, label) = visual
