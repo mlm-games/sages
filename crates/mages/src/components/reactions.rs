@@ -78,21 +78,27 @@ fn reaction_chip(
     let mut children: Vec<View> = vec![emoji];
     if show_avatars && !chip.user_ids.is_empty() {
         let mut avatar_row: Vec<View> = Vec::new();
-        for user_id in chip.user_ids.iter().take(3) {
-            avatar_row.push(avatar(
-                &store,
-                user_id,
-                None,
-                Dp(20.0),
-                th.surface_container_high,
-                th.on_surface,
-            ));
+        for (index, user_id) in chip.user_ids.iter().take(3).enumerate() {
+            let mut avatar_modifier = Modifier::new();
+            if index > 0 {
+                avatar_modifier = avatar_modifier.offset_left(Dp(-6.0));
+            }
+            avatar_row.push(
+                Box(avatar_modifier).child(avatar(
+                    &store,
+                    user_id,
+                    None,
+                    Dp(20.0),
+                    th.surface_container_high,
+                    th.on_surface,
+                )),
+            );
         }
+        let hidden = chip.count.saturating_sub(avatar_row.len() as u32);
         children.push(
-            Row(Modifier::new().gap(Dp(2.0)).align_items(AlignItems::CENTER))
+            Row(Modifier::new().align_items(AlignItems::CENTER))
                 .with_children(avatar_row),
         );
-        let hidden = chip.count.saturating_sub(3);
         if hidden > 0 {
             children.push(
                 Text(format!("+{hidden}"))
@@ -109,12 +115,11 @@ fn reaction_chip(
     Surface(
         SurfaceConfig {
             color: background,
-            content_color: th.on_surface,
-            shape_radius: Dp(14.0),
+            shape_radius: Dp(999.0),
             tonal_elevation: Dp(0.0),
             shadow_elevation: Dp(0.0),
             border: Some((Dp(1.0), outline)),
-            modifier: Modifier::new().margin(Dp(2.0)).on_click(move || {
+            modifier: Modifier::new().margin_horizontal(Dp(-2.0)).on_click(move || {
                 let _ = store.commands.send(Command::React {
                     room_id: room_id.clone(),
                     event_id: event_id.clone(),

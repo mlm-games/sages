@@ -732,17 +732,17 @@ fn voice_bubble(
     ))
 }
 
-fn thread_badge(count: u32, on_click: Option<Rc<dyn Fn()>>) -> View {
+fn thread_badge(count: u32, show_count: bool, on_click: Option<Rc<dyn Fn()>>) -> View {
     let th = theme();
-    let shape = if count > 1 { th.shapes.small } else { Dp(12.0) };
+    let shape = if show_count { Dp(999.0) } else { Dp(12.0) };
     let modifier = Modifier::new()
-        .background(th.primary)
+        .background(th.secondary_container)
         .clip_rounded(shape)
         .then(match on_click {
             Some(f) => Modifier::new().on_click(move || f()),
             None => Modifier::new(),
         });
-    if count > 1 {
+    if show_count {
         Box(modifier.padding_values(repose_core::PaddingValues {
             left: Dp(7.0),
             right: Dp(7.0),
@@ -751,11 +751,11 @@ fn thread_badge(count: u32, on_click: Option<Rc<dyn Fn()>>) -> View {
         }))
         .child(
             Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).child((
-                Icon(Symbols::gesture).size(Sp(15.0)).color(th.on_primary),
+                Icon(Symbols::gesture).size(Sp(15.0)).color(th.on_secondary_container),
                 Text(count.to_string())
                     .size(th.typography.label_small)
                     .font_weight(FontWeight::BOLD)
-                    .color(th.on_primary),
+                    .color(th.on_secondary_container),
             )),
         )
     } else {
@@ -763,7 +763,7 @@ fn thread_badge(count: u32, on_click: Option<Rc<dyn Fn()>>) -> View {
             .size(Dp(24.0), Dp(24.0))
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
-        .child(Icon(Symbols::gesture).size(Sp(16.0)).color(th.on_primary))
+        .child(Icon(Symbols::gesture).size(Sp(16.0)).color(th.on_secondary_container))
     }
 }
 
@@ -891,13 +891,9 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     let show_sender_avatar =
         show_sender_info && args.show_message_avatars && !event.sender.trim().is_empty();
 
-    let thread_badge_view = if args.show_thread_count {
-        args.thread_count
-            .filter(|c| *c > 0)
-            .map(|count| thread_badge(count, args.on_open_thread.clone()))
-    } else {
-        None
-    };
+    let thread_badge_view = args.thread_count
+        .filter(|count| *count > 0 && args.on_open_thread.is_some())
+        .map(|count| thread_badge(count, args.show_thread_count, args.on_open_thread.clone()));
 
     let thread_unread_view = args
         .thread_unread
@@ -1136,6 +1132,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         column_children.push(
             Box(Modifier::new()
                 .padding(theme::spacing::XS)
+                .offset_top(Dp(-10.0))
                 .align_self(if is_mine {
                     AlignSelf::END
                 } else {
