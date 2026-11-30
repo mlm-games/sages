@@ -376,10 +376,18 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         report_content_dialog(store.clone(), report),
         crate::components::image_viewer::image_viewer(store.clone(), viewer, messages),
         crate::components::sticker_picker::sticker_picker(
-            store,
+            store.clone(),
             stickers,
-            room_id.unwrap_or_default(),
-            root_id,
+            room_id.clone().unwrap_or_default(),
+            root_id.clone(),
+        ),
+        crate::components::composer::attachment_sheet(
+            store,
+            root_id.clone(),
+            crate::components::composer::attachment_sheet_state(
+                &room_id.unwrap_or_default(),
+                root_id.as_deref(),
+            ),
         ),
     ])
 }

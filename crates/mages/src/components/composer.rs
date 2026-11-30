@@ -11,8 +11,9 @@ use repose_core::{
 };
 use repose_material::Icon;
 use repose_material::material3::{
-    FilledIconButton, IconButton, IconButtonConfig, ModalBottomSheet, OutlinedTextFieldConfig,
-    OutlinedTextFieldState, SheetState, Surface, SurfaceConfig, TextFieldDefaults,
+    DividerConfig, FilledIconButton, HorizontalDivider, IconButton, IconButtonConfig,
+    ModalBottomSheet, OutlinedTextFieldConfig, OutlinedTextFieldState, SheetState, Surface,
+    SurfaceConfig, TextFieldDefaults,
 };
 use repose_ui::textfield::TextFieldState;
 use repose_ui::*;
@@ -225,7 +226,6 @@ fn picker_option(
     .child(Icon(symbol).size(Sp(24.0)).color(th.on_primary_container));
     Row(Modifier::new()
         .fill_max_width()
-        .background(th.surface)
         .padding(Dp(12.0))
         .gap(Dp(16.0))
         .align_items(AlignItems::CENTER)
@@ -428,6 +428,121 @@ fn composer_suggestions(
     }
 }
 
+pub fn attachment_sheet_state(room_id: &str, thread_root: Option<&str>) -> Rc<SheetState> {
+    remember_with_key(
+        format!("composer:attachments:{room_id}:{}", thread_root.unwrap_or_default()),
+        || SheetState::new(Dp(180.0)).with_partial_expansion(),
+    )
+}
+
+pub fn attachment_sheet(
+    store: Rc<Store>,
+    thread_root: Option<String>,
+    attach_state: Rc<SheetState>,
+) -> View {
+    let th = theme();
+    let mut attachment_actions = vec![
+        Text(l10n::text("picker_share"))
+            .size(th.typography.title_medium)
+            .modifier(Modifier::new().padding_values(super::core::pad_hv(Dp(16.0), Dp(8.0)))),
+    ];
+    let attachment_option =
+        |symbol, title: &'static str, detail, extensions: &'static [&'static str], as_sticker| {
+            let (store, sheet) = (store.clone(), attach_state.clone());
+            picker_option(symbol, title, detail, move || {
+                sheet.dismiss();
+                let mut dialog = rfd::FileDialog::new();
+                if !extensions.is_empty() {
+                    dialog = dialog.add_filter(l10n::text(title), extensions);
+                }
+                if let Some(paths) = dialog.pick_files() {
+                    for path in paths {
+                        if let Some(mut attachment) = attachment_from_path(&path) {
+                            attachment.as_sticker = as_sticker;
+                            store.add_attachment(attachment);
+                        }
+                    }
+                }
+            })
+        };
+    const IMAGES: &[&str] = &["png", "jpeg", "jpg", "gif", "webp", "avif"];
+    attachment_actions.push(attachment_option(
+        Symbols::image,
+        "picker_photo",
+        "picker_photo_sub",
+        IMAGES,
+        false,
+    ));
+    attachment_actions.push(picker_option(
+        Symbols::collections_bookmark,
+        "picker_stickers",
+        "picker_sticker_pack_sub",
+        {
+            let (store, sheet) = (store.clone(), attach_state.clone());
+            move || {
+                sheet.dismiss();
+                store.sticker_picker_open.set(true);
+            }
+        },
+    ));
+    attachment_actions.push(attachment_option(
+        Symbols::sentiment_satisfied,
+        "picker_image_sticker",
+        "picker_sticker_sub",
+        IMAGES,
+        true,
+    ));
+    attachment_actions.push(attachment_option(
+        Symbols::video_library,
+        "picker_video",
+        "picker_video_sub",
+        &["mp4", "webm", "mov", "mkv"],
+        false,
+    ));
+    attachment_actions.push(attachment_option(
+        Symbols::description,
+        "file",
+        "picker_document_sub",
+        &[],
+        false,
+    ));
+    if thread_root.is_none() {
+        let (store, sheet) = (store.clone(), attach_state.clone());
+        attachment_actions.push(HorizontalDivider(DividerConfig {
+            color: th.outline_variant,
+            thickness: Dp(1.0),
+            modifier: Modifier::new().padding_values(super::core::pad_v(theme::spacing::SM)),
+        }));
+        attachment_actions.push(
+            Text(l10n::text("picker_interactive"))
+                .size(th.typography.label_medium)
+                .color(th.on_surface_variant)
+                .modifier(Modifier::new().padding_values(super::core::pad_hv(Dp(16.0), Dp(8.0)))),
+        );
+        attachment_actions.push(picker_option(
+            Symbols::bar_chart,
+            "picker_poll",
+            "picker_poll_sub",
+            move || {
+                sheet.dismiss();
+                store.poll_editor.set(Some(super::poll::PollEditor::Create));
+            },
+        ));
+    }
+    let sheet_content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(super::core::pad_v(Dp(32.0))),
+    )
+    .with_children(attachment_actions);
+ModalBottomSheet(
+        attach_state.clone(),
+        Modifier::new(),
+        super::sheets::scroll_sheet_content(&attach_state, sheet_content),
+        Default::default(),
+    )
+}
+
 pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) -> View {
     let th = theme();
     if let Some(permissions) = store.chat_permissions.get()
@@ -517,103 +632,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             });
         }
     };
-    let attach_state = remember_with_key(
-        format!(
-            "composer:attachments:{room_id}:{}",
-            thread_root.as_deref().unwrap_or_default()
-        ),
-        || SheetState::new(Dp(180.0)).with_partial_expansion(),
-    );
-    let mut attachment_actions = vec![
-        Text(l10n::text("picker_share"))
-            .size(th.typography.title_medium)
-            .modifier(Modifier::new().padding_values(super::core::pad_hv(Dp(16.0), Dp(8.0)))),
-    ];
-    let attachment_option =
-        |symbol, title: &'static str, detail, extensions: &'static [&'static str], as_sticker| {
-            let (store, sheet) = (store.clone(), attach_state.clone());
-            picker_option(symbol, title, detail, move || {
-                sheet.dismiss();
-                let mut dialog = rfd::FileDialog::new();
-                if !extensions.is_empty() {
-                    dialog = dialog.add_filter(l10n::text(title), extensions);
-                }
-                if let Some(paths) = dialog.pick_files() {
-                    for path in paths {
-                        if let Some(mut attachment) = attachment_from_path(&path) {
-                            attachment.as_sticker = as_sticker;
-                            store.add_attachment(attachment);
-                        }
-                    }
-                }
-            })
-        };
-    const IMAGES: &[&str] = &["png", "jpeg", "jpg", "gif", "webp", "avif"];
-    attachment_actions.push(attachment_option(
-        Symbols::image,
-        "picker_photo",
-        "picker_photo_sub",
-        IMAGES,
-        false,
-    ));
-    attachment_actions.push(picker_option(
-        Symbols::collections_bookmark,
-        "picker_stickers",
-        "picker_sticker_pack_sub",
-        {
-            let (store, sheet) = (store.clone(), attach_state.clone());
-            move || {
-                sheet.dismiss();
-                store.sticker_picker_open.set(true);
-            }
-        },
-    ));
-    attachment_actions.push(attachment_option(
-        Symbols::sentiment_satisfied,
-        "picker_image_sticker",
-        "picker_sticker_sub",
-        IMAGES,
-        true,
-    ));
-    attachment_actions.push(attachment_option(
-        Symbols::video_library,
-        "picker_video",
-        "picker_video_sub",
-        &["mp4", "webm", "mov", "mkv"],
-        false,
-    ));
-    attachment_actions.push(attachment_option(
-        Symbols::description,
-        "file",
-        "picker_document_sub",
-        &[],
-        false,
-    ));
-    if thread_root.is_none() {
-        let (store, sheet) = (store.clone(), attach_state.clone());
-        attachment_actions.push(
-            Text(l10n::text("picker_interactive"))
-                .size(th.typography.label_medium)
-                .color(th.on_surface_variant)
-                .modifier(Modifier::new().padding_values(super::core::pad_hv(Dp(16.0), Dp(8.0)))),
-        );
-        attachment_actions.push(picker_option(
-            Symbols::bar_chart,
-            "picker_poll",
-            "picker_poll_sub",
-            move || {
-                sheet.dismiss();
-                store.poll_editor.set(Some(super::poll::PollEditor::Create));
-            },
-        ));
-    }
-    let sheet_content = Column(Modifier::new().fill_max_width()).with_children(attachment_actions);
-    let sheet = ModalBottomSheet(
-        attach_state.clone(),
-        Modifier::new(),
-        super::sheets::scroll_sheet_content(&attach_state, sheet_content),
-        Default::default(),
-    );
+    let attach_state = attachment_sheet_state(&room_id, thread_root.as_deref());
     let attach = IconButton(
         Icon(Symbols::attach_file)
             .size(Sp(22.0))
@@ -759,7 +778,6 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                 send
             },
         )),
-        sheet,
     ));
     if let Some(preview) = preview {
         Box(Modifier::new().fill_max_width()).child((composer, preview))

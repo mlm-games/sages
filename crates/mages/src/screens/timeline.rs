@@ -1966,5 +1966,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             store.active_room.get().unwrap_or_default(),
             None,
         ),
+        crate::components::composer::attachment_sheet(
+            store.clone(),
+            None,
+            crate::components::composer::attachment_sheet_state(
+                &store.active_room.get().unwrap_or_default(),
+                None,
+            ),
+        ),
     ])
 }
