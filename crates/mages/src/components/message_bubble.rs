@@ -827,8 +827,19 @@ fn content_and_time(body: View, timestamp: View, inline: bool) -> View {
     }
 }
 
-fn bubble_interaction(args: &BubbleArgs) -> Modifier {
-    let mut m = Modifier::new().on_long_click({
+fn bubble_interaction(args: &BubbleArgs, event_id: &str) -> Modifier {
+    let source = repose_core::remember_with_key(
+        format!("bubble:interaction:{event_id}"),
+        repose_core::modifier::MutableInteractionSource::new,
+    );
+    let mut m = Modifier::new()
+        .interaction_source(&source)
+        .indication(ripple(RippleConfig {
+            color: Some(theme().on_surface.with_alpha_f32(0.12)),
+            ..Default::default()
+        }))
+        .clickable()
+        .on_long_click({
         let cb = args.on_long_press.clone();
         move || cb()
     });
@@ -1084,7 +1095,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         } else {
             Modifier::new()
         })
-        .then(bubble_interaction(args)))
+        .then(bubble_interaction(args, &event.event_id)))
     .child(
         Column(Modifier::new().align_items(bubble_alignment).gap(Dp(0.0)))
             .with_children(bubble_children),
