@@ -689,7 +689,7 @@ fn render_node(
                 draft,
             );
             let row = if low_priority {
-                Box(Modifier::new().alpha(0.6)).child(row)
+                Box(Modifier::new().fill_max_width().alpha(0.6)).child(row)
             } else {
                 row
             };

@@ -1150,10 +1150,14 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             .fill_max_width()
             .align_items(horizontal_alignment)
             .padding_values(repose_core::PaddingValues {
-                left: theme::spacing::MD,
-                right: theme::spacing::MD,
-                top: if args.grouped_prev { Dp(1.0) } else { Dp(3.0) },
-                bottom: Dp::ZERO,
+                left: if is_mine { Dp(72.0) } else { theme::spacing::MD },
+                right: if is_mine { theme::spacing::MD } else { Dp(72.0) },
+                top: if args.grouped_prev {
+                    Dp(2.0)
+                } else {
+                    theme::spacing::SM
+                },
+                bottom: Dp(2.0),
             }),
     )
     .with_children(column_children)
