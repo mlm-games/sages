@@ -1,3 +1,4 @@
+use repose_material::ripple::{RippleConfig, ripple};
 use std::rc::Rc;
 
 use repose_core::Sp;
@@ -119,7 +120,14 @@ fn reaction_chip(
             tonal_elevation: Dp(0.0),
             shadow_elevation: Dp(0.0),
             border: Some((Dp(1.0), outline)),
-            modifier: Modifier::new().margin_horizontal(Dp(-2.0)).on_click(move || {
+            modifier: Modifier::new()
+                .margin_horizontal(Dp(-2.0))
+                .indication(ripple(RippleConfig {
+                    color: Some(th.on_surface),
+                    ..Default::default()
+                }))
+                .clickable()
+                .on_click(move || {
                 let _ = store.commands.send(Command::React {
                     room_id: room_id.clone(),
                     event_id: event_id.clone(),

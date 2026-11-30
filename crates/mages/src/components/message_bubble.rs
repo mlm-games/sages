@@ -738,6 +738,11 @@ fn thread_badge(count: u32, show_count: bool, on_click: Option<Rc<dyn Fn()>>) ->
     let modifier = Modifier::new()
         .background(th.secondary_container)
         .clip_rounded(shape)
+        .indication(ripple(RippleConfig {
+            color: Some(th.on_secondary_container),
+            ..Default::default()
+        }))
+        .clickable()
         .then(match on_click {
             Some(f) => Modifier::new().on_click(move || f()),
             None => Modifier::new(),
