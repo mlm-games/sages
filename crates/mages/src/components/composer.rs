@@ -508,11 +508,16 @@ pub fn attachment_sheet(
     ));
     if thread_root.is_none() {
         let (store, sheet) = (store.clone(), attach_state.clone());
-        attachment_actions.push(HorizontalDivider(DividerConfig {
-            color: th.outline_variant,
-            thickness: Dp(1.0),
-            modifier: Modifier::new().padding_values(super::core::pad_v(theme::spacing::SM)),
-        }));
+        attachment_actions.push(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(super::core::pad_v(theme::spacing::SM)))
+            .child(HorizontalDivider(DividerConfig {
+                color: th.outline_variant,
+                thickness: Dp::HAIRLINE,
+                ..Default::default()
+            })),
+        );
         attachment_actions.push(
             Text(l10n::text("picker_interactive"))
                 .size(th.typography.label_medium)
