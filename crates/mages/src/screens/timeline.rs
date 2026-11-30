@@ -1337,15 +1337,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 Modifier::new()
                     .fill_max_width()
                     .flex_shrink(0.0)
-                    .align_self(AlignSelf::START)
-                    .on_size_changed(move |size| {
-                        if size.y > 0.0 && measured.borrow_mut().insert(key, size.y) != Some(size.y)
-                        {
-                            repose_core::request_frame();
-                        }
-                    }),
+                    .align_self(AlignSelf::START),
             )
-            .with_children(nodes)
+            .child(
+                Box(Modifier::new().on_size_changed(move |size| {
+                    if size.y > 0.0 && measured.borrow_mut().insert(key, size.y) != Some(size.y) {
+                        repose_core::request_frame();
+                    }
+                }))
+                .with_children(nodes),
+            )
         },
         LazyColumnConfig {
             state: list.clone(),
