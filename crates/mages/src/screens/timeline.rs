@@ -1,12 +1,15 @@
 use std::rc::Rc;
 use std::cell::{Cell, RefCell};
+use std::time::Duration;
 
 use repose_core::TextAlign;
+use repose_core::animation::{AnimationSpec, CubicBezier};
 use repose_core::prelude::*;
 use repose_material::material3::{
     CircularProgressIndicator, ExtendedFAB, FABConfig, IconButton, IconButtonConfig, OutlinedButton,
     SmallFAB, TopAppBar, TopAppBarConfig,
 };
+use repose_ui::anim::animate_f32;
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
 };
@@ -250,6 +253,7 @@ pub(super) fn message_row(
     grouped_prev: bool,
     grouped_next: bool,
     on_reply_jump: Option<Rc<dyn Fn(String)>>,
+    highlighted: Option<String>,
 ) -> View {
     if is_system_like(m) {
         return system_row(&store, m);
@@ -472,6 +476,22 @@ pub(super) fn message_row(
         sticker_message(store.clone(), m, &args)
     } else {
         message_bubble(store.clone(), m, &args)
+    };
+    let bubble = if highlighted.as_deref() == Some(event_id.as_str()) {
+        let alpha = animate_f32(
+            format!("timeline:highlight:{event_id}"),
+            1.0,
+            AnimationSpec::tween(
+                Duration::from_millis(900),
+                Easing::Custom(CubicBezier::new(0.0, 0.0, 0.2, 1.0)),
+            ),
+        );
+        Box(Modifier::new()
+            .fill_max_width()
+            .background(theme().primary.with_alpha_f32(0.14 * alpha)))
+        .child(bubble)
+    } else {
+        bubble
     };
     if selecting && !event_id.is_empty() {
         let selected = store.selected_messages.get().contains(&event_id);
@@ -880,6 +900,24 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         Some(Route::Room { event_id, .. }) => event_id,
         _ => None,
     };
+    let highlight = remember_with_key(format!("timeline:highlight:{room_id}"), || {
+        signal(None::<String>)
+    });
+    let highlight_target = remember_with_key(format!("timeline:highlight-target:{room_id}"), || {
+        signal(target.clone())
+    });
+    if highlight_target.get() != target {
+        highlight_target.set(target.clone());
+        highlight.set(target.clone());
+        if let Some(id) = target.clone() {
+            let clear = highlight.clone();
+            repose_core::timer::scoped_delay_with_key(
+                format!("timeline:highlight-clear:{room_id}:{id}"),
+                Duration::from_millis(1600),
+                move || clear.set(None),
+            );
+        }
+    }
     let context_target = target
         .as_ref()
         .filter(|id| !messages.iter().any(|message| &message.event_id == *id));
@@ -1334,6 +1372,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 prev,
                 next,
                 Some(reply_jump.clone()),
+                highlight.get(),
             ));
             use mages_core::SendState;
             let sending = |state| matches!(state, Some(SendState::Sending | SendState::Retrying));

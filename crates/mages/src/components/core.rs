@@ -438,6 +438,22 @@ pub struct SwipeVisual {
     pub label: &'static str,
 }
 
+fn reveal_width_px(icon_only: bool, label: &str) -> f32 {
+    let icon = if icon_only { Dp(24.0) } else { Dp(20.0) }.to_px().0;
+    let spacer = if icon_only { 0.0 } else { Dp(8.0).to_px().0 };
+    let text = if icon_only {
+        0.0
+    } else {
+        let style = theme().typography.label_medium.to_px().0;
+        repose_ui::textfield::measure_text(label, style, Default::default())
+            .positions
+            .last()
+            .copied()
+            .unwrap_or_default()
+    };
+    icon + spacer + text + Dp(32.0).to_px().0
+}
+
 /// Generic horizontal swipe reveal: a colour + icon + label behind the row,
 /// a 72dp commit threshold and a spring settle. `on_action` receives `true`
 /// for a right swipe.
@@ -457,18 +473,22 @@ pub fn swipe_row(
         return Box(modifier).child(content);
     }
     let offset = remember_with_key(format!("{key}:offset"), || signal(0f32));
-    let reveal_width = remember_with_key(format!("{key}:reveal-width"), || signal(0f32));
     let swipe_scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
     let threshold = Dp(72.0).to_px().0 as f32;
     let cancelling = Rc::new(Cell::new(false));
+    let cap = f32::max(
+        threshold * 1.2,
+        f32::max(
+            reveal_width_px(icon_only, right.map_or("", |visual| visual.label)),
+            reveal_width_px(icon_only, left.map_or("", |visual| visual.label)),
+        ),
+    );
 
     let on_drag = {
         let offset = offset.clone();
-        let reveal_width = reveal_width.clone();
         let scope = swipe_scope.clone();
         move |delta: repose_core::Vec2| {
             let current = offset.get();
-            let cap = f32::max(threshold * 1.2, reveal_width.get());
             let max = if right_enabled { cap } else { 0.0 };
             let min = if left_enabled { -cap } else { 0.0 };
             offset.set((current + delta.x).clamp(min, max));
@@ -511,10 +531,6 @@ pub fn swipe_row(
     let (colour, reveal_tint, icon, label) = visual
         .map(|v| (v.colour, v.content, v.icon, v.label))
         .unwrap_or((Color::TRANSPARENT, Color::TRANSPARENT, Symbols::done, ""));
-    let measure_reveal = {
-        let reveal_width = reveal_width.clone();
-        move |size: repose_core::Vec2| reveal_width.set_neq(size.x)
-    };
     let reveal = if icon_only {
         Row(Modifier::new()
             .fill_max_size()
@@ -539,8 +555,7 @@ pub fn swipe_row(
             } else {
                 JustifyContent::FLEX_END
             })
-            .padding(Dp(16.0))
-            .on_size_changed(measure_reveal))
+            .padding(Dp(16.0)))
         .child((
             Icon(icon)
                 .size(Sp(20.0))

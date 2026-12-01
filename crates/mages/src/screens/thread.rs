@@ -232,7 +232,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                     && m.timestamp_ms >= p.timestamp_ms
                     && m.timestamp_ms - p.timestamp_ms < 300_000
             });
-            let bubble = message_row(render.clone(), &m, mine, grouped_prev, false, None);
+            let bubble = message_row(render.clone(), &m, mine, grouped_prev, false, None, None);
             if root_for_rows.as_ref() == Some(&m.event_id) {
                 thread_root_card(render.clone(), &m, bubble)
             } else {
