@@ -32,10 +32,15 @@ fn action_row(store: Rc<Store>, action: &'static str, index: usize) -> View {
     let th = theme();
     let drag_store = store.clone();
     let drop_store = store.clone();
-    let handle = Box(Modifier::new().on_drag_start(move |_| Some(drag_payload(index)))).child(
+    let handle = IconButton(
         Icon(Symbols::drag_handle)
-            .size(Sp(20.0))
+            .size(Sp(24.0))
             .color(th.on_surface_variant),
+        || {},
+        IconButtonConfig {
+            modifier: Modifier::new().on_drag_start(move |_| Some(drag_payload(index))),
+            ..Default::default()
+        },
     );
     let row = Row(Modifier::new()
         .fill_max_width()
