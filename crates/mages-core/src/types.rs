@@ -1135,6 +1135,12 @@ pub enum EventType {
     Unsupported,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MessageSendType {
+    Text,
+    Emote,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AttachmentKind {
     Image,

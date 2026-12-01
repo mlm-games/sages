@@ -72,7 +72,7 @@ use crate::{
     DirectoryUser, FfiError, FfiPushRule, FfiPushRuleKind, FfiRoomNotificationMode, FfiStoreSizes,
     ForwardResult,
     ImagePackSummary, KnockRequestSummary, LinkPreview, MediaPreviewMode, MemberActionState,
-    MemberSummary, MessageActionState, MessageEvent, MutualRooms, OwnProfile, OwnReceipt,
+    MemberSummary, MessageActionState, MessageEvent, MessageSendType, MutualRooms, OwnProfile, OwnReceipt,
     PasswordLoginKind, PollDefinition, PollKind, PredecessorRoomInfo, Presence, PresenceInfo, ProfileDetails, ProfileField,
     ProgressObserver, PublicRoom, PublicRoomsPage, ReactionSummary, RecentEmojiEntry,
     RecoveryState, RoomActionState, RoomCallState, RoomDirectoryVisibility, RoomHeroInfo,
@@ -82,7 +82,8 @@ use crate::{
     SendState, SendUpdate, SpaceChildInfo, SpaceHierarchyPage, SpaceInfo, SpaceParentInfo,
     SpaceSection, SpaceUnread, SuccessorRoomInfo, ThreadPage, ThreadSummary, UnreadStats,
     VerificationInboxObserver, build_unstable_poll_content, latest_room_event_for,
-    map_event_id_via_timeline, map_timeline_event, paginate_backwards_visible,
+    map_event_id_via_timeline, map_timeline_event, map_timeline_item,
+    paginate_backwards_visible,
     search_hit_from_event, timeline_event_filter,
 };
 
@@ -254,6 +255,48 @@ fn text_content(body: &str, formatted_body: Option<&str>) -> RoomMessageEventCon
     let mut content = match formatted_body {
         Some(fmt) => RoomMessageEventContent::text_html(body, clean_room_mention(fmt)),
         None => RoomMessageEventContent::text_plain(body),
+    };
+    if let Some(mentions) = mentions_for(formatted_body) {
+        content = content.add_mentions(mentions);
+    }
+    content
+}
+
+fn typed_content(
+    body: &str,
+    formatted_body: Option<&str>,
+    send_type: MessageSendType,
+) -> RoomMessageEventContent {
+    let mut content = match (formatted_body, send_type) {
+        (Some(fmt), MessageSendType::Text) => {
+            RoomMessageEventContent::text_html(body, clean_room_mention(fmt))
+        }
+        (None, MessageSendType::Text) => RoomMessageEventContent::text_plain(body),
+        (Some(fmt), MessageSendType::Emote) => {
+            RoomMessageEventContent::emote_html(body, clean_room_mention(fmt))
+        }
+        (None, MessageSendType::Emote) => RoomMessageEventContent::emote_plain(body),
+    };
+    if let Some(mentions) = mentions_for(formatted_body) {
+        content = content.add_mentions(mentions);
+    }
+    content
+}
+
+fn typed_content_no_rel(
+    body: &str,
+    formatted_body: Option<&str>,
+    send_type: MessageSendType,
+) -> MsgNoRel {
+    let mut content = match (formatted_body, send_type) {
+        (Some(fmt), MessageSendType::Text) => {
+            MsgNoRel::text_html(body, clean_room_mention(fmt))
+        }
+        (None, MessageSendType::Text) => MsgNoRel::text_plain(body),
+        (Some(fmt), MessageSendType::Emote) => {
+            MsgNoRel::emote_html(body, clean_room_mention(fmt))
+        }
+        (None, MessageSendType::Emote) => MsgNoRel::emote_plain(body),
     };
     if let Some(mentions) = mentions_for(formatted_body) {
         content = content.add_mentions(mentions);
@@ -479,6 +522,7 @@ pub fn map_room_power_levels(
 pub struct TimelineManager {
     pub(crate) client: SdkClient,
     timelines: Arc<Mutex<HashMap<OwnedRoomId, Arc<Timeline>>>>,
+    thread_timelines: Arc<Mutex<HashMap<(OwnedRoomId, OwnedEventId), Arc<Timeline>>>>,
     members_fetched: Arc<Mutex<HashSet<OwnedRoomId>>>,
 }
 
@@ -487,6 +531,7 @@ impl TimelineManager {
         Self {
             client,
             timelines: Arc::new(Mutex::new(HashMap::new())),
+            thread_timelines: Arc::new(Mutex::new(HashMap::new())),
             members_fetched: Arc::new(Mutex::new(HashSet::new())),
         }
     }
@@ -496,10 +541,47 @@ impl TimelineManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+        self.thread_timelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.members_fetched
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
+    }
+
+    pub async fn thread_timeline_for(
+        &self,
+        room_id: &OwnedRoomId,
+        root_event_id: &OwnedEventId,
+    ) -> Option<Arc<Timeline>> {
+        let key = (room_id.clone(), root_event_id.clone());
+        if let Some(tl) = self
+            .thread_timelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&key)
+            .cloned()
+        {
+            return Some(tl);
+        }
+        let room = self.client.get_room(room_id)?;
+        let built = Arc::new(
+            room.timeline_builder()
+                .with_focus(TimelineFocus::Thread {
+                    thread_id: root_event_id.clone(),
+                })
+                .event_filter(timeline_event_filter)
+                .build()
+                .await
+                .ok()?,
+        );
+        let mut map = self
+            .thread_timelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        Some(map.entry(key).or_insert(built).clone())
     }
 
     pub async fn timeline_for(&self, room_id: &OwnedRoomId) -> Option<Arc<Timeline>> {
@@ -6176,6 +6258,312 @@ impl CoreClient {
             _ => crate::MediaKind::Other,
         };
         crate::clear_media_type_for(&self.sdk, kind).await
+    }
+
+    pub async fn send_message_typed(
+        &self,
+        room_id: String,
+        body: String,
+        formatted_body: Option<String>,
+        send_type: MessageSendType,
+    ) -> Result<(), FfiError> {
+        self.ensure_sync_active().await;
+        let tl = self
+            .timeline(&room_id)
+            .await
+            .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
+        let content = typed_content(&body, formatted_body.as_deref(), send_type);
+        tl.send(content.into()).await.ffi().map(|_| ())
+    }
+
+    pub async fn reply_typed(
+        &self,
+        room_id: String,
+        in_reply_to: String,
+        body: String,
+        formatted_body: Option<String>,
+        send_type: MessageSendType,
+    ) -> Result<(), FfiError> {
+        self.ensure_sync_active().await;
+        let tl = self
+            .timeline(&room_id)
+            .await
+            .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
+        let reply_to =
+            EventId::parse(&in_reply_to).map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        let content = typed_content_no_rel(&body, formatted_body.as_deref(), send_type);
+        tl.send_reply(content, reply_to.to_owned())
+            .await
+            .ffi()
+            .map(|_| ())
+    }
+
+    pub async fn send_thread_text_typed(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        body: String,
+        reply_to_event_id: Option<String>,
+        latest_event_id: Option<String>,
+        formatted_body: Option<String>,
+        send_type: MessageSendType,
+    ) -> Result<(), FfiError> {
+        let tl = self
+            .timeline(&room_id)
+            .await
+            .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
+        let root = OwnedEventId::try_from(root_event_id)
+            .map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        let mut content = typed_content(&body, formatted_body.as_deref(), send_type);
+        let relation = if let Some(reply_to) = reply_to_event_id {
+            if let Ok(eid) = OwnedEventId::try_from(reply_to) {
+                MsgRelation::Thread(ThreadRel::reply(root, eid))
+            } else {
+                MsgRelation::Thread(ThreadRel::without_fallback(root))
+            }
+        } else if let Some(latest) = latest_event_id {
+            if let Ok(eid) = OwnedEventId::try_from(latest) {
+                MsgRelation::Thread(ThreadRel::plain(root, eid))
+            } else {
+                MsgRelation::Thread(ThreadRel::without_fallback(root))
+            }
+        } else {
+            MsgRelation::Thread(ThreadRel::without_fallback(root))
+        };
+        content.relates_to = Some(relation);
+        tl.send(content.into()).await.ffi().map(|_| ())
+    }
+
+    pub async fn thread_timeline(
+        &self,
+        room_id: &str,
+        root_event_id: &str,
+    ) -> Option<Arc<Timeline>> {
+        let rid = OwnedRoomId::try_from(room_id).ok()?;
+        let root = OwnedEventId::try_from(root_event_id).ok()?;
+        self.timeline_mgr.thread_timeline_for(&rid, &root).await
+    }
+
+    pub async fn paginate_thread(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        count: u16,
+    ) -> Result<bool, FfiError> {
+        self.ensure_sync_active().await;
+        let rid = OwnedRoomId::try_from(room_id.as_str())
+            .map_err(|_| FfiError::Msg("invalid room id".into()))?;
+        let root = OwnedEventId::try_from(root_event_id.as_str())
+            .map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        let cache = self
+            .sdk
+            .event_cache()
+            .ok_or_else(|| FfiError::Msg("event cache is disabled".into()))?;
+        let (cache, _drop_handles) = cache.thread(&rid, &root).await.ffi()?;
+        let outcome = cache.pagination().run_backwards_once(count).await.ffi()?;
+        Ok(!outcome.reached_start && !outcome.events.is_empty())
+    }
+
+    pub async fn events_by_ids(
+        &self,
+        room_id: String,
+        event_ids: Vec<String>,
+    ) -> Vec<MessageEvent> {
+        let Ok(rid) = OwnedRoomId::try_from(room_id.as_str()) else {
+            return vec![];
+        };
+        let me = self.user_id_str();
+        let mut slots: Vec<Option<MessageEvent>> = vec![None; event_ids.len()];
+
+        if let Some(tl) = self.timeline_mgr.timeline_for(&rid).await {
+            let items = tl.items().await;
+            for (index, raw) in event_ids.iter().enumerate() {
+                let Ok(eid) = OwnedEventId::try_from(raw.as_str()) else {
+                    continue;
+                };
+                if let Some(item) = items
+                    .iter()
+                    .find(|item| item.as_event().and_then(|ev| ev.event_id()) == Some(eid.as_ref()))
+                {
+                    slots[index] = map_timeline_item(item, &rid, &tl, &me);
+                }
+            }
+        }
+
+        let mut thread_roots: HashMap<OwnedEventId, Vec<usize>> = HashMap::new();
+        for (index, raw) in event_ids.iter().enumerate() {
+            if slots[index].is_some() {
+                continue;
+            }
+            let Ok(eid) = OwnedEventId::try_from(raw.as_str()) else {
+                continue;
+            };
+            let Some(cache) = self.sdk.event_cache() else {
+                continue;
+            };
+            let Ok((cache, _)) = cache.room(&rid).await else {
+                continue;
+            };
+            let Ok(Some(event)) = cache.find_event(&eid).await else {
+                continue;
+            };
+            if let Some(root) = matrix_sdk_base::serde_helpers::extract_thread_root(event.raw()) {
+                thread_roots.entry(root).or_default().push(index);
+            }
+        }
+
+        for (root, indices) in thread_roots {
+            let Some(tl) = self.thread_timeline(rid.as_str(), root.as_str()).await else {
+                continue;
+            };
+            let items = tl.items().await;
+            for index in indices {
+                let Ok(eid) = OwnedEventId::try_from(event_ids[index].as_str()) else {
+                    continue;
+                };
+                if let Some(item) = items
+                    .iter()
+                    .find(|item| item.as_event().and_then(|ev| ev.event_id()) == Some(eid.as_ref()))
+                {
+                    slots[index] = map_timeline_item(item, &rid, &tl, &me);
+                }
+            }
+        }
+
+        for (index, raw) in event_ids.iter().enumerate() {
+            if slots[index].is_some() {
+                continue;
+            }
+            slots[index] = self
+                .event_details(rid.to_string(), raw.clone())
+                .await
+                .ok()
+                .flatten();
+        }
+
+        slots.into_iter().flatten().collect()
+    }
+
+    async fn latest_own_receipt(
+        room: &Room,
+        thread: ReceiptThread,
+        me: &UserId,
+    ) -> Option<(OwnedEventId, u64)> {
+        use matrix_sdk::ruma::events::receipt::ReceiptType as EventsReceiptType;
+        let mut best: Option<(OwnedEventId, u64)> = None;
+        for receipt_type in [EventsReceiptType::ReadPrivate, EventsReceiptType::Read] {
+            let Ok(Some((event_id, receipt))) =
+                room.load_user_receipt(receipt_type, &thread, me).await
+            else {
+                continue;
+            };
+            let Some(ts) = receipt.ts else { continue };
+            if best.as_ref().is_none_or(|(_, current)| u64::from(ts.0) > *current) {
+                best = Some((event_id, ts.0.into()));
+            }
+        }
+        best
+    }
+
+    pub async fn own_thread_last_read(&self, room_id: String, thread_id: String) -> OwnReceipt {
+        let empty = OwnReceipt {
+            event_id: None,
+            ts_ms: None,
+        };
+        let Ok(rid) = OwnedRoomId::try_from(room_id) else {
+            return empty;
+        };
+        let Ok(root) = OwnedEventId::try_from(thread_id) else {
+            return empty;
+        };
+        let Some(room) = self.sdk.get_room(&rid) else {
+            return empty;
+        };
+        let Some(me) = self.sdk.user_id() else {
+            return empty;
+        };
+        match Self::latest_own_receipt(&room, ReceiptThread::Thread(root), me).await {
+            Some((event_id, ts_ms)) => OwnReceipt {
+                event_id: Some(event_id.to_string()),
+                ts_ms: Some(ts_ms),
+            },
+            None => empty,
+        }
+    }
+
+    pub async fn total_unread_notifications(&self) -> u64 {
+        self.sdk.total_unread_notifications()
+    }
+
+    pub async fn wait_for_sync(&self) {
+        self.sdk.wait_for_sync().await;
+    }
+
+    pub async fn room_membership(
+        &self,
+        room_id: String,
+    ) -> Result<Option<RoomListMembership>, FfiError> {
+        let rid = OwnedRoomId::try_from(room_id.as_str())
+            .map_err(|_| FfiError::Msg("invalid room id".into()))?;
+        Ok(self.room(rid.as_str()).as_ref().map(room_list_membership))
+    }
+
+    pub async fn has_encrypted_rooms(&self) -> Result<bool, FfiError> {
+        #[cfg(target_family = "wasm")]
+        {
+            Ok(self.sdk.joined_rooms().iter().any(|room| {
+                !room.is_space()
+                    && matches!(
+                        room.encryption_state(),
+                        EncryptionState::Encrypted | EncryptionState::Unknown
+                    )
+            }))
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.sdk
+                .has_encrypted_rooms(Duration::from_secs(10))
+                .await
+                .ffi()
+        }
+    }
+
+    pub async fn fetch_retention_configuration(&self) -> Result<bool, FfiError> {
+        self.sdk
+            .fetch_retention_configuration()
+            .await
+            .ffi()
+            .map(|configuration| configuration.is_some())
+    }
+
+    pub async fn set_avatar_from_mxc(&self, mxc: String) -> Result<(), FfiError> {
+        let uri = <&matrix_sdk::ruma::MxcUri>::try_from(mxc.as_str())
+            .map_err(|error| FfiError::Msg(error.to_string()))?;
+        self.sdk.account().set_avatar_url(Some(uri)).await.ffi()
+    }
+
+    pub async fn set_room_avatar_from_mxc(
+        &self,
+        room_id: String,
+        mxc: String,
+    ) -> Result<(), FfiError> {
+        let uri = <&matrix_sdk::ruma::MxcUri>::try_from(mxc.as_str())
+            .map_err(|error| FfiError::Msg(error.to_string()))?;
+        let room = self
+            .room(&room_id)
+            .ok_or_else(|| FfiError::Msg("room not found".into()))?;
+        room.set_avatar_url(uri, None).await.ffi().map(|_| ())
+    }
+
+    pub async fn set_room_display_name(
+        &self,
+        room_id: String,
+        name: String,
+    ) -> Result<(), FfiError> {
+        let room = self
+            .room(&room_id)
+            .ok_or_else(|| FfiError::Msg("room not found".into()))?;
+        room.set_own_member_display_name(Some(name)).await.ffi().map(|_| ())
     }
 }
 

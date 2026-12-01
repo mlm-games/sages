@@ -2786,6 +2786,17 @@ async fn count_visible_room_view(tl: &Arc<Timeline>, rid: &OwnedRoomId, me: &str
         .count()
 }
 
+pub(crate) fn map_timeline_item(
+    item: &Arc<TimelineItem>,
+    rid: &OwnedRoomId,
+    tl: &Arc<Timeline>,
+    me: &str,
+) -> Option<MessageEvent> {
+    let ev = item.as_event()?;
+    fetch_reply_if_needed(ev, tl);
+    map_timeline_event(ev, rid.as_str(), Some(&item.unique_id().0.to_string()), me)
+}
+
 pub fn map_timeline_items_to_events(
     items: &Vector<Arc<TimelineItem>>,
     rid: &OwnedRoomId,
