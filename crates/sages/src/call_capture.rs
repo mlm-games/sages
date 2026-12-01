@@ -14,7 +14,7 @@ use cpal::{
     FromSample, Sample, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use mages_call::{
+use sages_call::{
     AudioSink, CallHandle, CaptureError, FrameSlot, PcmFrame, PixelFormat, Plane, Rotation,
     SinkFormat, VideoFrame,
 };
@@ -66,7 +66,7 @@ pub fn start(handle: CallHandle) -> Result<CallCapture, String> {
 
 fn start_camera(handle: CallHandle, slot: FrameSlot, stop: Arc<AtomicBool>) -> Result<(), String> {
     std::thread::Builder::new()
-        .name("mages-call-camera".into())
+        .name("sages-call-camera".into())
         .spawn(move || {
             let devices = match query(ApiBackend::Auto) {
                 Ok(devices) => devices,

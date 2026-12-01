@@ -1007,14 +1007,14 @@ impl sages_core::VerificationInboxObserver for VerificationInbox {
 
 #[derive(Clone)]
 pub struct CallSession {
-    pub handle: mages_call::CallHandle,
+    pub handle: sages_call::CallHandle,
     runtime: std::sync::Arc<tokio::runtime::Runtime>,
     capture: Option<std::sync::Arc<crate::call_capture::CallCapture>>,
-    preview: Option<std::rc::Rc<mages_call::FrameSlot>>,
+    preview: Option<std::rc::Rc<sages_call::FrameSlot>>,
 }
 
 impl CallSession {
-    pub fn preview(&self) -> Option<std::rc::Rc<mages_call::FrameSlot>> {
+    pub fn preview(&self) -> Option<std::rc::Rc<sages_call::FrameSlot>> {
         self.preview.clone()
     }
 }
@@ -1351,13 +1351,13 @@ impl Store {
             }
         };
         let handle = runtime.handle().clone();
-        let sink: std::sync::Arc<dyn mages_call::AudioSink> =
-            std::sync::Arc::new(mages_call::NullAudioSink::default());
-        let config = mages_call::FakeConfig {
+        let sink: std::sync::Arc<dyn sages_call::AudioSink> =
+            std::sync::Arc::new(sages_call::NullAudioSink::default());
+        let config = sages_call::FakeConfig {
             publish_camera: true,
             ..Default::default()
         };
-        match runtime.block_on(mages_call::open_fake_call(handle, config, sink)) {
+        match runtime.block_on(sages_call::open_fake_call(handle, config, sink)) {
             Ok(handle) => {
                 let enabled = runtime.block_on(async {
                     let mic = handle.set_microphone_enabled(true).await;

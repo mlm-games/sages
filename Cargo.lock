@@ -6316,40 +6316,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mages-call"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures-util",
- "matrix-rtc-core",
- "matrix-rtc-media",
- "matrix-rtc-transport",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "web-workers",
-]
-
-[[package]]
-name = "mages-call-repose"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytemuck",
- "cpal 0.18.2",
- "mages-call",
- "qrcode",
- "repose-core",
- "repose-material",
- "repose-platform",
- "repose-render-wgpu",
- "repose-ui",
- "tokio",
- "tracing",
- "wgpu",
-]
-
-[[package]]
 name = "mail-builder"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9788,7 +9754,7 @@ checksum = "51743d3e274e2b18df81c4dc6caf8a5b8e15dbe799e0dca05c7617380094e884"
 
 [[package]]
 name = "repose-app"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "log",
  "repose-core",
@@ -9799,7 +9765,7 @@ dependencies = [
 
 [[package]]
 name = "repose-canvas"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "lyon_path",
  "lyon_tessellation",
@@ -9809,7 +9775,7 @@ dependencies = [
 
 [[package]]
 name = "repose-core"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "accesskit",
  "log",
@@ -9822,7 +9788,7 @@ dependencies = [
 
 [[package]]
 name = "repose-devtools"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "repose-core",
  "web-time",
@@ -9831,7 +9797,7 @@ dependencies = [
 
 [[package]]
 name = "repose-macros"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9840,7 +9806,7 @@ dependencies = [
 
 [[package]]
 name = "repose-material"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "repose-canvas",
  "repose-core",
@@ -9852,7 +9818,7 @@ dependencies = [
 
 [[package]]
 name = "repose-navigation"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "log",
  "repose-core",
@@ -9863,7 +9829,7 @@ dependencies = [
 
 [[package]]
 name = "repose-platform"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -9895,7 +9861,7 @@ dependencies = [
 
 [[package]]
 name = "repose-render-wgpu"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -9915,7 +9881,7 @@ dependencies = [
 
 [[package]]
 name = "repose-text"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "font-awl",
  "js-sys",
@@ -9928,11 +9894,12 @@ dependencies = [
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
+ "zeno",
 ]
 
 [[package]]
 name = "repose-tree"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "log",
  "rapidhash",
@@ -9945,7 +9912,7 @@ dependencies = [
 
 [[package]]
 name = "repose-ui"
-version = "0.35.24"
+version = "0.35.26"
 dependencies = [
  "log",
  "repose-core",
@@ -10681,8 +10648,6 @@ dependencies = [
  "env_logger",
  "image",
  "log",
- "mages-call",
- "mages-call-repose",
  "nokhwa",
  "open",
  "pulldown-cmark",
@@ -10698,6 +10663,8 @@ dependencies = [
  "repose-ui",
  "rfd",
  "rodio",
+ "sages-call",
+ "sages-call-repose",
  "sages-core",
  "scraper",
  "serde",
@@ -10716,6 +10683,40 @@ dependencies = [
  "sages-matrix",
  "sages-nostr",
  "sages-protocol",
+]
+
+[[package]]
+name = "sages-call"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-util",
+ "matrix-rtc-core",
+ "matrix-rtc-media",
+ "matrix-rtc-transport",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "web-workers",
+]
+
+[[package]]
+name = "sages-call-repose"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytemuck",
+ "cpal 0.18.2",
+ "qrcode",
+ "repose-core",
+ "repose-material",
+ "repose-platform",
+ "repose-render-wgpu",
+ "repose-ui",
+ "sages-call",
+ "tokio",
+ "tracing",
+ "wgpu",
 ]
 
 [[package]]

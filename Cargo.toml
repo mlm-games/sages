@@ -25,8 +25,8 @@ sages-chatmail = { path = "crates/sages-chatmail" }
 sages-nostr = { path = "crates/sages-nostr" }
 sages-irc = { path = "crates/sages-irc" }
 sages-backends = { path = "crates/sages-backends" }
-mages-call = { path = "../mages-call/crates/mages-call", features = ["fake"] }
-mages-call-repose = { path = "../mages-call/crates/mages-call-repose" }
+sages-call = { path = "../sages-call/crates/sages-call", features = ["fake"] }
+sages-call-repose = { path = "../sages-call/crates/sages-call-repose" }
 deltachat = { git = "https://github.com/chatmail/core.git", rev = "eb05e0c20442af2bcc0f49462e6bc1a2ddc341fb" }
 async-stream = "0.3"
 async-trait = "0.1"
