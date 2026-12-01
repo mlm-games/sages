@@ -1,0 +1,5272 @@
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+use crossbeam_channel::{Receiver, Sender};
+use repose_core::prelude::*;
+use repose_core::signal::signal;
+use serde::{Deserialize, Serialize};
+
+use sages_core::driver::{
+    LiveLocationUpdate, RoomListUpdate, SessionGuard, SyncStateUpdate, TimelineUpdate, TypingUpdate, run_room_list,
+    run_sync_state, run_thread_timeline, run_timeline, run_typing,
+};
+use sages_core::qr_login::{QrLoginEvent, QrLoginSession, QrMatrix};
+use sages_core::{AttachmentInfo, ImagePackSummary, SeenByEntry, ThreadUnreadCount};
+use sages_core::{ConnectionState, RoomHeroInfo, SpaceParentInfo};
+use sages_core::{CoreClient, TimelineDiffKind};
+use sages_core::{HomeserverLoginDetails, MessageEvent, RoomListEntry};
+use repose_core::{ImageHandle, RenderContext};
+
+use crate::accounts::{self, StoredAccount};
+use crate::settings::Settings;
+
+#[derive(Clone)]
+struct EventSender(Sender<Event>);
+
+impl EventSender {
+    fn send(&self, event: Event) -> Result<(), crossbeam_channel::SendError<Event>> {
+        self.0.send(event)?;
+        repose_platform::wake_event_loop();
+        Ok(())
+    }
+}
+
+struct UploadProgress {
+    tx: EventSender,
+    index: usize,
+    total: usize,
+    file_name: String,
+}
+
+impl sages_core::ProgressObserver for UploadProgress {
+    fn on_progress(&self, sent: u64, total: Option<u64>) {
+        let _ = self.tx.send(Event::AttachmentUploadProgress {
+            index: self.index,
+            total: self.total,
+            file_name: self.file_name.clone(),
+            sent,
+            total_bytes: total,
+        });
+    }
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub enum Route {
+    Rooms,
+    Room {
+        room_id: String,
+        name: String,
+        event_id: Option<String>,
+    },
+    Thread {
+        room_id: String,
+        root_event_id: String,
+        room_name: String,
+        focused_event_id: Option<String>,
+    },
+    Security,
+    Discover,
+    Search,
+    Spaces,
+    SpaceDetail {
+        space_id: String,
+        name: String,
+    },
+    SpaceSettings {
+        space_id: String,
+    },
+    RoomInfo {
+        room_id: String,
+    },
+    MediaGallery {
+        room_id: String,
+    },
+    NotificationRules,
+    MediaCache,
+    Bookmarks,
+    Wallpaper,
+    RoomWallpaper {
+        room_id: String,
+    },
+    MessageMenu,
+    QuickReactions,
+    ImagePackEditor {
+        room_id: String,
+    },
+    ForwardPicker {
+        room_id: String,
+        event_ids: Vec<String>,
+    },
+    JoinRoom {
+        room_id_or_alias: String,
+    },
+    Settings,
+    About,
+    DeveloperTools,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum AliasCheckState {
+    Unknown,
+    Checking,
+    Available,
+    Taken,
+    Invalid,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum RoomTypeFilter {
+    All,
+    Favourites,
+    Groups,
+    Dms,
+    Invites,
+    SendLater,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PasswordLoginKind {
+    Username,
+    Email,
+    Phone,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum QrPhase {
+    Idle,
+    Starting,
+    Ready,
+    Scanned,
+    WaitingForToken,
+    SyncingSecrets,
+}
+
+pub enum Command {
+    Verify {
+        user: String,
+        device: Option<String>,
+        incoming: Option<String>,
+    },
+    RespondSas {
+        user: String,
+        flow: String,
+        matches: bool,
+    },
+    SessionJob(crate::request::SessionJob),
+    Scheduled(crate::components::scheduled::Operation),
+    OpenScheduledRoom { room_id: String, fallback: String },
+    SetInviteBlocking(bool),
+    SetMediaPreviews(sages_core::MediaPreviewMode),
+    ProbeHomeserver {
+        homeserver: String,
+        generation: u64,
+    },
+    LoginPassword {
+        homeserver: String,
+        kind: PasswordLoginKind,
+        identifier: String,
+        country: String,
+        password: String,
+    },
+    LoginSso {
+        homeserver: String,
+    },
+    LoginOauth {
+        homeserver: String,
+    },
+    StartQrLogin {
+        homeserver: String,
+    },
+    CancelQrLogin,
+    SubmitQrCheckCode {
+        code: u8,
+    },
+    OpenRoom {
+        room_id: String,
+    },
+    LoadChatPermissions {
+        room_id: String,
+    },
+    SendMessage {
+        room_id: String,
+        body: String,
+    },
+    LocalThumbnail { key: String, path: String },
+    LoadImage {
+        key: String,
+        mxc: String,
+        max_px: u32,
+        encrypted: Option<sages_core::EncFile>,
+    },
+    Logout,
+    MarkRead {
+        room_id: String,
+        send_public_receipt: bool,
+    },
+    MarkReadAt {
+        room_id: String,
+        event_id: String,
+        send_public_receipt: bool,
+    },
+    LoadThreadUnread {
+        room_id: String,
+    },
+    MarkUnread {
+        room_id: String,
+    },
+    SetRoomFavourite {
+        room_id: String,
+        value: bool,
+    },
+    SetRoomLowPriority {
+        room_id: String,
+        value: bool,
+    },
+    SetRoomMuted {
+        room_id: String,
+        muted: bool,
+    },
+    AcceptInvite {
+        room_id: String,
+    },
+    DeclineInvite {
+        room_id: String,
+        block_user: bool,
+        report_room: bool,
+        reason: String,
+    },
+    LeaveRooms {
+        room_ids: Vec<String>,
+    },
+    FetchRoomInviter {
+        room_id: String,
+    },
+    FetchRoomMeta {
+        room_ids: Vec<String>,
+    },
+    RefreshSync,
+    SwitchAccount {
+        account_id: String,
+    },
+    RemoveAccount {
+        account_id: String,
+    },
+    SessionReady {
+        id: String,
+        core: Arc<CoreClient>,
+        guard: SessionGuard,
+    },
+    CheckRoomAlias {
+        alias: String,
+        generation: u64,
+    },
+    CreateRoom {
+        name: Option<String>,
+        topic: Option<String>,
+        invitees: Vec<String>,
+        is_public: bool,
+        room_alias: Option<String>,
+    },
+    React {
+        room_id: String,
+        event_id: String,
+        key: String,
+    },
+    RedactEvent {
+        room_id: String,
+        event_id: String,
+    },
+    EditMessage {
+        room_id: String,
+        event_id: String,
+        body: String,
+        formatted_body: Option<String>,
+        is_caption: bool,
+    },
+    SendReply {
+        room_id: String,
+        body: String,
+        formatted_body: Option<String>,
+        reply_to_event_id: String,
+    },
+    SendMarkdownMessage {
+        room_id: String,
+        body: String,
+        formatted_body: Option<String>,
+    },
+    SendThreadText {
+        room_id: String,
+        root_event_id: String,
+        body: String,
+        formatted_body: Option<String>,
+        reply_to: Option<String>,
+    },
+    PaginateBack {
+        room_id: String,
+    },
+    SeenBy {
+        room_id: String,
+        event_id: String,
+    },
+    RetrySend {
+        room_id: String,
+        txn_id: String,
+    },
+    CancelSend {
+        room_id: String,
+        txn_id: String,
+    },
+    SetTyping {
+        room_id: String,
+        typing: bool,
+    },
+    ReportContent {
+        room_id: String,
+        event_id: String,
+        reason: String,
+    },
+    PinEvent {
+        room_id: String,
+        event_id: String,
+        pin: bool,
+    },
+    LoadPinned {
+        room_id: String,
+    },
+    FetchEventDetails {
+        room_id: String,
+        event_id: String,
+        key: String,
+    },
+    FetchLastRead {
+        room_id: String,
+    },
+    DownloadAttachment {
+        key: String,
+        attachment: AttachmentInfo,
+        destination: AttachmentDownload,
+    },
+    PlayVoice {
+        event_id: String,
+        path: String,
+    },
+    StopVoice,
+    SendAttachments {
+        room_id: String,
+        thread_root: Option<String>,
+        items: Vec<AttachmentUi>,
+        caption: Option<String>,
+        formatted_caption: Option<String>,
+        reply_to_event_id: Option<String>,
+    },
+    VotePoll {
+        room_id: String,
+        event_id: String,
+        answers: Vec<String>,
+    },
+    EndPoll {
+        room_id: String,
+        event_id: String,
+    },
+    ListImagePacks {
+        refresh: bool,
+    },
+    IgnoreUser {
+        user_id: String,
+    },
+    LoadBookmarks,
+    ToggleBookmark {
+        room_id: String,
+        room_name: String,
+        event_id: String,
+        sender: Option<String>,
+        preview: String,
+        timestamp_ms: u64,
+    },
+    RemoveBookmark {
+        room_id: String,
+        event_id: String,
+    },
+    SearchMessages {
+        query: String,
+        room_id: Option<String>,
+        generation: u64,
+    },
+    LoadMoreSearch {
+        query: String,
+        room_id: Option<String>,
+        offset: u32,
+        generation: u64,
+    },
+    OpenThread {
+        room_id: String,
+        root_event_id: String,
+    },
+    LoadMoreThread {
+        room_id: String,
+        root_event_id: String,
+        from: Option<String>,
+    },
+    SendThreadReply {
+        room_id: String,
+        root_event_id: String,
+        body: String,
+    },
+    MarkThreadReadAt {
+        room_id: String,
+        root_event_id: String,
+        event_id: String,
+        send_public_receipt: bool,
+    },
+    LoadRoomInfo {
+        room_id: String,
+    },
+    LoadNotificationSettings,
+    LoadWallpaper {
+        room_id: Option<String>,
+    },
+    SetWallpaperImage {
+        mxc_url: String,
+        room_id: Option<String>,
+    },
+    UploadWallpaperImage {
+        path: String,
+        mime: String,
+        room_id: Option<String>,
+    },
+    SetWallpaperOpacity {
+        opacity: f32,
+        room_id: Option<String>,
+    },
+    SetWallpaperBlur {
+        blur: f32,
+        room_id: Option<String>,
+    },
+    RemoveWallpaper {
+        room_id: Option<String>,
+    },
+    DisableWallpaperForRoom {
+        room_id: String,
+    },
+    LoadSpaces,
+    CreateSpace {
+        name: String,
+        topic: Option<String>,
+        is_public: bool,
+        invitees: Vec<String>,
+    },
+    LoadSpaceHierarchy {
+        space_id: String,
+        from: Option<String>,
+        generation: u64,
+    },
+    LoadMediaCache {
+        room_id: Option<String>,
+    },
+    ClearMediaCache {
+        room_id: Option<String>,
+    },
+    ClearMediaType {
+        kind: String,
+    },
+    ClearMediaUris {
+        uris: Vec<String>,
+    },
+    LoadMediaGallery {
+        room_id: String,
+    },
+    SendSticker {
+        room_id: String,
+        mxc_url: String,
+        body: String,
+        info_json: Option<String>,
+        thread_root_event_id: Option<String>,
+    },
+    ForwardEvents {
+        source_room_id: String,
+        event_ids: Vec<String>,
+        target_room_ids: Vec<String>,
+    },
+    JoinRoomById {
+        room_id_or_alias: String,
+    },
+    LoadPublicRooms {
+        search: String,
+    },
+    SetPushRuleEnabled {
+        kind: sages_core::FfiPushRuleKind,
+        rule_id: String,
+        enabled: bool,
+    },
+    SetReactionNotifications {
+        enabled: bool,
+    },
+    SetDefaultNotificationMode {
+        is_encrypted: bool,
+        is_one_to_one: bool,
+        mode: sages_core::FfiRoomNotificationMode,
+    },
+    AddNotificationKeyword {
+        keyword: String,
+    },
+    RemoveNotificationKeyword {
+        keyword: String,
+    },
+}
+
+pub enum Event {
+    ScheduledFinished(crate::components::scheduled::Operation, crate::components::scheduled::Outcome),
+    Verification(Verification),
+    Connected {
+        user_id: String,
+        restored: bool,
+    },
+    LoginFailed(String),
+    HomeserverDetails(HomeserverLoginDetails),
+    HomeserverProbeFailed(String),
+    RoomsReset(Vec<RoomListEntry>),
+    RoomsCached(Vec<RoomListEntry>),
+    RoomListFailed(String),
+    TimelineDiff {
+        room_id: String,
+        diff: TimelineDiffKind,
+    },
+    TimelineFailed {
+        room_id: String,
+        message: String,
+    },
+    ChatPermissionsReady(sages_core::RoomActionState),
+    RoomRetention { room_id: String, max_lifetime_ms: Option<u64> },
+    ThreadUnread(std::collections::HashMap<String, ThreadUnreadCount>),
+    LoggedOut,
+    ImageLoaded {
+        key: String,
+        bytes: Vec<u8>,
+    },
+    ImageFailed {
+        key: String,
+    },
+    QrReady(QrMatrix),
+    QrScanned,
+    QrWaitingForToken {
+        user_code: String,
+    },
+    QrSyncingSecrets,
+    QrFailed(String),
+    SyncStateChanged(ConnectionState),
+    TotalUnread(u64),
+    InvitesBlocked(bool),
+    MediaPreviews(sages_core::MediaPreviewMode),
+    ImagePacksChanged,
+    ScheduledRoomOpened { room_id: String, name: String },
+    RoomActionFailed(String),
+    ParentSpacesReady(std::collections::HashMap<String, Vec<SpaceParentInfo>>),
+    RoomHeroesReady(std::collections::HashMap<String, Vec<RoomHeroInfo>>),
+    InviterReady {
+        room_id: String,
+        name: Option<String>,
+    },
+    InviteActionDone {
+        success: bool,
+        message: Option<String>,
+    },
+    AliasCheckResult {
+        generation: u64,
+        state: AliasCheckState,
+    },
+    RoomCreated {
+        room_id: String,
+    },
+    RoomCreateFailed(String),
+    AccountsChanged,
+    SeenByReady {
+        event_id: String,
+        entries: Vec<SeenByEntry>,
+    },
+    SeenByFailed {
+        event_id: String,
+    },
+    TypingUsers {
+        room_id: String,
+        users: Vec<String>,
+    },
+    LiveLocationShares {
+        room_id: String,
+        shares: Vec<sages_core::LiveLocationShareInfo>,
+    },
+    PinnedReady {
+        room_id: String,
+        ids: Vec<String>,
+    },
+    PinnedFailed(String),
+    PinFailed(String),
+    EventDetailsReady {
+        key: String,
+        event: Option<MessageEvent>,
+    },
+    AttachmentDownloaded {
+        key: String,
+        path: String,
+        destination: AttachmentDownload,
+    },
+    AttachmentDownloadFailed {
+        key: String,
+    },
+    VoiceTick {
+        event_id: String,
+        position_ms: u64,
+    },
+    VoiceEnded,
+    MutationDone,
+    ImagePacksReady(Vec<ImagePackSummary>),
+    ImagePacksFailed(String),
+    BookmarksReady(Vec<Bookmark>),
+    BookmarksFailed(String),
+    SearchResults {
+        query: String,
+        generation: u64,
+        hits: Vec<sages_core::SearchHit>,
+        append: bool,
+        next_offset: Option<u32>,
+    },
+    SearchFailed {
+        generation: u64,
+        message: String,
+    },
+    ThreadLoaded {
+        room_id: String,
+        root_event_id: String,
+        messages: Vec<MessageEvent>,
+        next_batch: Option<String>,
+    },
+    ThreadFailed(String),
+    ThreadLiveDiff {
+        room_id: String,
+        root_event_id: String,
+        diff: TimelineDiffKind,
+    },
+    RoomInfoReady(sages_core::RoomInfoSnapshot),
+    RoomInfoFailed(String),
+    NotificationRulesReady {
+        rules: Vec<(String, bool)>,
+        defaults: [sages_core::FfiRoomNotificationMode; 4],
+        keywords: Vec<String>,
+    },
+    NotificationRulesFailed(String),
+    ReactionNotificationsReady(bool),
+    KeywordChanged {
+        keywords: Vec<String>,
+    },
+    NotificationModeChanged {
+        is_encrypted: bool,
+        is_one_to_one: bool,
+        mode: sages_core::FfiRoomNotificationMode,
+    },
+    PushRuleToggled {
+        rule_id: String,
+        enabled: bool,
+    },
+    WallpaperReady {
+        global: Option<WallpaperConfig>,
+        rooms: std::collections::HashMap<String, WallpaperConfig>,
+    },
+    WallpaperFailed(String),
+    WallpaperUploaded {
+        mxc: String,
+        room_id: Option<String>,
+    },
+    SpacesReady(Vec<sages_core::SpaceInfo>),
+    SpacesFailed(String),
+    SpaceCreated {
+        room_id: String,
+    },
+    SpaceHierarchyReady {
+        space_id: String,
+        page: sages_core::SpaceHierarchyPage,
+        append: bool,
+        generation: u64,
+    },
+    SpaceHierarchyFailed {
+        space_id: String,
+        generation: u64,
+        message: String,
+    },
+    MediaCacheReady(Vec<sages_core::MediaItem>),
+    MediaCacheOverviewReady(sages_core::MediaCacheOverview),
+    MediaCacheFailed(String),
+    MediaGalleryReady {
+        room_id: String,
+        events: Vec<sages_core::MessageEvent>,
+    },
+    MediaGalleryFailed(String),
+    ForwardComplete {
+        sent: Vec<String>,
+        failed: Vec<String>,
+    },
+    JoinRoomResult {
+        room_id: String,
+        ok: bool,
+        message: Option<String>,
+    },
+    PublicRoomsReady(Vec<sages_core::PublicRoom>),
+    PublicRoomsFailed(String),
+    LastReadLoaded {
+        room_id: String,
+        ts_ms: Option<u64>,
+    },
+    AttachmentUploadProgress {
+        index: usize,
+        total: usize,
+        file_name: String,
+        sent: u64,
+        total_bytes: Option<u64>,
+    },
+    AttachmentUploadFailed {
+        message: String,
+    },
+    AttachmentUploadFinished,
+}
+
+#[derive(Clone)]
+pub struct AttachmentUi {
+    pub path: String,
+    pub file_name: String,
+    pub mime: String,
+    pub size_bytes: u64,
+    pub preview_key: String,
+    pub as_sticker: bool,
+}
+
+#[derive(Clone)]
+pub enum AttachmentDownload {
+    PlayVoice,
+    Open,
+    Reveal,
+    Save(PathBuf),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum AttachmentStage {
+    Preparing,
+    Uploading,
+    Sending,
+}
+
+/// Global account data event holding saved messages, mirroring the old app so
+/// bookmarks follow the account across devices instead of the install.
+pub const BOOKMARKS_EVENT_TYPE: &str = "org.mlm.mages.bookmarks";
+
+#[derive(Clone)]
+pub struct PushRuleBinding {
+    pub kind: sages_core::FfiPushRuleKind,
+    pub rule_id: &'static str,
+}
+
+pub struct PushRuleToggle {
+    pub id: &'static str,
+    pub label_key: &'static str,
+    pub description_key: &'static str,
+    pub rules: &'static [PushRuleBinding],
+    pub inverted_semantics: bool,
+    pub default_ui_value: bool,
+}
+
+const fn bind(kind: sages_core::FfiPushRuleKind, rule_id: &'static str) -> PushRuleBinding {
+    PushRuleBinding { kind, rule_id }
+}
+
+/// The server-backed notification switches, mirroring the old app's
+/// `NotificationToggles` so both clients write the same push rules.
+pub const NOTIFICATION_TOGGLES: &[PushRuleToggle] = &[
+    PushRuleToggle {
+        id: "dm_messages",
+        label_key: "messages_in_dms",
+        description_key: "direct_messages_from_contacts",
+        rules: &[
+            bind(
+                sages_core::FfiPushRuleKind::Underride,
+                ".m.rule.room_one_to_one",
+            ),
+            bind(
+                sages_core::FfiPushRuleKind::Underride,
+                ".m.rule.encrypted_room_one_to_one",
+            ),
+        ],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "group_messages",
+        label_key: "messages_in_groups",
+        description_key: "messages_in_group_rooms",
+        rules: &[
+            bind(sages_core::FfiPushRuleKind::Underride, ".m.rule.message"),
+            bind(sages_core::FfiPushRuleKind::Underride, ".m.rule.encrypted"),
+        ],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "mentions",
+        label_key: "mentions",
+        description_key: "when_someone_mentions_you_by_name",
+        rules: &[bind(
+            sages_core::FfiPushRuleKind::Override,
+            ".m.rule.is_user_mention",
+        )],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "room_mentions",
+        label_key: "at_room_mentions",
+        description_key: "when_someone_uses_at_room",
+        rules: &[bind(
+            sages_core::FfiPushRuleKind::Override,
+            ".m.rule.is_room_mention",
+        )],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "stickers",
+        label_key: "stickers",
+        description_key: "notify_for_stickers",
+        rules: &[bind(
+            sages_core::FfiPushRuleKind::Underride,
+            "org.mlm.mages.sticker",
+        )],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "live_location",
+        label_key: "live_location_notifications",
+        description_key: "notify_for_live_location",
+        rules: &[bind(
+            sages_core::FfiPushRuleKind::Underride,
+            "org.mlm.mages.live_location",
+        )],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "invites",
+        label_key: "invites",
+        description_key: "room_invitations",
+        rules: &[bind(
+            sages_core::FfiPushRuleKind::Override,
+            ".m.rule.invite_for_me",
+        )],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "calls",
+        label_key: "calls",
+        description_key: "incoming_voice_and_video_calls",
+        rules: &[bind(sages_core::FfiPushRuleKind::Underride, ".m.rule.call")],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "room_upgrades",
+        label_key: "room_upgrades",
+        description_key: "when_a_room_is_upgraded_to_a_new_version",
+        rules: &[bind(
+            sages_core::FfiPushRuleKind::Override,
+            ".m.rule.tombstone",
+        )],
+        inverted_semantics: false,
+        default_ui_value: true,
+    },
+    PushRuleToggle {
+        id: "bot_notices",
+        label_key: "bot_messages",
+        description_key: "messages_from_bots_and_bridges",
+        rules: &[bind(
+            sages_core::FfiPushRuleKind::Override,
+            ".m.rule.suppress_notices",
+        )],
+        inverted_semantics: true,
+        default_ui_value: false,
+    },
+];
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Bookmark {
+    #[serde(rename = "roomId")]
+    pub room_id: String,
+    #[serde(rename = "roomName")]
+    pub room_name: String,
+    #[serde(rename = "eventId")]
+    pub event_id: String,
+    #[serde(default)]
+    pub sender: Option<String>,
+    #[serde(default)]
+    pub preview: String,
+    #[serde(rename = "timestampMs")]
+    pub timestamp_ms: u64,
+    #[serde(rename = "addedAtMs")]
+    pub added_at_ms: u64,
+}
+
+#[derive(Serialize, Deserialize, Default)]
+struct BookmarksContent {
+    #[serde(default)]
+    bookmarks: Vec<Bookmark>,
+}
+
+pub const WALLPAPER_EVENT_TYPE: &str = "org.mlm.mages.wallpaper";
+pub const WALLPAPER_ROOMS_EVENT_TYPE: &str = "org.mlm.mages.wallpaper.rooms";
+
+pub const WALLPAPER_DEFAULT_OPACITY: f32 = 0.35;
+pub const WALLPAPER_MIN_OPACITY: f32 = 0.05;
+pub const WALLPAPER_MAX_OPACITY: f32 = 1.0;
+pub const WALLPAPER_MIN_BLUR: f32 = 0.0;
+pub const WALLPAPER_MAX_BLUR: f32 = 25.0;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WallpaperConfig {
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default = "default_wallpaper_opacity")]
+    pub opacity: f32,
+    #[serde(default)]
+    pub blur: f32,
+}
+
+impl Default for WallpaperConfig {
+    fn default() -> Self {
+        Self {
+            url: None,
+            opacity: WALLPAPER_DEFAULT_OPACITY,
+            blur: 0.0,
+        }
+    }
+}
+
+fn default_wallpaper_opacity() -> f32 {
+    WALLPAPER_DEFAULT_OPACITY
+}
+
+impl WallpaperConfig {
+    pub fn clamped(&self) -> Self {
+        Self {
+            url: self.url.clone(),
+            opacity: self
+                .opacity
+                .clamp(WALLPAPER_MIN_OPACITY, WALLPAPER_MAX_OPACITY),
+            blur: self.blur.clamp(WALLPAPER_MIN_BLUR, WALLPAPER_MAX_BLUR),
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct ReadReceiptsUi {
+    pub event_id: String,
+    pub entries: Vec<SeenByEntry>,
+}
+
+#[derive(Clone)]
+pub struct DeclineInviteUi {
+    pub room_id: String,
+    pub room_name: String,
+    pub inviter_name: Option<String>,
+    pub is_loading: bool,
+}
+
+#[derive(Clone)]
+pub struct Verification {
+    pub user: String,
+    pub device: Option<String>,
+    pub flow: String,
+    pub phase: Option<sages_core::VerifEvent>,
+}
+
+struct VerificationInbox(EventSender, SessionGuard);
+impl sages_core::VerificationInboxObserver for VerificationInbox {
+    fn on_request(&self, flow: String, user: String, device: String) {
+        if self.1.is_current() {
+            let _ = self.0.send(Event::Verification(Verification {
+                user,
+                device: Some(device),
+                flow,
+                phase: None,
+            }));
+        }
+    }
+    fn on_error(&self, message: String) {
+        if self.1.is_current() {
+            let _ = self.0.send(Event::RoomActionFailed(message));
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct CallSession {
+    pub handle: mages_call::CallHandle,
+    runtime: std::sync::Arc<tokio::runtime::Runtime>,
+    capture: Option<std::sync::Arc<crate::call_capture::CallCapture>>,
+    preview: Option<std::rc::Rc<mages_call::FrameSlot>>,
+}
+
+impl CallSession {
+    pub fn preview(&self) -> Option<std::rc::Rc<mages_call::FrameSlot>> {
+        self.preview.clone()
+    }
+}
+
+pub struct Store {
+    pub verification: Signal<Option<Verification>>,
+    pub call: Signal<Option<CallSession>>,
+    pub commands: Sender<Command>,
+    pub events: Receiver<Event>,
+    pub nav: Signal<Vec<Route>>,
+    pub settings: Signal<Settings>,
+    pub homeserver: Signal<String>,
+    pub username: Signal<String>,
+    pub password: Signal<String>,
+    pub busy: Signal<bool>,
+    pub status: Signal<Option<String>>,
+    pub homeserver_details: Signal<Option<HomeserverLoginDetails>>,
+    pub checking_server: Signal<bool>,
+    pub password_login_kind: Signal<PasswordLoginKind>,
+    pub phone_country: Signal<String>,
+    pub show_password_login: Signal<bool>,
+    pub sso_in_progress: Signal<bool>,
+    pub oauth_in_progress: Signal<bool>,
+    pub qr_phase: Signal<QrPhase>,
+    pub qr_matrix: Signal<Option<QrMatrix>>,
+    pub qr_user_code: Signal<Option<String>>,
+    pub qr_check_code: Signal<String>,
+    pub adding_account: Signal<bool>,
+    pub accounts: Signal<Vec<StoredAccount>>,
+    pub active_account: Signal<Option<String>>,
+    pub rooms: Signal<Vec<RoomListEntry>>,
+    pub rooms_loading: Signal<bool>,
+    pub parent_spaces: Signal<std::collections::HashMap<String, Vec<SpaceParentInfo>>>,
+    pub room_heroes: Signal<std::collections::HashMap<String, Vec<RoomHeroInfo>>>,
+    meta_key: std::cell::RefCell<String>,
+    pub room_search: Signal<String>,
+    pub unread_only: Signal<bool>,
+    pub type_filter: Signal<RoomTypeFilter>,
+    pub selection_mode: Signal<bool>,
+    pub selected_rooms: Signal<Vec<String>>,
+    pub offline_banner: Signal<Option<ConnectionState>>,
+
+    pub room_actions_sheet: Signal<Option<(String, String)>>,
+    pub decline_invite: Signal<Option<DeclineInviteUi>>,
+    pub show_leave_confirm: Signal<bool>,
+    pub start_chat_open: Signal<bool>,
+    pub account_switcher_open: Signal<bool>,
+    pub create_room_open: Signal<bool>,
+    pub alias_check: Signal<AliasCheckState>,
+    pub create_room_error: Signal<Option<String>>,
+    pub create_room_busy: Signal<bool>,
+    alias_generation: Arc<AtomicU64>,
+    pub messages: Signal<Vec<MessageEvent>>,
+    pub active_room: Signal<Option<String>>,
+    pub active_room_name: Signal<String>,
+    pub message_text: Signal<String>,
+    pub scheduled_edit: Signal<Option<crate::components::scheduled::Entry>>,
+    pub scheduled_pending: Signal<std::collections::HashSet<String>>,
+    pub total_unread: Signal<u64>,
+    pub typing_users: Signal<Vec<String>>,
+    pub live_location: Signal<Vec<sages_core::LiveLocationShareInfo>>,
+    pub reply_to: Signal<Option<MessageEvent>>,
+    pub editing: Signal<Option<MessageEvent>>,
+    pub message_actions: Signal<Option<MessageEvent>>,
+    pub message_info: Signal<Option<MessageEvent>>,
+    pub room_member_target: Signal<Option<crate::components::message_sheets::RoomMemberTarget>>,
+    pub poll_editor: Signal<Option<crate::components::poll::PollEditor>>,
+    pub timeline_loading: Signal<bool>,
+    pub chat_permissions: Signal<Option<sages_core::RoomActionState>>,
+    pub room_retention: Signal<Option<u64>>,
+    pub timeline_error: Signal<Option<String>>,
+    pub revealed_media: Signal<std::collections::HashSet<String>>,
+    pub thread_root_id: Signal<Option<String>>,
+    pub thread_room_id: Signal<Option<String>>,
+    pub thread_messages: Signal<Vec<MessageEvent>>,
+    pub thread_live_messages: Signal<Vec<MessageEvent>>,
+    pub thread_loading: Signal<bool>,
+    pub thread_next_batch: Signal<Option<String>>,
+    pub thread_has_more_forward: Signal<bool>,
+    pub room_info: Signal<Option<sages_core::RoomInfoSnapshot>>,
+    pub room_info_loading: Signal<bool>,
+    pub notification_rules: Signal<Vec<(String, String, bool)>>,
+    pub reaction_notifications: Signal<bool>,
+    pub notification_defaults: Signal<[sages_core::FfiRoomNotificationMode; 4]>,
+    pub notification_keywords: Signal<Vec<String>>,
+    pub notification_rules_loading: Signal<bool>,
+    pub wallpaper: Signal<Option<WallpaperConfig>>,
+    pub room_wallpapers: Signal<std::collections::HashMap<String, WallpaperConfig>>,
+    pub wallpaper_loading: Signal<bool>,
+    pub spaces: Signal<Vec<sages_core::SpaceInfo>>,
+    pub spaces_loading: Signal<bool>,
+    pub space_children: Signal<Vec<sages_core::SpaceChildInfo>>,
+    pub space_hierarchy_loading: Signal<bool>,
+    pub space_hierarchy_next: Signal<Option<String>>,
+    pub space_hierarchy_generation: std::cell::Cell<u64>,
+    pub media_items: Signal<Vec<sages_core::MediaItem>>,
+    pub media_overview: Signal<Option<sages_core::MediaCacheOverview>>,
+    pub media_cache_loading: Signal<bool>,
+    pub media_gallery_events: Signal<Vec<sages_core::MessageEvent>>,
+    pub media_gallery_loading: Signal<bool>,
+    pub viewer_event_id: Signal<Option<String>>,
+    pub sticker_picker_open: Signal<bool>,
+    pub public_rooms: Signal<Vec<sages_core::PublicRoom>>,
+    pub public_rooms_loading: Signal<bool>,
+    pub join_room_input: Signal<String>,
+    pub read_receipts: Signal<Option<ReadReceiptsUi>>,
+    pub pinned_ids: Signal<Vec<String>>,
+    pub thread_unread: Signal<std::collections::HashMap<String, ThreadUnreadCount>>,
+    pub last_read_ts: Signal<Option<u64>>,
+    pub message_selection: Signal<bool>,
+    pub selected_messages: Signal<Vec<String>>,
+    pub pinned_open: Signal<bool>,
+    pub pinned_details: Signal<std::collections::HashMap<String, Option<MessageEvent>>>,
+    pub report_target: Signal<Option<MessageEvent>>,
+    pub voice_playing: Signal<Option<String>>,
+    pub voice_position: Signal<u64>,
+    pub attachments: Signal<Vec<AttachmentUi>>,
+    pub attachment_busy: Signal<Option<String>>,
+    pub image_packs: Signal<Vec<ImagePackSummary>>,
+    pub image_packs_loading: Signal<bool>,
+    pub bookmarks: Signal<Vec<Bookmark>>,
+    pub bookmarks_loading: Signal<bool>,
+    pub search_query: Signal<String>,
+    pub search_results: Signal<Vec<sages_core::SearchHit>>,
+    pub search_loading: Signal<bool>,
+    pub search_error: Signal<Option<String>>,
+    pub search_scoped_room: Signal<Option<String>>,
+    pub room_search_open: Signal<bool>,
+    pub search_history: Signal<Vec<String>>,
+    pub search_next_offset: Signal<Option<u32>>,
+    pub search_generation: AtomicU64,
+    pub attachment_progress: Signal<f32>,
+    pub attachment_stage: Signal<AttachmentStage>,
+    voice_pending: std::cell::RefCell<Option<String>>,
+    seen_by_fetched: std::cell::RefCell<std::collections::HashSet<String>>,
+    pub data_dir: PathBuf,
+    render_cx: std::cell::OnceCell<RenderContext>,
+    images: Signal<std::collections::HashMap<String, ImageHandle>>,
+    image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
+    image_failed: std::cell::RefCell<std::collections::HashSet<String>>,
+    probe_generation: Arc<AtomicU64>,
+}
+
+pub fn base_store_dir() -> PathBuf {
+    dirs::data_dir()
+        .map(|d| d.join("sages"))
+        .unwrap_or_else(|| PathBuf::from(".sages"))
+}
+
+impl Store {
+    pub fn new() -> Rc<Self> {
+        let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded();
+        let (evt_tx, evt_rx) = crossbeam_channel::unbounded();
+        let data_dir = base_store_dir();
+        let settings = crate::settings_file::load_settings();
+        let probe_generation = Arc::new(AtomicU64::new(0));
+        spawn_background(
+            cmd_rx,
+            EventSender(evt_tx),
+            probe_generation.clone(),
+            cmd_tx.clone(),
+        );
+        let accounts_file = accounts::load_accounts(&data_dir);
+        let seeded_search_history: Vec<String> =
+            serde_json::from_str(&settings.search_history_json).unwrap_or_default();
+        Rc::new(Self {
+            verification: signal(None),
+            call: signal(None),
+            commands: cmd_tx,
+            events: evt_rx,
+            nav: signal(Vec::new()),
+            settings: signal(settings),
+            homeserver: signal(restore_default_homeserver(&accounts_file)),
+            username: signal(String::new()),
+            password: signal(String::new()),
+            busy: signal(false),
+            status: signal(None),
+            homeserver_details: signal(None),
+            checking_server: signal(false),
+            password_login_kind: signal(PasswordLoginKind::Username),
+            phone_country: signal(String::new()),
+            show_password_login: signal(false),
+            sso_in_progress: signal(false),
+            oauth_in_progress: signal(false),
+            qr_phase: signal(QrPhase::Idle),
+            qr_matrix: signal(None),
+            qr_user_code: signal(None),
+            qr_check_code: signal(String::new()),
+            adding_account: signal(false),
+            accounts: signal(accounts_file.accounts),
+            active_account: signal(accounts_file.active_id),
+            rooms: signal(Vec::new()),
+            rooms_loading: signal(true),
+            parent_spaces: signal(std::collections::HashMap::new()),
+            room_heroes: signal(std::collections::HashMap::new()),
+            meta_key: std::cell::RefCell::new(String::new()),
+            room_search: signal(String::new()),
+            unread_only: signal(false),
+            type_filter: signal(RoomTypeFilter::All),
+            selection_mode: signal(false),
+            selected_rooms: signal(Vec::new()),
+            offline_banner: signal(None),
+
+            room_actions_sheet: signal(None),
+            decline_invite: signal(None),
+            show_leave_confirm: signal(false),
+            start_chat_open: signal(false),
+            account_switcher_open: signal(false),
+            create_room_open: signal(false),
+            alias_check: signal(AliasCheckState::Unknown),
+            create_room_error: signal(None),
+            create_room_busy: signal(false),
+            alias_generation: Arc::new(AtomicU64::new(0)),
+            messages: signal(Vec::new()),
+            active_room: signal(None),
+            active_room_name: signal(String::new()),
+            message_text: signal(String::new()),
+            scheduled_edit: signal(None),
+            scheduled_pending: signal(std::collections::HashSet::new()),
+            total_unread: signal(0),
+            typing_users: signal(Vec::new()),
+            live_location: signal(Vec::new()),
+            reply_to: signal(None),
+            editing: signal(None),
+            message_actions: signal(None),
+            message_info: signal(None),
+            room_member_target: signal(None),
+            poll_editor: signal(None),
+            timeline_loading: signal(false),
+            chat_permissions: signal(None),
+            room_retention: signal(None),
+            timeline_error: signal(None),
+            revealed_media: signal(Default::default()),
+            thread_root_id: signal(None),
+            thread_room_id: signal(None),
+            thread_messages: signal(Vec::new()),
+            thread_live_messages: signal(Vec::new()),
+            thread_loading: signal(false),
+            thread_next_batch: signal(None),
+            thread_has_more_forward: signal(false),
+            room_info: signal(None),
+            room_info_loading: signal(false),
+            notification_rules: signal(Vec::new()),
+            reaction_notifications: signal(false),
+            notification_defaults: signal([
+                sages_core::FfiRoomNotificationMode::AllMessages,
+                sages_core::FfiRoomNotificationMode::AllMessages,
+                sages_core::FfiRoomNotificationMode::AllMessages,
+                sages_core::FfiRoomNotificationMode::AllMessages,
+            ]),
+            notification_keywords: signal(Vec::new()),
+            notification_rules_loading: signal(false),
+            wallpaper: signal(None),
+            room_wallpapers: signal(std::collections::HashMap::new()),
+            wallpaper_loading: signal(false),
+            spaces: signal(Vec::new()),
+            spaces_loading: signal(false),
+            space_children: signal(Vec::new()),
+            space_hierarchy_loading: signal(false),
+            space_hierarchy_next: signal(None),
+            space_hierarchy_generation: std::cell::Cell::new(0),
+            media_items: signal(Vec::new()),
+            media_overview: signal(None),
+            media_cache_loading: signal(false),
+            media_gallery_events: signal(Vec::new()),
+            media_gallery_loading: signal(false),
+            viewer_event_id: signal(None),
+            sticker_picker_open: signal(false),
+            public_rooms: signal(Vec::new()),
+            public_rooms_loading: signal(false),
+            join_room_input: signal(String::new()),
+            read_receipts: signal(None),
+            pinned_ids: signal(Vec::new()),
+            thread_unread: signal(std::collections::HashMap::new()),
+            last_read_ts: signal(None),
+            message_selection: signal(false),
+            selected_messages: signal(Vec::new()),
+            pinned_open: signal(false),
+            pinned_details: signal(std::collections::HashMap::new()),
+            report_target: signal(None),
+            voice_playing: signal(None),
+            voice_position: signal(0),
+            attachments: signal(Vec::new()),
+            attachment_busy: signal(None),
+            image_packs: signal(Vec::new()),
+            image_packs_loading: signal(false),
+            bookmarks: signal(Vec::new()),
+            bookmarks_loading: signal(false),
+            search_query: signal(String::new()),
+            search_results: signal(Vec::new()),
+            search_loading: signal(false),
+            search_error: signal(None),
+            search_scoped_room: signal(None),
+            room_search_open: signal(false),
+            search_history: signal(seeded_search_history),
+            search_next_offset: signal(None),
+            search_generation: AtomicU64::new(0),
+            attachment_progress: signal(0.0),
+            attachment_stage: signal(AttachmentStage::Preparing),
+            voice_pending: std::cell::RefCell::new(None),
+            seen_by_fetched: std::cell::RefCell::new(std::collections::HashSet::new()),
+            data_dir,
+            render_cx: std::cell::OnceCell::new(),
+            images: signal(std::collections::HashMap::new()),
+            image_pending: std::cell::RefCell::new(std::collections::HashSet::new()),
+            image_failed: std::cell::RefCell::new(std::collections::HashSet::new()),
+            probe_generation,
+        })
+    }
+
+    pub fn create_image_preview(&self, bytes: &[u8]) -> Option<repose_core::ImageHandleGuard> {
+        let render = self.render_cx.get()?;
+        let image = repose_core::ImageHandleGuard::new(render);
+        render.set_image_encoded(image.handle, bytes.to_vec(), true);
+        Some(image)
+    }
+
+    pub fn set_render_cx(&self, cx: RenderContext) {
+        let _ = self.render_cx.set(cx);
+    }
+
+    pub fn start_fake_call(&self) {
+        if self.call.peek().is_some() {
+            return;
+        }
+        let runtime = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(runtime) => std::sync::Arc::new(runtime),
+            Err(error) => {
+                log::error!("failed to start call runtime: {error}");
+                return;
+            }
+        };
+        let handle = runtime.handle().clone();
+        let sink: std::sync::Arc<dyn mages_call::AudioSink> =
+            std::sync::Arc::new(mages_call::NullAudioSink::default());
+        let config = mages_call::FakeConfig {
+            publish_camera: true,
+            ..Default::default()
+        };
+        match runtime.block_on(mages_call::open_fake_call(handle, config, sink)) {
+            Ok(handle) => {
+                let enabled = runtime.block_on(async {
+                    let mic = handle.set_microphone_enabled(true).await;
+                    let camera = handle.set_camera_enabled(true).await;
+                    mic.and(camera)
+                });
+                if let Err(error) = enabled {
+                    log::error!("failed to enable local media: {error}");
+                }
+                let capture = match crate::call_capture::start(handle.clone()) {
+                    Ok(capture) => Some(std::sync::Arc::new(capture)),
+                    Err(error) => {
+                        log::error!("failed to start call capture: {error}");
+                        None
+                    }
+                };
+                let preview = capture
+                    .as_ref()
+                    .map(|capture| std::rc::Rc::new(capture.slot()));
+                self.call.set(Some(CallSession {
+                    handle,
+                    runtime,
+                    capture,
+                    preview,
+                }));
+            }
+            Err(error) => log::error!("failed to open call: {error}"),
+        }
+    }
+
+    pub fn end_call(&self) {
+        if let Some(session) = self.call.peek() {
+            let handle = session.handle.clone();
+            let runtime = session.runtime.clone();
+            if let Some(capture) = session.capture.as_ref() {
+                capture.stop();
+            }
+            self.call.set(None);
+            std::thread::spawn(move || {
+                let _ = runtime.block_on(handle.leave());
+            });
+        }
+    }
+
+    pub fn image_handle(&self, key: &str) -> Option<ImageHandle> {
+        self.images.get().get(key).copied()
+    }
+
+    pub fn image_loading(&self, key: &str) -> bool {
+        self.image_pending.borrow().contains(key)
+    }
+
+    fn image_key(mxc: &str, max_px: u32) -> String {
+        format!("{mxc}@{max_px}")
+    }
+
+    /// Kick off an mxc thumbnail download unless it is cached or in flight.
+    pub fn request_image(&self, mxc: &str, max_px: u32) {
+        self.request_media_image(mxc, max_px, None);
+    }
+
+    fn request_media_image(&self, mxc: &str, max_px: u32, encrypted: Option<sages_core::EncFile>) {
+        let key = if encrypted.is_some() {
+            format!("encrypted:{mxc}")
+        } else {
+            Self::image_key(mxc, max_px)
+        };
+        if self.images.get().contains_key(&key)
+            || self.image_pending.borrow().contains(&key)
+            || self.image_failed.borrow().contains(&key)
+        {
+            return;
+        }
+        self.image_pending.borrow_mut().insert(key.clone());
+        let _ = self.commands.send(Command::LoadImage {
+            key,
+            mxc: mxc.to_string(),
+            max_px,
+            encrypted,
+        });
+    }
+
+    pub fn attachment_image(
+        &self,
+        attachment: &AttachmentInfo,
+        max_px: u32,
+        thumbnail: bool,
+    ) -> Option<ImageHandle> {
+        let preview = thumbnail
+            .then_some(attachment.thumbnail_mxc_uri.as_deref())
+            .flatten();
+        let (mxc, encrypted) = if let Some(mxc) = preview {
+            (mxc, attachment.thumbnail_encrypted.as_ref())
+        } else if attachment.kind == sages_core::AttachmentKind::Image {
+            (attachment.mxc_uri.as_str(), attachment.encrypted.as_ref())
+        } else {
+            return None;
+        };
+        let key = if encrypted.is_some() {
+            format!("encrypted:{mxc}")
+        } else {
+            Self::image_key(mxc, max_px)
+        };
+        let handle = self.image_handle(&key);
+        if handle.is_none() {
+            self.request_media_image(mxc, max_px, encrypted.cloned());
+        }
+        handle
+    }
+
+    pub fn finish_image(&self, key: String) {
+        self.image_pending.borrow_mut().remove(&key);
+        self.image_failed.borrow_mut().insert(key);
+    }
+
+    pub fn image_loaded(&self, key: String, handle: ImageHandle) {
+        self.image_pending.borrow_mut().remove(&key);
+        let mut map = self.images.get();
+        map.insert(key, handle);
+        self.images.set(map);
+    }
+
+    pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
+        let mut next = self.settings.get();
+        let before = next.clone();
+        f(&mut next);
+        crate::settings_file::save_settings(&next);
+        let font_changed = before.app_font != next.app_font;
+        self.settings.set(next);
+        crate::theme::apply(&self.settings.get());
+        if font_changed {
+            if matches!(
+                self.settings.get().app_font,
+                crate::settings::AppFontFamily::GoogleSansFlex
+            ) {
+                let _ = repose_text::register_font_as(
+                    include_bytes!("../assets/fonts/google_sans_flex.ttf"),
+                    "Open Sans",
+                );
+            } else {
+                log::info!("switching back to the system font takes effect after restart");
+            }
+        }
+    }
+
+    pub fn active_user_id(&self) -> Option<String> {
+        let active = self.active_account.get();
+        self.accounts
+            .get()
+            .iter()
+            .find(|a| Some(&a.id) == active.as_ref())
+            .map(|a| a.user_id.clone())
+    }
+
+    pub fn check_alias(&self, alias: &str) {
+        let generation = self.alias_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if alias.trim().is_empty() {
+            self.alias_check.set(AliasCheckState::Unknown);
+            return;
+        }
+        if !is_valid_alias(alias) {
+            self.alias_check.set(AliasCheckState::Invalid);
+            return;
+        }
+        self.alias_check.set(AliasCheckState::Checking);
+        let _ = self.commands.send(Command::CheckRoomAlias {
+            alias: alias.to_string(),
+            generation,
+        });
+    }
+
+    pub fn alias_generation_matches(&self, generation: u64) -> bool {
+        self.alias_generation.load(Ordering::SeqCst) == generation
+    }
+
+    pub fn create_room(
+        &self,
+        name: Option<String>,
+        topic: Option<String>,
+        invitees: Vec<String>,
+        is_public: bool,
+        room_alias: Option<String>,
+    ) {
+        self.create_room_busy.set(true);
+        self.create_room_error.set(None);
+        let _ = self.commands.send(Command::CreateRoom {
+            name,
+            topic,
+            invitees,
+            is_public,
+            room_alias,
+        });
+    }
+
+    pub fn room_privacy(&self, room: &str) -> accounts::RoomPrivacy {
+        let active = self.active_account.get();
+        self.accounts.with(|accounts| {
+            accounts
+                .iter()
+                .find(|account| Some(&account.id) == active.as_ref())
+                .and_then(|account| account.room_privacy.get(room))
+                .copied()
+                .unwrap_or_default()
+        })
+    }
+
+    pub fn update_room_privacy(&self, room: &str, update: impl FnOnce(&mut accounts::RoomPrivacy)) {
+        let Some(active) = self.active_account.get() else {
+            return;
+        };
+        let mut file = accounts::load_accounts(&self.data_dir);
+        if let Some(account) = file
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == active)
+        {
+            let privacy = account.room_privacy.entry(room.to_owned()).or_default();
+            update(privacy);
+            if privacy.read_receipts.is_none() && privacy.typing.is_none() {
+                account.room_privacy.remove(room);
+            }
+            accounts::save_accounts(&self.data_dir, &file);
+            self.accounts.set(file.accounts);
+        }
+    }
+
+    pub fn share_history_on_invite(&self) -> bool {
+        let active = self.active_account.get();
+        self.accounts.with(|accounts| {
+            accounts
+                .iter()
+                .find(|account| Some(&account.id) == active.as_ref())
+                .is_none_or(|account| account.share_history_on_invite)
+        })
+    }
+
+    pub fn set_share_history_on_invite(&self, enabled: bool) {
+        let Some(active) = self.active_account.get() else {
+            return;
+        };
+        let mut file = accounts::load_accounts(&self.data_dir);
+        if let Some(account) = file
+            .accounts
+            .iter_mut()
+            .find(|account| account.id == active)
+        {
+            account.share_history_on_invite = enabled;
+            accounts::save_accounts(&self.data_dir, &file);
+            self.accounts.set(file.accounts);
+        }
+    }
+
+    pub fn reload_accounts(&self) {
+        let file = accounts::load_accounts(&self.data_dir);
+        self.accounts.set(file.accounts);
+        self.active_account.set(file.active_id);
+    }
+
+    pub fn toggle_message_selection(&self, event_id: &str) {
+        let mut selected = self.selected_messages.get();
+        if let Some(pos) = selected.iter().position(|id| id == event_id) {
+            selected.remove(pos);
+        } else {
+            selected.push(event_id.to_string());
+        }
+        if selected.is_empty() {
+            self.message_selection.set(false);
+        }
+        self.selected_messages.set(selected);
+    }
+
+    pub fn enter_message_selection(&self, event_id: &str) {
+        self.message_selection.set(true);
+        self.selected_messages.set(vec![event_id.to_string()]);
+    }
+
+    pub fn clear_message_selection(&self) {
+        self.message_selection.set(false);
+        self.selected_messages.set(Vec::new());
+    }
+
+    pub fn select_all_visible_messages(&self) {
+        let ids = self
+            .messages
+            .get()
+            .iter()
+            .map(|m| m.event_id.clone())
+            .collect();
+        self.selected_messages.set(ids);
+    }
+
+    pub fn set_push_rule_ui(&self, rule_id: &str, enabled: bool) {
+        let mut rules = self.notification_rules.get();
+        for rule in rules.iter_mut() {
+            if rule.0 == rule_id {
+                rule.2 = enabled;
+            }
+        }
+        self.notification_rules.set(rules);
+    }
+
+    pub fn is_bookmarked(&self, room_id: &str, event_id: &str) -> bool {
+        !event_id.is_empty()
+            && self
+                .bookmarks
+                .get()
+                .iter()
+                .any(|b| b.room_id == room_id && b.event_id == event_id)
+    }
+
+    pub fn set_join_room_input(&self, value: String) {
+        self.join_room_input.set(value);
+    }
+
+    pub fn add_attachment(&self, attachment: crate::store::AttachmentUi) {
+        let mut attachments = self.attachments.get();
+        if !attachment.as_sticker && (attachment.mime.starts_with("image/") || attachment.mime.starts_with("video/"))
+            && self.image_handle(&attachment.preview_key).is_none()
+            && self.image_pending.borrow_mut().insert(attachment.preview_key.clone())
+        {
+            let _ = self.commands.send(Command::LocalThumbnail {
+                key: attachment.preview_key.clone(),
+                path: attachment.path.clone(),
+            });
+        }
+        attachments.push(attachment);
+        self.attachments.set(attachments);
+    }
+
+    pub fn remove_attachment(&self, index: usize) {
+        let mut attachments = self.attachments.get();
+        if index < attachments.len() {
+            attachments.remove(index);
+            self.attachments.set(attachments);
+        }
+    }
+
+    pub fn send_thread_composer(&self, room_id: &str, root_event_id: &str) {
+        self.submit_composer(room_id, Some(root_event_id));
+    }
+
+    pub fn begin_message_edit(&self, event: sages_core::MessageEvent) {
+        self.scheduled_edit.set(None);
+        self.reply_to.set(None);
+        self.message_text.set(crate::components::markdown::edit_draft(&event));
+        self.editing.set(Some(event));
+    }
+
+    pub fn begin_scheduled_edit(&self, entry: crate::components::scheduled::Entry) {
+        self.editing.set(None);
+        self.reply_to.set(None);
+        self.message_text.set(entry.draft().to_owned());
+        self.scheduled_edit.set(Some(entry));
+    }
+
+    pub fn clear_scheduled_edit(&self) {
+        self.scheduled_edit.set(None);
+        self.message_text.set(String::new());
+    }
+
+    pub fn send_composer(&self, room_id: &str) {
+        self.submit_composer(room_id, None);
+    }
+
+    fn submit_composer(&self, room_id: &str, thread_root: Option<&str>) {
+        let draft = self.message_text.get();
+        if thread_root.is_none()
+            && self.editing.get().is_none()
+            && self.attachments.get().is_empty()
+            && self.settings.get().enable_slash_commands
+            && crate::components::scheduled::handle_command(self, room_id, &draft)
+        {
+            return;
+        }
+        let mut draft = draft.trim().to_owned();
+        if self.settings.get().enable_slash_commands
+            && let Some(rest) = draft.strip_prefix("/shrug")
+        {
+            draft = format!("{} ¯\\_(ツ)_/¯", rest.trim());
+        }
+        let (body, formatted_body) = crate::components::markdown::parse_composer_markdown(&draft)
+            .map(|parsed| (parsed.plain_body, Some(parsed.formatted_body)))
+            .unwrap_or_else(|| (draft.to_owned(), None));
+        let has_attachments = !self.attachments.get().is_empty();
+        if let Some(editing) = self.editing.get() {
+            let is_caption = editing.attachment.is_some();
+            if !body.is_empty() || is_caption {
+                let _ = self.commands.send(Command::EditMessage {
+                    room_id: room_id.to_string(),
+                    event_id: editing.event_id,
+                    body,
+                    formatted_body,
+                    is_caption,
+                });
+                self.editing.set(None);
+                self.message_text.set(String::new());
+            }
+            return;
+        }
+        if body.is_empty() && !has_attachments {
+            return;
+        }
+        if has_attachments {
+            let items = self.attachments.get();
+            let reply_to = self.reply_to.get().map(|event| event.event_id);
+            let _ = self.commands.send(Command::SendAttachments {
+                room_id: room_id.to_string(),
+                thread_root: thread_root.map(str::to_owned),
+                items,
+                caption: if body.is_empty() { None } else { Some(body) },
+                formatted_caption: formatted_body,
+                reply_to_event_id: reply_to,
+            });
+        } else if let Some(root) = thread_root {
+            let _ = self.commands.send(Command::SendThreadText {
+                room_id: room_id.to_owned(),
+                root_event_id: root.to_owned(),
+                body,
+                formatted_body,
+                reply_to: self.reply_to.get().map(|event| event.event_id),
+            });
+        } else if let Some(replying) = self.reply_to.get() {
+            let _ = self.commands.send(Command::SendReply {
+                room_id: room_id.to_string(),
+                body,
+                formatted_body,
+                reply_to_event_id: replying.event_id,
+            });
+        } else {
+            let _ = self.commands.send(Command::SendMarkdownMessage {
+                room_id: room_id.to_string(),
+                body,
+                formatted_body,
+            });
+        }
+        if thread_root.is_none()
+            && self.settings.get().auto_mark_read_trigger
+                == crate::settings::AutoMarkReadTrigger::OnSend
+        {
+            self.mark_room_read(room_id);
+        }
+        self.reply_to.set(None);
+        self.attachments.set(Vec::new());
+        self.message_text.set(String::new());
+    }
+
+    pub fn set_search_query(&self, query: String) {
+        self.search_query.set(query);
+    }
+
+    fn load_search_history(&self) {
+        let raw = self.settings.get().search_history_json;
+        if raw.trim().is_empty() {
+            return;
+        }
+        if let Ok(history) = serde_json::from_str::<Vec<String>>(&raw) {
+            self.search_history.set(history);
+        }
+    }
+
+    fn persist_search_history(&self) {
+        let encoded = serde_json::to_string(&self.search_history.get()).unwrap_or_default();
+        self.update_settings(|settings| {
+            settings.search_history_json = encoded;
+        });
+    }
+
+    pub fn remove_search_history(&self, query: &str) {
+        let mut history = self.search_history.get();
+        history.retain(|q| q != query);
+        self.search_history.set(history);
+        self.persist_search_history();
+    }
+
+    pub fn clear_search_history(&self) {
+        self.search_history.set(Vec::new());
+        self.persist_search_history();
+    }
+
+    pub fn clear_search(&self) {
+        self.search_generation.fetch_add(1, Ordering::SeqCst);
+        self.search_next_offset.set(None);
+        self.search_query.set(String::new());
+        self.search_results.set(Vec::new());
+        self.search_error.set(None);
+        self.search_loading.set(false);
+    }
+
+    pub fn record_search(&self, query: &str) {
+        if self.search_scoped_room.get().is_some() {
+            return;
+        }
+        let normalized = query.trim();
+        if normalized.len() < 2 {
+            return;
+        }
+        let mut history = self.search_history.get();
+        history.retain(|q| !q.eq_ignore_ascii_case(normalized));
+        history.insert(0, normalized.to_string());
+        history.truncate(20);
+        self.search_history.set(history);
+        self.persist_search_history();
+    }
+
+    pub fn toggle_room_selection(&self, room_id: &str) {
+        let mut list = self.selected_rooms.get();
+        if let Some(pos) = list.iter().position(|id| id == room_id) {
+            list.remove(pos);
+        } else {
+            list.push(room_id.to_string());
+        }
+        self.selected_rooms.set(list);
+    }
+
+    pub fn clear_room_selection(&self) {
+        self.selection_mode.set(false);
+        self.selected_rooms.set(Vec::new());
+    }
+
+    pub fn start_room_selection(&self, room_id: &str) {
+        self.selection_mode.set(true);
+        self.selected_rooms.set(vec![room_id.to_string()]);
+    }
+
+    pub fn send_receipt_setting(&self, room: &str) -> bool {
+        self.room_privacy(room)
+            .read_receipts
+            .unwrap_or_else(|| self.settings.get().send_read_receipts)
+    }
+
+    pub fn send_typing_setting(&self, room: &str) -> bool {
+        self.room_privacy(room)
+            .typing
+            .unwrap_or_else(|| self.settings.get().send_typing_indicators)
+    }
+
+    pub fn begin_probe(&self) {
+        let generation = self.probe_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let homeserver = self.homeserver.get().trim().to_string();
+        if homeserver.is_empty() {
+            self.homeserver_details.set(None);
+            self.checking_server.set(false);
+            return;
+        }
+        self.checking_server.set(true);
+        let _ = self.commands.send(Command::ProbeHomeserver {
+            homeserver,
+            generation,
+        });
+    }
+
+    pub fn push_route(&self, route: Route) {
+        if let Route::RoomInfo { room_id } | Route::SpaceSettings { space_id: room_id } = &route {
+            self.room_info.set(None);
+            self.room_info_loading.set(true);
+            let _ = self.commands.send(Command::LoadRoomInfo {
+                room_id: room_id.clone(),
+            });
+        }
+        if let Route::MediaGallery { .. } = &route {
+            self.media_gallery_events.set(Vec::new());
+        }
+        if matches!(route, Route::Bookmarks) && !self.bookmarks_loading.get() {
+            self.bookmarks_loading.set(true);
+            let _ = self.commands.send(Command::LoadBookmarks);
+        }
+        if matches!(route, Route::NotificationRules) && !self.notification_rules_loading.get() {
+            self.notification_rules_loading.set(true);
+            let _ = self.commands.send(Command::LoadNotificationSettings);
+        }
+        if matches!(route, Route::Wallpaper | Route::RoomWallpaper { .. })
+            && !self.wallpaper_loading.get()
+        {
+            self.wallpaper_loading.set(true);
+            let _ = self.commands.send(Command::LoadWallpaper { room_id: None });
+        }
+        if matches!(route, Route::Spaces) && !self.spaces_loading.get() {
+            self.spaces_loading.set(true);
+            let _ = self.commands.send(Command::LoadSpaces);
+        }
+        self.load_space_detail(&route);
+        if matches!(route, Route::MediaCache) && !self.media_cache_loading.get() {
+            self.media_cache_loading.set(true);
+            let _ = self
+                .commands
+                .send(Command::LoadMediaCache { room_id: None });
+        }
+        if let Route::MediaGallery { room_id } = &route {
+            self.media_gallery_loading.set(true);
+            let _ = self.commands.send(Command::LoadMediaGallery {
+                room_id: room_id.clone(),
+            });
+        }
+        let mut stack = self.nav.get();
+        stack.push(route);
+        self.nav.set(stack);
+    }
+
+    pub fn replace_top_route(&self, route: Route) {
+        let mut stack = self.nav.get();
+        match stack.last_mut() {
+            Some(top) => *top = route,
+            None => stack.push(route),
+        }
+        self.nav.set(stack);
+    }
+
+    pub fn pop_route(&self) {
+        if self.message_selection.get()
+            && matches!(
+                self.current_route(),
+                Some(Route::Room { .. } | Route::Thread { .. })
+            )
+        {
+            self.clear_message_selection();
+            return;
+        }
+        let mut stack = self.nav.get();
+        if stack.len() > 1 {
+            if let Some(Route::Room { room_id, .. }) = stack.pop()
+                && self.settings.get().auto_mark_read_trigger
+                    == crate::settings::AutoMarkReadTrigger::OnRoomClose
+            {
+                self.mark_room_read(&room_id);
+            }
+            if let Some(route) = stack.last() {
+                self.load_space_detail(route);
+            }
+            self.nav.set(stack);
+        }
+    }
+
+    fn load_space_detail(&self, route: &Route) {
+        if let Route::SpaceDetail { space_id, .. } = route {
+            self.space_children.set(Vec::new());
+            self.space_hierarchy_next.set(None);
+            self.load_space_hierarchy(space_id, None);
+        }
+    }
+
+    pub fn load_space_hierarchy(&self, space_id: &str, from: Option<String>) {
+        let generation = self.space_hierarchy_generation.get().wrapping_add(1);
+        self.space_hierarchy_generation.set(generation);
+        self.space_hierarchy_loading.set(true);
+        let _ = self.commands.send(Command::LoadSpaceHierarchy {
+            space_id: space_id.to_owned(),
+            from,
+            generation,
+        });
+    }
+
+    pub fn current_route(&self) -> Option<Route> {
+        self.nav.get().last().cloned()
+    }
+
+    pub fn open_room_search(&self, room: String) {
+        self.clear_search();
+        self.search_scoped_room.set(Some(room));
+        self.room_search_open.set(true);
+    }
+
+    pub fn open_search(&self, room: Option<String>) {
+        self.clear_search();
+        self.search_scoped_room.set(room);
+        self.push_route(Route::Search);
+    }
+
+    pub fn maybe_fetch_room_meta(&self, room_ids: &[String]) {
+        let mut key = room_ids.to_vec();
+        key.sort();
+        let key = key.join(",");
+        if *self.meta_key.borrow() == key {
+            return;
+        }
+        *self.meta_key.borrow_mut() = key;
+        let _ = self.commands.send(Command::FetchRoomMeta {
+            room_ids: room_ids.to_vec(),
+        });
+    }
+
+    pub fn thread_snapshot(&self) -> Vec<MessageEvent> {
+        let live = self.thread_live_messages.get();
+        let live_ids: std::collections::HashSet<_> = live
+            .iter()
+            .filter(|event| !event.event_id.is_empty())
+            .map(|event| event.event_id.as_str())
+            .collect();
+        let mut loaded = self.thread_messages.get();
+        loaded.retain(|event| !live_ids.contains(event.event_id.as_str()));
+        loaded.extend(live);
+        loaded.sort_by_key(|event| event.timestamp_ms);
+        loaded
+    }
+
+    pub fn open_thread(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        room_name: String,
+        focused_event_id: Option<String>,
+    ) {
+        self.thread_room_id.set(Some(room_id.clone()));
+        self.thread_root_id.set(Some(root_event_id.clone()));
+        self.thread_messages.set(Vec::new());
+        self.thread_live_messages.set(Vec::new());
+        self.thread_loading.set(true);
+        self.thread_next_batch.set(None);
+        self.message_text.set(String::new());
+        self.scheduled_edit.set(None);
+        self.reply_to.set(None);
+        self.editing.set(None);
+        let _ = self.commands.send(Command::OpenThread {
+            room_id: room_id.clone(),
+            root_event_id: root_event_id.clone(),
+        });
+        let focused = focused_event_id;
+        self.push_route(Route::Thread {
+            room_id,
+            root_event_id,
+            room_name,
+            focused_event_id: focused,
+        });
+    }
+
+    pub fn focus_room_event(&self, room_id: &str, event_id: Option<String>) {
+        if self.active_room.get().as_deref() != Some(room_id) {
+            self.open_room(room_id, event_id);
+            return;
+        }
+        let mut stack = self.nav.get();
+        if let Some(index) = stack.iter().rposition(|route| {
+            matches!(route,
+            Route::Room { room_id: id, .. } if id == room_id)
+        }) {
+            stack.truncate(index + 1);
+            stack[index] = Route::Room {
+                room_id: room_id.to_owned(),
+                name: self.active_room_name.get(),
+                event_id,
+            };
+            self.nav.set(stack);
+        } else {
+            self.open_room(room_id, event_id);
+        }
+    }
+
+    pub fn open_room(&self, room_id: &str, event_id: Option<String>) {
+        let name = self
+            .rooms
+            .get()
+            .iter()
+            .find(|room| room.room_id == room_id)
+            .map(|room| room.name.clone())
+            .unwrap_or_else(|| room_id.to_string());
+        self.open_room_named(room_id, &name, event_id);
+    }
+
+    pub fn open_room_named(&self, room_id: &str, name: &str, event_id: Option<String>) {
+        if let Some(previous) = self
+            .active_room
+            .get()
+            .filter(|previous| previous != room_id)
+            && self.settings.get().auto_mark_read_trigger
+                == crate::settings::AutoMarkReadTrigger::OnRoomClose
+        {
+            self.mark_room_read(&previous);
+        }
+        self.active_room_name.set(name.to_owned());
+        self.message_text.set(String::new());
+        self.scheduled_edit.set(None);
+        self.viewer_event_id.set(None);
+        self.sticker_picker_open.set(false);
+        self.messages.set(Vec::new());
+        self.active_room.set(Some(room_id.to_string()));
+        self.typing_users.set(Vec::new());
+        self.reply_to.set(None);
+        self.editing.set(None);
+        self.message_actions.set(None);
+        self.room_search_open.set(false);
+        self.message_info.set(None);
+        self.room_member_target.set(None);
+        self.poll_editor.set(None);
+        self.revealed_media.set(Default::default());
+        self.read_receipts.set(None);
+        self.pinned_ids.set(Vec::new());
+        self.pinned_open.set(false);
+        self.pinned_details.set(std::collections::HashMap::new());
+        self.report_target.set(None);
+        self.stop_voice_playback();
+        self.seen_by_fetched.borrow_mut().clear();
+        self.attachments.set(Vec::new());
+        self.attachment_busy.set(None);
+        self.attachment_progress.set(0.0);
+        self.attachment_stage.set(AttachmentStage::Preparing);
+        self.message_selection.set(false);
+        self.selected_messages.set(Vec::new());
+        self.last_read_ts.set(None);
+        let route = Route::Room {
+            room_id: room_id.to_string(),
+            name: name.to_owned(),
+            event_id,
+        };
+        let mut stack = self.nav.get();
+        match stack.iter().rposition(|r| matches!(r, Route::Room { .. })) {
+            Some(index) => {
+                stack.truncate(index + 1);
+                stack[index] = route;
+            }
+            None => stack.push(route),
+        }
+        self.nav.set(stack);
+        self.chat_permissions.set(None);
+        self.room_retention.set(None);
+        self.reload_room_timeline(room_id);
+        let _ = self.commands.send(Command::LoadChatPermissions {
+            room_id: room_id.to_owned(),
+        });
+        let _ = self.commands.send(Command::LoadPinned {
+            room_id: room_id.to_string(),
+        });
+        let _ = self.commands.send(Command::FetchLastRead {
+            room_id: room_id.to_string(),
+        });
+    }
+
+    pub fn mark_room_read(&self, room_id: &str) {
+        let _ = self.commands.send(Command::MarkRead {
+            room_id: room_id.to_owned(),
+            send_public_receipt: self.send_receipt_setting(room_id),
+        });
+    }
+
+    pub fn mark_room_unread(&self, room_id: &str) {
+        let _ = self.commands.send(Command::MarkUnread {
+            room_id: room_id.to_owned(),
+        });
+    }
+
+    pub fn reload_room_timeline(&self, room_id: &str) {
+        self.timeline_loading.set(true);
+        self.timeline_error.set(None);
+        let _ = self.commands.send(Command::LoadThreadUnread {
+            room_id: room_id.to_owned(),
+        });
+        let _ = self.commands.send(Command::OpenRoom {
+            room_id: room_id.to_owned(),
+        });
+    }
+
+    pub fn clear_seen_by_fetched(&self, event_id: &str) {
+        self.seen_by_fetched.borrow_mut().remove(event_id);
+    }
+
+    /// Fetch the seen-by list for a sent message at most once per session.
+    pub fn maybe_fetch_seen_by(&self, room_id: &str, event_id: &str) {
+        if event_id.is_empty() {
+            return;
+        }
+        let mut fetched = self.seen_by_fetched.borrow_mut();
+        if fetched.contains(event_id) {
+            return;
+        }
+        fetched.insert(event_id.to_string());
+        let _ = self.commands.send(Command::SeenBy {
+            room_id: room_id.to_string(),
+            event_id: event_id.to_string(),
+        });
+    }
+
+    /// Toggle play/pause for a voice message, downloading it first when needed.
+    pub fn toggle_voice(
+        &self,
+        event_id: &str,
+        path: Option<&str>,
+        attachment: Option<AttachmentInfo>,
+    ) {
+        if self.voice_playing.get().as_deref() == Some(event_id) {
+            self.stop_voice_playback();
+            return;
+        }
+        if let Some(path) = path {
+            let _ = self.commands.send(Command::PlayVoice {
+                event_id: event_id.to_string(),
+                path: path.to_string(),
+            });
+            return;
+        }
+        let Some(attachment) = attachment else {
+            return;
+        };
+        *self.voice_pending.borrow_mut() = Some(event_id.to_string());
+        let _ = self.commands.send(Command::DownloadAttachment {
+            key: event_id.to_string(),
+            attachment,
+            destination: AttachmentDownload::PlayVoice,
+        });
+    }
+
+    pub fn stop_voice_playback(&self) {
+        if self.voice_playing.get().is_some() {
+            let _ = self.commands.send(Command::StopVoice);
+        }
+        self.voice_playing.set(None);
+        self.voice_position.set(0);
+    }
+
+    pub fn take_voice_pending(&self) -> Option<String> {
+        self.voice_pending.borrow_mut().take()
+    }
+}
+
+pub fn is_valid_alias(alias: &str) -> bool {
+    !alias.is_empty()
+        && alias
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+pub fn slugify_input(input: &str) -> String {
+    input
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_string()
+}
+
+pub fn slugify(input: &str) -> String {
+    let mapped: String = input
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' {
+                c
+            } else if c.is_whitespace() {
+                '-'
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let mut out = String::with_capacity(mapped.len());
+    let mut last_dash = false;
+    for c in mapped.chars() {
+        if c == ' ' {
+            continue;
+        }
+        if c == '-' {
+            if last_dash {
+                continue;
+            }
+            last_dash = true;
+            out.push('-');
+        } else {
+            last_dash = false;
+            out.push(c);
+        }
+    }
+    out.trim_matches('-').to_string()
+}
+
+fn restore_default_homeserver(accounts_file: &accounts::AccountsFile) -> String {
+    accounts_file
+        .active_id
+        .as_deref()
+        .and_then(|id| accounts_file.accounts.iter().find(|a| a.id == id))
+        .map(|a| a.homeserver.clone())
+        .unwrap_or_else(|| "https://matrix.org".to_string())
+}
+
+fn spawn_background(
+    rx: Receiver<Command>,
+    tx: EventSender,
+    probe_generation: Arc<AtomicU64>,
+    cmd_tx_holder: Sender<Command>,
+) {
+    std::thread::spawn(move || {
+        let rt = match tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+        {
+            Ok(rt) => rt,
+            Err(e) => {
+                let _ = tx.send(Event::LoginFailed(format!("failed to start runtime: {e}")));
+                return;
+            }
+        };
+        rt.block_on(background(rx, tx, probe_generation, cmd_tx_holder));
+    });
+}
+
+fn start_forwarder<T>(
+    rx: Receiver<T>,
+    map: impl Fn(T) -> Event + Send + 'static,
+    tx: EventSender,
+    guard: SessionGuard,
+) where
+    T: Send + 'static,
+{
+    std::thread::spawn(move || {
+        while let Ok(item) = rx.recv() {
+            if !guard.is_current() {
+                break;
+            }
+            if tx.send(map(item)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+fn begin_session(generation: &Arc<AtomicU64>) -> SessionGuard {
+    let id = generation.fetch_add(1, Ordering::SeqCst) + 1;
+    SessionGuard::new(generation.clone(), id)
+}
+
+fn start_sync_state(core: &Arc<CoreClient>, tx: &EventSender, guard: SessionGuard) {
+    let inbox = VerificationInbox(tx.clone(), guard.clone());
+    let client = core.clone();
+    tokio::spawn(async move { client.start_verification_inbox(&inbox).await });
+    let core = core.clone();
+    let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<SyncStateUpdate>();
+    let spawn_guard = guard.clone();
+    let account_updates = upd_tx.clone();
+    tokio::spawn(async move {
+        tokio::join!(
+            run_sync_state(core.clone(), upd_tx, spawn_guard.clone()),
+            sages_core::driver::run_account_data(core, account_updates, spawn_guard),
+        );
+    });
+    start_forwarder(
+        upd_rx,
+        |upd| match upd {
+            SyncStateUpdate::State(state) => Event::SyncStateChanged(state),
+            SyncStateUpdate::TotalUnread(count) => Event::TotalUnread(count),
+            SyncStateUpdate::InvitesBlocked(blocked) => Event::InvitesBlocked(blocked),
+            SyncStateUpdate::MediaPreviews(mode) => Event::MediaPreviews(mode),
+            SyncStateUpdate::ImagePacksChanged => Event::ImagePacksChanged,
+        },
+        tx.clone(),
+        guard,
+    );
+}
+
+fn start_room_list(
+    core: &Arc<CoreClient>,
+    store_dir: PathBuf,
+    tx: &EventSender,
+    guard: SessionGuard,
+) {
+    let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<RoomListUpdate>();
+    let core2 = core.clone();
+    let spawn_guard = guard.clone();
+    tokio::spawn(async move {
+        run_room_list(core2, store_dir, upd_tx, spawn_guard).await;
+    });
+    start_forwarder(
+        upd_rx,
+        |upd| match upd {
+            RoomListUpdate::Cached(items) => Event::RoomsCached(items),
+            RoomListUpdate::Reset(items) => Event::RoomsReset(items),
+            RoomListUpdate::Error(msg) => Event::RoomListFailed(msg),
+        },
+        tx.clone(),
+        guard,
+    );
+}
+
+fn start_room_observers(
+    core: &Arc<CoreClient>,
+    room_id: String,
+    tx: &EventSender,
+    guard: SessionGuard,
+) -> tokio::task::JoinHandle<()> {
+    let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<LiveLocationUpdate>();
+    let (policy_tx, policy_rx) = crossbeam_channel::unbounded();
+    let core2 = core.clone();
+    let forward_guard = guard.clone();
+    let policy_room = room_id.clone();
+    let receive_room = room_id.clone();
+    let task = tokio::spawn(async move {
+        tokio::join!(
+            sages_core::driver::run_live_location(core2.clone(), room_id, upd_tx, guard.clone()),
+            sages_core::driver::run_room_policy(core2, &policy_room, policy_tx, guard),
+        );
+    });
+    start_forwarder(
+        upd_rx,
+        |upd| Event::LiveLocationShares {
+            room_id: upd.room_id,
+            shares: upd.shares,
+        },
+        tx.clone(),
+        forward_guard.clone(),
+    );
+    start_forwarder(
+        policy_rx,
+        move |update| match update {
+            sages_core::driver::RoomPolicyUpdate::Permissions(permissions) => Event::ChatPermissionsReady(permissions),
+            sages_core::driver::RoomPolicyUpdate::Retention(max_lifetime_ms) => Event::RoomRetention {
+                room_id: receive_room.clone(),
+                max_lifetime_ms,
+            },
+        },
+        tx.clone(),
+        forward_guard,
+    );
+    task
+}
+
+fn start_typing(
+    core: &Arc<CoreClient>,
+    room_id: String,
+    tx: &EventSender,
+    guard: SessionGuard,
+) -> tokio::task::JoinHandle<()> {
+    let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<TypingUpdate>();
+    let core2 = core.clone();
+    let spawn_guard = guard.clone();
+    let task = tokio::spawn(async move {
+        run_typing(core2, room_id, upd_tx, spawn_guard).await;
+    });
+    start_forwarder(
+        upd_rx,
+        |upd| match upd {
+            TypingUpdate::Users(room_id, users) => Event::TypingUsers { room_id, users },
+        },
+        tx.clone(),
+        guard,
+    );
+    task
+}
+
+fn start_timeline(
+    core: &Arc<CoreClient>,
+    room_id: String,
+    tx: &EventSender,
+    guard: SessionGuard,
+) -> tokio::task::JoinHandle<()> {
+    let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<TimelineUpdate>();
+    let core2 = core.clone();
+    let spawn_guard = guard.clone();
+    let error_room = room_id.clone();
+    let task = tokio::spawn(async move {
+        run_timeline(core2, room_id, upd_tx, spawn_guard).await;
+    });
+    start_forwarder(
+        upd_rx,
+        move |upd| match upd {
+            TimelineUpdate::Diff(room_id, diff) => Event::TimelineDiff { room_id, diff },
+            TimelineUpdate::Error(msg) => Event::TimelineFailed {
+                room_id: error_room.clone(),
+                message: msg,
+            },
+        },
+        tx.clone(),
+        guard,
+    );
+    task
+}
+
+async fn open_core(
+    homeserver: &str,
+    base: &Path,
+    account_id: Option<&str>,
+) -> Result<(Arc<CoreClient>, PathBuf), String> {
+    let base_str = base.to_string_lossy();
+    let share_history = account_id.and_then(|id| {
+        accounts::load_accounts(base)
+            .accounts
+            .into_iter()
+            .find(|account| account.id == id)
+            .map(|account| account.share_history_on_invite)
+    });
+    sages_core::open_account(
+        homeserver,
+        base_str.as_ref(),
+        account_id,
+        None,
+        share_history,
+    )
+    .await
+    .map(|open| (open.core, open.store_dir))
+    .map_err(|e| format!("{e}"))
+}
+
+fn finish_login_account(
+    base: &Path,
+    account_id: &str,
+    core: &Arc<CoreClient>,
+    store_dir: &Path,
+    tx: &EventSender,
+    generation: &Arc<AtomicU64>,
+) -> (Arc<CoreClient>, SessionGuard) {
+    let user_id = core
+        .sdk
+        .user_id()
+        .map(|u| u.to_string())
+        .unwrap_or_default();
+    let resolved_hs = core.sdk.homeserver().to_string();
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+
+    let mut file = accounts::load_accounts(base);
+    let previous = file
+        .accounts
+        .iter()
+        .find(|account| account.user_id == user_id);
+    let share_history_on_invite = previous.is_none_or(|account| account.share_history_on_invite);
+    let room_privacy = previous
+        .map(|account| account.room_privacy.clone())
+        .unwrap_or_default();
+    file.accounts.retain(|a| a.user_id != user_id);
+    file.accounts.push(StoredAccount {
+        id: account_id.to_string(),
+        user_id: user_id.clone(),
+        homeserver: resolved_hs,
+        added_at_ms: now_ms,
+        share_history_on_invite,
+        room_privacy,
+    });
+    file.active_id = Some(account_id.to_string());
+    accounts::save_accounts(base, &file);
+
+    let guard = begin_session(generation);
+    sages_core::spawn_session_supervision(core.clone(), store_dir.to_path_buf());
+    let c = core.clone();
+    tokio::spawn(async move { c.ensure_sync_active().await });
+    let _ = tx.send(Event::Connected {
+        user_id: user_id.clone(),
+        restored: false,
+    });
+    start_sync_state(core, tx, guard.clone());
+    start_room_list(core, store_dir.to_path_buf(), tx, guard.clone());
+    (core.clone(), guard)
+}
+
+async fn restore_active(
+    base: &Path,
+    tx: &EventSender,
+    generation: &Arc<AtomicU64>,
+) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
+    accounts::migrate_legacy(base);
+    let file = accounts::load_accounts(base);
+    let active = file
+        .active_id
+        .clone()
+        .or_else(|| file.accounts.first().map(|a| a.id.clone()))?;
+    let store_dir = accounts::account_store_dir(base, &active);
+    if !sages_core::has_session_file(&store_dir) && !store_dir.join("session.json").exists() {
+        log::warn!("no session file for account {}", active);
+        return None;
+    }
+    let stored = sages_core::read_stored_session(&store_dir)?;
+    match open_core(&stored.homeserver, base, Some(&active)).await {
+        Ok((core, store_dir)) => match sages_core::restore_session(&core, &store_dir).await {
+            sages_core::RestoreOutcome::Restored { user_id } => {
+                let guard = begin_session(generation);
+                sages_core::spawn_session_supervision(core.clone(), store_dir.clone());
+                core.ensure_sync_active().await;
+                let _ = tx.send(Event::Connected {
+                    user_id,
+                    restored: true,
+                });
+                start_sync_state(&core, tx, guard.clone());
+                start_room_list(&core, store_dir, tx, guard.clone());
+                Some((active, core, guard))
+            }
+            sages_core::RestoreOutcome::NoSession => None,
+            sages_core::RestoreOutcome::Invalidated { message } => {
+                let mut file = accounts::load_accounts(base);
+                file.accounts.retain(|a| a.id != active);
+                if file.active_id.as_deref() == Some(active.as_str()) {
+                    file.active_id = file.accounts.first().map(|a| a.id.clone());
+                }
+                accounts::save_accounts(base, &file);
+                let _ = tx.send(Event::LoginFailed(message));
+                None
+            }
+        },
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("session restore failed: {e}")));
+            None
+        }
+    }
+}
+
+async fn login_password(
+    homeserver: String,
+    kind: PasswordLoginKind,
+    identifier: String,
+    country: String,
+    password: String,
+    base: &Path,
+    tx: &EventSender,
+    generation: &Arc<AtomicU64>,
+) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
+    let account_id = accounts::new_account_id();
+    let (core, store_dir) = match open_core(&homeserver, base, Some(&account_id)).await {
+        Ok(pair) => pair,
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("could not connect: {e}")));
+            return None;
+        }
+    };
+
+    let core_kind = match kind {
+        PasswordLoginKind::Username => sages_core::PasswordLoginKind::Username,
+        PasswordLoginKind::Email => sages_core::PasswordLoginKind::Email,
+        PasswordLoginKind::Phone => sages_core::PasswordLoginKind::Phone,
+    };
+    let result = sages_core::password_login(
+        &core,
+        core_kind,
+        identifier.trim(),
+        Some(country.trim()),
+        &password,
+    )
+    .await;
+
+    match result {
+        Ok(()) => {
+            sages_core::post_login_setup(&core, &store_dir).await;
+            let (core, guard) =
+                finish_login_account(base, &account_id, &core, &store_dir, tx, generation);
+            Some((account_id, core, guard))
+        }
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("login failed: {e}")));
+            None
+        }
+    }
+}
+
+async fn login_sso(
+    homeserver: String,
+    base: &Path,
+    tx: &EventSender,
+    generation: &Arc<AtomicU64>,
+) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
+    let account_id = accounts::new_account_id();
+    let (core, store_dir) = match open_core(&homeserver, base, Some(&account_id)).await {
+        Ok(pair) => pair,
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("could not connect: {e}")));
+            return None;
+        }
+    };
+    match sages_core::login_sso_loopback(&core, |url| {
+        if let Err(e) = open::that_detached(&url) {
+            log::error!("failed to open browser: {e}");
+        }
+    })
+    .await
+    {
+        Ok(()) => {
+            sages_core::post_login_setup(&core, &store_dir).await;
+            let (core, guard) =
+                finish_login_account(base, &account_id, &core, &store_dir, tx, generation);
+            Some((account_id, core, guard))
+        }
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("SSO sign-in failed: {e}")));
+            None
+        }
+    }
+}
+
+async fn login_oauth(
+    homeserver: String,
+    base: &Path,
+    tx: &EventSender,
+    generation: &Arc<AtomicU64>,
+) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
+    let account_id = accounts::new_account_id();
+    let (core, store_dir) = match open_core(&homeserver, base, Some(&account_id)).await {
+        Ok(pair) => pair,
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("could not connect: {e}")));
+            return None;
+        }
+    };
+    match sages_core::login_oauth_loopback(&core, Some("Sages".to_string()), |url| {
+        if let Err(e) = open::that_detached(&url) {
+            log::error!("failed to open browser: {e}");
+        }
+    })
+    .await
+    {
+        Ok(()) => {
+            sages_core::post_login_setup(&core, &store_dir).await;
+            let (core, guard) =
+                finish_login_account(base, &account_id, &core, &store_dir, tx, generation);
+            Some((account_id, core, guard))
+        }
+        Err(e) => {
+            let _ = tx.send(Event::LoginFailed(format!("OAuth sign-in failed: {e}")));
+            None
+        }
+    }
+}
+
+/// One search page. Room-scoped searches ask that room once (the SDK pages
+/// internally); a global search walks the joined rooms one page per room,
+/// newest hit first, the way the old paging source did.
+async fn write_wallpaper(
+    core: &Arc<CoreClient>,
+    event_type: &str,
+    config: &WallpaperConfig,
+) -> Result<(), String> {
+    let encoded = serde_json::to_string(&config.clamped()).map_err(|e| e.to_string())?;
+    core.set_account_data(event_type.to_string(), encoded)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+async fn write_wallpaper_rooms(
+    core: &Arc<CoreClient>,
+    rooms: &std::collections::HashMap<String, WallpaperConfig>,
+) -> Result<(), String> {
+    let encoded = serde_json::to_string(rooms).map_err(|e| e.to_string())?;
+    core.set_account_data(WALLPAPER_ROOMS_EVENT_TYPE.to_string(), encoded)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+async fn search_page(
+    core: Arc<CoreClient>,
+    query: String,
+    room_id: Option<String>,
+    generation: u64,
+    offset: u32,
+    tx: EventSender,
+) {
+    if let Some(room_id) = room_id {
+        match core.search_room(room_id, query.clone(), 20, None).await {
+            Ok(page) => {
+                let _ = tx.send(Event::SearchResults {
+                    query,
+                    generation,
+                    hits: page.hits,
+                    append: false,
+                    next_offset: None,
+                });
+            }
+            Err(e) => {
+                let _ = tx.send(Event::SearchFailed {
+                    generation,
+                    message: format!("{e}"),
+                });
+            }
+        }
+        return;
+    }
+
+    let rooms: Vec<String> = core.rooms().await.into_iter().map(|room| room.id).collect();
+    let index = offset as usize;
+    let Some(room_id) = rooms.get(index).cloned() else {
+        let _ = tx.send(Event::SearchResults {
+            query,
+            generation,
+            hits: Vec::new(),
+            append: offset > 0,
+            next_offset: None,
+        });
+        return;
+    };
+
+    match core.search_room(room_id, query.clone(), 20, None).await {
+        Ok(page) => {
+            let mut hits = page.hits;
+            hits.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
+            let _ = tx.send(Event::SearchResults {
+                query,
+                generation,
+                hits,
+                append: offset > 0,
+                next_offset: (index + 1 < rooms.len()).then_some(index as u32 + 1),
+            });
+        }
+        Err(e) => {
+            let _ = tx.send(Event::SearchFailed {
+                generation,
+                message: format!("{e}"),
+            });
+        }
+    }
+}
+
+async fn background(
+    rx: Receiver<Command>,
+    tx: EventSender,
+    probe_generation: Arc<AtomicU64>,
+    cmd_tx_holder: Sender<Command>,
+) {
+    let base = base_store_dir();
+    let session_generation = Arc::new(AtomicU64::new(0));
+    let restored = restore_active(&base, &tx, &session_generation).await;
+    let mut session_guard: Option<SessionGuard> = restored.as_ref().map(|(_, _, g)| g.clone());
+    let mut session: Option<(String, Arc<CoreClient>)> = restored.map(|(id, core, _)| (id, core));
+    let mut thread_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut room_observers_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut timeline_tasks: Option<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>)> =
+        None;
+    let mut qr_session: Option<(String, QrLoginSession)> = None;
+    let mut voice_stop: Option<Arc<std::sync::atomic::AtomicBool>> = None;
+
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            Command::Verify {
+                user,
+                device,
+                incoming,
+            } => {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        let result = core
+                            .verify_peer(user.clone(), device.clone(), incoming, |flow, phase| {
+                                if guard.is_current() {
+                                    let _ = tx.send(Event::Verification(Verification {
+                                        user: user.clone(),
+                                        device: device.clone(),
+                                        flow: flow.to_owned(),
+                                        phase: Some(phase),
+                                    }));
+                                }
+                            })
+                            .await;
+                        if guard.is_current()
+                            && let Err(e) = result
+                        {
+                            let _ = tx.send(Event::RoomActionFailed(e.to_string()));
+                        }
+                    });
+                }
+            }
+            Command::RespondSas {
+                user,
+                flow,
+                matches,
+            } => {
+                if let Some((_, core)) = &session {
+                    let (core, tx) = (core.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        let ok = if matches {
+                            core.confirm_sas(flow, Some(user)).await
+                        } else {
+                            core.cancel_verification(flow, Some(user)).await
+                        };
+                        if !ok {
+                            let _ = tx.send(Event::RoomActionFailed(crate::l10n::text(
+                                "verification_failed",
+                            )));
+                        }
+                    });
+                }
+            }
+            Command::SessionJob(job) => job(session.as_ref().map(|(_, core)| core.clone())),
+            Command::OpenScheduledRoom { room_id, fallback } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let name = core
+                            .room_profile(room_id.clone())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|profile| (!profile.name.trim().is_empty()).then_some(profile.name))
+                            .unwrap_or(fallback);
+                        let _ = tx.send(Event::ScheduledRoomOpened { room_id, name });
+                    });
+                }
+            }
+            Command::Scheduled(operation) => {
+                let core = session
+                    .as_ref()
+                    .filter(|(account, _)| account == &operation.account)
+                    .map(|(_, core)| core.clone());
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let outcome = operation.execute(core.as_deref()).await;
+                    let _ = tx.send(Event::ScheduledFinished(operation, outcome));
+                });
+            }
+            Command::SetInviteBlocking(blocked) => {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        let result = core.set_invite_blocked(blocked).await;
+                        if guard.is_current() {
+                            let _ = tx.send(match result {
+                                Ok(()) => Event::InvitesBlocked(blocked),
+                                Err(error) => Event::RoomActionFailed(error.to_string()),
+                            });
+                        }
+                    });
+                }
+            }
+            Command::SetMediaPreviews(mode) => {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        let result = core.set_media_preview_config(mode).await;
+                        if guard.is_current() {
+                            let _ = tx.send(match result {
+                                Ok(()) => Event::MediaPreviews(mode),
+                                Err(error) => Event::RoomActionFailed(error.to_string()),
+                            });
+                        }
+                    });
+                }
+            }
+            Command::ProbeHomeserver {
+                homeserver,
+                generation,
+            } => {
+                let tx2 = tx.clone();
+                let base2 = base.clone();
+                let probe_generation2 = probe_generation.clone();
+                tokio::spawn(async move {
+                    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                    if probe_generation2.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    match sages_core::probe_homeserver(
+                        &homeserver,
+                        base2.to_string_lossy().as_ref(),
+                        None,
+                    )
+                    .await
+                    {
+                        Ok(details) => {
+                            let _ = tx2.send(Event::HomeserverDetails(details));
+                        }
+                        Err(e) => {
+                            let _ = tx2.send(Event::HomeserverProbeFailed(format!("{e}")));
+                        }
+                    }
+                });
+            }
+            Command::LoginPassword {
+                homeserver,
+                kind,
+                identifier,
+                country,
+                password,
+            } => {
+                if let Some((id, _)) = &session {
+                    log::warn!("login while already signed in as {id}");
+                }
+                let result = login_password(
+                    homeserver,
+                    kind,
+                    identifier,
+                    country,
+                    password,
+                    &base,
+                    &tx,
+                    &session_generation,
+                )
+                .await;
+                if let Some((id, core, guard)) = result {
+                    session_guard = Some(guard);
+                    session = Some((id, core));
+                }
+            }
+            Command::LoginSso { homeserver } => {
+                if let Some((id, core, guard)) =
+                    login_sso(homeserver, &base, &tx, &session_generation).await
+                {
+                    session_guard = Some(guard);
+                    session = Some((id, core));
+                }
+            }
+            Command::LoginOauth { homeserver } => {
+                if let Some((id, core, guard)) =
+                    login_oauth(homeserver, &base, &tx, &session_generation).await
+                {
+                    session_guard = Some(guard);
+                    session = Some((id, core));
+                }
+            }
+            Command::StartQrLogin { homeserver } => {
+                let account_id = accounts::new_account_id();
+                match open_core(&homeserver, &base, Some(&account_id)).await {
+                    Ok((core, store_dir)) => {
+                        let (qr_tx, qr_rx) = crossbeam_channel::unbounded::<QrLoginEvent>();
+                        match QrLoginSession::start(
+                            core.clone(),
+                            store_dir.clone(),
+                            Some("Sages".to_string()),
+                            qr_tx,
+                        ) {
+                            Ok(qr) => {
+                                let tx2 = tx.clone();
+                                let base2 = base.clone();
+                                let core2 = core.clone();
+                                let store_dir2 = store_dir.clone();
+                                let account_id2 = account_id.clone();
+                                let session_generation_qr = session_generation.clone();
+                                let cmd_tx_qr = cmd_tx_holder.clone();
+                                tokio::task::spawn_blocking(move || {
+                                    while let Ok(evt) = qr_rx.recv() {
+                                        match evt {
+                                            QrLoginEvent::Ready(matrix) => {
+                                                let _ = tx2.send(Event::QrReady(matrix));
+                                            }
+                                            QrLoginEvent::Scanned => {
+                                                let _ = tx2.send(Event::QrScanned);
+                                            }
+                                            QrLoginEvent::WaitingForToken { user_code } => {
+                                                let _ = tx2
+                                                    .send(Event::QrWaitingForToken { user_code });
+                                            }
+                                            QrLoginEvent::SyncingSecrets => {
+                                                let _ = tx2.send(Event::QrSyncingSecrets);
+                                            }
+                                            QrLoginEvent::Done => {
+                                                let (core, guard) = finish_login_account(
+                                                    &base2,
+                                                    &account_id2,
+                                                    &core2,
+                                                    &store_dir2,
+                                                    &tx2,
+                                                    &session_generation_qr,
+                                                );
+                                                let _ = cmd_tx_qr.send(Command::SessionReady {
+                                                    id: account_id2.clone(),
+                                                    core,
+                                                    guard,
+                                                });
+                                            }
+                                            QrLoginEvent::Error { message } => {
+                                                let _ = tx2.send(Event::QrFailed(message));
+                                            }
+                                        }
+                                    }
+                                });
+                                qr_session = Some((account_id, qr));
+                            }
+                            Err(e) => {
+                                let _ = remove_account_data(&base, &account_id);
+                                let _ = tx.send(Event::QrFailed(format!(
+                                    "failed to start QR login: {e}"
+                                )));
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Event::QrFailed(format!("could not connect: {e}")));
+                    }
+                }
+            }
+            Command::CancelQrLogin => {
+                if let Some((account_id, qr)) = qr_session.take() {
+                    if qr.cancel().await {
+                        let _ = remove_account_data(&base, &account_id);
+                    }
+                }
+            }
+            Command::SubmitQrCheckCode { code } => {
+                if let Some((_, qr)) = &qr_session {
+                    if let Err(e) = qr.submit_check_code(code).await {
+                        let _ = tx.send(Event::QrFailed(format!("{e}")));
+                    }
+                } else {
+                    let _ = tx.send(Event::QrFailed(
+                        "QR login is not waiting for a check code".to_string(),
+                    ));
+                }
+            }
+            Command::MarkRead {
+                room_id,
+                send_public_receipt,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.mark_read(room_id, send_public_receipt).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::MarkReadAt {
+                room_id,
+                event_id,
+                send_public_receipt,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = core
+                            .mark_read_at(room_id, event_id, send_public_receipt)
+                            .await
+                        {
+                            let _ = tx.send(Event::RoomActionFailed(error.to_string()));
+                        }
+                    });
+                }
+            }
+            Command::MarkUnread { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.set_mark_unread(room_id, true).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::SetRoomFavourite { room_id, value } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.set_room_favourite(room_id, value).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::SetRoomLowPriority { room_id, value } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.set_room_low_priority(room_id, value).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::SetRoomMuted { room_id, muted } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let mode = if muted {
+                            sages_core::FfiRoomNotificationMode::Mute
+                        } else {
+                            sages_core::FfiRoomNotificationMode::AllMessages
+                        };
+                        if let Err(e) = core.set_room_notification_mode(room_id, mode).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::AcceptInvite { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.accept_invite(room_id).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::DeclineInvite {
+                room_id,
+                block_user,
+                report_room,
+                reason,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let inviter = if block_user {
+                            core.room_inviter(room_id.clone()).await.ok().flatten()
+                        } else {
+                            None
+                        };
+                        if let Err(e) = core.leave_room(room_id.clone()).await {
+                            let _ = tx2.send(Event::InviteActionDone {
+                                success: false,
+                                message: Some(format!("{e}")),
+                            });
+                            return;
+                        }
+                        if let Some(user) = inviter {
+                            let _ = core.ignore_user(user).await;
+                        }
+                        if report_room {
+                            let reason = reason.trim();
+                            let reason = if reason.is_empty() {
+                                None
+                            } else {
+                                Some(reason.to_string())
+                            };
+                            let _ = core.report_room(room_id, reason).await;
+                        }
+                        let _ = tx2.send(Event::InviteActionDone {
+                            success: true,
+                            message: None,
+                        });
+                    });
+                }
+            }
+            Command::LeaveRooms { room_ids } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        for rid in room_ids {
+                            if let Err(e) = core.leave_room(rid).await {
+                                let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::FetchRoomInviter { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let inviter = core.room_inviter(room_id.clone()).await.ok().flatten();
+                        let name = match inviter {
+                            Some(user_id) => core
+                                .get_user_profile(user_id)
+                                .await
+                                .ok()
+                                .and_then(|user| user.display_name),
+                            None => None,
+                        };
+                        let _ = tx2.send(Event::InviterReady { room_id, name });
+                    });
+                }
+            }
+            Command::RefreshSync => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        core.ensure_sync_active().await;
+                    });
+                }
+            }
+            Command::CheckRoomAlias { alias, generation } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    let server_domain = core
+                        .sdk
+                        .user_id()
+                        .map(|u| u.server_name().to_string())
+                        .unwrap_or_default();
+                    tokio::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                        let full = format!("#{alias}:{server_domain}");
+                        let resolved = core.resolve_room_id(full).await.ok().flatten();
+                        let state = if resolved.is_some() {
+                            AliasCheckState::Taken
+                        } else {
+                            AliasCheckState::Available
+                        };
+                        let _ = tx2.send(Event::AliasCheckResult { generation, state });
+                    });
+                }
+            }
+            Command::CreateRoom {
+                name,
+                topic,
+                invitees,
+                is_public,
+                room_alias,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core
+                            .create_room(name, topic, invitees, is_public, room_alias)
+                            .await
+                        {
+                            Ok(room_id) => {
+                                let _ = tx2.send(Event::RoomCreated { room_id });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::RoomCreateFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::FetchRoomMeta { room_ids } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let parents = core.rooms_parent_spaces(room_ids.clone()).await;
+                        let _ = tx2.send(Event::ParentSpacesReady(parents));
+                        if room_ids.is_empty() {
+                            return;
+                        }
+                        match core.fetch_room_heroes(room_ids).await {
+                            Ok(heroes) => {
+                                let _ = tx2.send(Event::RoomHeroesReady(heroes));
+                            }
+                            Err(e) => {
+                                log::warn!("room heroes fetch failed: {e}");
+                            }
+                        }
+                    });
+                }
+            }
+            Command::OpenRoom { room_id } => {
+                if let Some((timeline, typing)) = timeline_tasks.take() {
+                    timeline.abort();
+                    typing.abort();
+                }
+                if let Some(task) = room_observers_task.take() {
+                    task.abort();
+                }
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let timeline = start_timeline(core, room_id.clone(), &tx, guard.clone());
+                    let typing = start_typing(core, room_id.clone(), &tx, guard.clone());
+                    room_observers_task = Some(start_room_observers(core, room_id, &tx, guard.clone()));
+                    timeline_tasks = Some((timeline, typing));
+                } else {
+                    let _ = tx.send(Event::TimelineFailed {
+                        room_id,
+                        message: crate::l10n::text("no_connection"),
+                    });
+                }
+            }
+            Command::LoadChatPermissions { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        if let Ok(state) = core.room_action_state(room_id).await {
+                            let _ = tx.send(Event::ChatPermissionsReady(state));
+                        }
+                    });
+                }
+            }
+            Command::LocalThumbnail { key, path } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let event = match local_thumbnail(&path) {
+                        Some(bytes) => Event::ImageLoaded { key, bytes },
+                        None => Event::ImageFailed { key },
+                    };
+                    let _ = tx.send(event);
+                });
+            }
+            Command::LoadImage {
+                key,
+                mxc,
+                max_px,
+                encrypted,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let result = if let Some(encrypted) = encrypted {
+                            core.encrypted_media_bytes(&encrypted).await
+                        } else {
+                            core.media_thumbnail_bytes(&mxc, max_px, max_px, false)
+                                .await
+                        };
+                        match result {
+                            Ok(bytes) => {
+                                let _ = tx2.send(Event::ImageLoaded { key, bytes });
+                            }
+                            Err(e) => {
+                                log::warn!("image load failed for {key}: {e}");
+                                let _ = tx2.send(Event::ImageFailed { key });
+                            }
+                        }
+                    });
+                } else {
+                    let _ = tx.send(Event::ImageFailed { key });
+                }
+            }
+            Command::SendMessage { room_id, body } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.send_message(room_id, body, None).await {
+                            log::error!("send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::React {
+                room_id,
+                event_id,
+                key,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.react(room_id, event_id, key, None).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::RedactEvent { room_id, event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.redact(room_id, event_id, None).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::EditMessage {
+                room_id,
+                event_id,
+                body,
+                formatted_body,
+                is_caption,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let result = if is_caption {
+                            core.edit_caption(
+                                room_id,
+                                event_id,
+                                (!body.is_empty()).then_some(body),
+                                formatted_body,
+                            )
+                            .await
+                        } else {
+                            core.edit(room_id, event_id, body, formatted_body).await
+                        };
+                        if let Err(e) = result {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::SendReply {
+                room_id,
+                body,
+                formatted_body,
+                reply_to_event_id,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core
+                            .reply(room_id, reply_to_event_id, body, formatted_body)
+                            .await
+                        {
+                            log::error!("reply send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::SendMarkdownMessage {
+                room_id,
+                body,
+                formatted_body,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.send_message(room_id, body, formatted_body).await {
+                            log::error!("send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::SendThreadText {
+                room_id,
+                root_event_id,
+                body,
+                formatted_body,
+                reply_to,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core
+                            .send_thread_text(
+                                room_id,
+                                root_event_id,
+                                body,
+                                reply_to,
+                                None,
+                                formatted_body,
+                            )
+                            .await
+                        {
+                            log::error!("thread send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::FetchLastRead { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let receipt = core.own_last_read(room_id.clone()).await;
+                        let _ = tx2.send(Event::LastReadLoaded {
+                            room_id,
+                            ts_ms: receipt.ts_ms,
+                        });
+                    });
+                } else {
+                    let _ = tx.send(Event::LastReadLoaded {
+                        room_id,
+                        ts_ms: None,
+                    });
+                }
+            }
+            Command::PaginateBack { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        let _ = core.paginate_backwards(room_id, 20).await;
+                    });
+                }
+            }
+            Command::SeenBy { room_id, event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.seen_by_for_event(room_id, event_id.clone(), 20).await {
+                            Ok(entries) => {
+                                let _ = tx2.send(Event::SeenByReady { event_id, entries });
+                            }
+                            Err(_) => {
+                                let _ = tx2.send(Event::SeenByFailed { event_id });
+                            }
+                        }
+                    });
+                }
+            }
+            Command::RetrySend { room_id, txn_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if !core.retry_by_txn(room_id, txn_id).await {
+                            let _ = tx2.send(Event::RoomActionFailed(
+                                "could not retry the message".to_string(),
+                            ));
+                        }
+                    });
+                }
+            }
+            Command::CancelSend { room_id, txn_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if !core.cancel_by_txn(room_id, txn_id).await {
+                            let _ = tx2.send(Event::RoomActionFailed(
+                                "could not cancel the message".to_string(),
+                            ));
+                        }
+                    });
+                }
+            }
+            Command::SetTyping { room_id, typing } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        let _ = core.set_typing(room_id, typing).await;
+                    });
+                }
+            }
+            Command::ReportContent {
+                room_id,
+                event_id,
+                reason,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let reason = reason.trim();
+                        let reason = if reason.is_empty() {
+                            None
+                        } else {
+                            Some(reason.to_string())
+                        };
+                        match core.report_content(room_id, event_id, None, reason).await {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::MutationDone);
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::PinEvent {
+                room_id,
+                event_id,
+                pin,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let current = core
+                            .get_pinned_events(room_id.clone())
+                            .await
+                            .unwrap_or_default();
+                        let mut next = current.clone();
+                        if pin {
+                            if !next.contains(&event_id) {
+                                next.push(event_id.clone());
+                            }
+                        } else {
+                            next.retain(|id| id != &event_id);
+                        }
+                        if next != current {
+                            if let Err(e) = core.set_pinned_events(room_id.clone(), next).await {
+                                let _ = tx2.send(Event::PinFailed(format!("{e}")));
+                                return;
+                            }
+                        }
+                        let ids = core
+                            .get_pinned_events(room_id.clone())
+                            .await
+                            .unwrap_or_default();
+                        let _ = tx2.send(Event::PinnedReady { room_id, ids });
+                    });
+                }
+            }
+            Command::LoadPinned { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.get_pinned_events(room_id.clone()).await {
+                            Some(ids) => {
+                                let _ = tx2.send(Event::PinnedReady { room_id, ids });
+                            }
+                            None => {
+                                let _ = tx2.send(Event::PinnedFailed(
+                                    "could not load pinned messages".to_string(),
+                                ));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::FetchEventDetails {
+                room_id,
+                event_id,
+                key,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let event = core.event_details(room_id, event_id).await.ok().flatten();
+                        let _ = tx2.send(Event::EventDetailsReady { key, event });
+                    });
+                }
+            }
+            Command::DownloadAttachment {
+                key,
+                attachment,
+                destination,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let base2 = base.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.download_attachment(&attachment).await {
+                            Ok(bytes) => {
+                                let path = if let AttachmentDownload::Save(path) = &destination {
+                                    if let Err(error) = tokio::fs::write(path, &bytes).await {
+                                        log::warn!("attachment save failed: {error}");
+                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                                        return;
+                                    }
+                                    path.clone()
+                                } else {
+                                    let dir = base2.join("cache").join("attachments");
+                                    if let Err(error) = tokio::fs::create_dir_all(&dir).await {
+                                        log::warn!("attachment cache directory failed: {error}");
+                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                                        return;
+                                    }
+                                    let extension = attachment_extension(&attachment);
+                                    let path = dir.join(format!(
+                                        "{}.{}",
+                                        sanitize_filename(&key),
+                                        extension
+                                    ));
+                                    if !path.exists()
+                                        && let Err(error) = tokio::fs::write(&path, &bytes).await
+                                    {
+                                        log::warn!("attachment cache write failed: {error}");
+                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                                        return;
+                                    }
+                                    path
+                                };
+                                let _ = tx2.send(Event::AttachmentDownloaded {
+                                    key,
+                                    path: path.to_string_lossy().into_owned(),
+                                    destination,
+                                });
+                            }
+                            Err(e) => {
+                                log::warn!("attachment download failed: {e}");
+                                let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                            }
+                        }
+                    });
+                } else {
+                    let _ = tx.send(Event::AttachmentDownloadFailed { key });
+                }
+            }
+            Command::PlayVoice { event_id, path } => {
+                if let Some(flag) = voice_stop.take() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+                let tx2 = tx.clone();
+                let flag = Arc::new(AtomicBool::new(false));
+                voice_stop = Some(flag.clone());
+                std::thread::spawn(move || {
+                    let Ok(file) = std::fs::File::open(&path) else {
+                        let _ = tx2.send(Event::RoomActionFailed(
+                            "could not open the audio file".to_string(),
+                        ));
+                        return;
+                    };
+                    let Ok(stream) = rodio::DeviceSinkBuilder::open_default_sink() else {
+                        let _ = tx2.send(Event::RoomActionFailed(
+                            "audio output is unavailable".to_string(),
+                        ));
+                        return;
+                    };
+                    let player = rodio::Player::connect_new(stream.mixer());
+                    let decoder = match rodio::Decoder::try_from(file) {
+                        Ok(decoder) => decoder,
+                        Err(_) => {
+                            let _ = tx2.send(Event::RoomActionFailed(
+                                "this audio format cannot be played".to_string(),
+                            ));
+                            return;
+                        }
+                    };
+                    player.append(decoder);
+                    let _ = tx2.send(Event::VoiceTick {
+                        event_id: event_id.clone(),
+                        position_ms: 0,
+                    });
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        if flag.load(Ordering::SeqCst) {
+                            player.stop();
+                            break;
+                        }
+                        if player.empty() {
+                            break;
+                        }
+                        let position_ms = player.get_pos().as_millis() as u64;
+                        if tx2
+                            .send(Event::VoiceTick {
+                                event_id: event_id.clone(),
+                                position_ms,
+                            })
+                            .is_err()
+                        {
+                            player.stop();
+                            return;
+                        }
+                    }
+                    player.stop();
+                    drop(stream);
+                    let _ = tx2.send(Event::VoiceEnded);
+                });
+            }
+            Command::StopVoice => {
+                if let Some(flag) = voice_stop.take() {
+                    flag.store(true, Ordering::SeqCst);
+                }
+            }
+            Command::SendAttachments {
+                room_id,
+                thread_root,
+                items,
+                caption,
+                formatted_caption,
+                reply_to_event_id,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    let total = items.len();
+                    tokio::spawn(async move {
+                        for (index, item) in items.into_iter().enumerate() {
+                            let is_last = index + 1 == total;
+                            let cap = if is_last { caption.clone() } else { None };
+                            let fcap = if is_last {
+                                formatted_caption.clone()
+                            } else {
+                                None
+                            };
+                            let reply = if is_last {
+                                reply_to_event_id.clone()
+                            } else {
+                                None
+                            };
+                            if item.as_sticker {
+                                let _ = tx2.send(Event::AttachmentUploadProgress {
+                                    index,
+                                    total,
+                                    file_name: item.file_name.clone(),
+                                    sent: 0,
+                                    total_bytes: Some(item.size_bytes),
+                                });
+                                let result = async {
+                                    let bytes =
+                                        tokio::fs::read(&item.path).await.map_err(|error| {
+                                            sages_core::FfiError::Msg(error.to_string())
+                                        })?;
+                                    let image = core.upload_pack_image(bytes, item.mime).await?;
+                                    core.send_sticker_mxc(
+                                        room_id.clone(),
+                                        image.mxc_url,
+                                        cap.unwrap_or(item.file_name),
+                                        Some(image.info_json),
+                                        thread_root.clone(),
+                                    )
+                                    .await
+                                }
+                                .await;
+                                if let Err(error) = result {
+                                    let _ = tx2.send(Event::AttachmentUploadFailed {
+                                        message: error.to_string(),
+                                    });
+                                    return;
+                                }
+                                continue;
+                            }
+                            let progress: Box<dyn sages_core::ProgressObserver> =
+                                Box::new(UploadProgress {
+                                    tx: tx2.clone(),
+                                    index,
+                                    total,
+                                    file_name: item.file_name.clone(),
+                                });
+                            let request = sages_core::SendAttachmentRequest {
+                                room_id: room_id.clone(),
+                                path: item.path.clone(),
+                                mime: item.mime.clone(),
+                                filename: Some(item.file_name.clone()),
+                                caption: cap,
+                                formatted_caption: fcap,
+                                reply_to_event_id: reply,
+                                voice_duration_ms: None,
+                                voice_waveform: None,
+                                is_voice: None,
+                                txn_id: None,
+                            };
+                            if let Err(e) = core
+                                .send_attachment_from_path_with_thread(
+                                    request,
+                                    Some(progress),
+                                    thread_root.clone(),
+                                )
+                                .await
+                            {
+                                let _ = tx2.send(Event::AttachmentUploadFailed {
+                                    message: format!("{e}"),
+                                });
+                                return;
+                            }
+                        }
+                        let _ = tx2.send(Event::AttachmentUploadFinished);
+                    });
+                } else {
+                    let _ = tx.send(Event::AttachmentUploadFailed {
+                        message: "not connected".to_string(),
+                    });
+                }
+            }
+            Command::VotePoll {
+                room_id,
+                event_id,
+                answers,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.send_poll_response(room_id, event_id, answers).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::EndPoll { room_id, event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.send_poll_end(room_id, event_id).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::ListImagePacks { refresh } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.list_all_image_packs(refresh).await {
+                            Ok(packs) => {
+                                let _ = tx2.send(Event::ImagePacksReady(packs));
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::ImagePacksFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                } else {
+                    let _ = tx.send(Event::ImagePacksFailed("not connected".to_string()));
+                }
+            }
+            Command::LoadBookmarks => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.account_data(BOOKMARKS_EVENT_TYPE.to_string()).await {
+                            Ok(raw) => {
+                                let list = raw
+                                    .and_then(|text| {
+                                        serde_json::from_str::<BookmarksContent>(&text).ok()
+                                    })
+                                    .map(|content| content.bookmarks)
+                                    .unwrap_or_default();
+                                let _ = tx2.send(Event::BookmarksReady(list));
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::BookmarksFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::RemoveBookmark { room_id, event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.account_data(BOOKMARKS_EVENT_TYPE.to_string()).await {
+                            Ok(raw) => {
+                                let mut content = raw
+                                    .and_then(|text| {
+                                        serde_json::from_str::<BookmarksContent>(&text).ok()
+                                    })
+                                    .unwrap_or_default();
+                                content
+                                    .bookmarks
+                                    .retain(|b| !(b.room_id == room_id && b.event_id == event_id));
+                                match serde_json::to_string(&content) {
+                                    Ok(encoded) => {
+                                        if let Err(e) = core
+                                            .set_account_data(
+                                                BOOKMARKS_EVENT_TYPE.to_string(),
+                                                encoded,
+                                            )
+                                            .await
+                                        {
+                                            let _ =
+                                                tx2.send(Event::BookmarksFailed(format!("{e}")));
+                                            return;
+                                        }
+                                        let _ = tx2.send(Event::BookmarksReady(content.bookmarks));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx2.send(Event::BookmarksFailed(format!("{e}")));
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::BookmarksFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::ToggleBookmark {
+                room_id,
+                room_name,
+                event_id,
+                sender,
+                preview,
+                timestamp_ms,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let raw = core
+                            .account_data(BOOKMARKS_EVENT_TYPE.to_string())
+                            .await
+                            .unwrap_or(None);
+                        let mut content = raw
+                            .and_then(|text| serde_json::from_str::<BookmarksContent>(&text).ok())
+                            .unwrap_or_default();
+                        let existing = content
+                            .bookmarks
+                            .iter()
+                            .position(|b| b.room_id == room_id && b.event_id == event_id);
+                        match existing {
+                            Some(index) => {
+                                content.bookmarks.remove(index);
+                            }
+                            None => content.bookmarks.push(Bookmark {
+                                room_id,
+                                room_name,
+                                event_id,
+                                sender,
+                                preview,
+                                timestamp_ms,
+                                added_at_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+                            }),
+                        }
+                        match serde_json::to_string(&content) {
+                            Ok(encoded) => {
+                                if let Err(e) = core
+                                    .set_account_data(BOOKMARKS_EVENT_TYPE.to_string(), encoded)
+                                    .await
+                                {
+                                    let _ = tx2.send(Event::BookmarksFailed(format!("{e}")));
+                                    return;
+                                }
+                                let _ = tx2.send(Event::BookmarksReady(content.bookmarks));
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::BookmarksFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::SearchMessages {
+                query,
+                room_id,
+                generation,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        search_page(core, query, room_id, generation, 0, tx2).await
+                    });
+                }
+            }
+            Command::LoadMoreSearch {
+                query,
+                room_id,
+                offset,
+                generation,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        search_page(core, query, room_id, generation, offset, tx2).await
+                    });
+                }
+            }
+            Command::MarkThreadReadAt {
+                room_id,
+                root_event_id,
+                event_id,
+                send_public_receipt,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        let _ = core
+                            .mark_thread_read_at(
+                                room_id,
+                                root_event_id,
+                                event_id,
+                                send_public_receipt,
+                            )
+                            .await;
+                    });
+                }
+            }
+            Command::OpenThread {
+                room_id,
+                root_event_id,
+            } => {
+                if let Some(task) = thread_task.take() {
+                    task.abort();
+                }
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let (updates, receiver) = crossbeam_channel::unbounded();
+                    let (client, room, root) =
+                        (core.clone(), room_id.clone(), root_event_id.clone());
+                    let spawn_guard = guard.clone();
+                    thread_task = Some(tokio::spawn(async move {
+                        run_thread_timeline(client, room, root, updates, spawn_guard).await;
+                    }));
+                    let root = root_event_id.clone();
+                    start_forwarder(
+                        receiver,
+                        move |update| match update {
+                            TimelineUpdate::Diff(room_id, diff) => Event::ThreadLiveDiff {
+                                room_id,
+                                root_event_id: root.clone(),
+                                diff,
+                            },
+                            TimelineUpdate::Error(message) => Event::ThreadFailed(message),
+                        },
+                        tx.clone(),
+                        guard.clone(),
+                    );
+                }
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core
+                            .thread_replies(room_id.clone(), root_event_id.clone(), None, 30, false)
+                            .await
+                        {
+                            Ok(page) => {
+                                let _ = tx2.send(Event::ThreadLoaded {
+                                    room_id: page.room_id,
+                                    root_event_id: page.root_event_id,
+                                    messages: page.messages,
+                                    next_batch: page.next_batch,
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::ThreadFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::LoadMoreThread {
+                room_id,
+                root_event_id,
+                from,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core
+                            .thread_replies(room_id, root_event_id.clone(), from, 30, false)
+                            .await
+                        {
+                            Ok(page) => {
+                                let _ = tx2.send(Event::ThreadLoaded {
+                                    room_id: page.room_id,
+                                    root_event_id: page.root_event_id,
+                                    messages: page.messages,
+                                    next_batch: page.next_batch,
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::ThreadFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::SendThreadReply {
+                room_id,
+                root_event_id,
+                body,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let formatted = crate::components::markdown::parse_composer_markdown(&body)
+                        .map(|parsed| parsed.formatted_body);
+                    tokio::spawn(async move {
+                        if let Err(e) = core
+                            .send_thread_text(room_id, root_event_id, body, None, None, formatted)
+                            .await
+                        {
+                            log::error!("thread send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::SetReactionNotifications { enabled } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.set_reaction_notifications_enabled(enabled).await {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::ReactionNotificationsReady(enabled));
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::SetPushRuleEnabled {
+                kind,
+                rule_id,
+                enabled,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    let rule_out = rule_id.clone();
+                    tokio::spawn(async move {
+                        match core.set_push_rule_enabled(kind, rule_id, enabled).await {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::PushRuleToggled {
+                                    rule_id: rule_out,
+                                    enabled,
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::SetDefaultNotificationMode {
+                is_encrypted,
+                is_one_to_one,
+                mode,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core
+                            .set_default_room_notification_mode(
+                                is_encrypted,
+                                is_one_to_one,
+                                mode.clone(),
+                            )
+                            .await
+                        {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::NotificationModeChanged {
+                                    is_encrypted,
+                                    is_one_to_one,
+                                    mode,
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::AddNotificationKeyword { keyword } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.add_notification_keyword(keyword).await {
+                            let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                            return;
+                        }
+                        let keywords = core.get_notification_keywords().await.unwrap_or_default();
+                        let _ = tx2.send(Event::KeywordChanged { keywords });
+                    });
+                }
+            }
+            Command::RemoveNotificationKeyword { keyword } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.remove_notification_keyword(keyword).await {
+                            let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                            return;
+                        }
+                        let keywords = core.get_notification_keywords().await.unwrap_or_default();
+                        let _ = tx2.send(Event::KeywordChanged { keywords });
+                    });
+                }
+            }
+            Command::LoadRoomInfo { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.room_info_snapshot(room_id).await {
+                            Ok(Some(snapshot)) => {
+                                let _ = tx2.send(Event::RoomInfoReady(snapshot));
+                            }
+                            Ok(None) => {
+                                let _ =
+                                    tx2.send(Event::RoomInfoFailed("room not found".to_string()));
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::RoomInfoFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::LoadNotificationSettings => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let mut rules: Vec<(String, bool)> = Vec::new();
+                        for toggle in NOTIFICATION_TOGGLES {
+                            let mut enabled = toggle.default_ui_value;
+                            for binding in toggle.rules {
+                                if let Ok(value) = core
+                                    .is_push_rule_enabled(
+                                        binding.kind.clone(),
+                                        binding.rule_id.to_string(),
+                                    )
+                                    .await
+                                {
+                                    enabled = if toggle.inverted_semantics {
+                                        !value
+                                    } else {
+                                        value
+                                    };
+                                }
+                            }
+                            rules.push((toggle.id.to_string(), enabled));
+                        }
+                        let mut defaults = [
+                            sages_core::FfiRoomNotificationMode::AllMessages,
+                            sages_core::FfiRoomNotificationMode::AllMessages,
+                            sages_core::FfiRoomNotificationMode::AllMessages,
+                            sages_core::FfiRoomNotificationMode::AllMessages,
+                        ];
+                        for (slot, is_encrypted) in [(0usize, false), (1, true)] {
+                            if let Ok(mode) = core
+                                .get_default_room_notification_mode(is_encrypted, true)
+                                .await
+                            {
+                                defaults[slot] = mode;
+                            }
+                            if let Ok(mode) = core
+                                .get_default_room_notification_mode(is_encrypted, false)
+                                .await
+                            {
+                                defaults[slot + 2] = mode;
+                            }
+                        }
+                        let keywords = core.get_notification_keywords().await.unwrap_or_default();
+                        let reactions = core
+                            .is_reaction_notifications_enabled()
+                            .await
+                            .unwrap_or(false);
+                        let _ = tx2.send(Event::ReactionNotificationsReady(reactions));
+                        let _ = tx2.send(Event::NotificationRulesReady {
+                            rules,
+                            defaults,
+                            keywords,
+                        });
+                    });
+                } else {
+                    let _ = tx.send(Event::NotificationRulesFailed("not connected".to_string()));
+                }
+            }
+            Command::UploadWallpaperImage {
+                path,
+                mime,
+                room_id,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        const MAX: u64 = 8 * 1024 * 1024;
+                        let meta = match std::fs::metadata(&path) {
+                            Ok(meta) if meta.len() <= MAX => meta,
+                            _ => {
+                                let _ = tx2.send(Event::WallpaperFailed(
+                                    "wallpaper_image_too_large".to_string(),
+                                ));
+                                return;
+                            }
+                        };
+                        if !mime.starts_with("image/") {
+                            let _ = tx2.send(Event::WallpaperFailed(
+                                "wallpaper_pick_image_only".to_string(),
+                            ));
+                            return;
+                        }
+                        let bytes = match std::fs::read(&path) {
+                            Ok(bytes) => bytes,
+                            Err(_) => {
+                                let _ = tx2.send(Event::WallpaperFailed(
+                                    "wallpaper_upload_failed".to_string(),
+                                ));
+                                return;
+                            }
+                        };
+                        let _ = meta;
+                        let mxc = match core.upload_bytes(bytes, mime).await {
+                            Ok(mxc) => mxc,
+                            Err(e) => {
+                                let _ = tx2.send(Event::WallpaperFailed(format!("{e}")));
+                                return;
+                            }
+                        };
+                        let _ = tx2.send(Event::WallpaperUploaded { mxc, room_id });
+                    });
+                }
+            }
+            Command::LoadWallpaper { .. } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let global = core
+                            .account_data(WALLPAPER_EVENT_TYPE.to_string())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|raw| serde_json::from_str::<WallpaperConfig>(&raw).ok())
+                            .map(|config| config.clamped())
+                            .filter(|config| {
+                                config
+                                    .url
+                                    .as_deref()
+                                    .is_some_and(|url| !url.trim().is_empty())
+                            });
+                        let rooms = core
+                            .account_data(WALLPAPER_ROOMS_EVENT_TYPE.to_string())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|raw| {
+                                serde_json::from_str::<
+                                    std::collections::HashMap<String, WallpaperConfig>,
+                                >(&raw)
+                                .ok()
+                            })
+                            .map(|map| {
+                                map.into_iter()
+                                    .map(|(room, config)| (room, config.clamped()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let _ = tx2.send(Event::WallpaperReady { global, rooms });
+                    });
+                }
+            }
+            Command::SetWallpaperImage { .. }
+            | Command::SetWallpaperOpacity { .. }
+            | Command::SetWallpaperBlur { .. }
+            | Command::RemoveWallpaper { .. }
+            | Command::DisableWallpaperForRoom { .. } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    let command = cmd;
+                    tokio::spawn(async move {
+                        let global = core
+                            .account_data(WALLPAPER_EVENT_TYPE.to_string())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|raw| serde_json::from_str::<WallpaperConfig>(&raw).ok())
+                            .map(|config| config.clamped());
+                        let mut rooms = core
+                            .account_data(WALLPAPER_ROOMS_EVENT_TYPE.to_string())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|raw| {
+                                serde_json::from_str::<
+                                    std::collections::HashMap<String, WallpaperConfig>,
+                                >(&raw)
+                                .ok()
+                            })
+                            .unwrap_or_default();
+                        let base = global.clone().unwrap_or_default();
+                        match command {
+                            Command::SetWallpaperImage { mxc_url, room_id } => {
+                                if !mxc_url.starts_with("mxc://") {
+                                    let _ = tx2
+                                        .send(Event::WallpaperFailed("not an mxc uri".to_string()));
+                                    return;
+                                }
+                                match room_id {
+                                    None => {
+                                        let next = WallpaperConfig {
+                                            url: Some(mxc_url),
+                                            ..base.clamped()
+                                        }
+                                        .clamped();
+                                        if write_wallpaper(&core, WALLPAPER_EVENT_TYPE, &next)
+                                            .await
+                                            .is_err()
+                                        {
+                                            let _ = tx2.send(Event::WallpaperFailed(
+                                                "could not save wallpaper".to_string(),
+                                            ));
+                                            return;
+                                        }
+                                    }
+                                    Some(room) => {
+                                        let current =
+                                            rooms.get(&room).cloned().unwrap_or(base.clone());
+                                        rooms.insert(
+                                            room,
+                                            WallpaperConfig {
+                                                url: Some(mxc_url),
+                                                ..current.clamped()
+                                            }
+                                            .clamped(),
+                                        );
+                                        if write_wallpaper_rooms(&core, &rooms).await.is_err() {
+                                            let _ = tx2.send(Event::WallpaperFailed(
+                                                "could not save room wallpaper".to_string(),
+                                            ));
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                            Command::SetWallpaperOpacity { opacity, room_id } => {
+                                let value =
+                                    opacity.clamp(WALLPAPER_MIN_OPACITY, WALLPAPER_MAX_OPACITY);
+                                match room_id {
+                                    None => {
+                                        if let Some(current) = global.clone() {
+                                            let next = WallpaperConfig {
+                                                opacity: value,
+                                                ..current
+                                            }
+                                            .clamped();
+                                            if write_wallpaper(&core, WALLPAPER_EVENT_TYPE, &next)
+                                                .await
+                                                .is_err()
+                                            {
+                                                let _ = tx2.send(Event::WallpaperFailed(
+                                                    "could not save wallpaper".to_string(),
+                                                ));
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    Some(room) => {
+                                        let current =
+                                            rooms.get(&room).cloned().unwrap_or(base.clone());
+                                        rooms.insert(
+                                            room,
+                                            WallpaperConfig {
+                                                opacity: value,
+                                                ..current.clamped()
+                                            }
+                                            .clamped(),
+                                        );
+                                        if write_wallpaper_rooms(&core, &rooms).await.is_err() {
+                                            let _ = tx2.send(Event::WallpaperFailed(
+                                                "could not save room wallpaper".to_string(),
+                                            ));
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                            Command::SetWallpaperBlur { blur, room_id } => {
+                                let value = blur.clamp(WALLPAPER_MIN_BLUR, WALLPAPER_MAX_BLUR);
+                                match room_id {
+                                    None => {
+                                        if let Some(current) = global.clone() {
+                                            let next = WallpaperConfig {
+                                                blur: value,
+                                                ..current
+                                            }
+                                            .clamped();
+                                            if write_wallpaper(&core, WALLPAPER_EVENT_TYPE, &next)
+                                                .await
+                                                .is_err()
+                                            {
+                                                let _ = tx2.send(Event::WallpaperFailed(
+                                                    "could not save wallpaper".to_string(),
+                                                ));
+                                                return;
+                                            }
+                                        }
+                                    }
+                                    Some(room) => {
+                                        let current =
+                                            rooms.get(&room).cloned().unwrap_or(base.clone());
+                                        rooms.insert(
+                                            room,
+                                            WallpaperConfig {
+                                                blur: value,
+                                                ..current.clamped()
+                                            }
+                                            .clamped(),
+                                        );
+                                        if write_wallpaper_rooms(&core, &rooms).await.is_err() {
+                                            let _ = tx2.send(Event::WallpaperFailed(
+                                                "could not save room wallpaper".to_string(),
+                                            ));
+                                            return;
+                                        }
+                                    }
+                                }
+                            }
+                            Command::RemoveWallpaper { room_id } => match room_id {
+                                None => {
+                                    if global.is_none() {
+                                        return;
+                                    }
+                                    let blank = WallpaperConfig::default().clamped();
+                                    if write_wallpaper(&core, WALLPAPER_EVENT_TYPE, &blank)
+                                        .await
+                                        .is_err()
+                                    {
+                                        let _ = tx2.send(Event::WallpaperFailed(
+                                            "could not save wallpaper".to_string(),
+                                        ));
+                                        return;
+                                    }
+                                }
+                                Some(room) => {
+                                    if rooms.remove(&room).is_none() {
+                                        return;
+                                    }
+                                    if write_wallpaper_rooms(&core, &rooms).await.is_err() {
+                                        let _ = tx2.send(Event::WallpaperFailed(
+                                            "could not save room wallpaper".to_string(),
+                                        ));
+                                        return;
+                                    }
+                                }
+                            },
+                            Command::DisableWallpaperForRoom { room_id } => {
+                                rooms.insert(room_id, WallpaperConfig::default().clamped());
+                                if write_wallpaper_rooms(&core, &rooms).await.is_err() {
+                                    let _ = tx2.send(Event::WallpaperFailed(
+                                        "could not save room wallpaper".to_string(),
+                                    ));
+                                    return;
+                                }
+                            }
+                            _ => return,
+                        }
+                        let global = core
+                            .account_data(WALLPAPER_EVENT_TYPE.to_string())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|raw| serde_json::from_str::<WallpaperConfig>(&raw).ok())
+                            .map(|config| config.clamped())
+                            .filter(|config| {
+                                config
+                                    .url
+                                    .as_deref()
+                                    .is_some_and(|url| !url.trim().is_empty())
+                            });
+                        let rooms = core
+                            .account_data(WALLPAPER_ROOMS_EVENT_TYPE.to_string())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|raw| {
+                                serde_json::from_str::<
+                                    std::collections::HashMap<String, WallpaperConfig>,
+                                >(&raw)
+                                .ok()
+                            })
+                            .map(|map| {
+                                map.into_iter()
+                                    .map(|(room, config)| (room, config.clamped()))
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let _ = tx2.send(Event::WallpaperReady { global, rooms });
+                    });
+                }
+            }
+            Command::LoadSpaces => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let spaces = core.my_spaces().await;
+                        let _ = tx2.send(Event::SpacesReady(spaces));
+                    });
+                }
+            }
+            Command::CreateSpace {
+                name,
+                topic,
+                is_public,
+                invitees,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.create_space(name, topic, is_public, invitees).await {
+                            Ok(room_id) => {
+                                let _ = tx2.send(Event::SpaceCreated { room_id });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::SpacesFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::LoadSpaceHierarchy {
+                space_id,
+                from,
+                generation,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    let append = from.is_some();
+                    tokio::spawn(async move {
+                        match core
+                            .space_hierarchy(space_id.clone(), from, 50, None, false)
+                            .await
+                        {
+                            Ok(page) => {
+                                let _ = tx2.send(Event::SpaceHierarchyReady {
+                                    space_id,
+                                    page,
+                                    append,
+                                    generation,
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::SpaceHierarchyFailed {
+                                    space_id,
+                                    generation,
+                                    message: e.to_string(),
+                                });
+                            }
+                        }
+                    });
+                }
+            }
+            Command::LoadMediaCache { room_id } => {
+                if let Some((account_id, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    let store_dir = base_store_dir().join("accounts").join(account_id);
+                    tokio::spawn(async move {
+                        let items = core.collect_media_items_public(room_id).await;
+                        let _ = tx2.send(Event::MediaCacheReady(items));
+                        let overview = core.media_cache_overview_public(&store_dir).await;
+                        let _ = tx2.send(Event::MediaCacheOverviewReady(overview));
+                    });
+                }
+            }
+            Command::LoadThreadUnread { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let counts = core.thread_unread_counts(room_id).await;
+                        let map: std::collections::HashMap<_, _> = counts
+                            .into_iter()
+                            .map(|c| (c.thread_id.clone(), c))
+                            .collect();
+                        let _ = tx2.send(Event::ThreadUnread(map));
+                    });
+                }
+            }
+            Command::ClearMediaCache { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let items = core.collect_media_items_public(room_id.clone()).await;
+                        let uris: Vec<String> = items
+                            .into_iter()
+                            .flat_map(|item| {
+                                let mut uris = vec![item.uri];
+                                if let Some(thumb) = item.thumbnail_uri {
+                                    uris.push(thumb);
+                                }
+                                uris
+                            })
+                            .collect();
+                        if let Err(e) = core.clear_media_uris_public(uris).await {
+                            let _ = tx2.send(Event::MediaCacheFailed(format!("{e}")));
+                            return;
+                        }
+                        let items = core.collect_media_items_public(room_id).await;
+                        let _ = tx2.send(Event::MediaCacheReady(items));
+                    });
+                }
+            }
+            Command::ClearMediaType { kind } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.clear_media_type_public(&kind).await {
+                            let _ = tx2.send(Event::MediaCacheFailed(format!("{e}")));
+                            return;
+                        }
+                        let items = core.collect_media_items_public(None).await;
+                        let _ = tx2.send(Event::MediaCacheReady(items));
+                    });
+                }
+            }
+            Command::ClearMediaUris { uris } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.clear_media_uris_public(uris).await {
+                            let _ = tx2.send(Event::MediaCacheFailed(format!("{e}")));
+                            return;
+                        }
+                        let items = core.collect_media_items_public(None).await;
+                        let _ = tx2.send(Event::MediaCacheReady(items));
+                    });
+                }
+            }
+            Command::LoadMediaGallery { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let events = core.recent_media_events(room_id.clone(), 200).await;
+                        let _ = tx2.send(Event::MediaGalleryReady { room_id, events });
+                    });
+                }
+            }
+            Command::SendSticker {
+                room_id,
+                mxc_url,
+                body,
+                info_json,
+                thread_root_event_id,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core
+                            .send_sticker_mxc(
+                                room_id,
+                                mxc_url,
+                                body,
+                                info_json,
+                                thread_root_event_id,
+                            )
+                            .await
+                        {
+                            let _ = tx.send(Event::RoomActionFailed(e.to_string()));
+                        }
+                    });
+                }
+            }
+            Command::ForwardEvents {
+                source_room_id,
+                event_ids,
+                target_room_ids,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let mut sent = Vec::new();
+                        let mut failed = Vec::new();
+                        for event_id in event_ids {
+                            match core
+                                .forward_event(
+                                    source_room_id.clone(),
+                                    event_id,
+                                    target_room_ids.clone(),
+                                )
+                                .await
+                            {
+                                Ok(result) => {
+                                    sent.extend(result.sent);
+                                    failed.extend(result.failed);
+                                }
+                                Err(e) => failed.push(format!("{e}")),
+                            }
+                        }
+                        let _ = tx2.send(Event::ForwardComplete { sent, failed });
+                    });
+                }
+            }
+            Command::JoinRoomById { room_id_or_alias } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core
+                            .join_by_id_or_alias(room_id_or_alias.clone(), Vec::new())
+                            .await
+                        {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::JoinRoomResult {
+                                    room_id: room_id_or_alias,
+                                    ok: true,
+                                    message: None,
+                                });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::JoinRoomResult {
+                                    room_id: room_id_or_alias,
+                                    ok: false,
+                                    message: Some(format!("{e}")),
+                                });
+                            }
+                        }
+                    });
+                }
+            }
+            Command::LoadPublicRooms { search } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match core.public_rooms(None, Some(search), 50, None, None).await {
+                            Ok(page) => {
+                                let _ = tx2.send(Event::PublicRoomsReady(page.rooms));
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::PublicRoomsFailed(format!("{e}")));
+                            }
+                        }
+                    });
+                }
+            }
+            Command::IgnoreUser { user_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = core.ignore_user(user_id).await {
+                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        }
+                    });
+                }
+            }
+            Command::SessionReady { id, core, guard } => {
+                session_guard = Some(guard);
+                session = Some((id, core));
+            }
+            Command::SwitchAccount { account_id } => {
+                if session.as_ref().is_some_and(|(id, _)| id == &account_id) {
+                    continue;
+                }
+                if let Some((_, core)) = session.take() {
+                    if let Some(svc) = core
+                        .sync_service
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .cloned()
+                    {
+                        let _ = svc.stop().await;
+                    }
+                }
+                session_generation.fetch_add(1, Ordering::SeqCst);
+                let mut file = accounts::load_accounts(&base);
+                if file.accounts.iter().any(|a| a.id == account_id) {
+                    file.active_id = Some(account_id.clone());
+                    accounts::save_accounts(&base, &file);
+                    let restored = restore_active(&base, &tx, &session_generation).await;
+                    session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
+                    session = restored.map(|(id, core, _)| (id, core));
+                    if session.is_none() {
+                        let _ = tx.send(Event::LoggedOut);
+                    }
+                }
+            }
+            Command::RemoveAccount { account_id } => {
+                let was_active = session.as_ref().is_some_and(|(id, _)| id == &account_id);
+                if was_active {
+                    session_generation.fetch_add(1, Ordering::SeqCst);
+                    if let Some((_, core)) = session.take() {
+                        if let Some(svc) = core
+                            .sync_service
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref()
+                            .cloned()
+                        {
+                            let _ = svc.stop().await;
+                        }
+                    }
+                }
+                let mut file = accounts::load_accounts(&base);
+                let removed_active = file.active_id.as_deref() == Some(account_id.as_str());
+                file.accounts.retain(|a| a.id != account_id);
+                if removed_active {
+                    file.active_id = file.accounts.first().map(|a| a.id.clone());
+                }
+                accounts::save_accounts(&base, &file);
+                let _ = remove_account_data(&base, &account_id);
+                if was_active {
+                    let restored = restore_active(&base, &tx, &session_generation).await;
+                    session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
+                    session = restored.map(|(id, core, _)| (id, core));
+                    if session.is_none() {
+                        let _ = tx.send(Event::LoggedOut);
+                    }
+                } else {
+                    let _ = tx.send(Event::AccountsChanged);
+                }
+            }
+            Command::Logout => {
+                session_guard = None;
+                session_generation.fetch_add(1, Ordering::SeqCst);
+                if let Some((account_id, ref core)) = session.take() {
+                    if let Some(svc) = core
+                        .sync_service
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .as_ref()
+                        .cloned()
+                    {
+                        let _ = svc.stop().await;
+                    }
+                    let mut file = accounts::load_accounts(&base);
+                    file.accounts.retain(|a| a.id != account_id);
+                    if file.active_id.as_deref() == Some(account_id.as_str()) {
+                        file.active_id = file.accounts.first().map(|a| a.id.clone());
+                    }
+                    accounts::save_accounts(&base, &file);
+                    let store_dir = accounts::account_store_dir(&base, &account_id);
+                    let parent = store_dir.parent().map(|p| p.to_path_buf());
+                    let name = store_dir
+                        .file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.to_string());
+                    if let (Some(parent), Some(name)) = (parent, name) {
+                        let _ = std::fs::remove_file(parent.join(format!("{name}.session.json")));
+                    }
+                }
+                session = None;
+                let _ = tx.send(Event::LoggedOut);
+            }
+        }
+    }
+}
+
+fn remove_account_data(base: &Path, account_id: &str) -> std::io::Result<()> {
+    let store_dir = accounts::account_store_dir(base, account_id);
+    if store_dir.exists() {
+        std::fs::remove_dir_all(&store_dir)?;
+    }
+    let parent = store_dir.parent().map(|p| p.to_path_buf());
+    let file_name = store_dir
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|n| n.to_string());
+    if let (Some(parent), Some(name)) = (parent, file_name) {
+        let session = parent.join(format!("{name}.session.json"));
+        if session.exists() {
+            std::fs::remove_file(&session)?;
+        }
+    }
+    Ok(())
+}
+
+fn sanitize_filename(key: &str) -> String {
+    key.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+fn attachment_extension(attachment: &AttachmentInfo) -> String {
+    if let Some(name) = &attachment.file_name {
+        if let Some(ext) = name.rsplit('.').next() {
+            if ext.len() <= 10 && ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return ext.to_ascii_lowercase();
+            }
+        }
+    }
+    match attachment.mime.as_deref() {
+        Some("image/png") => "png".to_string(),
+        Some("image/jpeg") => "jpg".to_string(),
+        Some("image/gif") => "gif".to_string(),
+        Some("image/webp") => "webp".to_string(),
+        Some("image/apng") => "apng".to_string(),
+        Some("video/mp4") => "mp4".to_string(),
+        Some("audio/ogg") | Some("application/ogg") => "ogg".to_string(),
+        Some("audio/mpeg") => "mp3".to_string(),
+        Some("audio/mp4") | Some("audio/x-m4a") => "m4a".to_string(),
+        Some("audio/wav") | Some("audio/x-wav") => "wav".to_string(),
+        Some("application/pdf") => "pdf".to_string(),
+        _ => "bin".to_string(),
+    }
+}
+
+fn mime_from_extension(path: &Path) -> String {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "apng" => "image/apng",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "mp4" => "video/mp4",
+        "webm" => "video/webm",
+        "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "mkv" => "video/x-matroska",
+        "mp3" => "audio/mpeg",
+        "ogg" => "audio/ogg",
+        "opus" => "audio/opus",
+        "wav" => "audio/wav",
+        "flac" => "audio/flac",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "pdf" => "application/pdf",
+        "txt" => "text/plain",
+        "md" => "text/markdown",
+        "csv" => "text/csv",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        "gz" => "application/gzip",
+        "tar" => "application/x-tar",
+        "7z" => "application/x-7z-compressed",
+        "rar" => "application/vnd.rar",
+        "doc" => "application/msword",
+        "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "xls" => "application/vnd.ms-excel",
+        "xlsx" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "ppt" => "application/vnd.ms-powerpoint",
+        "pptx" => "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        _ => "application/octet-stream",
+    }
+    .to_string()
+}
+
+fn local_thumbnail(path: &str) -> Option<Vec<u8>> {
+    if let Ok(image) = image::open(path) {
+        let tile = image.resize_to_fill(160, 160, image::imageops::FilterType::Triangle);
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        tile.write_to(&mut encoded, image::ImageFormat::Png).ok()?;
+        return Some(encoded.into_inner());
+    }
+    // Extract a local video frame or decode a still format outside the image crate's codecs.
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", path,
+               "-frames:v", "1", "-vf", "scale=160:160:force_original_aspect_ratio=increase,crop=160:160",
+               "-f", "image2pipe", "-c:v", "png", "pipe:1"])
+        .output().ok()?;
+    (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
+}
+
+pub fn attachment_from_path(path: &Path) -> Option<AttachmentUi> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let file_name = path.file_name()?.to_string_lossy().to_string();
+    Some(AttachmentUi {
+        path: path.to_string_lossy().into_owned(),
+        file_name,
+        mime: mime_from_extension(path),
+        size_bytes: metadata.len(),
+        preview_key: format!("local:{}:{}:{:?}", path.display(), metadata.len(), metadata.modified().ok()),
+        as_sticker: false,
+    })
+}

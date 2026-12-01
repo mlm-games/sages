@@ -1,0 +1,19 @@
+[package]
+name = "sages-nostr"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Nostr backend for Sages"
+
+[dependencies]
+sages-protocol.workspace = true
+nostr = { version = "0.45", features = ["all-nips", "os-rng"] }
+nostr-sdk = "0.45"
+async-stream.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+serde_json = "1"
+sha2 = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }

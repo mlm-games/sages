@@ -1,0 +1,15 @@
+[package]
+name = "sages-backends"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Backend factory registry for Sages"
+
+[dependencies]
+sages-protocol.workspace = true
+sages-matrix.workspace = true
+sages-chatmail.workspace = true
+sages-nostr.workspace = true
+sages-irc.workspace = true

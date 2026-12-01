@@ -1,0 +1,1851 @@
+//! HexDroid-style IRCv3 backend for Sages.
+//!
+//! The crate is transport-first: `sages_protocol::ChatBackend` is implemented
+//! over a real IRC connection, with the IRCv3 capability set, SASL, message
+//! tags, replies, reactions, typing, read markers and a reconnecting pump.
+//! Everything is `Send + Sync`; no UI types cross the event stream.
+
+pub mod batch;
+pub mod caps;
+pub mod commands;
+pub mod config;
+pub mod isupport;
+pub mod metadata;
+pub mod sasl;
+pub mod whox;
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
+use std::time::Duration;
+
+use async_stream::stream;
+use async_trait::async_trait;
+use base64::Engine as Base64Engine;
+use caps::NegotiatedCaps;
+use config::{IrcNetwork, SaslConfig, SaslMechanism};
+use futures_util::StreamExt;
+use irc::client::prelude::{
+    Capability, Client, Command, Config as IrcConfig, Message as IrcMessage,
+};
+use irc::proto::{BatchSubCommand, CapSubCommand};
+use isupport::Isupport;
+use sages_protocol::{
+    Account, BackendEvent, BackendFactory, BackendRef, Capabilities, Chat as NeutralChat,
+    ChatBackend, ChatKind, Credentials, Device, EventStream, LoginOptions, MediaRef,
+    Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState, Presence, Profile,
+    ProtocolError, ProtocolKind, Reaction as NeutralReaction, Recipients, SearchChats, SendMessage,
+    Session, Status, TimelineDiff, TrustState, impl_backend_any,
+};
+use metadata::MetadataStore;
+use sasl::ScramClient;
+use tokio::sync::broadcast;
+
+#[derive(Clone, Debug, Default)]
+struct IrcState {
+    chats: HashMap<String, NeutralChat>,
+    messages: HashMap<String, Vec<NeutralMessage>>,
+    profiles: HashMap<String, Profile>,
+    typing: HashMap<String, Vec<String>>,
+    connected: bool,
+    nick: String,
+    last_channel: String,
+    labels: HashMap<String, String>,
+    accounts: HashMap<String, String>,
+    batch: Option<BatchState>,
+}
+
+#[derive(Clone, Debug)]
+struct BatchState {
+    id: String,
+    target: String,
+    lines: Vec<String>,
+    concat: bool,
+}
+
+pub struct IrcBackend {
+    account: Account,
+    config: IrcNetwork,
+    advertised: Capabilities,
+    caps: NegotiatedCaps,
+    isupport: Isupport,
+    metadata: MetadataStore,
+    client: Arc<RwLock<Option<Arc<Client>>>>,
+    state: Arc<RwLock<IrcState>>,
+    events: broadcast::Sender<BackendEvent>,
+    sequence: AtomicU64,
+}
+
+impl IrcBackend {
+    pub fn new(config: IrcNetwork) -> Result<Self, ProtocolError> {
+        let nick = config.nickname.clone();
+        let user_id = format!("irc:{}:{}", config.server, config.id);
+        let account = Account {
+            id: user_id.clone(),
+            user_id,
+            display_name: Some(nick.clone()),
+            avatar: None,
+            endpoint: config.address(),
+            protocol: ProtocolKind::Irc,
+        };
+        let advertised = Capabilities {
+            reactions: true,
+            typing: true,
+            receipts: true,
+            presence: true,
+            moderation: true,
+            search: true,
+            ..Capabilities::default()
+        };
+        let (events, _) = broadcast::channel(512);
+        let mut state = IrcState::default();
+        state.nick = nick;
+        Ok(Self {
+            account,
+            config,
+            advertised,
+            caps: NegotiatedCaps::default(),
+            isupport: Isupport::default(),
+            metadata: MetadataStore::default(),
+            client: Arc::new(RwLock::new(None)),
+            state: Arc::new(RwLock::new(state)),
+            events,
+            sequence: AtomicU64::new(0),
+        })
+    }
+
+    pub fn config(&self) -> &IrcNetwork {
+        &self.config
+    }
+
+    pub fn negotiated_caps(&self) -> &NegotiatedCaps {
+        &self.caps
+    }
+
+    pub fn isupport(&self) -> &Isupport {
+        &self.isupport
+    }
+
+    pub fn metadata(&self) -> &MetadataStore {
+        &self.metadata
+    }
+
+    fn emit(&self, event: BackendEvent) {
+        let _ = self.events.send(event);
+    }
+
+    fn next_id(&self, prefix: &str) -> String {
+        format!(
+            "{}-{}",
+            prefix,
+            self.sequence.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+
+    fn irc_config(&self) -> IrcConfig {
+        IrcConfig {
+            nickname: Some(self.config.nickname.clone()),
+            username: Some(self.config.ident()),
+            realname: Some(
+                self.config
+                    .realname
+                    .clone()
+                    .unwrap_or_else(|| self.config.nickname.clone()),
+            ),
+            server: Some(self.config.server.clone()),
+            port: Some(self.config.port),
+            use_tls: Some(self.config.tls),
+            password: self.config.password.clone(),
+            channels: self.config.channels.clone(),
+            channel_keys: self.config.channel_keys.clone(),
+            ping_time: Some(60),
+            ping_timeout: Some(180),
+            version: Some("sages-irc:1.0:hexdroid-compatible".to_owned()),
+            source: Some("https://hexdroid.org".to_owned()),
+            ..IrcConfig::default()
+        }
+    }
+
+    async fn connect_once(&self) -> Result<(), ProtocolError> {
+        let mut client = Client::from_config(self.irc_config())
+            .await
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        let stream = client
+            .stream()
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        let client = Arc::new(client);
+        *self.client.write().expect("client") = Some(client.clone());
+
+        self.caps.clear();
+        caps::begin(&client).map_err(|error| ProtocolError::Transport(error))?;
+        if let Some(password) = self.config.password.as_deref() {
+            if !password.is_empty() {
+                client
+                    .send(Command::PASS(password.to_owned()))
+                    .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+            }
+        }
+        client
+            .send(Command::NICK(self.config.nickname.clone()))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        client
+            .send(Command::USER(
+                self.config.ident(),
+                "0".to_owned(),
+                self.config
+                    .realname
+                    .clone()
+                    .unwrap_or_else(|| self.config.nickname.clone()),
+            ))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+
+        let state = self.state.clone();
+        let caps = self.caps.clone();
+        let events = self.events.clone();
+        let config = self.config.clone();
+        let sasl = config.sasl.clone();
+        let isupport = self.isupport.clone();
+        let metadata = self.metadata.clone();
+        tokio::spawn(async move {
+            pump(
+                stream, client, state, caps, isupport, metadata, events, config, sasl,
+            )
+            .await;
+        });
+        Ok(())
+    }
+
+    fn disconnect_client(&self) {
+        if let Some(client) = self.client.read().expect("client").clone() {
+            let _ = client.send_quit("Sages IRC signing off");
+        }
+        *self.client.write().expect("client") = None;
+        self.state.write().expect("state").connected = false;
+    }
+
+    fn require_client(&self) -> Result<Arc<Client>, ProtocolError> {
+        self.client
+            .read()
+            .expect("client")
+            .clone()
+            .ok_or_else(|| ProtocolError::Transport("IRC is not connected".to_owned()))
+    }
+
+    fn ensure_chat(&self, id: &str, kind: ChatKind, name: Option<String>) {
+        let mut state = self.state.write().expect("state");
+        state
+            .chats
+            .entry(id.to_owned())
+            .or_insert_with(|| NeutralChat {
+                id: id.to_owned(),
+                name: name.unwrap_or_else(|| id.to_owned()),
+                kind,
+                avatar: None,
+                topic: None,
+                unread: Default::default(),
+                favourite: false,
+                muted: false,
+                last_activity_ms: None,
+                preview: None,
+                trusted: true,
+                member_count: 0,
+            });
+        state.messages.entry(id.to_owned()).or_default();
+    }
+
+    async fn push_message(&self, message: NeutralMessage) {
+        let chat = message.chat_id.clone();
+        let mut state = self.state.write().expect("state");
+        let history = state.messages.entry(chat.clone()).or_default();
+        history.push(message.clone());
+        if history.len() > 5000 {
+            history.remove(0);
+        }
+        if let Some(entry) = state.chats.get_mut(&chat) {
+            entry.last_activity_ms = Some(message.timestamp_ms);
+            entry.preview = Some(sages_protocol::MessagePreview {
+                sender: message
+                    .sender_name
+                    .clone()
+                    .unwrap_or_else(|| message.sender.clone()),
+                body: message.body.clone(),
+                timestamp_ms: message.timestamp_ms,
+                encrypted: false,
+            });
+        }
+        drop(state);
+        self.emit(BackendEvent::Timeline {
+            chat_id: chat,
+            diff: TimelineDiff::Append(vec![message]),
+        });
+    }
+
+    fn channel(&self, target: &str) -> String {
+        if target.starts_with('#') || target.starts_with('&') || target.starts_with('+') {
+            target.to_owned()
+        } else {
+            format!("irc-dm:{target}")
+        }
+    }
+
+    fn wire_target(&self, chat_id: &str) -> String {
+        chat_id
+            .strip_prefix("irc-dm:")
+            .unwrap_or(chat_id)
+            .to_owned()
+    }
+}
+
+#[async_trait]
+impl ChatBackend for IrcBackend {
+    impl_backend_any!(IrcBackend);
+
+    fn protocol(&self) -> ProtocolKind {
+        ProtocolKind::Irc
+    }
+
+    fn account(&self) -> &Account {
+        &self.account
+    }
+
+    fn capabilities(&self) -> Capabilities {
+        self.advertised
+    }
+
+    async fn connect(&self) -> Result<(), ProtocolError> {
+        let delay = self.config.reconnect_delay_ms.max(100);
+        let mut backoff = delay;
+        loop {
+            match self.connect_once().await {
+                Ok(()) => {
+                    backoff = delay;
+                    return Ok(());
+                }
+                Err(error) => {
+                    self.emit(BackendEvent::Disconnected {
+                        reason: Some(error.to_string()),
+                    });
+                    if !self.config.auto_reconnect {
+                        return Err(error);
+                    }
+                    let jitter = (backoff as f64 * 0.1) as u64;
+                    tokio::time::sleep(Duration::from_millis(
+                        backoff.saturating_add(jitter).min(180_000),
+                    ))
+                    .await;
+                    backoff = (backoff.saturating_mul(2)).min(180_000);
+                }
+            }
+        }
+    }
+
+    async fn disconnect(&self) -> Result<(), ProtocolError> {
+        self.disconnect_client();
+        self.emit(BackendEvent::Disconnected { reason: None });
+        Ok(())
+    }
+
+    fn subscribe(&self) -> EventStream {
+        let mut receiver = self.events.subscribe();
+        Box::pin(stream! {
+            while let Ok(event) = receiver.recv().await {
+                yield event;
+            }
+        })
+    }
+
+    async fn chats(&self) -> Result<Vec<NeutralChat>, ProtocolError> {
+        Ok(self
+            .state
+            .read()
+            .expect("state")
+            .chats
+            .values()
+            .cloned()
+            .collect())
+    }
+
+    async fn chat(&self, chat_id: &str) -> Result<NeutralChat, ProtocolError> {
+        self.state
+            .read()
+            .expect("state")
+            .chats
+            .get(chat_id)
+            .cloned()
+            .ok_or_else(|| ProtocolError::NotFound("no such IRC buffer".to_owned()))
+    }
+
+    async fn messages(
+        &self,
+        chat_id: &str,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<NeutralMessage>, ProtocolError> {
+        let state = self.state.read().expect("state");
+        let history = state
+            .messages
+            .get(chat_id)
+            .ok_or_else(|| ProtocolError::NotFound("no such IRC buffer".to_owned()))?;
+        let mut items: Vec<NeutralMessage> = history.clone();
+        if let Some(before) = before {
+            if let Some(index) = items.iter().position(|message| message.id == before) {
+                items.truncate(index);
+            }
+        }
+        let skip = items.len().saturating_sub(limit as usize);
+        Ok(items.into_iter().skip(skip).collect())
+    }
+
+    async fn send(&self, message: SendMessage) -> Result<(), ProtocolError> {
+        let body = message.body.clone();
+        if body.starts_with('/') {
+            return self.run_command(&message.chat_id, &body).await;
+        }
+        let target = self.wire_target(&message.chat_id);
+        let client = self.require_client()?;
+        let timestamp = now_ms();
+        let id = self.next_id("irc");
+        let mut neutral = NeutralMessage {
+            id: id.clone(),
+            chat_id: message.chat_id.clone(),
+            sender: self.state.read().expect("state").nick.clone(),
+            sender_name: None,
+            body: body.clone(),
+            formatted_body: None,
+            timestamp_ms: timestamp,
+            kind: MessageKind::Text,
+            state: NeutralMessageState::Sending,
+            trust: TrustState::Unsupported,
+            reply_to: message.reply_to.clone(),
+            thread_root: None,
+            edit_of: None,
+            redacted: false,
+            attachments: Vec::new(),
+            reactions: Vec::new(),
+            mentions: Default::default(),
+        };
+        let mut tags: Vec<irc::proto::message::Tag> = Vec::new();
+        if !message.txn_id.is_empty() {
+            tags.push(irc::proto::message::Tag(
+                "label".to_owned(),
+                Some(message.txn_id.clone()),
+            ));
+            self.state
+                .write()
+                .expect("state")
+                .labels
+                .insert(message.txn_id.clone(), id.clone());
+        }
+        if self.caps.supports_replies() {
+            if let Some(reply) = message.reply_to.as_deref() {
+                let msgid = reply.strip_prefix("irc:").unwrap_or(reply).to_owned();
+                tags.push(irc::proto::message::Tag(
+                    "+reply".to_owned(),
+                    Some(msgid.clone()),
+                ));
+                tags.push(irc::proto::message::Tag(
+                    "+draft/reply".to_owned(),
+                    Some(msgid),
+                ));
+            }
+        }
+        let last_channel = self.state.read().expect("state").last_channel.clone();
+        if !target.starts_with('#')
+            && !last_channel.is_empty()
+            && self.caps.tag_allowed("+draft/channel-context")
+        {
+            tags.push(irc::proto::message::Tag(
+                "+draft/channel-context".to_owned(),
+                Some(last_channel),
+            ));
+        }
+        let tags = (!tags.is_empty()).then_some(tags.clone());
+        let multiline =
+            body.contains('\n') && (self.caps.has("draft/multiline") || self.caps.has("multiline"));
+        if multiline {
+            let batch_id = self.next_id("batch");
+            client
+                .send(batch::start_command(&batch_id, &target))
+                .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+            for line in body.split('\n') {
+                let mut line_tags = tags.clone().unwrap_or_default();
+                line_tags.push(irc::proto::message::Tag(
+                    "batch".to_owned(),
+                    Some(batch_id.clone()),
+                ));
+                let mut wire = IrcMessage::with_tags(
+                    Some(line_tags.clone()),
+                    None,
+                    "PRIVMSG",
+                    vec![target.as_str(), line],
+                )
+                .map_err(|error| ProtocolError::Invalid(error.to_string()))?;
+                wire.tags = Some(line_tags);
+                client
+                    .send(wire)
+                    .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+            }
+            client
+                .send(batch::end_command(&batch_id))
+                .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        } else {
+            let mut wire = IrcMessage::with_tags(
+                tags.clone(),
+                None,
+                "PRIVMSG",
+                vec![target.as_str(), body.as_str()],
+            )
+            .map_err(|error| ProtocolError::Invalid(error.to_string()))?;
+            wire.tags = tags;
+            client
+                .send(wire)
+                .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        }
+        neutral.state = NeutralMessageState::Sent;
+        self.push_message(neutral.clone()).await;
+        self.emit(BackendEvent::Sent {
+            txn_id: message.txn_id,
+            message: neutral,
+        });
+        Ok(())
+    }
+
+    async fn mark_read(&self, chat_id: &str, message_id: &str) -> Result<(), ProtocolError> {
+        let target = self.wire_target(chat_id);
+        let client = self.require_client()?;
+        if self.caps.supports_read_marker() {
+            let timestamp = self
+                .state
+                .read()
+                .expect("state")
+                .messages
+                .get(chat_id)
+                .and_then(|history| history.iter().find(|m| m.id == message_id))
+                .map(|m| m.timestamp_ms)
+                .unwrap_or_else(now_ms);
+            let iso = iso8601(timestamp);
+            let command = if self.caps.has("soju.im/read") {
+                format!("READ {target} timestamp={iso}")
+            } else {
+                format!("MARKREAD {target} timestamp={iso}")
+            };
+            client
+                .send(Command::Raw(command, Vec::new()))
+                .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        }
+        self.emit(BackendEvent::Receipt {
+            chat_id: chat_id.to_owned(),
+            message_id: message_id.to_owned(),
+        });
+        Ok(())
+    }
+
+    async fn redact(&self, chat_id: &str, message_id: &str) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        let msgid = message_id
+            .strip_prefix("irc:")
+            .unwrap_or(message_id)
+            .to_owned();
+        client
+            .send(Command::Raw(
+                "REDACT".to_owned(),
+                vec![self.wire_target(chat_id), msgid],
+            ))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        let updated = {
+            let mut state = self.state.write().expect("state");
+            let message = state
+                .messages
+                .get_mut(chat_id)
+                .and_then(|history| history.iter_mut().find(|m| m.id == message_id))
+                .ok_or_else(|| ProtocolError::NotFound("no such message".to_owned()))?;
+            message.redacted = true;
+            message.body = "message deleted".to_owned();
+            message.clone()
+        };
+        self.emit(BackendEvent::Timeline {
+            chat_id: chat_id.to_owned(),
+            diff: TimelineDiff::Update(updated),
+        });
+        Ok(())
+    }
+
+    async fn set_typing(&self, chat_id: &str, typing: bool) -> Result<(), ProtocolError> {
+        if !self.caps.supports_typing() {
+            return Ok(());
+        }
+        let client = self.require_client()?;
+        let target = self.wire_target(chat_id);
+        let value = if typing { "active" } else { "done" };
+        let mut wire = IrcMessage::with_tags(
+            Some(vec![irc::proto::message::Tag(
+                "+typing".to_owned(),
+                Some(value.to_owned()),
+            )]),
+            None,
+            "TAGMSG",
+            vec![target.as_str()],
+        )
+        .map_err(|error| ProtocolError::Invalid(error.to_string()))?;
+        wire.tags = Some(vec![irc::proto::message::Tag(
+            "+typing".to_owned(),
+            Some(value.to_owned()),
+        )]);
+        client
+            .send(wire)
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+
+    async fn profile(&self, user_id: &str) -> Result<Profile, ProtocolError> {
+        let mut profile = self
+            .state
+            .read()
+            .expect("state")
+            .profiles
+            .get(user_id)
+            .cloned()
+            .unwrap_or(Profile {
+                user_id: user_id.to_owned(),
+                display_name: Some(user_id.to_owned()),
+                avatar: None,
+                status: None,
+            });
+        if let Some(name) = self.metadata.get(user_id, "display-name") {
+            profile.display_name = Some(name);
+        }
+        if let Some(status) = self.metadata.get(user_id, "status") {
+            profile.status = Some(Status {
+                emoji: None,
+                text: status,
+            });
+        }
+        if let Some(avatar) = self.metadata.get(user_id, "avatar") {
+            profile.avatar = Some(MediaRef::Url(avatar));
+        }
+        if profile.display_name.is_some() && profile.status.is_some() && profile.avatar.is_some() {
+            return Ok(profile);
+        }
+        let client = self.require_client()?;
+        client
+            .send(Command::Raw("WHOIS".to_owned(), vec![user_id.to_owned()]))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        Ok(profile)
+    }
+}
+
+impl IrcBackend {
+    async fn run_command(&self, chat_id: &str, line: &str) -> Result<(), ProtocolError> {
+        let command = commands::parse(line, &self.wire_target(chat_id))
+            .map_err(|error| ProtocolError::Invalid(error.message))?;
+        let client = self.require_client()?;
+        match command {
+            commands::IrcCommand::Privmsg { target, body } => client
+                .send_privmsg(&target, &body)
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Action { target, body } => client
+                .send_action(&target, &body)
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Notice { target, body } => client
+                .send_notice(&target, &body)
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Join { channel, key } => {
+                if let Some(key) = key {
+                    client
+                        .send_join_with_keys(&channel, &key)
+                        .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+                } else {
+                    client
+                        .send_join(&channel)
+                        .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+                }
+                self.ensure_chat(&channel, ChatKind::Channel, Some(channel.clone()));
+                Ok(())
+            }
+            commands::IrcCommand::Part { channel, reason } => {
+                let reason = reason.unwrap_or_else(|| "Leaving".to_owned());
+                client
+                    .send(Command::PART(channel.clone(), Some(reason)))
+                    .map_err(|error| ProtocolError::Transport(error.to_string()))
+            }
+            commands::IrcCommand::Quit(reason) => {
+                self.disconnect_client();
+                Ok(())
+            }
+            commands::IrcCommand::Nick(nick) => client
+                .send(Command::NICK(nick))
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Topic { channel, topic } => client
+                .send(Command::TOPIC(channel, topic))
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Invite { channel, nick } => client
+                .send_invite(&nick, &channel)
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Kick {
+                channel,
+                nick,
+                reason,
+            } => client
+                .send_kick(&channel, &nick, reason.as_deref().unwrap_or(""))
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Mode { target, mode } => client
+                .send(Command::Raw("MODE".to_owned(), vec![target, mode]))
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Whois(nick) => client
+                .send(Command::Raw("WHOIS".to_owned(), vec![nick]))
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Away(message) => client
+                .send(Command::AWAY(message))
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+            commands::IrcCommand::Raw(raw) => client
+                .send(Command::Raw(raw, Vec::new()))
+                .map_err(|error| ProtocolError::Transport(error.to_string())),
+        }
+    }
+
+    async fn react_inner(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        key: &str,
+        remove: bool,
+    ) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        if self.caps.supports_reactions() {
+            let tag = if remove {
+                "+draft/unreact"
+            } else {
+                "+draft/react"
+            };
+            let mut tags = vec![
+                irc::proto::message::Tag(tag.to_owned(), Some(key.to_owned())),
+                irc::proto::message::Tag(
+                    "+reply".to_owned(),
+                    Some(
+                        message_id
+                            .strip_prefix("irc:")
+                            .unwrap_or(message_id)
+                            .to_owned(),
+                    ),
+                ),
+            ];
+            if remove {
+                tags.push(irc::proto::message::Tag(
+                    "+draft/react-removed".to_owned(),
+                    Some(key.to_owned()),
+                ));
+            }
+            let mut wire = IrcMessage::with_tags(
+                None,
+                None,
+                "TAGMSG",
+                vec![self.wire_target(chat_id).as_str()],
+            )
+            .map_err(|error| ProtocolError::Invalid(error.to_string()))?;
+            wire.tags = Some(tags);
+            client
+                .send(wire)
+                .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        }
+        let mut state = self.state.write().expect("state");
+        if let Some(history) = state.messages.get_mut(chat_id) {
+            if let Some(message) = history.iter_mut().find(|m| m.id == message_id) {
+                if let Some(reaction) = message.reactions.iter_mut().find(|r| r.key == key) {
+                    if remove {
+                        reaction.senders.retain(|sender| sender != "you");
+                    } else {
+                        reaction.senders.push("you".to_owned());
+                    }
+                } else if !remove {
+                    message.reactions.push(NeutralReaction {
+                        key: key.to_owned(),
+                        senders: vec!["you".to_owned()],
+                    });
+                }
+                let updated = message.clone();
+                drop(state);
+                self.emit(BackendEvent::Timeline {
+                    chat_id: chat_id.to_owned(),
+                    diff: TimelineDiff::Update(updated),
+                });
+            }
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl sages_protocol::Reactions for IrcBackend {
+    async fn react(&self, chat_id: &str, message_id: &str, key: &str) -> Result<(), ProtocolError> {
+        self.react_inner(chat_id, message_id, key, false).await
+    }
+
+    async fn remove_reaction(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        key: &str,
+    ) -> Result<(), ProtocolError> {
+        self.react_inner(chat_id, message_id, key, true).await
+    }
+}
+
+#[async_trait]
+impl sages_protocol::Moderation for IrcBackend {
+    async fn kick(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        client
+            .send_kick(&self.wire_target(chat_id), user_id, "")
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+
+    async fn ban(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        client
+            .send(Command::Raw(
+                "MODE".to_owned(),
+                vec![
+                    self.wire_target(chat_id),
+                    "+b".to_owned(),
+                    format!("*!*@{user_id}"),
+                ],
+            ))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+
+    async fn unban(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        client
+            .send(Command::Raw(
+                "MODE".to_owned(),
+                vec![
+                    self.wire_target(chat_id),
+                    "-b".to_owned(),
+                    format!("*!*@{user_id}"),
+                ],
+            ))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+}
+
+#[async_trait]
+impl sages_protocol::PresenceApi for IrcBackend {
+    async fn set_presence(&self, presence: Presence) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        let away = matches!(
+            presence,
+            Presence::Away | Presence::Offline | Presence::Busy
+        );
+        client
+            .send(Command::AWAY(away.then(|| "Away".to_owned())))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+
+    async fn set_status(&self, status: Option<Status>) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        let text = status.map(|status| status.text);
+        if self.caps.has("setname") {
+            if let Some(text) = text {
+                return client
+                    .send(Command::Raw("SETNAME".to_owned(), vec![text]))
+                    .map_err(|error| ProtocolError::Transport(error.to_string()));
+            }
+        }
+        client
+            .send(Command::AWAY(text))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+}
+
+#[async_trait]
+impl Recipients for IrcBackend {
+    async fn create_chat(
+        &self,
+        users: &[String],
+        _name: Option<&str>,
+    ) -> Result<NeutralChat, ProtocolError> {
+        let nick = users
+            .first()
+            .ok_or_else(|| ProtocolError::Invalid("no IRC nickname given".to_owned()))?;
+        let id = self.channel(nick);
+        self.ensure_chat(&id, ChatKind::Direct, Some(nick.clone()));
+        self.chat(&id).await
+    }
+
+    async fn invite(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        client
+            .send_invite(user_id, &self.wire_target(chat_id))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+
+    async fn join(&self, chat_id: &str) -> Result<NeutralChat, ProtocolError> {
+        let channel = self.wire_target(chat_id);
+        let client = self.require_client()?;
+        client
+            .send_join(&channel)
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        self.ensure_chat(&channel, ChatKind::Channel, Some(channel.clone()));
+        self.chat(&channel).await
+    }
+
+    async fn leave(&self, chat_id: &str) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        client
+            .send_part(&self.wire_target(chat_id))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+}
+
+#[async_trait]
+impl SearchChats for IrcBackend {
+    async fn search_users(&self, query: &str) -> Result<Vec<Profile>, ProtocolError> {
+        let needle = query.to_ascii_lowercase();
+        Ok(self
+            .state
+            .read()
+            .expect("state")
+            .profiles
+            .values()
+            .filter(|profile| {
+                profile.user_id.to_ascii_lowercase().contains(&needle)
+                    || profile
+                        .display_name
+                        .as_deref()
+                        .is_some_and(|name| name.to_ascii_lowercase().contains(&needle))
+            })
+            .cloned()
+            .collect())
+    }
+
+    async fn search_messages(
+        &self,
+        chat_id: &str,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<NeutralMessage>, ProtocolError> {
+        let needle = query.to_ascii_lowercase();
+        let state = self.state.read().expect("state");
+        Ok(state
+            .messages
+            .get(chat_id)
+            .map(|history| {
+                history
+                    .iter()
+                    .rev()
+                    .filter(|message| message.body.to_ascii_lowercase().contains(&needle))
+                    .take(limit as usize)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+}
+
+#[async_trait]
+impl sages_protocol::Encryption for IrcBackend {
+    async fn trust(&self, _user_id: &str) -> Result<TrustState, ProtocolError> {
+        Ok(TrustState::Unsupported)
+    }
+
+    async fn devices(&self) -> Result<Vec<Device>, ProtocolError> {
+        Ok(Vec::new())
+    }
+}
+
+#[async_trait]
+impl sages_protocol::Threads for IrcBackend {
+    async fn thread_messages(
+        &self,
+        chat_id: &str,
+        root: &str,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<NeutralMessage>, ProtocolError> {
+        let state = self.state.read().expect("state");
+        let history = state.messages.get(chat_id).cloned().unwrap_or_default();
+        let mut items: Vec<NeutralMessage> = history
+            .into_iter()
+            .filter(|message| {
+                message.reply_to.as_deref() == Some(root)
+                    || message.thread_root.as_deref() == Some(root)
+            })
+            .collect();
+        if let Some(before) = before {
+            if let Some(index) = items.iter().position(|message| message.id == before) {
+                items.truncate(index);
+            }
+        }
+        let skip = items.len().saturating_sub(limit as usize);
+        Ok(items.into_iter().skip(skip).collect())
+    }
+
+    async fn send_thread(&self, message: SendMessage) -> Result<(), ProtocolError> {
+        self.send(message).await
+    }
+}
+
+pub struct IrcFactory;
+
+#[async_trait]
+impl BackendFactory for IrcFactory {
+    fn protocol(&self) -> ProtocolKind {
+        ProtocolKind::Irc
+    }
+
+    async fn probe(&self, _endpoint: &str) -> Result<LoginOptions, ProtocolError> {
+        Ok(LoginOptions {
+            password: true,
+            token: true,
+            sso: false,
+            qr: false,
+        })
+    }
+
+    async fn login(
+        &self,
+        credentials: Credentials,
+        store_dir: &Path,
+    ) -> Result<BackendRef, ProtocolError> {
+        let (id, endpoint, nick, password) = match credentials {
+            Credentials::Password { user, password } => {
+                let (nick, endpoint) = split_user(&user);
+                ("default".to_owned(), endpoint, nick, Some(password))
+            }
+            Credentials::Token { user, token } => {
+                let (nick, endpoint) = split_user(&user);
+                ("default".to_owned(), endpoint, nick, Some(token))
+            }
+            other => {
+                return Err(ProtocolError::Invalid(format!(
+                    "unsupported IRC credentials: {other:?}"
+                )));
+            }
+        };
+        let host = endpoint
+            .split_once(':')
+            .map(|(host, _)| host.to_owned())
+            .unwrap_or_else(|| endpoint.clone());
+        let port = endpoint
+            .split_once(':')
+            .and_then(|(_, port)| port.parse::<u16>().ok())
+            .unwrap_or(6697);
+        let mut network = IrcNetwork::new(id, host, nick);
+        network.port = port;
+        network.password = password.clone();
+        if password.is_some() {
+            network.sasl = Some(SaslConfig {
+                mechanism: SaslMechanism::Plain,
+                username: "sages".to_owned(),
+                password,
+            });
+        }
+        network.save(store_dir)?;
+        Ok(Arc::new(IrcBackend::new(network)?))
+    }
+
+    async fn restore(&self, store_dir: &Path) -> Result<BackendRef, ProtocolError> {
+        let network = IrcNetwork::load(store_dir, "default")?;
+        Ok(Arc::new(IrcBackend::new(network)?))
+    }
+
+    fn stored_session(&self, store_dir: &Path) -> Option<Session> {
+        let network = IrcNetwork::load(store_dir, "default").ok()?;
+        Some(Session {
+            protocol: ProtocolKind::Irc,
+            user_id: format!("irc:{}:{}", network.server, network.id),
+            display_name: Some(network.nickname),
+        })
+    }
+}
+
+/// Accept either `nick` (using the default network) or `nick@server[:port]`.
+fn split_user(user: &str) -> (String, String) {
+    if let Some((nick, server)) = user.split_once('@') {
+        (nick.to_owned(), server.to_owned())
+    } else {
+        (user.to_owned(), "irc.libera.chat:6697".to_owned())
+    }
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64
+}
+
+fn iso8601(timestamp_ms: u64) -> String {
+    let seconds = timestamp_ms / 1000;
+    let days = seconds / 86_400;
+    let remaining = seconds % 86_400;
+    let (year, month, day) = civil_from_days(days as i64);
+    format!(
+        "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}.{:03}Z",
+        remaining / 3600,
+        (remaining % 3600) / 60,
+        remaining % 60,
+        timestamp_ms % 1000
+    )
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    year += if month <= 2 { 1 } else { 0 };
+    (year, month, day)
+}
+
+/// The IRC read pump: drives CAP negotiation, SASL, registration and every
+/// inbound line into neutral events.
+async fn pump(
+    mut stream: irc::client::ClientStream,
+    client: Arc<Client>,
+    state: Arc<RwLock<IrcState>>,
+    caps: NegotiatedCaps,
+    isupport: Isupport,
+    metadata: MetadataStore,
+    events: broadcast::Sender<BackendEvent>,
+    config: IrcNetwork,
+    sasl: Option<SaslConfig>,
+) {
+    let mut offered: Vec<String> = Vec::new();
+    let mut sasl_step = 0u8;
+    let mut scram: Option<ScramClient> = None;
+    let mut scram_signature: Option<String> = None;
+    let mut pending_reqs = 0usize;
+    while let Some(item) = stream.next().await {
+        let message = match item {
+            Ok(message) => message,
+            Err(error) => {
+                let _ = events.send(BackendEvent::Error(error.to_string()));
+                break;
+            }
+        };
+        match &message.command {
+            Command::CAP(_, CapSubCommand::LS, list, suffix) => {
+                let raw = suffix
+                    .as_deref()
+                    .or(list.as_deref())
+                    .unwrap_or("")
+                    .trim_start_matches('*')
+                    .trim();
+                offered.extend(raw.split_whitespace().map(str::to_owned));
+                let last = !raw.is_empty()
+                    && suffix
+                        .as_deref()
+                        .map(|value| !value.starts_with('*'))
+                        .unwrap_or(true);
+                if last {
+                    match caps::request(&client, &offered).await {
+                        Ok(count) => {
+                            pending_reqs = count;
+                            if count == 0 {
+                                let _ =
+                                    client.send(Command::CAP(None, CapSubCommand::END, None, None));
+                            }
+                        }
+                        Err(error) => {
+                            let _ = events.send(BackendEvent::Error(error));
+                        }
+                    }
+                }
+            }
+            Command::CAP(_, CapSubCommand::NEW, list, suffix) => {
+                let list = list.as_deref().or(suffix.as_deref()).unwrap_or("");
+                caps.set(list.split_whitespace().map(str::to_owned));
+                if let Err(error) = caps::request(
+                    &client,
+                    &list
+                        .split_whitespace()
+                        .map(str::to_owned)
+                        .collect::<Vec<_>>(),
+                )
+                .await
+                {
+                    let _ = events.send(BackendEvent::Error(error));
+                }
+            }
+            Command::CAP(_, CapSubCommand::DEL, list, suffix) => {
+                let list = list.as_deref().or(suffix.as_deref()).unwrap_or("");
+                caps.remove(list.split_whitespace().map(str::to_owned));
+            }
+            Command::CAP(_, CapSubCommand::ACK, list, suffix) => {
+                let list = suffix.as_deref().or(list.as_deref()).unwrap_or("");
+                caps.set(list.split_whitespace().map(str::to_owned));
+                pending_reqs = pending_reqs.saturating_sub(1);
+                if pending_reqs == 0 {
+                    if caps.supports_sasl() && sasl.is_some() && sasl_step == 0 {
+                        // SASL must finish before CAP END.
+                        sasl_step = 1;
+                        let mechanism = match sasl.as_ref().unwrap().mechanism {
+                            SaslMechanism::Plain => "PLAIN",
+                            SaslMechanism::External => "EXTERNAL",
+                            SaslMechanism::ScramSha256 => "SCRAM-SHA-256",
+                        };
+                        let _ = client.send_sasl(mechanism);
+                    } else {
+                        let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
+                    }
+                }
+            }
+            Command::CAP(_, CapSubCommand::NAK, list, suffix) => {
+                let list = suffix.as_deref().or(list.as_deref()).unwrap_or("");
+                caps.remove(
+                    list.split_whitespace()
+                        .map(|cap| cap.trim_start_matches('-').to_owned()),
+                );
+                pending_reqs = pending_reqs.saturating_sub(1);
+                if pending_reqs == 0 {
+                    let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
+                }
+            }
+            Command::AUTHENTICATE(value) => {
+                if sasl_step == 1 && value == "+" {
+                    if let Some(config) = sasl.as_ref() {
+                        match config.mechanism {
+                            SaslMechanism::Plain => {
+                                let _ = client.send_sasl(sasl::plain(
+                                    &config.username,
+                                    config.password.as_deref().unwrap_or(""),
+                                ));
+                                sasl_step = 2;
+                            }
+                            SaslMechanism::External => {
+                                let _ = client.send_sasl("+");
+                                sasl_step = 2;
+                            }
+                            SaslMechanism::ScramSha256 => {
+                                let client_state = ScramClient::new(
+                                    config.username.clone(),
+                                    config.password.as_deref().unwrap_or(""),
+                                    format!("mages{}", now_ms()),
+                                );
+                                let first = client_state.client_first();
+                                scram = Some(client_state);
+                                let _ = client.send_sasl(first);
+                                sasl_step = 2;
+                            }
+                        }
+                    }
+                } else if sasl_step == 2 && value != "+" {
+                    let decoded = base64::engine::general_purpose::STANDARD
+                        .decode(value)
+                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+                        .unwrap_or_else(|_| value.clone());
+                    if let Some(expected) = scram_signature.clone() {
+                        if let Err(error) = sasl::verify_server_signature(&decoded, &expected) {
+                            let _ = events.send(BackendEvent::Error(error));
+                            scram = None;
+                        }
+                        sasl_step = 3;
+                    } else if let Some(client_state) = scram.clone() {
+                        match client_state.parse_server_first(&decoded) {
+                            Ok(server_first) => {
+                                match client_state
+                                    .client_final_with_server_first(&server_first, &decoded)
+                                {
+                                    Ok((final_message, expected)) => {
+                                        scram_signature = Some(expected);
+                                        let _ = client.send_sasl(final_message);
+                                    }
+                                    Err(error) => {
+                                        let _ = events.send(BackendEvent::Error(error));
+                                    }
+                                }
+                            }
+                            Err(error) => {
+                                let _ = events.send(BackendEvent::Error(error));
+                            }
+                        }
+                    }
+                }
+            }
+            Command::Response(response, args)
+                if matches!(
+                    response,
+                    irc::proto::Response::RPL_SASLSUCCESS
+                        | irc::proto::Response::RPL_SASLMECHS
+                        | irc::proto::Response::ERR_SASLFAIL
+                        | irc::proto::Response::ERR_SASLTOOLONG
+                        | irc::proto::Response::ERR_SASLABORT
+                        | irc::proto::Response::ERR_SASLALREADY
+                ) =>
+            {
+                if response == &irc::proto::Response::RPL_SASLSUCCESS
+                    || response == &irc::proto::Response::ERR_SASLALREADY
+                {
+                    let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
+                } else {
+                    let _ = events.send(BackendEvent::Error(format!(
+                        "SASL failed: {}",
+                        args.join(" ")
+                    )));
+                    sasl_step = 0;
+                    let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
+                }
+            }
+            Command::Response(response, args) if response == &irc::proto::Response::RPL_WELCOME => {
+                state.write().expect("state").connected = true;
+                let account = sages_protocol::Account {
+                    id: format!("irc:{}", config.id),
+                    user_id: args
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| config.nickname.clone()),
+                    display_name: Some(config.nickname.clone()),
+                    avatar: None,
+                    endpoint: config.address(),
+                    protocol: ProtocolKind::Irc,
+                };
+                let _ = events.send(BackendEvent::Connected(account));
+                for channel in &config.channels {
+                    let _ = client.send_join(channel);
+                }
+                if caps.has("draft/metadata-2") {
+                    let _ = client.send(Command::Raw(metadata.subscribe_command(), Vec::new()));
+                }
+                if caps.supports_chathistory() {
+                    for channel in &config.channels {
+                        let command = format!("CHATHISTORY LATEST {channel} * 50");
+                        let _ = client.send(Command::Raw(command, Vec::new()));
+                    }
+                }
+            }
+            Command::BATCH(reference, subcommand, args) if reference.starts_with('+') => {
+                let kind = match subcommand {
+                    Some(BatchSubCommand::CUSTOM(kind)) => kind.as_str(),
+                    Some(BatchSubCommand::NETSPLIT) => "netsplit",
+                    Some(BatchSubCommand::NETJOIN) => "netjoin",
+                    _ => "",
+                };
+                if kind.eq_ignore_ascii_case("draft/multiline")
+                    || kind.eq_ignore_ascii_case("multiline")
+                {
+                    let target = args
+                        .as_ref()
+                        .and_then(|args| args.first())
+                        .cloned()
+                        .unwrap_or_default();
+                    state.write().expect("state").batch = Some(BatchState {
+                        id: reference.trim_start_matches('+').to_owned(),
+                        target,
+                        lines: Vec::new(),
+                        concat: message.tags.as_ref().is_some_and(|tags| {
+                            tags.iter().any(|tag| tag.0 == "draft/multiline-concat")
+                        }),
+                    });
+                }
+            }
+            Command::BATCH(reference, _, _) if reference.starts_with('-') => {
+                let batch = state.write().expect("state").batch.take();
+                if let Some(batch) = batch {
+                    let joined = batch::join(&batch.lines, batch.concat);
+                    if !joined.is_empty() {
+                        if let Ok(synthetic) = IrcMessage::new(
+                            None,
+                            "PRIVMSG",
+                            vec![batch.target.as_str(), joined.as_str()],
+                        ) {
+                            ingest_message(
+                                &synthetic,
+                                &batch.target,
+                                &joined,
+                                MessageKind::Text,
+                                &state,
+                                &caps,
+                                &events,
+                            );
+                        }
+                    }
+                }
+            }
+            Command::PRIVMSG(target, body) => {
+                let batch_tag = message.tags.as_ref().and_then(|tags| {
+                    tags.iter()
+                        .find(|tag| tag.0 == "batch")
+                        .and_then(|tag| tag.1.clone())
+                });
+                if let Some(batch_tag) = batch_tag {
+                    let mut locked = state.write().expect("state");
+                    if locked
+                        .batch
+                        .as_ref()
+                        .is_some_and(|batch| batch.id == batch_tag)
+                    {
+                        locked
+                            .batch
+                            .as_mut()
+                            .expect("checked above")
+                            .lines
+                            .push(body.clone());
+                        continue;
+                    }
+                }
+                ingest_message(
+                    &message,
+                    target,
+                    body,
+                    MessageKind::Text,
+                    &state,
+                    &caps,
+                    &events,
+                );
+            }
+            Command::NOTICE(target, body) => {
+                ingest_message(
+                    &message,
+                    target,
+                    body,
+                    MessageKind::Notice,
+                    &state,
+                    &caps,
+                    &events,
+                );
+            }
+            Command::Raw(name, args) if name.eq_ignore_ascii_case("TAGMSG") => {
+                if let Some(target) = args.first() {
+                    ingest_tagmsg(&message, target, &state, &events);
+                }
+            }
+            Command::Raw(name, args) if name == "354" => {
+                if let Some(entry) = whox::parse(args, isupport.bot_mode_letter()) {
+                    let mut locked = state.write().expect("state");
+                    if let Some(account) = entry.account.clone() {
+                        locked.accounts.insert(entry.nick.clone(), account);
+                    }
+                    locked.profiles.insert(
+                        entry.nick.clone(),
+                        Profile {
+                            user_id: entry.nick.clone(),
+                            display_name: Some(entry.nick.clone()),
+                            avatar: None,
+                            status: if entry.bot {
+                                Some(Status {
+                                    emoji: None,
+                                    text: "bot".to_owned(),
+                                })
+                            } else if entry.away {
+                                Some(Status {
+                                    emoji: None,
+                                    text: "away".to_owned(),
+                                })
+                            } else {
+                                None
+                            },
+                        },
+                    );
+                    drop(locked);
+                    let _ = events.send(BackendEvent::Presence {
+                        user_id: entry.nick,
+                        presence: if entry.away {
+                            Presence::Away
+                        } else {
+                            Presence::Online
+                        },
+                    });
+                }
+            }
+            Command::Raw(name, args) if name.eq_ignore_ascii_case("METADATA") => {
+                let applied = metadata.apply(args);
+                if applied > 0 {
+                    let _ = events.send(BackendEvent::ChatsChanged(
+                        state
+                            .read()
+                            .expect("state")
+                            .chats
+                            .values()
+                            .cloned()
+                            .collect(),
+                    ));
+                }
+            }
+            Command::Raw(name, args) if matches!(name.as_str(), "FAIL" | "WARN" | "NOTE") => {
+                let _ = events.send(BackendEvent::Error(format!("{name} {}", args.join(" "))));
+            }
+            Command::Response(response, args)
+                if response == &irc::proto::Response::RPL_ISUPPORT =>
+            {
+                isupport.apply(args);
+                caps.set_denied_tags(isupport.denied_client_tags());
+                let _ = events.send(BackendEvent::ChatsChanged(
+                    state
+                        .read()
+                        .expect("state")
+                        .chats
+                        .values()
+                        .cloned()
+                        .collect(),
+                ));
+            }
+            Command::JOIN(channel, _, _) => {
+                let name = message.source_nickname().unwrap_or("").to_owned();
+                if name.eq_ignore_ascii_case(&config.nickname) {
+                    let mut locked = state.write().expect("state");
+                    locked.last_channel = channel.clone();
+                    let chat = locked
+                        .chats
+                        .entry(channel.clone())
+                        .or_insert_with(|| NeutralChat {
+                            id: channel.clone(),
+                            name: channel.clone(),
+                            kind: ChatKind::Channel,
+                            avatar: None,
+                            topic: None,
+                            unread: Default::default(),
+                            favourite: false,
+                            muted: false,
+                            last_activity_ms: None,
+                            preview: None,
+                            trusted: true,
+                            member_count: 0,
+                        });
+                    chat.member_count += 1;
+                }
+                if isupport.supports_whox() {
+                    let _ = client.send(Command::Raw(whox::command(&channel), Vec::new()));
+                }
+                let _ = events.send(BackendEvent::ChatsChanged(
+                    state
+                        .read()
+                        .expect("state")
+                        .chats
+                        .values()
+                        .cloned()
+                        .collect(),
+                ));
+            }
+            Command::PART(_, _) | Command::QUIT(_) => {
+                let _ = events.send(BackendEvent::ChatsChanged(
+                    state
+                        .read()
+                        .expect("state")
+                        .chats
+                        .values()
+                        .cloned()
+                        .collect(),
+                ));
+            }
+            Command::AWAY(reason) => {
+                let user = message.source_nickname().unwrap_or("").to_owned();
+                let presence = if reason.is_some() {
+                    Presence::Away
+                } else {
+                    Presence::Online
+                };
+                let _ = events.send(BackendEvent::Presence {
+                    user_id: user,
+                    presence,
+                });
+            }
+            Command::Response(response, args) => {
+                if response == &irc::proto::Response::RPL_TOPIC {
+                    if let Some(channel) = args.first() {
+                        if let Some(chat) = state.write().expect("state").chats.get_mut(channel) {
+                            chat.topic = args.get(1).cloned();
+                        }
+                    }
+                }
+                if response == &irc::proto::Response::ERR_NICKCOLLISION
+                    || response == &irc::proto::Response::ERR_ERRONEOUSNICKNAME
+                {
+                    let _ = events.send(BackendEvent::Error(args.join(" ")));
+                }
+            }
+            _ => {}
+        }
+    }
+    state.write().expect("state").connected = false;
+    let _ = events.send(BackendEvent::Disconnected {
+        reason: Some("IRC connection closed".to_owned()),
+    });
+}
+
+fn ingest_message(
+    wire: &IrcMessage,
+    target: &str,
+    body: &str,
+    kind: MessageKind,
+    state: &Arc<RwLock<IrcState>>,
+    caps: &NegotiatedCaps,
+    events: &broadcast::Sender<BackendEvent>,
+) {
+    let tags = wire.tags.as_deref().unwrap_or(&[]);
+    let tag = |name: &str| -> Option<String> {
+        tags.iter().find(|t| t.0 == name).and_then(|t| t.1.clone())
+    };
+    let sender = wire.source_nickname().unwrap_or("server").to_owned();
+    let target = target.trim_start_matches('=').to_owned();
+    let chat_id = if target.starts_with('#') || target.starts_with('&') || target.starts_with('+') {
+        target.clone()
+    } else {
+        format!("irc-dm:{target}")
+    };
+    let timestamp = if caps.supports_server_time() {
+        tag("time")
+            .and_then(|value| parse_rfc3339(&value))
+            .unwrap_or_else(now_ms)
+    } else {
+        now_ms()
+    };
+    let reply_to = tag("+reply")
+        .or_else(|| tag("+draft/reply"))
+        .map(|id| format!("irc:{id}"));
+    let body = body
+        .trim_start_matches('\u{1}')
+        .trim_end_matches('\u{1}')
+        .to_owned();
+    let (kind, body) = if let Some(rest) = body.strip_prefix("ACTION ") {
+        (MessageKind::Emote, rest.to_owned())
+    } else {
+        (kind, body)
+    };
+    let id = tag("msgid")
+        .map(|value| format!("irc:{value}"))
+        .unwrap_or_else(|| format!("irc:{}:{}", timestamp, body.len()));
+    let message = NeutralMessage {
+        id: id.clone(),
+        chat_id: chat_id.clone(),
+        sender: sender.clone(),
+        sender_name: tag("account").or_else(|| Some(sender.clone())),
+        body,
+        formatted_body: None,
+        timestamp_ms: timestamp,
+        kind,
+        state: NeutralMessageState::Sent,
+        trust: TrustState::Unsupported,
+        reply_to: reply_to.clone(),
+        thread_root: None,
+        edit_of: None,
+        redacted: false,
+        attachments: Vec::new(),
+        reactions: Vec::new(),
+        mentions: Default::default(),
+    };
+    let nick = state.read().expect("state").nick.clone();
+    let mut locked = state.write().expect("state");
+    let bot = tag("bot").is_some();
+    locked.profiles.insert(
+        sender.clone(),
+        Profile {
+            user_id: sender.clone(),
+            display_name: Some(sender.clone()),
+            avatar: None,
+            status: bot.then(|| Status {
+                emoji: None,
+                text: "bot".to_owned(),
+            }),
+        },
+    );
+    let local_for_label = tag("label").and_then(|label| locked.labels.get(&label).cloned());
+    let history = locked.messages.entry(chat_id.clone()).or_default();
+    if history.iter().any(|existing| existing.id == id) {
+        return;
+    }
+    if let Some(local_id) = local_for_label {
+        if let Some(existing) = history.iter_mut().find(|item| item.id == local_id) {
+            existing.timestamp_ms = timestamp;
+            existing.state = NeutralMessageState::Sent;
+            let updated = existing.clone();
+            drop(locked);
+            let _ = events.send(BackendEvent::Timeline {
+                chat_id,
+                diff: TimelineDiff::Update(updated),
+            });
+            return;
+        }
+    }
+    history.push(message.clone());
+    if let Some(chat) = locked.chats.get_mut(&chat_id) {
+        chat.last_activity_ms = Some(timestamp);
+        chat.preview = Some(sages_protocol::MessagePreview {
+            sender: message.sender.clone(),
+            body: message.body.clone(),
+            timestamp_ms: timestamp,
+            encrypted: false,
+        });
+        if reply_to.is_some() || message.body.contains(&nick) {
+            chat.unread.mentions += 1;
+        } else {
+            chat.unread.messages += 1;
+        }
+    }
+    drop(locked);
+    let _ = events.send(BackendEvent::Timeline {
+        chat_id,
+        diff: TimelineDiff::Append(vec![message]),
+    });
+}
+
+fn ingest_tagmsg(
+    wire: &IrcMessage,
+    target: &str,
+    state: &Arc<RwLock<IrcState>>,
+    events: &broadcast::Sender<BackendEvent>,
+) {
+    let tags = wire.tags.as_deref().unwrap_or(&[]);
+    let tag = |name: &str| -> Option<String> {
+        tags.iter().find(|t| t.0 == name).and_then(|t| t.1.clone())
+    };
+    let sender = wire.source_nickname().unwrap_or("").to_owned();
+    let chat_id = if target.starts_with('#') || target.starts_with('&') || target.starts_with('+') {
+        target.to_owned()
+    } else {
+        format!("irc-dm:{target}")
+    };
+    if let Some(value) = tag("+typing") {
+        let mut locked = state.write().expect("state");
+        let users = locked.typing.entry(chat_id.clone()).or_default();
+        match value.as_str() {
+            "active" | "paused" => {
+                if !users.contains(&sender) {
+                    users.push(sender.clone());
+                }
+            }
+            _ => users.retain(|user| user != &sender),
+        }
+        let users = users.clone();
+        drop(locked);
+        let _ = events.send(BackendEvent::Typing { chat_id, users });
+        return;
+    }
+    if let Some(key) = tag("+draft/react").or_else(|| tag("+draft/unreact")) {
+        let reply = tag("+reply")
+            .or_else(|| tag("+draft/reply"))
+            .map(|id| format!("irc:{id}"));
+        let mut locked = state.write().expect("state");
+        if let Some(message) = locked.messages.get_mut(&chat_id).and_then(|history| {
+            history
+                .iter_mut()
+                .find(|m| Some(m.id.as_str()) == reply.as_deref())
+        }) {
+            let reaction = message
+                .reactions
+                .iter_mut()
+                .find(|reaction| reaction.key == key);
+            if tag("+draft/unreact").is_some() {
+                if let Some(reaction) = reaction {
+                    reaction.senders.retain(|user| user != &sender);
+                }
+            } else if let Some(reaction) = reaction {
+                if !reaction.senders.contains(&sender) {
+                    reaction.senders.push(sender.clone());
+                }
+            } else {
+                message.reactions.push(NeutralReaction {
+                    key,
+                    senders: vec![sender],
+                });
+            }
+            let updated = message.clone();
+            drop(locked);
+            let _ = events.send(BackendEvent::Timeline {
+                chat_id,
+                diff: TimelineDiff::Update(updated),
+            });
+        }
+    }
+}
+
+fn parse_rfc3339(value: &str) -> Option<u64> {
+    let date = value.get(0..10)?;
+    let time = value.get(11..19)?;
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    let mut parts = time.split(':');
+    let hour: i64 = parts.next()?.parse().ok()?;
+    let minute: i64 = parts.next()?.parse().ok()?;
+    let second: i64 = parts.next()?.parse().ok()?;
+    let days = days_from_civil(year, month, day);
+    let millis = value
+        .get(20..23)
+        .and_then(|fraction| fraction.parse::<u64>().ok())
+        .unwrap_or(0);
+    let seconds = days * 86_400 + hour * 3600 + minute * 60 + second;
+    Some((seconds.max(0) as u64).saturating_mul(1000) + millis)
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - if month <= 2 { 1 } else { 0 };
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capabilities_match_irc_features() {
+        let backend =
+            IrcBackend::new(IrcNetwork::new("libera", "irc.libera.chat", "sages")).unwrap();
+        let caps = backend.capabilities();
+        assert_eq!(backend.protocol(), ProtocolKind::Irc);
+        assert!(caps.reactions && caps.typing && caps.moderation && caps.search);
+        assert!(!caps.encryption && !calls(caps) && !caps.location);
+    }
+
+    fn calls(caps: Capabilities) -> bool {
+        caps.calls
+    }
+
+    #[test]
+    fn factory_login_persists_and_restores() {
+        let dir = std::env::temp_dir().join(format!("sages-irc-factory-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let factory = IrcFactory;
+            assert_eq!(factory.protocol(), ProtocolKind::Irc);
+            assert!(factory.probe("irc.libera.chat").await.unwrap().password);
+            let backend = factory
+                .login(
+                    Credentials::Password {
+                        user: "mages@irc.libera.chat:6697".to_owned(),
+                        password: "secret".to_owned(),
+                    },
+                    &dir,
+                )
+                .await
+                .unwrap();
+            assert_eq!(backend.protocol(), ProtocolKind::Irc);
+            let session = factory.stored_session(&dir).unwrap();
+            assert_eq!(session.protocol, ProtocolKind::Irc);
+            assert_eq!(session.user_id, "irc:irc.libera.chat:default");
+            let restored = factory.restore(&dir).await.unwrap();
+            assert_eq!(restored.account().endpoint, "irc.libera.chat:6697");
+        });
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn iso8601_round_trip() {
+        let stamp = 1_700_000_000_123u64;
+        let parsed = parse_rfc3339(&iso8601(stamp)).unwrap();
+        assert_eq!(parsed, stamp);
+    }
+
+    #[test]
+    fn dm_chat_ids_are_namespaced() {
+        let backend = IrcBackend::new(IrcNetwork::new("test", "irc.example.org", "sages")).unwrap();
+        assert_eq!(backend.channel("alice"), "irc-dm:alice");
+        assert_eq!(backend.channel("#mages"), "#mages");
+        assert_eq!(backend.wire_target("irc-dm:alice"), "alice");
+    }
+}

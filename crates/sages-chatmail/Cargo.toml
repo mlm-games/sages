@@ -1,0 +1,21 @@
+[package]
+name = "sages-chatmail"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Chatmail backend for the protocol-agnostic Sages API"
+
+[dependencies]
+sages-protocol.workspace = true
+deltachat.workspace = true
+async-stream.workspace = true
+async-trait.workspace = true
+futures-core.workspace = true
+tokio.workspace = true
+anyhow = "1"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate crates/mages/src/settings.rs from the Kotlin AppSettings definition.
+"""Generate crates/sages/src/settings.rs from the Kotlin AppSettings definition.
 
 Reads:
   /tmp/opencode/Mages/shared/src/commonMain/kotlin/org/mlm/mages/settings/SettingsDefinition.kt

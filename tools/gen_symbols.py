@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Generate crates/mages/src/symbols.rs from repose's bundled Material Symbols font.
+"""Generate crates/sages/src/symbols.rs from repose's bundled Material Symbols font.
 
-Every icon Mages uses is declared via `material_symbols!` with the codepoint
+Every icon Sages uses is declared via `material_symbols!` with the codepoint
 taken straight from the bundled font's cmap, so a glyph can never be declared
 that does not exist in the font.
 """

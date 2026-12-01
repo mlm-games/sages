@@ -6316,56 +6316,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mages"
-version = "0.1.0"
-dependencies = [
- "arboard",
- "chrono",
- "cpal 0.17.3",
- "crossbeam-channel",
- "dirs",
- "ego-tree",
- "env_logger",
- "image",
- "log",
- "mages-call",
- "mages-call-repose",
- "mages-core",
- "nokhwa",
- "open",
- "pulldown-cmark",
- "regex",
- "repame-l10n",
- "repose-canvas",
- "repose-core",
- "repose-material",
- "repose-navigation",
- "repose-platform",
- "repose-render-wgpu",
- "repose-text",
- "repose-ui",
- "rfd",
- "rodio",
- "scraper",
- "serde",
- "serde_json",
- "tokio",
- "uuid",
- "zip",
-]
-
-[[package]]
-name = "mages-backends"
-version = "0.1.0"
-dependencies = [
- "mages-chatmail",
- "mages-irc",
- "mages-matrix",
- "mages-nostr",
- "mages-protocol",
-]
-
-[[package]]
 name = "mages-call"
 version = "0.1.0"
 dependencies = [
@@ -6397,119 +6347,6 @@ dependencies = [
  "tokio",
  "tracing",
  "wgpu",
-]
-
-[[package]]
-name = "mages-chatmail"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-stream",
- "async-trait",
- "deltachat",
- "futures-core",
- "mages-protocol",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "mages-core"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "blake3",
- "blurhash",
- "crossbeam-channel",
- "dispatch2",
- "flate2",
- "futures-util",
- "image",
- "imagesize",
- "jni 0.22.4",
- "js_int",
- "jvm-getter",
- "log-panics",
- "matrix-sdk",
- "matrix-sdk-base",
- "matrix-sdk-common",
- "matrix-sdk-ui",
- "mime",
- "once_cell",
- "paranoid-android",
- "qrcode",
- "reqwest 0.13.5",
- "robius-location",
- "rqrr",
- "rustls-platform-verifier",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
- "tracing-log",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
-name = "mages-irc"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "async-trait",
- "base64 0.22.1",
- "chrono",
- "futures-util",
- "hmac 0.12.1",
- "irc",
- "mages-protocol",
- "pbkdf2 0.12.2",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "mages-matrix"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "async-trait",
- "futures-core",
- "mages-core",
- "mages-protocol",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "mages-nostr"
-version = "0.1.0"
-dependencies = [
- "async-stream",
- "async-trait",
- "mages-protocol",
- "nostr",
- "nostr-sdk",
- "reqwest 0.12.28",
- "serde_json",
- "sha2 0.10.9",
- "tokio",
-]
-
-[[package]]
-name = "mages-protocol"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures-core",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -10829,6 +10666,169 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96b02de82ddbe1b636e6170c21be622223aea188ef2e139be0a5b219ec215323"
 dependencies = [
  "bytemuck",
+]
+
+[[package]]
+name = "sages"
+version = "0.1.0"
+dependencies = [
+ "arboard",
+ "chrono",
+ "cpal 0.17.3",
+ "crossbeam-channel",
+ "dirs",
+ "ego-tree",
+ "env_logger",
+ "image",
+ "log",
+ "mages-call",
+ "mages-call-repose",
+ "nokhwa",
+ "open",
+ "pulldown-cmark",
+ "regex",
+ "repame-l10n",
+ "repose-canvas",
+ "repose-core",
+ "repose-material",
+ "repose-navigation",
+ "repose-platform",
+ "repose-render-wgpu",
+ "repose-text",
+ "repose-ui",
+ "rfd",
+ "rodio",
+ "sages-core",
+ "scraper",
+ "serde",
+ "serde_json",
+ "tokio",
+ "uuid",
+ "zip",
+]
+
+[[package]]
+name = "sages-backends"
+version = "0.1.0"
+dependencies = [
+ "sages-chatmail",
+ "sages-irc",
+ "sages-matrix",
+ "sages-nostr",
+ "sages-protocol",
+]
+
+[[package]]
+name = "sages-chatmail"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-stream",
+ "async-trait",
+ "deltachat",
+ "futures-core",
+ "sages-protocol",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "sages-core"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "blake3",
+ "blurhash",
+ "crossbeam-channel",
+ "dispatch2",
+ "flate2",
+ "futures-util",
+ "image",
+ "imagesize",
+ "jni 0.22.4",
+ "js_int",
+ "jvm-getter",
+ "log-panics",
+ "matrix-sdk",
+ "matrix-sdk-base",
+ "matrix-sdk-common",
+ "matrix-sdk-ui",
+ "mime",
+ "once_cell",
+ "paranoid-android",
+ "qrcode",
+ "reqwest 0.13.5",
+ "robius-location",
+ "rqrr",
+ "rustls-platform-verifier",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "tracing-log",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "sages-irc"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "hmac 0.12.1",
+ "irc",
+ "pbkdf2 0.12.2",
+ "sages-protocol",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "sages-matrix"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "futures-core",
+ "sages-core",
+ "sages-protocol",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "sages-nostr"
+version = "0.1.0"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "nostr",
+ "nostr-sdk",
+ "reqwest 0.12.28",
+ "sages-protocol",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
+name = "sages-protocol"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "futures-core",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
