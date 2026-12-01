@@ -1106,6 +1106,41 @@ impl CoreClient {
         Ok(())
     }
 
+    pub async fn send_message_delayed(
+        &self,
+        room_id: String,
+        body: String,
+        formatted_body: Option<String>,
+        delay_ms: u64,
+    ) -> Result<String, FfiError> {
+        self.schedule_message(&room_id, &body, formatted_body.as_deref(), delay_ms)
+            .await
+    }
+
+    pub async fn update_delayed_event(
+        &self,
+        delay_id: String,
+        action: String,
+    ) -> Result<(), FfiError> {
+        use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event::UpdateAction;
+
+        let action = match action.as_str() {
+            "cancel" => UpdateAction::Cancel,
+            "send" => UpdateAction::Send,
+            "restart" => UpdateAction::Restart,
+            other => {
+                return Err(FfiError::Msg(format!(
+                    "unknown delayed event action: {other}"
+                )));
+            }
+        };
+        self.sdk
+            .update_delayed_event(delay_id, action, None)
+            .await
+            .ffi()?;
+        Ok(())
+    }
+
     pub fn resolve_other_user(&self, other_user_id: Option<String>) -> Option<OwnedUserId> {
         other_user_id.and_then(|uid| uid.parse().ok())
     }
