@@ -103,6 +103,8 @@ pub enum Route {
         room_id_or_alias: String,
     },
     Settings,
+    About,
+    DeveloperTools,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

@@ -267,12 +267,15 @@ fn sender_info_row(
     show_avatar: bool,
 ) -> View {
     let th = theme();
-    let text = Text(sender_name.to_string())
+    let show_full = remember_with_key(format!("sender-full:{}", event.item_id), || signal(false));
+    let truncated = sender_name.chars().count() > 24;
+    let mut text = Text(sender_name.to_string())
         .size(th.typography.label_small)
         .font_weight(FontWeight::MEDIUM)
-        .color(th.primary)
-        .max_lines(1)
-        .overflow_ellipsize();
+        .color(th.primary);
+    if !show_full.get() {
+        text = text.max_lines(1).overflow_ellipsize();
+    }
     let mut row_children: Vec<View> = Vec::new();
     if show_avatar {
         let image = avatar(
@@ -302,7 +305,9 @@ fn sender_info_row(
             .get(&event.sender)
             .copied()
             .unwrap_or(info.power_levels.users_default);
-        let role = if level >= 100 {
+        let role = if level >= 150 {
+            Some(l10n::text("owner"))
+        } else if level >= 100 {
             Some(l10n::text("admin"))
         } else if level >= 50 {
             Some(l10n::text("moderator"))
@@ -318,17 +323,31 @@ fn sender_info_row(
             );
         }
     }
-    let label = match on_sender_click {
-        Some(f) => ripple_clickable(th.on_surface).on_click(move || f()),
-        None => Modifier::new(),
+    let label = if truncated || on_sender_click.is_some() {
+        let mut label = ripple_clickable(th.on_surface);
+        if truncated {
+            let show_full = show_full.clone();
+            label = label.on_click(move || show_full.set(!show_full.get()));
+        }
+        if let Some(f) = on_sender_click.clone() {
+            if truncated {
+                label = label.on_long_click(move || f());
+            } else {
+                label = label.on_click(move || f());
+            }
+        }
+        label.semantics(
+            Semantics::new(Role::Button).with_label(l10n::text("sender_name_show_full_name")),
+        )
+    } else {
+        Modifier::new()
     };
-    let padding = Modifier::new()
-        .padding_values(repose_core::PaddingValues {
-            left: theme::spacing::MD,
-            right: theme::spacing::MD,
-            top: Dp(2.0),
-            bottom: Dp(2.0),
-        });
+    let padding = Modifier::new().padding_values(repose_core::PaddingValues {
+        left: theme::spacing::MD,
+        right: theme::spacing::MD,
+        top: Dp(2.0),
+        bottom: Dp(2.0),
+    });
     if !show_avatar {
         return Row(label.then(padding).align_items(AlignItems::CENTER))
             .with_children(label_children);
@@ -760,7 +779,9 @@ fn thread_badge(count: u32, args: &BubbleArgs, on_click: Rc<dyn Fn()>) -> View {
         }))
         .child(
             Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).child((
-                Icon(Symbols::gesture).size(Sp(15.0)).color(th.on_secondary_container),
+                Icon(Symbols::gesture)
+                    .size(Sp(15.0))
+                    .color(th.on_secondary_container),
                 Text(count.to_string())
                     .size(th.typography.label_small)
                     .font_weight(FontWeight::BOLD)
@@ -772,9 +793,17 @@ fn thread_badge(count: u32, args: &BubbleArgs, on_click: Rc<dyn Fn()>) -> View {
             .size(Dp(24.0), Dp(24.0))
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
-        .child(Icon(Symbols::gesture).size(Sp(16.0)).color(th.on_secondary_container))
+        .child(
+            Icon(Symbols::gesture)
+                .size(Sp(16.0))
+                .color(th.on_secondary_container),
+        )
     };
-    let Some(unread) = args.thread_unread.as_ref().filter(|unread| unread.messages > 0) else {
+    let Some(unread) = args
+        .thread_unread
+        .as_ref()
+        .filter(|unread| unread.messages > 0)
+    else {
         return badge;
     };
     let (label, background, content) = match args.thread_unread_indicator {
@@ -919,7 +948,8 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     let show_sender_avatar =
         show_sender_info && args.show_message_avatars && !event.sender.trim().is_empty();
 
-    let thread_badge_view = args.thread_count
+    let thread_badge_view = args
+        .thread_count
         .filter(|count| *count > 0)
         .zip(args.on_open_thread.clone())
         .map(|(count, on_click)| thread_badge(count, args, on_click));
@@ -1141,8 +1171,16 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             .fill_max_width()
             .align_items(horizontal_alignment)
             .padding_values(repose_core::PaddingValues {
-                left: if is_mine { Dp(72.0) } else { theme::spacing::MD },
-                right: if is_mine { theme::spacing::MD } else { Dp(72.0) },
+                left: if is_mine {
+                    Dp(72.0)
+                } else {
+                    theme::spacing::MD
+                },
+                right: if is_mine {
+                    theme::spacing::MD
+                } else {
+                    Dp(72.0)
+                },
                 top: if args.grouped_prev {
                     Dp(2.0)
                 } else {
@@ -1289,10 +1327,12 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
         .push(ZStack(Modifier::new().width(Dp(tile_w)).height(Dp(tile_h))).with_children(layers));
 
     if let Some(reactions) = reactions_row(&store, event, args.show_reaction_avatars) {
-        column_children.push(Box(Modifier::new()
-            .padding_values(crate::components::core::pad_h(theme::spacing::XS))
-            .translate(0.0, Dp(-10.0).to_px().0))
-        .child(reactions));
+        column_children.push(
+            Box(Modifier::new()
+                .padding_values(crate::components::core::pad_h(theme::spacing::XS))
+                .translate(0.0, Dp(-10.0).to_px().0))
+            .child(reactions),
+        );
     }
 
     Column(

@@ -49,14 +49,13 @@ enum Panel {
 
 pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let snapshot = store.room_info.get().filter(|info| info.room_id == room_id);
-    let allowed_spaces = remember_with_key(
-        format!("room-info:allowed-spaces:{room_id}"),
-        || signal(Vec::<String>::new()),
-    );
-    let allowed_done = remember_with_key(
-        format!("room-info:allowed-spaces-done:{room_id}"),
-        || std::cell::Cell::new(false),
-    );
+    let allowed_spaces = remember_with_key(format!("room-info:allowed-spaces:{room_id}"), || {
+        signal(Vec::<String>::new())
+    });
+    let allowed_done =
+        remember_with_key(format!("room-info:allowed-spaces-done:{room_id}"), || {
+            std::cell::Cell::new(false)
+        });
     let allowed_request = remember_with_key(
         format!("room-info:allowed-spaces-request:{room_id}"),
         crate::request::Request::<Vec<String>>::new,
@@ -1179,7 +1178,10 @@ fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + '
 }
 
 fn join_rule_subtitle(rule: &RoomJoinRule, count: usize) -> String {
-    if matches!(rule, RoomJoinRule::Restricted | RoomJoinRule::KnockRestricted) {
+    if matches!(
+        rule,
+        RoomJoinRule::Restricted | RoomJoinRule::KnockRestricted
+    ) {
         let word = if count == 1 { "space" } else { "spaces" };
         l10n::text_with(
             "join_rule_n_spaces_allowed",
@@ -1291,7 +1293,9 @@ fn dropdown_row(
 
 fn role_badge(level: i64) -> (String, repose_core::Color) {
     let th = theme();
-    if level >= 100 {
+    if level >= 150 {
+        (l10n::text("owner"), th.secondary)
+    } else if level >= 100 {
         (l10n::text("admin"), th.primary)
     } else if level >= 50 {
         (l10n::text("mod"), th.tertiary)
@@ -1550,7 +1554,9 @@ fn permissions_sheet(
 }
 
 fn role_name(level: i64) -> String {
-    if level >= 100 {
+    if level >= 150 {
+        l10n::text("owner")
+    } else if level >= 100 {
         l10n::text("admin")
     } else if level >= 50 {
         l10n::text("moderator")

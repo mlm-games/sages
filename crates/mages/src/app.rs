@@ -15,7 +15,8 @@ use repose_ui::overlay::SnackbarController;
 use repose_ui::{Box as UiBox, ViewExt, ZStack};
 
 use crate::screens::{
-    bookmarks, connect, discover, forward_picker, image_pack_editor, join_room, media_cache,
+    about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
+    join_room, media_cache,
     media_gallery, message_menu, notification_rules, quick_reactions, room_info, rooms, search,
     security, settings, space_detail, space_settings, spaces, thread, timeline, wallpaper,
 };
@@ -893,6 +894,8 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
         Route::MessageMenu => message_menu::message_menu_screen(store),
         Route::Security => security::security_screen(store),
         Route::Settings => settings::settings_screen(store),
+        Route::About => about::about_screen(store),
+        Route::DeveloperTools => developer_tools::developer_tools_screen(store),
         Route::ImagePackEditor { room_id } => {
             image_pack_editor::image_pack_editor_screen(store, room_id.clone())
         }

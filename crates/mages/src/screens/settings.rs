@@ -18,6 +18,7 @@ fn action(action: Option<&str>) -> Option<Route> {
         "OpenQuickReactionsAction" => Route::QuickReactions,
         "OpenNotificationRulesAction" => Route::NotificationRules,
         "OpenMediaCacheAction" => Route::MediaCache,
+        "OpenAboutAction" => Route::About,
         _ => return None,
     })
 }

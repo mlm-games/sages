@@ -69,7 +69,8 @@ use tracing::warn;
 
 use crate::{
     ActionAvailability, ActionPresentation, AttachmentInfo, AttachmentKind, DeviceSummary,
-    DirectoryUser, FfiError, FfiPushRuleKind, FfiRoomNotificationMode, ForwardResult,
+    DirectoryUser, FfiError, FfiPushRule, FfiPushRuleKind, FfiRoomNotificationMode, FfiStoreSizes,
+    ForwardResult,
     ImagePackSummary, KnockRequestSummary, LinkPreview, MediaPreviewMode, MemberActionState,
     MemberSummary, MessageActionState, MessageEvent, MutualRooms, OwnProfile, OwnReceipt,
     PasswordLoginKind, PollDefinition, PollKind, PredecessorRoomInfo, Presence, PresenceInfo, ProfileDetails, ProfileField,
@@ -2585,6 +2586,45 @@ impl CoreClient {
             .set_push_rule_enabled(rk, &rule_id, enabled)
             .await
             .ffi()
+    }
+
+    pub async fn push_rules(&self) -> Result<Vec<FfiPushRule>, FfiError> {
+        use matrix_sdk::ruma::push::AnyPushRuleRef;
+
+        let settings = self.sdk.notification_settings().await;
+        let ruleset = settings.ruleset().await;
+        let mut rules = Vec::new();
+        for rule in ruleset.iter() {
+            let kind = match rule {
+                AnyPushRuleRef::Override(_) => FfiPushRuleKind::Override,
+                AnyPushRuleRef::Underride(_) => FfiPushRuleKind::Underride,
+                AnyPushRuleRef::Sender(_) => FfiPushRuleKind::Sender,
+                AnyPushRuleRef::Room(_) => FfiPushRuleKind::Room,
+                _ => FfiPushRuleKind::Content,
+            };
+            rules.push(FfiPushRule {
+                kind,
+                rule_id: rule.rule_id().to_string(),
+                enabled: rule.enabled(),
+                is_default: rule.is_server_default(),
+                actions: rule.actions().iter().map(|action| format!("{action:?}")).collect(),
+            });
+        }
+        Ok(rules)
+    }
+
+    pub async fn optimize_stores(&self) -> Result<(), FfiError> {
+        self.sdk.optimize_stores().await.ffi()
+    }
+
+    pub async fn store_sizes(&self) -> Result<FfiStoreSizes, FfiError> {
+        let sizes = self.sdk.get_store_sizes().await.ffi()?;
+        Ok(FfiStoreSizes {
+            crypto_store_bytes: sizes.crypto_store.map(|value| value as u64),
+            state_store_bytes: sizes.state_store.map(|value| value as u64),
+            event_cache_store_bytes: sizes.event_cache_store.map(|value| value as u64),
+            media_store_bytes: sizes.media_store.map(|value| value as u64),
+        })
     }
 
     pub async fn get_notification_keywords(&self) -> Result<Vec<String>, FfiError> {

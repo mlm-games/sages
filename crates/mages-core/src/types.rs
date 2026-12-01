@@ -1197,6 +1197,23 @@ pub enum FfiPushRuleKind {
     Content,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FfiPushRule {
+    pub kind: FfiPushRuleKind,
+    pub rule_id: String,
+    pub enabled: bool,
+    pub is_default: bool,
+    pub actions: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct FfiStoreSizes {
+    pub crypto_store_bytes: Option<u64>,
+    pub state_store_bytes: Option<u64>,
+    pub event_cache_store_bytes: Option<u64>,
+    pub media_store_bytes: Option<u64>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub enum TimelineDiffKind {
     Append {

@@ -1,4 +1,6 @@
+pub mod about;
 pub mod bookmarks;
+pub mod developer_tools;
 pub mod connect;
 pub mod discover;
 pub mod forward_picker;
