@@ -14,7 +14,7 @@ use mages_core::RoomListEntry;
 
 use crate::components::avatar::avatar;
 use crate::components::core::{
-    pad_hv, ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
+    pad_hv, row_clickable, secondary_click, silent_unread_dot, unread_badge_count,
 };
 use crate::l10n;
 use crate::store::Store;
@@ -640,7 +640,7 @@ pub fn room_list_item(
     } else {
         (th.surface_container, th.on_surface)
     };
-    let modifier = ripple_clickable(content_color)
+    let modifier = row_clickable(content_color)
         .fill_max_width()
         .on_click(move || on_click());
     let modifier = match on_long_click {

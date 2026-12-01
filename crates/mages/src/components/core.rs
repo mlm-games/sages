@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use repose_core::animation::{CubicBezier, Easing, RepeatableSpec};
+use repose_core::animation::{AnimationSpec, CubicBezier, Easing, RepeatableSpec, SpringSpec};
 use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
@@ -24,6 +24,16 @@ pub(crate) fn ripple_clickable(color: Color) -> Modifier {
         .indication(ripple(RippleConfig {
             color: Some(color),
             enable_hover: false,
+            ..Default::default()
+        }))
+        .clickable()
+}
+
+/// Row-level clickable with Compose Material3's hover state layer enabled.
+pub(crate) fn row_clickable(color: Color) -> Modifier {
+    Modifier::new()
+        .indication(ripple(RippleConfig {
+            color: Some(color),
             ..Default::default()
         }))
         .clickable()
@@ -423,6 +433,7 @@ pub fn unread_divider() -> View {
 #[derive(Clone, Copy)]
 pub struct SwipeVisual {
     pub colour: Color,
+    pub content: Color,
     pub icon: repose_material::Symbol,
     pub label: &'static str,
 }
@@ -446,18 +457,20 @@ pub fn swipe_row(
         return Box(modifier).child(content);
     }
     let offset = remember_with_key(format!("{key}:offset"), || signal(0f32));
+    let reveal_width = remember_with_key(format!("{key}:reveal-width"), || signal(0f32));
     let swipe_scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
     let threshold = Dp(72.0).to_px().0 as f32;
-    let cap = threshold * 1.2;
-    let max = if right_enabled { cap } else { 0.0 };
-    let min = if left_enabled { -cap } else { 0.0 };
     let cancelling = Rc::new(Cell::new(false));
 
     let on_drag = {
         let offset = offset.clone();
+        let reveal_width = reveal_width.clone();
         let scope = swipe_scope.clone();
         move |delta: repose_core::Vec2| {
             let current = offset.get();
+            let cap = f32::max(threshold * 1.2, reveal_width.get());
+            let max = if right_enabled { cap } else { 0.0 };
+            let min = if left_enabled { -cap } else { 0.0 };
             offset.set((current + delta.x).clamp(min, max));
             repose_core::scope_cache::mark_scope_dirty(&scope);
         }
@@ -479,25 +492,29 @@ pub fn swipe_row(
         }
     };
 
-    let easing = if icon_only {
-        Easing::Custom(CubicBezier::new(0.0, 0.0, 0.2, 1.0))
+    let spec = if icon_only {
+        AnimationSpec::tween(
+            Duration::from_millis(180),
+            Easing::Custom(CubicBezier::new(0.0, 0.0, 0.2, 1.0)),
+        )
     } else {
-        Easing::EaseOut
+        AnimationSpec::spring(SpringSpec::new(1.0, 1500.0))
     };
     let animated = animate_f32_from(
         format!("{key}:swipe"),
         0.0,
         offset.get(),
-        repose_core::animation::AnimationSpec::tween(
-            Duration::from_millis(180),
-            easing,
-        ),
+        spec,
     );
     let progress = (animated.abs() / threshold).clamp(0.0, 1.0);
     let visual = if animated > 0.0 { right } else { left };
-    let (colour, icon, label) = visual
-        .map(|v| (v.colour, v.icon, v.label))
-        .unwrap_or((Color::TRANSPARENT, Symbols::done, ""));
+    let (colour, reveal_tint, icon, label) = visual
+        .map(|v| (v.colour, v.content, v.icon, v.label))
+        .unwrap_or((Color::TRANSPARENT, Color::TRANSPARENT, Symbols::done, ""));
+    let measure_reveal = {
+        let reveal_width = reveal_width.clone();
+        move |size: repose_core::Vec2| reveal_width.set_neq(size.x)
+    };
     let reveal = if icon_only {
         Row(Modifier::new()
             .fill_max_size()
@@ -511,25 +528,27 @@ pub fn swipe_row(
         .child(
             Icon(icon)
                 .size(Sp(24.0))
-                .color(colour.with_alpha_f32(progress)),
+                .color(reveal_tint.with_alpha_f32(progress)),
         )
     } else {
         Row(Modifier::new()
+            .fill_max_size()
             .align_items(AlignItems::CENTER)
             .justify_content(if animated > 0.0 {
                 JustifyContent::FLEX_START
             } else {
                 JustifyContent::FLEX_END
             })
-            .padding(Dp(16.0)))
+            .padding(Dp(16.0))
+            .on_size_changed(measure_reveal))
         .child((
             Icon(icon)
                 .size(Sp(20.0))
-                .color(colour.with_alpha_f32(progress)),
+                .color(reveal_tint.with_alpha_f32(progress)),
             Box(Modifier::new().width(Dp(8.0))),
             Text(crate::l10n::text(label))
                 .size(theme().typography.label_medium)
-                .color(colour.with_alpha_f32(progress)),
+                .color(reveal_tint.with_alpha_f32(progress)),
         ))
     };
     let behind = if icon_only {
@@ -589,6 +608,7 @@ pub fn message_swipe_visual(
     };
     Some(SwipeVisual {
         colour: theme().primary,
+        content: theme().primary,
         icon,
         label,
     })
@@ -606,16 +626,19 @@ pub fn swipe_action_row(
     let visual = |action: RoomSwipeAction| match action {
         RoomSwipeAction::MarkRead => Some(SwipeVisual {
             colour: theme().primary_container,
+            content: theme().on_primary_container,
             icon: Symbols::done,
             label: "mark_read",
         }),
         RoomSwipeAction::MarkUnread => Some(SwipeVisual {
             colour: theme().secondary_container,
+            content: theme().on_secondary_container,
             icon: Symbols::mark_email_unread,
             label: "mark_as_unread",
         }),
         RoomSwipeAction::ToggleUnread => Some(SwipeVisual {
             colour: theme().tertiary_container,
+            content: theme().on_tertiary_container,
             icon: Symbols::swap_horiz,
             label: "toggle_read_unread",
         }),
