@@ -210,6 +210,10 @@ pub fn developer_tools_screen(store: Rc<Store>) -> View {
         l10n::text("developer_tools_git_sha"),
         option_env!("GIT_SHA").unwrap_or("unknown").to_owned(),
     ));
+    rows.push(copy_row(
+        l10n::text("developer_tools_git_branch"),
+        option_env!("GIT_BRANCH").unwrap_or("unknown").to_owned(),
+    ));
 
     rows.push(section(l10n::text("developer_tools_cache")));
     let sizes = sizes
@@ -291,6 +295,18 @@ pub fn developer_tools_screen(store: Rc<Store>) -> View {
             ));
         }
     }
+
+    rows.push(section(l10n::text("developer_tools_push_history")));
+    rows.push(ListItem(
+        l10n::text("developer_tools_no_push_history"),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        ListItemConfig::default(),
+    ));
 
     rows.push(section(l10n::text("developer_tools_crash")));
     rows.push(ListItem(

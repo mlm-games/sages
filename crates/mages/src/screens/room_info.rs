@@ -1651,11 +1651,11 @@ fn privacy_row(
 ) -> View {
     let (store, room) = (store.clone(), room.to_owned());
     let description = if value.is_some() {
-        "room_privacy_room_override"
+        "room_privacy_overridden"
     } else if default {
-        "room_privacy_account_on"
+        "room_privacy_following_account_on"
     } else {
-        "room_privacy_account_off"
+        "room_privacy_following_account_off"
     };
     let control = Switch(
         value.unwrap_or(default),

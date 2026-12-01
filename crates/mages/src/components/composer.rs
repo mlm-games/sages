@@ -169,58 +169,122 @@ fn attachment_tray(store: Rc<Store>) -> View {
             tray_height = Dp(56.0);
             let mut layers = Vec::new();
             if let Some(handle) = store.image_handle(&att.preview_key) {
-                layers.push(Image(Modifier::new().fill_max_size(), handle)
-                    .image_fit(repose_core::ImageFit::Cover)
-                    .semantics(Semantics::new(Role::Image).with_label(att.file_name.clone())));
+                layers.push(
+                    Image(Modifier::new().fill_max_size(), handle)
+                        .image_fit(repose_core::ImageFit::Cover)
+                        .semantics(Semantics::new(Role::Image).with_label(att.file_name.clone())),
+                );
             } else if !video {
-                layers.push(Icon(Symbols::image).size(Sp(24.0)).color(th.on_surface_variant));
+                layers.push(
+                    Icon(Symbols::image)
+                        .size(Sp(24.0))
+                        .color(th.on_surface_variant),
+                );
             }
             if video {
-                layers.push(Center(Modifier::new().size(Dp(22.0), Dp(22.0))
-                    .clip_rounded(Dp(11.0)).background(th.surface.with_alpha_f32(0.75)))
-                    .child(Icon(Symbols::play_arrow).size(Sp(14.0)).color(th.on_surface)));
+                layers.push(
+                    Center(
+                        Modifier::new()
+                            .size(Dp(22.0), Dp(22.0))
+                            .clip_rounded(Dp(11.0))
+                            .background(th.surface.with_alpha_f32(0.75)),
+                    )
+                    .child(
+                        Icon(Symbols::play_arrow)
+                            .size(Sp(14.0))
+                            .color(th.on_surface),
+                    ),
+                );
             }
-            layers.push(Center(Modifier::new().size(Dp(20.0), Dp(20.0))
-                .offset_top(Dp(3.0)).offset_right(Dp(3.0))
-                .clip_rounded(Dp(10.0)).background(th.surface.with_alpha_f32(0.8))
-                .on_click(remove))
+            layers.push(
+                Center(
+                    Modifier::new()
+                        .size(Dp(20.0), Dp(20.0))
+                        .offset_top(Dp(3.0))
+                        .offset_right(Dp(3.0))
+                        .clip_rounded(Dp(10.0))
+                        .background(th.surface.with_alpha_f32(0.8))
+                        .on_click(remove),
+                )
                 .child(Icon(Symbols::close).size(Sp(12.0)).color(th.on_surface))
-                .semantics(remove_label));
-            chips.push(ZStack(Modifier::new().size(Dp(56.0), Dp(56.0)).flex_shrink(0.0)
-                .clip_rounded(Dp(10.0)).background(th.surface_variant)).with_children(layers));
+                .semantics(remove_label),
+            );
+            chips.push(
+                ZStack(
+                    Modifier::new()
+                        .size(Dp(56.0), Dp(56.0))
+                        .flex_shrink(0.0)
+                        .clip_rounded(Dp(10.0))
+                        .background(th.surface_variant),
+                )
+                .with_children(layers),
+            );
         } else {
             let mut contents = Vec::new();
             if !att.as_sticker {
-                let icon = if att.mime.starts_with("audio/") { Symbols::audio_file }
-                    else if att.mime == "application/pdf" { Symbols::picture_as_pdf }
-                    else { Symbols::attach_file };
+                let icon = if att.mime.starts_with("audio/") {
+                    Symbols::audio_file
+                } else if att.mime == "application/pdf" {
+                    Symbols::picture_as_pdf
+                } else {
+                    Symbols::attach_file
+                };
                 contents.push(Icon(icon).size(Sp(18.0)).color(th.on_surface_variant));
             }
             let label = if att.as_sticker {
                 format!("{} {}", att.file_name, l10n::text("picker_sticker"))
-            } else { att.file_name.clone() };
-            contents.push(Box(Modifier::new().max_width(Dp(160.0))).child(
-                Text(label).size(th.typography.label_large).color(th.on_surface_variant)
-                    .max_lines(1).overflow_ellipsize()));
-            contents.push(Center(Modifier::new().size(Dp(24.0), Dp(24.0)).on_click(remove))
-                .child(Icon(Symbols::close).size(Sp(18.0)).color(th.on_surface_variant))
-                .semantics(remove_label));
-            chips.push(Row(Modifier::new().height(Dp(32.0)).flex_shrink(0.0)
-                .clip_rounded(Dp(8.0)).background(th.surface_container_low)
-                .padding_values(super::core::pad_hv(theme::spacing::SM, Dp::ZERO))
-                .gap(theme::spacing::SM).align_items(AlignItems::CENTER)).with_children(contents));
+            } else {
+                att.file_name.clone()
+            };
+            contents.push(
+                Box(Modifier::new().max_width(Dp(160.0))).child(
+                    Text(label)
+                        .size(th.typography.label_large)
+                        .color(th.on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                ),
+            );
+            contents.push(
+                Center(Modifier::new().size(Dp(24.0), Dp(24.0)).on_click(remove))
+                    .child(
+                        Icon(Symbols::close)
+                            .size(Sp(18.0))
+                            .color(th.on_surface_variant),
+                    )
+                    .semantics(remove_label),
+            );
+            chips.push(
+                Row(Modifier::new()
+                    .height(Dp(32.0))
+                    .flex_shrink(0.0)
+                    .clip_rounded(Dp(8.0))
+                    .background(th.surface_container_low)
+                    .padding_values(super::core::pad_hv(theme::spacing::SM, Dp::ZERO))
+                    .gap(theme::spacing::SM)
+                    .align_items(AlignItems::CENTER))
+                .with_children(contents),
+            );
         }
     }
     repose_ui::scroll::HorizontalScrollArea(
-        Modifier::new().fill_max_width().height(Dp(tray_height.0 + theme::spacing::SM.0)),
+        Modifier::new()
+            .fill_max_width()
+            .height(Dp(tray_height.0 + theme::spacing::SM.0)),
         remember_with_key(
             "composer:attachments:scroll",
             repose_core::scroll::HorizontalScrollState::new,
         ),
-        Row(Modifier::new().padding_values(repose_core::PaddingValues {
-            left: theme::spacing::LG, right: theme::spacing::LG,
-            top: theme::spacing::SM, bottom: Dp::ZERO,
-        }).gap(theme::spacing::SM).align_items(AlignItems::START)).with_children(chips),
+        Row(Modifier::new()
+            .padding_values(repose_core::PaddingValues {
+                left: theme::spacing::LG,
+                right: theme::spacing::LG,
+                top: theme::spacing::SM,
+                bottom: Dp::ZERO,
+            })
+            .gap(theme::spacing::SM)
+            .align_items(AlignItems::START))
+        .with_children(chips),
     )
 }
 
@@ -315,7 +379,10 @@ fn composer_suggestions(
                 permissions.room_id == room && permissions.can_mention_room
             })
         {
-            let avatar = store.rooms.get().into_iter()
+            let avatar = store
+                .rooms
+                .get()
+                .into_iter()
                 .find(|entry| entry.room_id == room)
                 .and_then(|entry| entry.avatar_url);
             let insert = insert.clone();
@@ -324,11 +391,17 @@ fn composer_suggestions(
                 Some("@room".into()),
                 None,
                 Some(super::avatar::avatar(
-                    store, "@room", avatar.as_deref(), Dp(36.0), th.primary_container,
+                    store,
+                    "@room",
+                    avatar.as_deref(),
+                    Dp(36.0),
+                    th.primary_container,
                     th.on_primary_container,
                 )),
                 None,
-                Some(Rc::new(move || insert(mages_core::ROOM_MENTION_LINK.into()))),
+                Some(Rc::new(move || {
+                    insert(mages_core::ROOM_MENTION_LINK.into())
+                })),
                 None,
                 Default::default(),
             ));
@@ -467,7 +540,10 @@ fn composer_suggestions(
 
 pub fn attachment_sheet_state(room_id: &str, thread_root: Option<&str>) -> Rc<SheetState> {
     remember_with_key(
-        format!("composer:attachments:{room_id}:{}", thread_root.unwrap_or_default()),
+        format!(
+            "composer:attachments:{room_id}:{}",
+            thread_root.unwrap_or_default()
+        ),
         || SheetState::new(Dp(180.0)).with_partial_expansion(),
     )
 }
@@ -513,7 +589,7 @@ pub fn attachment_sheet(
     attachment_actions.push(picker_option(
         Symbols::collections_bookmark,
         "picker_stickers",
-        "picker_sticker_pack_sub",
+        "picker_stickers_sub",
         {
             let (store, sheet) = (store.clone(), attach_state.clone());
             move || {
@@ -525,7 +601,7 @@ pub fn attachment_sheet(
     attachment_actions.push(attachment_option(
         Symbols::sentiment_satisfied,
         "picker_image_sticker",
-        "picker_sticker_sub",
+        "picker_image_sticker_sub",
         IMAGES,
         true,
     ));
@@ -538,8 +614,8 @@ pub fn attachment_sheet(
     ));
     attachment_actions.push(attachment_option(
         Symbols::description,
-        "file",
-        "picker_document_sub",
+        "picker_file",
+        "picker_file_sub",
         &[],
         false,
     ));
@@ -577,7 +653,7 @@ pub fn attachment_sheet(
             .padding_values(super::core::pad_v(Dp(32.0))),
     )
     .with_children(attachment_actions);
-ModalBottomSheet(
+    ModalBottomSheet(
         attach_state.clone(),
         Modifier::new(),
         super::sheets::scroll_sheet_content(&attach_state, sheet_content),
@@ -647,8 +723,10 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         .editing
         .get()
         .is_some_and(|event| event.attachment.is_some());
-    let can_send = upload_busy.is_none() && !scheduling
-        && (!text.trim().is_empty() || !editing_scheduled && (!attachments.is_empty() || editing_caption));
+    let can_send = upload_busy.is_none()
+        && !scheduling
+        && (!text.trim().is_empty()
+            || !editing_scheduled && (!attachments.is_empty() || editing_caption));
     let settings = store.settings.get();
     let enter_sends = settings.enter_sends_message;
     let edit_latest = settings.edit_latest_with_up_arrow
@@ -710,8 +788,8 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             }
         }
     });
-    let can_schedule = thread_root.is_none() && can_send && !editing_scheduled
-        && store.editing.get().is_none();
+    let can_schedule =
+        thread_root.is_none() && can_send && !editing_scheduled && store.editing.get().is_none();
     let (open_schedule, schedule_button, schedule_overlay) =
         scheduled::composer_controls(&store, &room_id, can_schedule);
     let send = if can_schedule {
@@ -719,10 +797,12 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         Center(Modifier::new().size(Dp(48.0), Dp(48.0))).child(
             Center(
                 Modifier::new()
-                    .indication(repose_material::ripple::ripple(repose_material::ripple::RippleConfig {
-                        color: Some(th.on_primary),
-                        ..Default::default()
-                    }))
+                    .indication(repose_material::ripple::ripple(
+                        repose_material::ripple::RippleConfig {
+                            color: Some(th.on_primary),
+                            ..Default::default()
+                        },
+                    ))
                     .clickable()
                     .size(Dp(40.0), Dp(40.0))
                     .clip_rounded(Dp(20.0))
@@ -736,7 +816,12 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     } else {
         let submit = submit.clone();
         FilledIconButton(
-            Icon(if editing_scheduled { Symbols::check } else { Symbols::send }).size(Sp(24.0)),
+            Icon(if editing_scheduled {
+                Symbols::check
+            } else {
+                Symbols::send
+            })
+            .size(Sp(24.0)),
             move || submit(),
             IconButtonConfig {
                 enabled: can_send,
@@ -831,20 +916,32 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     if let Some(button) = schedule_button {
         controls.push(button);
     }
-    controls.push(if can_record { recorder.mic_button() } else { send });
-    let schedule_edit_bar = editing_scheduled.then(|| {
-        let store = store.clone();
-        Row(Modifier::new()
-            .fill_max_width()
-            .background(th.tertiary_container)
-            .padding_values(super::core::pad_hv(Dp(16.0), Dp::ZERO))
-            .align_items(AlignItems::CENTER))
-        .child((
-            Text(l10n::text("editing")).modifier(Modifier::new().weight(1.0)),
-            IconButton(Icon(Symbols::close), move || store.clear_scheduled_edit(),
-                IconButtonConfig { enabled: !scheduling, ..Default::default() }),
-        ))
-    }).unwrap_or_else(|| Space(Modifier::new()));
+    controls.push(if can_record {
+        recorder.mic_button()
+    } else {
+        send
+    });
+    let schedule_edit_bar = editing_scheduled
+        .then(|| {
+            let store = store.clone();
+            Row(Modifier::new()
+                .fill_max_width()
+                .background(th.tertiary_container)
+                .padding_values(super::core::pad_hv(Dp(16.0), Dp::ZERO))
+                .align_items(AlignItems::CENTER))
+            .child((
+                Text(l10n::text("editing")).modifier(Modifier::new().weight(1.0)),
+                IconButton(
+                    Icon(Symbols::close),
+                    move || store.clear_scheduled_edit(),
+                    IconButtonConfig {
+                        enabled: !scheduling,
+                        ..Default::default()
+                    },
+                ),
+            ))
+        })
+        .unwrap_or_else(|| Space(Modifier::new()));
     let composer = Column(
         Modifier::new()
             .fill_max_width()
