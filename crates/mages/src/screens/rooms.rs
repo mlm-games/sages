@@ -415,8 +415,8 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         fab,
         AnimatedVisibilityConfig {
             key: "scroll_to_top_fab".into(),
-            enter: EnterTransition::scale_in(0.6),
-            exit: ExitTransition::scale_out(0.6),
+            enter: EnterTransition::scale_in(0.6).and(EnterTransition::FadeIn),
+            exit: ExitTransition::scale_out(0.6).and(ExitTransition::FadeOut),
             ..Default::default()
         },
     );
