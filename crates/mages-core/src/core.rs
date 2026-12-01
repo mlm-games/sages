@@ -518,6 +518,7 @@ pub struct TimelineManager {
     pub(crate) client: SdkClient,
     timelines: Arc<Mutex<HashMap<OwnedRoomId, Arc<Timeline>>>>,
     thread_timelines: Arc<Mutex<HashMap<(OwnedRoomId, OwnedEventId), Arc<Timeline>>>>,
+    thread_timeline_counts: Arc<Mutex<HashMap<(OwnedRoomId, OwnedEventId), usize>>>,
     members_fetched: Arc<Mutex<HashSet<OwnedRoomId>>>,
 }
 
@@ -527,6 +528,7 @@ impl TimelineManager {
             client,
             timelines: Arc::new(Mutex::new(HashMap::new())),
             thread_timelines: Arc::new(Mutex::new(HashMap::new())),
+            thread_timeline_counts: Arc::new(Mutex::new(HashMap::new())),
             members_fetched: Arc::new(Mutex::new(HashSet::new())),
         }
     }
@@ -537,6 +539,10 @@ impl TimelineManager {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.thread_timelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.thread_timeline_counts
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clear();
@@ -577,6 +583,41 @@ impl TimelineManager {
             .lock()
             .unwrap_or_else(|e| e.into_inner());
         Some(map.entry(key).or_insert(built).clone())
+    }
+
+    pub fn retain_thread_timeline(&self, room_id: &OwnedRoomId, root_event_id: &OwnedEventId) {
+        *self
+            .thread_timeline_counts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .entry((room_id.clone(), root_event_id.clone()))
+            .or_insert(0) += 1;
+    }
+
+    pub fn release_thread_timeline(&self, room_id: &OwnedRoomId, root_event_id: &OwnedEventId) {
+        let key = (room_id.clone(), root_event_id.clone());
+        let remove = {
+            let mut counts = self
+                .thread_timeline_counts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let Some(count) = counts.get_mut(&key) else {
+                return;
+            };
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                counts.remove(&key);
+                true
+            } else {
+                false
+            }
+        };
+        if remove {
+            self.thread_timelines
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+        }
     }
 
     pub async fn timeline_for(&self, room_id: &OwnedRoomId) -> Option<Arc<Timeline>> {
