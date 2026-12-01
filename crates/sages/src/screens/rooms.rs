@@ -13,7 +13,6 @@ use repose_material::material3::{
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
 };
-use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::scroll::HorizontalScrollArea;
 use repose_ui::*;
@@ -537,9 +536,8 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                 )
             } else {
                 let nodes = build_nodes(&grouped);
-                LazyColumn(
+                MeasuredLazyColumn(
                     nodes,
-                    |node: &RoomListNode| node.height(),
                     |node: &RoomListNode| node.key(),
                     {
                         let store = store.clone();

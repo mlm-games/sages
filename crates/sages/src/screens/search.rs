@@ -10,7 +10,6 @@ use repose_material::material3::{
     OutlinedTextFieldConfig, SearchBarInputField, SearchBarInputFieldConfig, SheetState,
     TextButton,
 };
-use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::*;
 
@@ -446,9 +445,8 @@ pub fn search_screen(store: Rc<Store>) -> View {
         {
             submit_query(&store, query.clone(), Some(offset));
         }
-        LazyColumn(
+        MeasuredLazyColumn(
             results.clone(),
-            |_hit: &SearchHit| 80.0,
             |hit: &SearchHit| stable_u64(&format!("{}_{}", hit.room_id, hit.event_id)),
             {
                 let store = store.clone();

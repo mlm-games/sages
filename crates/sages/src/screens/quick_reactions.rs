@@ -9,7 +9,6 @@ use repose_material::material3::{
     DropdownMenuItem, FilledTonalButton, IconButton, IconButtonConfig, MenuState, Scaffold,
     ScaffoldConfig, Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
 };
-use repose_ui::lazy::LazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::*;
 
