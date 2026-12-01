@@ -9,14 +9,22 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/mlm-games/sages"
 
 [workspace.dependencies]
-repose-core = { path = "../repose/crates/repose-core" }
-repose-ui = { path = "../repose/crates/repose-ui" }
-repose-material = { path = "../repose/crates/repose-material" }
-repose-navigation = { path = "../repose/crates/repose-navigation" }
-repose-platform = { path = "../repose/crates/repose-platform" }
-repose-render-wgpu = { path = "../repose/crates/repose-render-wgpu" }
-repose-text = { path = "../repose/crates/repose-text" }
-repose-canvas = { path = "../repose/crates/repose-canvas" }
+repose-core = "0.36"
+repose-ui = "0.36"
+repose-material = "0.36"
+repose-navigation = "0.36"
+repose-platform = "0.36"
+repose-render-wgpu = "0.36"
+repose-text = "0.36"
+repose-canvas = "0.36"
+# repose-core = { path = "../repose/crates/repose-core" }
+# repose-ui = { path = "../repose/crates/repose-ui" }
+# repose-material = { path = "../repose/crates/repose-material" }
+# repose-navigation = { path = "../repose/crates/repose-navigation" }
+# repose-platform = { path = "../repose/crates/repose-platform" }
+# repose-render-wgpu = { path = "../repose/crates/repose-render-wgpu" }
+# repose-text = { path = "../repose/crates/repose-text" }
+# repose-canvas = { path = "../repose/crates/repose-canvas" }
 repame-l10n = { path = "../repame/crates/repame-l10n" }
 sages-core = { path = "crates/sages-core" }
 sages-protocol = { path = "crates/sages-protocol" }
