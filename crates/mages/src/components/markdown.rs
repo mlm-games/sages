@@ -181,8 +181,9 @@ fn render_html(source: &str) -> String {
 }
 
 fn plain_body(source: &str, spoilers: &[String]) -> String {
+    let source = source.replace(mages_core::ROOM_MENTION_LINK, "@room");
     let mut out = MENTION_MD
-        .replace_all(source, |caps: &regex::Captures| {
+        .replace_all(&source, |caps: &regex::Captures| {
             let label = &caps[1];
             if label.starts_with('@') {
                 label.to_string()
@@ -234,4 +235,102 @@ pub fn parse_composer_markdown(text: &str) -> Option<ComposerMarkdown> {
 pub fn plain_body_to_html(text: &str) -> String {
     let (tokenized, spoilers) = tokenize_spoilers(text);
     restore_spoilers(&render_html(&tokenized), &spoilers)
+}
+
+pub fn edit_draft(event: &mages_core::MessageEvent) -> String {
+    let draft = if event.attachment.is_some() {
+        super::format::media_caption(event).unwrap_or_default()
+    } else {
+        event.body.clone()
+    };
+    if !event.mentions_room {
+        return draft;
+    }
+    let mut result = draft.clone();
+    let is_word = |ch: char| ch.is_alphanumeric() || ch == '_' || ch == '@';
+    for (start, _) in draft
+        .match_indices("@room")
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+    {
+        let end = start + "@room".len();
+        if !draft[..start].chars().next_back().is_some_and(is_word)
+            && !draft[end..].chars().next().is_some_and(is_word)
+        {
+            result.replace_range(start..end, mages_core::ROOM_MENTION_LINK);
+        }
+    }
+    result
+}
+
+#[derive(Debug)]
+pub struct RoomMentionDisplay;
+
+#[derive(Clone, Debug)]
+struct RoomMentionOffsets(Vec<(usize, usize)>);
+
+impl repose_core::text::VisualTransformation for RoomMentionDisplay {
+    fn filter(
+        &self,
+        source: &repose_core::text::AnnotatedString,
+    ) -> repose_core::text::TransformedText {
+        use mages_core::ROOM_MENTION_LINK;
+        let mut display = String::new();
+        let mut offsets = Vec::new();
+        let mut cursor = 0;
+        for (start, _) in source.text.match_indices(ROOM_MENTION_LINK) {
+            display.push_str(&source.text[cursor..start]);
+            offsets.push((start, display.len()));
+            display.push_str("@room");
+            cursor = start + ROOM_MENTION_LINK.len();
+        }
+        if offsets.is_empty() {
+            return repose_core::text::TransformedText::new(
+                source.clone(),
+                std::boxed::Box::new(repose_core::text::IdentityOffsetMapping),
+            );
+        }
+        display.push_str(&source.text[cursor..]);
+        repose_core::text::TransformedText::new(
+            display.into(),
+            std::boxed::Box::new(RoomMentionOffsets(offsets)),
+        )
+    }
+}
+
+impl repose_core::text::OffsetMapping for RoomMentionOffsets {
+    fn original_to_transformed(&self, offset: usize) -> usize {
+        let hidden = mages_core::ROOM_MENTION_LINK.len() - "@room".len();
+        let mut shift = 0;
+        for &(original, display) in &self.0 {
+            if offset < original {
+                break;
+            }
+            if offset < original + mages_core::ROOM_MENTION_LINK.len() {
+                return display + offset.saturating_sub(original + 1).min("@room".len());
+            }
+            shift += hidden;
+        }
+        offset - shift
+    }
+
+    fn transformed_to_original(&self, offset: usize) -> usize {
+        let hidden = mages_core::ROOM_MENTION_LINK.len() - "@room".len();
+        let mut shift = 0;
+        for &(original, display) in &self.0 {
+            if offset <= display {
+                break;
+            }
+            if offset < display + "@room".len() {
+                return original + 1 + offset - display;
+            }
+            shift += hidden;
+        }
+        offset + shift
+    }
+
+    fn clone_box(&self) -> std::boxed::Box<dyn repose_core::text::OffsetMapping> {
+        std::boxed::Box::new(self.clone())
+    }
 }

@@ -205,6 +205,16 @@ fn devices_tab(
     }
 
     let recovery_key = remember_with_key("security:recovery-key", Request::<String>::new);
+    let encrypted_rooms = remember_with_key("security:encrypted-rooms", Request::<bool>::new);
+    let recovery_warning = remember_with_key("security:recovery-warning", DialogState::new);
+    if let Some(result) = encrypted_rooms.take() {
+        match result {
+            Ok(has_encrypted) if !*has_encrypted => {
+                recovery_key.start(s, |core| async move { core.recovery_key(true).await });
+            }
+            _ => recovery_warning.show(),
+        }
+    }
     let recovery_key_text =
         remember_with_key("security:recovery-key-text", || signal(String::new()));
     let recovery_copied = remember_with_key("security:recovery-copied", || signal(false));
@@ -240,6 +250,7 @@ fn devices_tab(
     let reset = matches!(rec, RecoveryState::Enabled);
     let incomplete = matches!(rec, RecoveryState::Incomplete);
     let enter_show = enter_state.clone();
+    let start_recovery = recovery_key.clone();
     items.push(
         Row(Modifier::new()
             .fill_max_width()
@@ -257,9 +268,17 @@ fn devices_tab(
                     enter_show.show();
                     return;
                 }
-                let st = key_store.clone();
-                let req = recovery_key.clone();
-                req.start(&st, move |c| async move { c.recovery_key(reset).await });
+                if start_recovery.pending() || encrypted_rooms.pending() {
+                    return;
+                }
+                if reset {
+                    encrypted_rooms.start(&key_store, |core| async move {
+                        core.sdk.has_encrypted_rooms(std::time::Duration::from_secs(10))
+                            .await.map_err(|error| mages_core::FfiError::Msg(error.to_string()))
+                    });
+                } else {
+                    start_recovery.start(&key_store, |core| async move { core.recovery_key(false).await });
+                }
             }),
             action_card(
                 l10n::text("verify_user"),
@@ -551,9 +570,21 @@ fn devices_tab(
             },
         ),
     );
+    let warning = form(
+        recovery_warning.clone(),
+        l10n::text("change_recovery_key"),
+        Text(l10n::text("reset_recovery_encrypted_rooms_warning")),
+        button(l10n::text("confirm"), true, {
+            let s = s.clone();
+            move || {
+                recovery_warning.dismiss();
+                recovery_key.start(&s, |core| async move { core.recovery_key(true).await });
+            }
+        }),
+    );
     stacked(
         scrolling("security:devices-scroll", rows(items)),
-        ZStack(Modifier::new().fill_max_size()).child((key_dialog, enter_dialog)),
+        ZStack(Modifier::new().fill_max_size()).child((key_dialog, enter_dialog, warning)),
     )
 }
 
@@ -1117,7 +1148,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
         let state = verify_state.clone();
         move || state.show()
     });
-    let tabs = tabs(
+    let tabs = surface_tabs(
         selected,
         vec![
             (l10n::text("devices"), Some(Symbols::devices)),
@@ -1128,6 +1159,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
             let t = tab.clone();
             move |i| t.set(i)
         },
+        repose_material::material3::PrimaryTabRow,
     );
     let mut actions = Vec::new();
     if !store.settings.get().show_switch_account_button {
@@ -1187,7 +1219,10 @@ pub fn security_screen(store: Rc<Store>) -> View {
             }
         })),
         actions,
-        TopAppBarConfig::default(),
+        TopAppBarConfig {
+            colors: screen_app_bar_colors(),
+            ..Default::default()
+        },
     );
     let tabs = AnimatedVisibility(
         !searching,
@@ -1367,7 +1402,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
     if let Some(grant) = grant.view(&store) {
         overlays.push(grant);
     }
-    let frame = page(header, content, None);
+    let frame = screen_page(header, content, None);
     stacked(
         frame,
         ZStack(Modifier::new().fill_max_size()).with_children(overlays),
@@ -1377,6 +1412,14 @@ pub fn security_screen(store: Rc<Store>) -> View {
 fn settings_search_field(query: Rc<Signal<String>>) -> View {
     let state = remember_with_key("security:search-field-state", || {
         RefCell::new(TextFieldState::new())
+    });
+    let focus = remember_with_key(
+        "security:search-focus",
+        repose_core::runtime::FocusRequester::new,
+    );
+    repose_core::timer::scoped_delay(std::time::Duration::from_millis(250), {
+        let focus = focus.clone();
+        move || focus.request_focus()
     });
     let value = query.get();
     state.borrow_mut().apply_controlled_value(&value);
@@ -1394,7 +1437,9 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
         Box(Modifier::new().weight(1.0)).child(
             BasicTextField(
                 state,
-                Modifier::new().fill_max_width(),
+                Modifier::new()
+                    .fill_max_width()
+                    .focus_requester(focus.as_ref().clone()),
                 l10n::text("search_settings"),
                 repose_ui::TextFieldConfig {
                     on_change: Some(Rc::new(move |text| change_query.set(text))),

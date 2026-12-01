@@ -249,6 +249,7 @@ pub enum SettingControl {
     Dropdown,
     MultiDropdown,
     Slider,
+    Time,
     Text,
     Button,
 }
@@ -279,6 +280,7 @@ def control_variant(r) -> str:
         "Toggle": "Toggle",
         "Dropdown": "Dropdown",
         "Slider": "Slider",
+        "TimePickerType": "Time",
         "Button": "Button",
         "Text": "Text",
     }.get(r["control"], "Text")

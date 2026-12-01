@@ -1,4 +1,5 @@
 use super::{layout::*, preferences};
+use crate::components::core::pad_hv;
 use crate::{
     l10n,
     settings::{CATEGORIES, ROWS, SettingControl, SettingRow, Settings},
@@ -6,6 +7,7 @@ use crate::{
 };
 use repose_core::prelude::*;
 use repose_material::material3::*;
+use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::*;
 use std::rc::Rc;
 
@@ -36,6 +38,10 @@ struct Editor {
     state: Rc<DialogState>,
     row: Signal<Option<&'static SettingRow>>,
     text: Rc<Signal<String>>,
+    number: Rc<Signal<f32>>,
+    selection: Signal<Option<usize>>,
+    networks: Signal<Vec<String>>,
+    time: Signal<Option<Rc<TimePickerState>>>,
 }
 
 const NETWORKS: [&str; 3] = ["Wi-Fi", "Mobile data", "Roaming"];
@@ -47,24 +53,45 @@ fn preference(
     editor: &Rc<Editor>,
 ) -> View {
     let id = row.id;
+    let enabled = preferences::enabled(prefs, row);
     let title = l10n::text(row.title_key);
     let subtitle = row.description_key.map(l10n::text);
     let mut value = None;
     let mut trailing = None;
-    let mut slider = None;
     let mut click: Option<Rc<dyn Fn()>> = None;
     match row.control {
+        SettingControl::Time => {
+            let minutes = prefs
+                .number_field(id)
+                .unwrap_or_default()
+                .clamp(0.0, 1439.0) as u32;
+            value = Some(format!("{:02}:{:02}", minutes / 60, minutes % 60));
+            let edit = editor.clone();
+            click = Some(Rc::new(move || {
+                edit.time.set(Some(Rc::new(TimePickerState::new(
+                    minutes / 60,
+                    minutes % 60,
+                ))));
+                edit.row.set(Some(row));
+                edit.state.show();
+            }));
+        }
         SettingControl::Toggle => {
             let checked = prefs.bool_field(id).unwrap_or(false);
-            let link = s.clone();
-            trailing = Some(Switch(
+            trailing = Some(SwitchIndicator(
                 checked,
-                move |v| link.update_settings(|s| s.set_bool_field(id, v)),
-                Default::default(),
+                SwitchConfig {
+                    enabled,
+                    ..Default::default()
+                },
             ));
             let link = s.clone();
             click = Some(Rc::new(move || {
-                link.update_settings(|s| s.set_bool_field(id, !checked))
+                if id == "block_invites" {
+                    let _ = link.commands.send(crate::store::Command::SetInviteBlocking(!checked));
+                } else {
+                    link.update_settings(|s| s.set_bool_field(id, !checked));
+                }
             }));
         }
         SettingControl::Button => {
@@ -74,65 +101,92 @@ fn preference(
             }
         }
         SettingControl::Slider => {
-            let current = prefs.number_field(id).unwrap_or(row.min);
-            value = Some(current.to_string());
-            let link = s.clone();
-            slider = Some(Slider(
-                current as f32,
-                (row.min as f32, row.max as f32),
-                Some(row.step as f32),
-                move |v| link.update_settings(|s| s.set_number_field(id, f64::from(v))),
-                Default::default(),
-            ));
+            let current = prefs.number_field(id).unwrap_or(row.min) as f32;
+            value = Some(format_slider(current, row.step));
+            let edit = editor.clone();
+            click = Some(Rc::new(move || {
+                edit.number.set(current);
+                edit.row.set(Some(row));
+                edit.state.show();
+            }));
         }
         control => {
+            let selected =
+                (control == SettingControl::Dropdown).then(|| preferences::index(prefs, id));
+            let networks = preferences::networks(prefs, id)
+                .cloned()
+                .unwrap_or_default();
+            let text = preferences::text_value(prefs, id);
             value = match control {
-                SettingControl::Dropdown => labels(row).get(preferences::index(prefs, id)).cloned(),
-                SettingControl::MultiDropdown => {
-                    preferences::networks(prefs, id).map(|v| v.join(", "))
+                SettingControl::Dropdown => {
+                    selected.and_then(|index| labels(row).get(index).cloned())
                 }
-                _ => Some(preferences::text_value(prefs, id)),
+                SettingControl::MultiDropdown => Some(networks.join(", ")),
+                _ => Some(text.clone()),
             };
             let edit = editor.clone();
-            let text = value.clone().unwrap_or_default();
             click = Some(Rc::new(move || {
-                edit.row.set(Some(row));
+                edit.selection.set(selected);
+                edit.networks.set(networks.clone());
                 edit.text.set(text.clone());
+                edit.row.set(Some(row));
                 edit.state.show();
             }));
         }
     }
-    let mut lines = vec![Text(title).size(theme().typography.body_large)];
-    for desc in [value, subtitle]
-        .into_iter()
-        .flatten()
-        .filter(|s| !s.is_empty())
-    {
+    let th = theme();
+    let alpha = if enabled { 1.0 } else { 0.5 };
+    let mut lines = vec![
+        Text(title)
+            .size(th.typography.body_large)
+            .line_height(Sp(24.0))
+            .color(th.on_surface.with_alpha_f32(alpha)),
+    ];
+    if let Some(value) = value.filter(|value| !value.is_empty()) {
         lines.push(
-            Text(desc)
-                .size(theme().typography.body_small)
-                .color(theme().on_surface_variant),
+            Text(value)
+                .size(th.typography.body_medium)
+                .line_height(Sp(20.0))
+                .color(th.on_surface_variant.with_alpha_f32(alpha)),
         );
     }
-    let mut line = vec![Column(Modifier::new().weight(1.0).gap(Dp(2.0))).with_children(lines)];
+    if let Some(description) = subtitle.filter(|value| !value.is_empty()) {
+        lines.push(Box(Modifier::new().height(Dp(2.0))));
+        lines.push(
+            Text(description)
+                .size(th.typography.body_small)
+                .line_height(Sp(16.0))
+                .color(th.on_surface_variant.with_alpha_f32(alpha)),
+        );
+    }
+    let mut line = vec![Column(Modifier::new().weight(1.0)).with_children(lines)];
     line.extend(trailing);
     let mut outer = Modifier::new()
         .fill_max_width()
-        .background(theme().surface_container_low)
-        .clip_rounded(Dp(12.0))
-        .padding(Dp(14.0));
-    if let Some(cb) = click {
-        outer = outer.on_click(move || cb());
+        .min_height(Dp(64.0))
+        .clip_rounded(Dp(14.0))
+        .background(th.surface_variant.with_alpha_f32(0.40))
+        .border(Dp(1.0), th.outline.with_alpha_f32(0.15), Dp(14.0))
+        .padding_values(pad_hv(Dp(14.0), Dp(12.0)))
+        .justify_content(JustifyContent::CENTER);
+    if enabled && let Some(cb) = click {
+        outer = outer
+            .indication(ripple(RippleConfig::default()))
+            .clickable()
+            .on_click(move || cb());
     }
-    let mut parts = vec![
-        Row(Modifier::new()
-            .fill_max_width()
-            .align_items(AlignItems::CENTER)
-            .gap(Dp(12.0)))
-        .with_children(line),
-    ];
-    parts.extend(slider);
-    Column(outer).with_children(parts)
+    Box(Modifier::new()
+        .fill_max_width()
+        .padding_values(pad_hv(Dp(10.0), Dp(4.0))))
+    .child(
+        Column(outer).child(
+            Row(Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(12.0)))
+            .with_children(line),
+        ),
+    )
 }
 
 pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
@@ -142,31 +196,56 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
         state,
         row: signal(None),
         text: Rc::new(signal(String::new())),
+        number: Rc::new(signal(0.0)),
+        selection: signal(None),
+        networks: signal(Vec::new()),
+        time: signal(None),
     });
     let search = query.trim().to_lowercase();
+    let reindex = remember_with_key("settings:rebuild-search", crate::request::Request::<()>::new);
+    if let Some(Err(error)) = reindex.take() {
+        crate::app::show_snackbar(error);
+    }
     let mut groups = Vec::new();
     for &(id, _) in CATEGORIES {
         let mut group = Vec::new();
         for row in ROWS.iter().filter(|r| r.category == id) {
-            if preferences::visible(&prefs, row)
-                && (search.is_empty()
-                    || [Some(row.title_key), row.description_key, Some(id)]
-                        .into_iter()
-                        .flatten()
-                        .any(|key| l10n::text(key).to_lowercase().contains(&search)))
+            if search.is_empty()
+                || [Some(row.title_key), row.description_key, Some(id)]
+                    .into_iter()
+                    .flatten()
+                    .any(|key| l10n::text(key).to_lowercase().contains(&search))
             {
                 group.push(preference(&store, &mut prefs, row, &editor));
             }
         }
+        if id == crate::settings::CATEGORY_ADVANCED && prefs.developer_mode {
+            let label = l10n::text("clear_search_index");
+            if search.is_empty() || label.to_lowercase().contains(&search) {
+                let (store, reindex) = (store.clone(), reindex.clone());
+                group.push(ListItem(
+                    label,
+                    None, None, None, None,
+                    Some(Rc::new(move || {
+                        if !reindex.pending() {
+                            reindex.start(&store, |client| async move { client.rebuild_search_index().await });
+                        }
+                    })),
+                    None, ListItemConfig::default(),
+                ));
+            }
+        }
         if !group.is_empty() {
-            groups.push(section(id).modifier(Modifier::new().fill_max_width().padding(Dp(12.0))));
+            groups.push(
+                Text(l10n::text(id))
+                    .size(theme().typography.title_medium)
+                    .color(theme().primary),
+            );
             groups.push(
                 Column(
                     Modifier::new()
                         .fill_max_width()
-                        .max_width(Dp(900.0))
-                        .padding(Dp(12.0))
-                        .gap(Dp(6.0)),
+                        .padding_values(pad_hv(Dp(16.0), Dp(14.0))),
                 )
                 .with_children(group),
             );
@@ -175,87 +254,254 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
     if groups.is_empty() {
         groups.push(Text(l10n::text("no_settings_found")));
     }
-    let list = scrolling(
-        "settings:scroll",
+    let scroll = repose_ui::scroll::remember_scroll_state(format!("settings:scroll:{search}"));
+    scroll.set_show_scrollbar(false);
+    let list = repose_ui::scroll::ScrollArea(
+        Modifier::new().fill_max_size(),
+        scroll,
         Column(
             Modifier::new()
                 .fill_max_width()
-                .padding(Dp(12.0))
-                .align_items(AlignItems::CENTER),
+                .padding(Dp(16.0))
+                .gap(Dp(12.0)),
         )
         .with_children(groups),
     );
     let Some(row) = editor.row.get() else {
         return list;
     };
+    stacked(list, settings_editor(store, &mut prefs, row, &editor))
+}
+
+fn option_row(
+    modifier: Modifier,
+    label: String,
+    control: View,
+    click: impl Fn() + 'static,
+) -> View {
+    Row(modifier
+        .fill_max_width()
+        .align_items(AlignItems::CENTER)
+        .gap(Dp(12.0))
+        .padding_values(pad_hv(Dp(16.0), Dp(12.0)))
+        .indication(ripple(RippleConfig::default()))
+        .clickable()
+        .on_click(click))
+    .child((control, Text(label).size(theme().typography.body_large)))
+}
+
+fn checkbox_row(label: String, checked: bool, click: impl Fn() + 'static) -> View {
+    option_row(
+        Modifier::new().semantics(Semantics {
+            role: Role::Checkbox,
+            label: Some(label.clone()),
+            checked: Some(checked),
+            enabled: true,
+            ..Default::default()
+        }),
+        label,
+        CheckboxIndicator(checked, Default::default()),
+        click,
+    )
+}
+
+fn format_slider(value: f32, step: f64) -> String {
+    if step < 1.0 {
+        format!("{value:.1}")
+    } else {
+        format!("{value:.0}")
+    }
+}
+
+fn time_editor(store: Rc<Store>, row: &'static SettingRow, editor: &Editor) -> View {
+    let Some(time) = editor.time.get() else {
+        return Box(Modifier::new());
+    };
+    let state = editor.state.clone();
+    let cancel = state.clone();
+    let apply = state.clone();
+    TimePicker24HourDialog(
+        state,
+        time.clone(),
+        Text(l10n::text(row.title_key)).size(theme().typography.body_large),
+        TextButton(
+            Modifier::new(),
+            move || cancel.dismiss(),
+            Default::default(),
+            || Text(l10n::text("cancel")),
+        ),
+        TextButton(
+            Modifier::new(),
+            move || {
+                let (hour, minute) = time.selected_time();
+                store.update_settings(|settings| {
+                    settings.set_number_field(row.id, f64::from(hour * 60 + minute));
+                });
+                apply.dismiss();
+            },
+            Default::default(),
+            || Text(l10n::text("apply")),
+        ),
+    )
+}
+
+fn settings_editor(
+    store: Rc<Store>,
+    prefs: &mut Settings,
+    row: &'static SettingRow,
+    editor: &Rc<Editor>,
+) -> View {
     let id = row.id;
+    if row.control == SettingControl::Time {
+        return time_editor(store, row, editor);
+    }
     let mut options = Vec::new();
-    if matches!(
-        row.control,
-        SettingControl::Dropdown | SettingControl::MultiDropdown
-    ) {
-        let current = preferences::index(&mut prefs, id);
-        let multi = row.control == SettingControl::MultiDropdown;
-        for (i, label) in labels(row).into_iter().enumerate() {
-            let checked = if multi {
-                preferences::networks(&mut prefs, id)
-                    .is_some_and(|v| v.iter().any(|x| x == NETWORKS[i]))
-            } else {
-                current == i
-            };
-            let link = store.clone();
-            let dialog = editor.state.clone();
-            options.push(action_row(
-                label,
-                None,
-                if checked {
-                    crate::symbols::Symbols::check_circle
+    let mut valid = true;
+    let confirm_label = match row.control {
+        SettingControl::Dropdown => {
+            let selected = editor.selection.get();
+            let labels = labels(row);
+            valid = selected.is_some_and(|index| index < labels.len());
+            for (index, label) in labels.into_iter().enumerate() {
+                let selection = editor.selection.clone();
+                let choose = move || selection.set(Some(index));
+                options.push(option_row(
+                    Modifier::new(),
+                    label,
+                    RadioButton(
+                        selected == Some(index),
+                        choose.clone(),
+                        RadioButtonConfig {
+                            modifier: Modifier::new().size(Dp(48.0), Dp(48.0)),
+                            ..Default::default()
+                        },
+                    ),
+                    choose,
+                ));
+            }
+            "select"
+        }
+        SettingControl::MultiDropdown => {
+            let selected = editor.networks.get();
+            let all = NETWORKS
+                .iter()
+                .all(|key| selected.iter().any(|item| item == key));
+            let networks = editor.networks.clone();
+            let select_all = move || {
+                networks.set(if all {
+                    Vec::new()
                 } else {
-                    crate::symbols::Symbols::circle
-                },
-                move || {
-                    link.update_settings(|s| {
-                        if multi {
-                            if let Some(items) = preferences::networks(s, id) {
-                                let key = NETWORKS[i];
-                                if checked {
-                                    items.retain(|v| v != key)
-                                } else {
-                                    items.push(key.into())
-                                }
-                            }
-                        } else {
-                            preferences::select(s, id, i);
+                    NETWORKS.iter().map(|key| (*key).to_owned()).collect()
+                });
+            };
+            options.push(checkbox_row(l10n::text("select_all"), all, select_all));
+            options.push(HorizontalDivider(Default::default()));
+            for (key, label) in NETWORKS.into_iter().zip(labels(row)) {
+                let checked = selected.iter().any(|item| item == key);
+                let networks = editor.networks.clone();
+                let toggle = move || {
+                    networks.update(|draft| {
+                        if checked {
+                            draft.retain(|item| item != key);
+                        } else if !draft.iter().any(|item| item == key) {
+                            draft.push(key.to_owned());
                         }
                     });
-                    if !multi {
-                        dialog.dismiss();
-                    }
-                },
-            ));
+                };
+                options.push(checkbox_row(label, checked, toggle));
+            }
+            "ok"
         }
-    } else {
-        options.push(field(row.title_key, &editor.text));
-    }
+        SettingControl::Slider => {
+            let draft = editor.number.clone();
+            options.push(
+                Column(Modifier::new().fill_max_width()).child((
+                    Text(format_slider(draft.get(), row.step))
+                        .size(theme().typography.headline_medium),
+                    Box(Modifier::new().height(Dp(16.0))),
+                    Slider(
+                        draft.get(),
+                        (row.min as f32, row.max as f32),
+                        Some(row.step as f32),
+                        move |value| draft.set(value),
+                        Default::default(),
+                    ),
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .justify_content(JustifyContent::SPACE_BETWEEN))
+                    .child((
+                        Text(format!("{:.1}", row.min)).size(theme().typography.label_small),
+                        Text(format!("{:.1}", row.max)).size(theme().typography.label_small),
+                    )),
+                )),
+            );
+            "apply"
+        }
+        _ => {
+            options.push(field(row.title_key, &editor.text));
+            valid = preferences::set_text(prefs, id, editor.text.get());
+            "save"
+        }
+    };
+    let scroll = repose_ui::scroll::remember_scroll_state(format!("settings:dialog-scroll:{id}"));
+    scroll.set_show_scrollbar(false);
+    let body =
+        repose_ui::scroll::ScrollArea(Modifier::new().fill_max_width(), scroll, rows(options));
     let edit = editor.clone();
-    let valid = row.control != SettingControl::Text
-        || preferences::set_text(&mut prefs, id, editor.text.get());
-    let ok = button(l10n::text("done"), valid, move || {
-        if row.control == SettingControl::Text {
-            store.update_settings(|s| {
-                preferences::set_text(s, id, edit.text.get());
+    let ok = TextButton(
+        Modifier::new(),
+        move || {
+            if id == "media_previews" {
+                use mages_core::MediaPreviewMode::{Off, On, Private};
+                if let Some(mode) = edit.selection.get().and_then(|index| [On, Private, Off].get(index).copied()) {
+                    let _ = store.commands.send(crate::store::Command::SetMediaPreviews(mode));
+                }
+                edit.state.dismiss();
+                return;
+            }
+            store.update_settings(|settings| match row.control {
+                SettingControl::Dropdown => {
+                    if let Some(index) = edit.selection.get() {
+                        preferences::select(settings, id, index);
+                    }
+                }
+                SettingControl::MultiDropdown => {
+                    if let Some(networks) = preferences::networks(settings, id) {
+                        *networks = edit.networks.get();
+                    }
+                }
+                SettingControl::Slider => {
+                    settings.set_number_field(id, f64::from(edit.number.get()));
+                }
+                _ => {
+                    preferences::set_text(settings, id, edit.text.get());
+                }
             });
-        }
-        edit.state.dismiss();
-    });
-    stacked(
-        list,
-        form(
-            editor.state.clone(),
-            l10n::text(row.title_key),
-            rows(options),
-            ok,
-        ),
+            edit.state.dismiss();
+        },
+        ButtonConfig {
+            enabled: valid,
+            ..Default::default()
+        },
+        move || Text(l10n::text(confirm_label)),
+    );
+    let cancel = editor.state.clone();
+    AlertDialog(
+        editor.state.clone(),
+        Text(l10n::text(row.title_key)).size(theme().typography.headline_small),
+        body,
+        ok,
+        Some(TextButton(
+            Modifier::new(),
+            move || cancel.dismiss(),
+            Default::default(),
+            || Text(l10n::text("cancel")),
+        )),
+        AlertDialogConfig {
+            modifier: Modifier::new().fill_max_width(),
+            container_color: theme().surface,
+            ..Default::default()
+        },
     )
 }
 

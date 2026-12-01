@@ -1,8 +1,5 @@
 use std::rc::Rc;
-use std::{
-    cell::{Cell, RefCell},
-    collections::HashMap,
-};
+use std::cell::{Cell, RefCell};
 
 use repose_core::TextAlign;
 use repose_core::prelude::*;
@@ -13,7 +10,7 @@ use repose_material::material3::{
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
 };
-use repose_ui::lazy::LazyColumn;
+use repose_ui::lazy::MeasuredLazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::*;
 
@@ -803,6 +800,13 @@ fn live_location_label(count: usize, name: &str) -> String {
     }
 }
 
+#[derive(Clone)]
+struct TimelinePosition {
+    item_id: String,
+    index: usize,
+    offset: f32,
+}
+
 pub fn timeline_screen(store: Rc<Store>) -> View {
     let title = store.active_room_name.get();
     let mut messages = store.messages.get();
@@ -834,16 +838,25 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             room_profile.is_public,
         )
     });
-    let hide_deleted_after = store.settings.get().hide_deleted_messages_after;
-    if hide_deleted_after > 0.0 {
+    let room_id = store.active_room.get().unwrap_or_default();
+    let hide_deleted_after = settings_snapshot.hide_deleted_messages_after;
+    let local_retention = (hide_deleted_after > 0.0).then_some((hide_deleted_after * 60_000.0) as u64);
+    if let Some(retention) = local_retention.into_iter().chain(store.room_retention.get()).min() {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        let cutoff = now.saturating_sub((hide_deleted_after * 60_000.0) as u64);
-        messages.retain(|m| !m.is_redacted || m.timestamp_ms >= cutoff);
+        messages.retain(|message| !message.is_redacted || message.timestamp_ms.saturating_add(retention) > now);
+        if let Some(expires) = messages.iter().filter(|message| message.is_redacted)
+            .map(|message| message.timestamp_ms.saturating_add(retention)).min()
+        {
+            repose_core::timer::scoped_delay_with_key(
+                (room_id.clone(), expires),
+                std::time::Duration::from_millis(expires - now),
+                repose_core::request_frame,
+            );
+        }
     }
-    let room_id = store.active_room.get().unwrap_or_default();
     let verified = remember_with_key(format!("timeline:verified:{room_id}"), || signal(false));
     let verified_done = remember_with_key(format!("timeline:verified-done:{room_id}"), || {
         std::cell::Cell::new(false)
@@ -871,6 +884,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .as_ref()
         .filter(|id| !messages.iter().any(|message| &message.event_id == *id));
     let has_context = context_target.is_some();
+    let mut context_loading = false;
+    let mut context_failure = None;
     if let Some(id) = context_target {
         let context = remember_with_key(
             format!("timeline:context:{room_id}:{id}"),
@@ -885,14 +900,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 client.room_events_around(room, id).await
             });
         }
-        if let Some(result) = context.value() {
-            match result {
-                Ok(events) => {
-                    if let Some(root) = events
-                        .iter()
-                        .find(|event| event.event_id == *id)
-                        .and_then(|event| event.thread_root_event_id.clone())
-                    {
+        let error = match context.value() {
+            Some(Ok(events)) => match events.iter().find(|event| event.event_id == *id) {
+                Some(event) => {
+                    if let Some(root) = event.thread_root_event_id.clone() {
                         store.focus_room_event(&room_id, None);
                         store.open_thread(room_id.clone(), root, title.clone(), Some(id.clone()));
                     } else {
@@ -902,13 +913,28 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                             .cloned()
                             .collect();
                     }
+                    None
                 }
-                Err(_) => {
-                    if let Some(Err(error)) = context.take() {
-                        crate::app::show_snackbar(error);
-                    }
-                }
+                None => Some(l10n::text("message_not_found")),
+            },
+            Some(Err(error)) => Some(error),
+            None => {
+                context_loading = true;
+                None
             }
+        };
+        if let Some(error) = error {
+            let store = store.clone();
+            let room = room_id.clone();
+            let event = id.clone();
+            context_failure = Some((error, move || {
+                if !context.pending() {
+                    let (room, event) = (room.clone(), event.clone());
+                    context.start(&store, move |client| async move {
+                        client.room_events_around(room, event).await
+                    });
+                }
+            }));
         }
     }
     let back = store.clone();
@@ -1039,19 +1065,27 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let viewer_events = messages.iter().rev().cloned().collect();
     let list = remember_with_key(format!("timeline:list:{room_id}"), LazyColumnState::new);
     let return_position = remember_with_key(format!("timeline:return:{room_id}"), || {
-        signal(None::<usize>)
+        signal(None::<TimelinePosition>)
     });
     let pending_return = remember_with_key(format!("timeline:pending-return:{room_id}"), || {
-        signal(None::<usize>)
+        signal(None::<TimelinePosition>)
     });
     let reply_jump: Rc<dyn Fn(String)> = Rc::new({
         let store = store.clone();
         let room_id = room_id.clone();
         let list = list.clone();
         let return_position = return_position.clone();
+        let item_ids: Vec<_> = messages.iter().map(|message| message.item_id.clone()).collect();
         move |event_id| {
-            if let Some((index, _)) = list.first_visible_item() {
-                return_position.set(Some(index));
+            if return_position.peek().is_none()
+                && let Some((index, offset)) = list.first_visible_item()
+                && let Some(item_id) = item_ids.get(index)
+            {
+                return_position.set(Some(TimelinePosition {
+                    item_id: item_id.clone(),
+                    index,
+                    offset: -offset,
+                }));
             }
             store.focus_room_event(&room_id, Some(event_id));
         }
@@ -1064,11 +1098,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             index <= 3
         }
     });
-    let heights = remember_with_key(
-        format!("timeline:heights:{room_id}"),
-        RefCell::<HashMap<u64, f32>>::default,
-    );
-    let sizes = heights.clone();
     let page = remember_with_key(
         format!("timeline:page:{room_id}"),
         crate::request::Request::<bool>::new,
@@ -1086,15 +1115,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         }
     }
     let (first_visible, last_visible) = list.visible_range_signal().get();
-    let visible_date = message_count
-        .checked_sub(first_visible + 1)
-        .and_then(|index| messages.get(index))
-        .map(|message| message.timestamp_ms);
     let unread = last_read.and_then(|last_read| {
         messages
             .iter()
             .rposition(|message| message.timestamp_ms > last_read)
     });
+    let opened_unread = remember_with_key(format!("timeline:opened-unread:{room_id}"), || {
+        Cell::new(false)
+    });
+    let waiting_to_open_unread =
+        settings_snapshot.open_at_unread && !opened_unread.get() && unread.is_some();
     let last_marked = remember_with_key(format!("timeline:last-marked:{room_id}"), || {
         RefCell::new(None)
     });
@@ -1102,6 +1132,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         && target.is_none()
         && first_item.is_some()
         && near_bottom
+        && !waiting_to_open_unread
+        && pending_return.peek().is_none()
         && store.settings.get().auto_mark_read_trigger
             == crate::settings::AutoMarkReadTrigger::WhileOpen
         && let Some(event_id) = newest_event_id
@@ -1116,7 +1148,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         && !history_end.get()
         && !page.pending()
         && last_visible > 0
-        && first_visible <= 3
+        && first_visible <= 5
         && let Some(oldest) = messages.last()
         && previous_page.borrow().as_ref() != Some(&oldest.item_id)
     {
@@ -1176,7 +1208,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .unwrap_or_default();
     let mut beginning_chip: Option<View> = None;
     let mut load_row: Option<View> = None;
-    if !oldest_item_id.is_empty() {
+    if !has_context && !oldest_item_id.is_empty() {
         if history_end.get() {
             beginning_chip = Some(
                 Center(Modifier::new().fill_max_width().padding(Dp(8.0))).child(
@@ -1199,36 +1231,23 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             );
         } else {
             let p_page = page.clone();
+            let pending = p_page.pending();
             let p_store = store.clone();
             let p_room = room_id.clone();
             let p_prev = previous_page.clone();
             let p_end = history_end.clone();
             let oldest = oldest_item_id.clone();
-            let p_page_label = p_page.clone();
-            let pending = p_page.pending();
             load_row = Some(
                 Center(Modifier::new().fill_max_width().padding(Dp(16.0))).child({
-                    let click = {
-                        let p_page = p_page.clone();
-                        let p_prev = previous_page.clone();
-                        let p_end = history_end.clone();
-                        let p_store = p_store.clone();
-                        let p_room = room_id.clone();
-                        let oldest = oldest_item_id.clone();
-                        move || {
-                            if p_page.pending()
-                                || p_end.get()
-                                || p_prev.borrow().as_ref() == Some(&oldest)
-                            {
-                                return;
-                            }
-                            *p_prev.borrow_mut() = Some(oldest.clone());
-                            let room = p_room.clone();
-                            let store = p_store.clone();
-                            p_page.start(&store, move |client| async move {
-                                client.paginate_backwards(room, 20).await
-                            });
+                    let click = move || {
+                        if p_page.pending() || p_end.get() {
+                            return;
                         }
+                        *p_prev.borrow_mut() = Some(oldest.clone());
+                        let room = p_room.clone();
+                        p_page.start(&p_store, move |client| async move {
+                            client.paginate_backwards(room, 20).await
+                        });
                     };
                     if pending {
                         CircularProgressIndicator(None, Default::default())
@@ -1249,25 +1268,44 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     } else {
         load_row.clone()
     };
+    let (scheduled_section, schedule_overlay) =
+        crate::components::scheduled::timeline_section(&store, &room_id);
     let mut list_items: Vec<Option<MessageEvent>> = messages.iter().cloned().map(Some).collect();
-    if history_banner.is_some() {
+    if history_banner.is_some() || (list_items.is_empty() && scheduled_section.is_some()) {
         list_items.push(None);
     }
+    let visible_date = list_items
+        .iter()
+        .rev()
+        .skip(first_visible)
+        .take(last_visible.saturating_sub(first_visible))
+        .flatten()
+        .next()
+        .map(|message| message.timestamp_ms);
+    let last_scroll_position = remember_with_key(
+        format!("timeline:date-scroll-position:{room_id}"),
+        || Cell::new(None),
+    );
+    let show_scroll_date = remember_with_key(
+        format!("timeline:show-scroll-date:{room_id}"),
+        || signal(false),
+    );
+    let hide_scroll_date = remember_with_key(
+        format!("timeline:hide-scroll-date:{room_id}"),
+        || repose_core::timer::Debouncer::new(std::time::Duration::from_millis(750)),
+    );
+    let previous_position = last_scroll_position.replace(first_item);
+    let floating_date_enabled = store.settings.get().floating_date;
+    if !floating_date_enabled || visible_date.is_none() {
+        hide_scroll_date.cancel_pending();
+        show_scroll_date.set_neq(false);
+    } else if previous_position.is_some() && previous_position != first_item {
+        show_scroll_date.set_neq(true);
+        let visible = show_scroll_date.clone();
+        hide_scroll_date.call(move || visible.set_neq(false));
+    }
     let banner_view = history_banner.clone();
-    let timeline = LazyColumn(
-        list_items,
-        move |item: &Option<MessageEvent>| match item {
-            Some(m) => sizes
-                .borrow()
-                .get(&stable_u64(&m.item_id))
-                .copied()
-                .unwrap_or(76.0),
-            None => 76.0,
-        },
-        |item: &Option<MessageEvent>| match item {
-            Some(m) => stable_u64(&m.item_id),
-            None => stable_u64("timeline:history-banner"),
-        },
+    let render_row =
         move |item: Option<MessageEvent>, index: usize| {
             let Some(m) = item else {
                 return banner_view.clone().unwrap_or_else(|| Box(Modifier::new()));
@@ -1363,37 +1401,46 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     ),
                 );
             }
-            let key = stable_u64(&m.item_id);
-            let measured = heights.clone();
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .flex_shrink(0.0)
-                    .align_self(AlignSelf::START),
-            )
-            .child(
-                Box(Modifier::new().on_size_changed(move |size| {
-                    if size.y > 0.0 && measured.borrow_mut().insert(key, size.y) != Some(size.y) {
-                        repose_core::request_frame();
-                    }
-                }))
-                .with_children(nodes),
-            )
+            Column(Modifier::new().fill_max_width()).with_children(nodes)
+        };
+    let timeline = MeasuredLazyColumn(
+        list_items,
+        |item: &Option<MessageEvent>| match item {
+            Some(m) => stable_u64(&m.item_id),
+            None => stable_u64("timeline:history-banner"),
+        },
+        move |item, index| {
+            let row = render_row(item, index);
+            if index == 0 && let Some(section) = &scheduled_section {
+                return Column(Modifier::new().fill_max_width()).child((row, section.clone()));
+            }
+            row
         },
         LazyColumnConfig {
             state: list.clone(),
-            modifier: Modifier::new().fill_max_size(),
+            modifier: crate::components::core::mouse_drag_scroll(
+                Modifier::new().fill_max_size(),
+                list.clone(),
+                settings_snapshot.drag_to_scroll,
+                true,
+            ),
             reverse_layout: true,
             content_padding: crate::components::core::pad_v(Dp(8.0)),
             ..Default::default()
         },
     );
-    if target.is_none()
+    let restoring_position = target.is_none()
         && message_count > 0
-        && let Some(index) = pending_return.get()
-    {
-        list.animate_scroll_to_item(index.min(message_count - 1), 0.0);
+        && last_visible > 0
+        && pending_return.peek().is_some();
+    if restoring_position && let Some(position) = pending_return.get() {
+        let index = messages
+            .iter()
+            .position(|message| message.item_id == position.item_id)
+            .unwrap_or_else(|| position.index.min(message_count - 1));
+        list.animate_scroll_to_item(index, position.offset);
         pending_return.set(None);
+        opened_unread.set(true);
     }
     let applied = remember_with_key(format!("timeline:focus:{room_id}"), || RefCell::new(None));
     if target.is_none() {
@@ -1405,16 +1452,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         list.scroll_to_item(index, 0.0);
         *applied.borrow_mut() = target.clone();
     }
-    let opened_unread = remember_with_key(format!("timeline:opened-unread:{room_id}"), || {
-        Cell::new(false)
-    });
     if let Some(index) = unread
         && target.is_none()
         && last_visible > 0
-        && store.settings.get().open_at_unread
-        && !opened_unread.replace(true)
+        && waiting_to_open_unread
+        && !restoring_position
     {
-        list.scroll_to_item(index, 0.0);
+        opened_unread.set(true);
+        if first_item.is_some_and(|(index, offset)| index == 0 && offset >= 0.0) {
+            list.scroll_to_item(index, 0.0);
+        }
     }
     let mut layers = Vec::new();
     let wallpaper = store
@@ -1444,43 +1491,49 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let fab_theme = theme();
     let fab_list = list.clone();
     let mut fab_children = Vec::new();
-    let return_index = target.as_ref().and(return_position.get());
-    if !has_context
-        && return_index.is_none()
+    let return_to = target.as_ref().and_then(|_| return_position.get());
+    let can_return = return_to.is_some();
+    if target.is_none()
         && let Some(index) = unread
         && first_item.is_some_and(|(visible, _)| visible.abs_diff(index) > 2)
     {
         let unread_list = list.clone();
         fab_children.push(SmallFAB(
             Icon(Symbols::mark_chat_unread).size(Sp(24.0)),
-            move || unread_list.animate_scroll_to_item(index, -Dp(80.0).to_px().0),
+            move || unread_list.animate_scroll_to_item(index, -80.0),
             FABConfig {
+                modifier: Modifier::new().key(stable_u64("timeline:unread-fab")),
                 container_color: fab_theme.secondary_container,
                 content_color: fab_theme.on_secondary_container,
                 ..Default::default()
             },
-        ));
+        )
+        .semantics(Semantics::new(Role::Button).with_label(l10n::text("jump_to_unread"))));
     }
     let fab_store = store.clone();
     let fab_room = room_id.clone();
     let focused = target.is_some();
     fab_children.push(ExtendedFAB(
         Some(
-            Icon(if return_index.is_some() {
+            Icon(if can_return {
                 Symbols::keyboard_arrow_up
             } else {
                 Symbols::keyboard_arrow_down
             })
             .size(Sp(24.0)),
         ),
-        l10n::text(if return_index.is_some() {
+        l10n::text(if can_return {
             "return_to_position"
         } else {
             "jump_to_bottom"
         }),
         move || {
             if focused {
-                pending_return.set(Some(return_index.unwrap_or(0)));
+                pending_return.set(Some(return_to.clone().unwrap_or(TimelinePosition {
+                    item_id: String::new(),
+                    index: 0,
+                    offset: 0.0,
+                })));
                 return_position.set(None);
                 fab_store.focus_room_event(&fab_room, None);
             } else {
@@ -1494,7 +1547,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         },
     ));
     let fab = AnimatedVisibility(
-        first_item.is_some() && (!near_bottom || has_context),
+        has_context || (first_item.is_some() && (!near_bottom || can_return)),
         Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::END))
             .with_children(fab_children),
         AnimatedVisibilityConfig {
@@ -1504,9 +1557,19 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
-    if message_count == 0 {
+    if message_count == 0 || context_loading || context_failure.is_some() {
         let th = theme();
-        let state = if let Some(error) = store.timeline_error.get() {
+        let state = if let Some((error, retry)) = context_failure {
+            Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+                Text(error).color(th.error),
+                repose_material::material3::TextButton(
+                    Modifier::new(),
+                    retry,
+                    Default::default(),
+                    || Text(l10n::text("retry")),
+                ),
+            ))
+        } else if !context_loading && let Some(error) = store.timeline_error.get() {
             let retry = store.clone();
             let room = room_id.clone();
             Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
@@ -1518,7 +1581,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     || Text(l10n::text("retry")),
                 ),
             ))
-        } else if store.timeline_loading.get() || has_context {
+        } else if context_loading || store.timeline_loading.get() {
             Column(
                 Modifier::new()
                     .gap(Dp(12.0))
@@ -1540,7 +1603,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .child(state),
         );
     }
-    if store.settings.get().floating_date
+    if floating_date_enabled
         && let Some(epoch) = visible_date
     {
         let chip_click = {
@@ -1568,7 +1631,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .color(theme().colors.on_surface_variant));
         layers.push(
             AnimatedVisibility(
-                true,
+                show_scroll_date.get(),
                 Row(Modifier::new()
                     .fill_max_width()
                     .absolute()
@@ -1579,6 +1642,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     key: "timeline:floating-date".to_owned(),
                     enter: EnterTransition::fade_in()
                         .and(EnterTransition::scale_in(0.92)),
+                    exit: ExitTransition::fade_out().and(ExitTransition::scale_out(0.92)),
                     ..Default::default()
                 },
             ),
@@ -1593,6 +1657,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .fill_max_width()
             .gap(Dp(12.0))
             .align_items(AlignItems::CENTER)
+            .clip_rounded(Dp(8.0))
+            .padding_values(crate::components::core::pad_v(Dp(4.0)))
+            .indication(repose_material::ripple::default_ripple())
             .on_click(move || {
                 info_title.push_route(Route::RoomInfo {
                     room_id: title_id.clone(),
@@ -1618,7 +1685,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 search.open_room_search(search_id.clone())
             }),
         ],
-        TopAppBarConfig::default(),
+        TopAppBarConfig {
+            colors: super::layout::screen_app_bar_colors(),
+            ..Default::default()
+        },
     )];
     let live_shares: Vec<_> = store
         .live_location
@@ -1955,7 +2025,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let column = repose_material::material3::Scaffold(
         move |padding| {
             let header_views = content_header.clone();
-            Box(Modifier::new().fill_max_size().padding_values(padding)).child(
+            super::layout::screen_content(
+                padding,
+                true,
                 Column(Modifier::new().fill_max_size()).child((
                     Column(Modifier::new().fill_max_width()).with_children(header_views),
                     Box(Modifier::new().weight(1.0)).child(
@@ -1978,6 +2050,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     ZStack(Modifier::new().fill_max_size()).with_children(vec![
         column,
         selection_dialog,
+        schedule_overlay,
         message_action_sheet(store.clone(), actions_state),
         message_info_sheet(store.clone()),
         room_member_sheet(store.clone()),

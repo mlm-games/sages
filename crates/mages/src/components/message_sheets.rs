@@ -11,6 +11,7 @@ use repose_material::material3::{
     Surface, SurfaceConfig, TextButton,
 };
 use repose_ui::scroll::HorizontalScrollArea;
+use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::*;
 
 use mages_core::{MessageEvent, SendState};
@@ -73,11 +74,17 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         crate::request::Request::<mages_core::MemberActionState>::new,
     );
     let started = remember_with_key(format!("{key}:started"), || Cell::new(false));
+    let profile = remember_with_key(format!("{key}:profile"), crate::request::Request::<mages_core::ProfileDetails>::new);
+    let shared = remember_with_key(format!("{key}:shared"), crate::request::Request::<mages_core::MutualRooms>::new);
     if !started.replace(true) {
         let (room, user) = (member.room_id.clone(), member.user_id.clone());
         permissions.start(&store, move |client| async move {
             client.member_action_state(room, user).await
         });
+        let user = member.user_id.clone();
+        profile.start(&store, move |client| async move { client.profile_details(user).await });
+        let user = member.user_id.clone();
+        shared.start(&store, move |client| async move { client.mutual_rooms(user).await });
     }
     let pending_dm = remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new);
     let pending_edit = remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new);
@@ -105,11 +112,17 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         .clone()
         .unwrap_or_else(|| format::format_display_name(&member.user_id));
     let copy = member.user_id.clone();
+    let profile = profile.value().and_then(Result::ok).unwrap_or_default();
+    let shared_count = shared.value().and_then(Result::ok).map_or(0, |rooms| rooms.count);
+    let details = |id: &str, visible: bool, view| AnimatedVisibility(
+        visible, view, AnimatedVisibilityConfig::with_key(format!("{key}:{id}")),
+    );
     let mut rows = vec![
-        Column(
+        Row(
             Modifier::new()
                 .fill_max_width()
-                .gap(Dp(8.0))
+                .padding(Dp(16.0))
+                .gap(Dp(12.0))
                 .align_items(AlignItems::CENTER),
         )
         .child((
@@ -117,27 +130,37 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 &store,
                 &name,
                 member.avatar_url.as_deref(),
-                Dp(72.0),
+                theme::sizes::AVATAR_MEDIUM,
                 th.primary_container,
                 th.on_primary_container,
             ),
-            Text(name)
-                .size(th.typography.title_large)
-                .font_weight(FontWeight::BOLD),
-            TextButton(
-                Modifier::new(),
-                move || {
-                    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                        let _ = clipboard.set_text(copy.clone());
-                    }
-                },
-                ButtonConfig::default(),
-                {
-                    let id = member.user_id.clone();
-                    move || Text(id.clone())
-                },
-            ),
+            Column(Modifier::new().weight(1.0)).child((
+                Text(name).size(th.typography.title_medium).font_weight(FontWeight::BOLD)
+                    .max_lines(1).overflow_ellipsize(),
+                details("pronouns", !profile.pronouns.is_empty(),
+                    Text(profile.pronouns.join(", ")).size(th.typography.body_small)
+                        .color(th.on_surface_variant).max_lines(1).overflow_ellipsize()),
+                Text(member.user_id.clone()).size(th.typography.body_small)
+                    .color(th.on_surface_variant).max_lines(1).overflow_ellipsize()
+                    .modifier(super::core::ripple_clickable(th.on_surface_variant).on_click(move || {
+                        if let Ok(mut clipboard) = arboard::Clipboard::new() {
+                            let _ = clipboard.set_text(copy.clone());
+                        }
+                    })),
+                details("status", profile.status.is_some(),
+                    Text(profile.status.clone().unwrap_or_default()).size(th.typography.body_small)
+                        .color(th.primary).max_lines(2).overflow_ellipsize()),
+                details("shared", shared_count > 0,
+                    Text(l10n::text_count("shared_rooms_count", shared_count))
+                        .size(th.typography.body_small).color(th.on_surface_variant)),
+            )),
         )),
+        details("bio", profile.bio.is_some(), Box(Modifier::new()
+            .fill_max_width().margin_horizontal(Dp(16.0)).margin_vertical(Dp(8.0))
+            .clip_rounded(th.shapes.medium).background(th.surface_variant.with_alpha_f32(0.35))
+            .padding(Dp(12.0)))
+            .child(Text(profile.bio.clone().unwrap_or_default()).size(th.typography.body_medium)
+                .max_lines(6).overflow_ellipsize())),
     ];
     if let Some(selected) = action.get() {
         let busy = pending_edit.pending();
@@ -700,15 +723,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                 } else {
                                     "edit"
                                 }),
-                                Rc::new(move || {
-                                    e_store.reply_to.set(None);
-                                    e_store.message_text.set(if ev.attachment.is_some() {
-                                        format::media_caption(&ev).unwrap_or_default()
-                                    } else {
-                                        ev.body.clone()
-                                    });
-                                    e_store.editing.set(Some(ev.clone()));
-                                }),
+                                Rc::new(move || e_store.begin_message_edit(ev.clone())),
                             );
                             if format::is_media_caption(&event) {
                                 let dismiss = dismiss.clone();

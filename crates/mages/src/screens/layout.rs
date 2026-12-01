@@ -1,5 +1,6 @@
 use std::rc::Rc;
 
+use repose_core::PaddingValues;
 use repose_core::prelude::*;
 use repose_material::material3::*;
 use repose_material::{Icon, Symbol};
@@ -11,7 +12,26 @@ use crate::l10n;
 use crate::store::Store;
 use crate::symbols::Symbols;
 
+const SCREEN_CONTENT_RADIUS: Dp = Dp(16.0);
+
+pub fn screen_app_bar_colors() -> TopAppBarColors {
+    TopAppBarColors {
+        container_color: Color::TRANSPARENT,
+        scrolled_container_color: Color::TRANSPARENT,
+        ..Default::default()
+    }
+}
+
 pub fn toolbar(store: &Rc<Store>, title: String, actions: Vec<View>) -> View {
+    toolbar_with_colors(store, title, actions, TopAppBarColors::default())
+}
+
+pub fn toolbar_with_colors(
+    store: &Rc<Store>,
+    title: String,
+    actions: Vec<View>,
+    colors: TopAppBarColors,
+) -> View {
     let back = store.clone();
     TopAppBar(
         Text(title)
@@ -23,7 +43,51 @@ pub fn toolbar(store: &Rc<Store>, title: String, actions: Vec<View>) -> View {
         None,
         Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
         actions,
-        TopAppBarConfig::default(),
+        TopAppBarConfig {
+            colors,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn screen_content(padding: PaddingValues, round_bottom: bool, body: View) -> View {
+    let bottom = if round_bottom {
+        SCREEN_CONTENT_RADIUS
+    } else {
+        Dp::ZERO
+    };
+    Box(Modifier::new().fill_max_size().padding_values(padding)).child(
+        Box(Modifier::new()
+            .fill_max_size()
+            .clip_rounded_radii([SCREEN_CONTENT_RADIUS, SCREEN_CONTENT_RADIUS, bottom, bottom])
+            .background(theme().colors.background))
+        .child(body),
+    )
+}
+
+pub fn screen_page(bar: View, body: View, bottom: Option<View>) -> View {
+    Scaffold(
+        move |padding| screen_content(padding, false, body.clone()),
+        ScaffoldConfig {
+            top_bar: Some(bar),
+            bottom_bar: bottom,
+            container_color: theme().surface_container,
+            content_color: theme().on_surface,
+            ..Default::default()
+        },
+    )
+}
+
+pub fn screen_progress(visible: bool, key: &str) -> View {
+    use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
+
+    AnimatedVisibility(
+        visible,
+        Box(Modifier::new()
+            .fill_max_width()
+            .padding_values(pad_hv(SCREEN_CONTENT_RADIUS, Dp::ZERO)))
+        .child(WavyProgressIndicator(None, Default::default())),
+        AnimatedVisibilityConfig::with_key(key),
     )
 }
 
@@ -155,9 +219,37 @@ pub fn tabs(
     items: Vec<(String, Option<Symbol>)>,
     select: impl Fn(usize) + 'static,
 ) -> View {
+    tab_row(index, items, select, TabRowConfig::default(), PrimaryTabRow)
+}
+
+pub fn surface_tabs(
+    index: usize,
+    items: Vec<(String, Option<Symbol>)>,
+    select: impl Fn(usize) + 'static,
+    row: fn(usize, Vec<Tab>, TabRowConfig) -> View,
+) -> View {
+    tab_row(
+        index,
+        items,
+        select,
+        TabRowConfig {
+            container_color: Color::TRANSPARENT,
+            ..Default::default()
+        },
+        row,
+    )
+}
+
+fn tab_row(
+    index: usize,
+    items: Vec<(String, Option<Symbol>)>,
+    select: impl Fn(usize) + 'static,
+    config: TabRowConfig,
+    row: fn(usize, Vec<Tab>, TabRowConfig) -> View,
+) -> View {
     let has_icons = items.iter().any(|(_, icon)| icon.is_some());
     let select = Rc::new(select);
-    PrimaryTabRow(
+    row(
         index,
         items
             .into_iter()
@@ -175,7 +267,7 @@ pub fn tabs(
             .collect(),
         TabRowConfig {
             height: Dp(if has_icons { 72.0 } else { 48.0 }),
-            ..Default::default()
+            ..config
         },
     )
 }

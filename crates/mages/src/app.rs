@@ -1,5 +1,6 @@
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use repose_core::prelude::*;
 
@@ -9,6 +10,7 @@ use mages_core::TimelineDiffKind;
 
 use repose_core::RenderContext;
 use repose_material::material3::{SnackbarDuration, show_simple_snackbar};
+use repose_navigation::{TransitionDir, scene::SceneTransitionHost};
 use repose_ui::overlay::SnackbarController;
 use repose_ui::{Box as UiBox, ViewExt, ZStack};
 
@@ -83,6 +85,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     store.set_render_cx(render_cx.clone());
     while let Ok(evt) = store.events.try_recv() {
         match evt {
+            Event::ScheduledFinished(operation, outcome) => {
+                crate::components::scheduled::complete(&store, operation, outcome);
+            }
             Event::Verification(verification) => {
                 store.verification.set(Some(verification));
             }
@@ -92,7 +97,27 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.password.set(String::new());
                 store.status.set(None);
                 store.adding_account.set(false);
+                store.total_unread.set(0);
                 store.reload_accounts();
+                let remembered = store
+                    .accounts
+                    .get()
+                    .into_iter()
+                    .find(|account| account.user_id == user_id)
+                    .map(|account| account.homeserver.clone())
+                    .unwrap_or_default();
+                let homeserver = if remembered.starts_with("http://") || remembered.starts_with("https://") {
+                    remembered
+                } else {
+                    user_id
+                        .split_once(':')
+                        .map(|(_, server)| server.to_owned())
+                        .filter(|server| !server.trim().is_empty())
+                        .unwrap_or(remembered)
+                };
+                if !homeserver.is_empty() {
+                    store.homeserver.set(homeserver);
+                }
                 store.rooms_loading.set(true);
                 store.rooms.set(Vec::new());
                 store.messages.set(Vec::new());
@@ -118,9 +143,19 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::RoomsReset(items) => {
                 store.rooms_loading.set(false);
+                if items.is_empty() && !store.rooms.get().is_empty() && store.offline_banner.get().is_some() {
+                    continue;
+                }
                 let ids: Vec<String> = items.iter().map(|r| r.room_id.clone()).collect();
                 store.rooms.set(items);
                 store.maybe_fetch_room_meta(&ids);
+            }
+            Event::RoomsCached(items) => {
+                if store.rooms.get().is_empty() {
+                    let ids: Vec<String> = items.iter().map(|room| room.room_id.clone()).collect();
+                    store.rooms.set(items);
+                    store.maybe_fetch_room_meta(&ids);
+                }
             }
             Event::RoomListFailed(msg) => {
                 store.rooms_loading.set(false);
@@ -128,6 +163,22 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::TimelineDiff { room_id, diff } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    let arrivals = match &diff {
+                        TimelineDiffKind::Append { values } => values.as_slice(),
+                        TimelineDiffKind::PushBack { value } => std::slice::from_ref(value),
+                        _ => &[],
+                    };
+                    let fired: Vec<mages_core::MessageEvent> = match &diff {
+                        TimelineDiffKind::Append { values }
+                        | TimelineDiffKind::Reset { values } => values.clone(),
+                        TimelineDiffKind::PushBack { value }
+                        | TimelineDiffKind::PushFront { value }
+                        | TimelineDiffKind::UpdateByItemId { value, .. }
+                        | TimelineDiffKind::UpsertByItemId { value, .. } => vec![value.clone()],
+                        _ => Vec::new(),
+                    };
+                    crate::components::scheduled::forget_fired(&store, &fired);
+                    crate::components::scheduled::cancel_on_new_message(&store, &room_id, arrivals);
                     let previous = store
                         .messages
                         .get()
@@ -163,6 +214,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.chat_permissions.set(Some(permissions));
                 }
             }
+            Event::RoomRetention { room_id, max_lifetime_ms } => {
+                if store.active_room.get().as_ref() == Some(&room_id) {
+                    store.room_retention.set_neq(max_lifetime_ms);
+                }
+            }
             Event::TimelineFailed { room_id, message } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
                     store.timeline_loading.set(false);
@@ -171,6 +227,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::LoggedOut => {
                 clear_login_flow(&store);
+                store.total_unread.set(0);
                 store.reload_accounts();
                 store.rooms.set(Vec::new());
                 store.messages.set(Vec::new());
@@ -228,6 +285,28 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::RoomActionFailed(msg) => {
                 show_snackbar(msg);
+            }
+            Event::TotalUnread(count) => store.total_unread.set_neq(count),
+            Event::InvitesBlocked(blocked) => {
+                if store.settings.get().block_invites != blocked {
+                    store.update_settings(|settings| settings.block_invites = blocked);
+                }
+            }
+            Event::MediaPreviews(mode) => {
+                let mode = match mode {
+                    mages_core::MediaPreviewMode::On => crate::settings::MediaPreviewsMode::On,
+                    mages_core::MediaPreviewMode::Private => crate::settings::MediaPreviewsMode::Private,
+                    mages_core::MediaPreviewMode::Off => crate::settings::MediaPreviewsMode::Off,
+                };
+                if store.settings.get().media_previews != mode {
+                    store.update_settings(|settings| settings.media_previews = mode);
+                }
+            }
+            Event::ScheduledRoomOpened { room_id, name } => {
+                store.open_room_named(&room_id, &name, None);
+            }
+            Event::ImagePacksChanged => {
+                let _ = store.commands.send(Command::ListImagePacks { refresh: false });
             }
             Event::ParentSpacesReady(map) => {
                 store.parent_spaces.set(map);
@@ -708,10 +787,32 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     );
     let route = nav.last().cloned().unwrap_or(Route::Rooms);
     let current = screen_for_route(&store, &route);
+    let previous_depth = remember_state_with_key("mages:route-depth", || nav.len());
+    let popped = nav.len() < previous_depth.replace(nav.len());
+    let gesture_committed = popped && repose_core::back::take_committed();
+    let split_panes = split_pane_route(&store, &route);
+    let scene_key = if split_panes {
+        Route::Rooms
+    } else {
+        route.clone()
+    };
+    let base = SceneTransitionHost(
+        "mages",
+        scene_key,
+        if gesture_committed {
+            TransitionDir::None
+        } else if popped {
+            TransitionDir::Pop
+        } else {
+            TransitionDir::Push
+        },
+        AnimationSpec::tween(Duration::from_millis(450), Easing::FastOutSlowIn),
+        current.clone(),
+    );
     let gesture = repose_core::back::gesture();
     let base = if gesture.progress > 0.0 && nav.len() > 1 {
         let previous = screen_for_route(&store, &nav[nav.len() - 2]);
-        let width = Dp(800.0).to_px().0;
+        let width = Dp(get_window_container_width()).to_px().0;
         let dx = match gesture.edge {
             repose_core::back::SwipeEdge::Left => gesture.progress * width,
             repose_core::back::SwipeEdge::Right => -gesture.progress * width,
@@ -721,7 +822,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             UiBox(Modifier::new().fill_max_size().translate(dx, 0.0)).child(current),
         ))
     } else {
-        current
+        base
     };
     match store.call.get() {
         Some(session) => {
@@ -737,15 +838,17 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     }
 }
 
-fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
-    let store = store.clone();
-    let prefs = store.settings.get();
-    if prefs.split_panes
+fn split_pane_route(store: &Store, route: &Route) -> bool {
+    store.settings.get().split_panes
         && window_size_class().is_expanded_width()
         && matches!(route, Route::Rooms | Route::Room { .. })
-    {
+}
+
+fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
+    let store = store.clone();
+    if split_pane_route(&store, route) {
         use repose_ui::{Box, Row, TextStyle, ViewExt};
-        let percent = prefs.split_room_list_percent.clamp(15, 50) as f32;
+        let percent = store.settings.get().split_room_list_percent.clamp(15, 50) as f32;
         let pane = |w| {
             Modifier::new()
                 .weight(w)

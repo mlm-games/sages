@@ -114,6 +114,9 @@ pub struct MessageEvent {
     pub call_declined: bool,
     pub live_location: Option<LiveLocationEvent>,
     pub raw_json: Option<String>,
+    /// MSC4140 delay ID carried in `unsigned` when a delayed event fires.
+    #[serde(default)]
+    pub delay_id: Option<String>,
     pub shield: Option<MessageShield>,
     pub send_failure: Option<SendFailureReason>,
     pub utd: Option<UtdInfo>,
@@ -561,6 +564,8 @@ pub struct RoomActionState {
     pub video_call: ActionAvailability,
     pub send_message: ActionAvailability,
     pub send_reaction: ActionAvailability,
+    #[serde(default)]
+    pub can_mention_room: bool,
     pub edit_name: ActionAvailability,
     pub edit_topic: ActionAvailability,
     pub edit_avatar: ActionAvailability,
@@ -781,6 +786,13 @@ pub struct RoomHeroInfo {
 pub struct ProfileField {
     pub name: String,
     pub value: String,
+}
+
+#[derive(Clone, Default)]
+pub struct ProfileDetails {
+    pub pronouns: Vec<String>,
+    pub bio: Option<String>,
+    pub status: Option<String>,
 }
 
 /// MSC2666: rooms the local user and another user are both joined to.

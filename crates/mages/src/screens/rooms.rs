@@ -6,9 +6,9 @@ use repose_core::{FontWeight, PaddingValues};
 use repose_material::Icon;
 use repose_material::material3::{
     Button, ButtonConfig, DialogState, DropdownMenu, DropdownMenuConfig, DropdownMenuEntry,
-    DropdownMenuItem, ExtendedFAB, FABConfig, FilterChip, LinearProgressIndicator,
-    LinearProgressIndicatorConfig, MenuState, OutlinedTextField, OutlinedTextFieldConfig, Scaffold,
-    ScaffoldConfig, SheetState, TopAppBar, TopAppBarColors, TopAppBarConfig,
+    DropdownMenuItem, ExtendedFAB, FABConfig, FilterChip, MenuState, OutlinedTextField,
+    OutlinedTextFieldConfig, Scaffold, ScaffoldConfig, SheetState, TopAppBar, TopAppBarColors,
+    TopAppBarConfig,
 };
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
@@ -143,6 +143,7 @@ fn group_rooms(
         RoomTypeFilter::Groups => list.retain(|r| !r.is_dm),
         RoomTypeFilter::Dms => list.retain(|r| r.is_dm),
         RoomTypeFilter::Invites => list.retain(|r| r.is_invited),
+        RoomTypeFilter::SendLater => list.clear(),
     }
 
     let filter_invites: Vec<RoomListEntry> =
@@ -329,6 +330,7 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
     let is_loading = store.rooms_loading.get();
     let search = store.room_search.get();
     let unread_only = store.unread_only.get();
+    let scheduled = crate::components::scheduled::active_entries(&store);
     let type_filter = store.type_filter.get();
     let selection_mode = store.selection_mode.get();
     let selected = Rc::new(store.selected_rooms.get());
@@ -351,7 +353,11 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         unread_only,
         type_filter,
     );
-    let has_any = grouped.has_any;
+    let has_any = if type_filter == RoomTypeFilter::SendLater {
+        !scheduled.is_empty()
+    } else {
+        grouped.has_any
+    };
     let invite_count = grouped.invites.len();
     let selectable_ids: Vec<String> = grouped
         .favourites
@@ -369,8 +375,6 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
     } else {
         rooms_top_bar(
             store.clone(),
-            offline.clone(),
-            is_loading && !rooms.is_empty(),
             search.clone(),
             unread_only,
             type_filter,
@@ -380,19 +384,17 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
             unread_dms_count,
             spaces_unread_count,
             invite_count,
+            scheduled.len(),
             settings.show_switch_account_button,
         )
     };
 
     let fab_visible = {
         let first = scroll_visible.get().0;
-        let unread_first = grouped
-            .favourites
-            .first()
-            .or(grouped.normal.first())
-            .map(unread_marker_count)
-            .unwrap_or(0)
-            > 0;
+        let unread_first = [grouped.favourites.first(), grouped.normal.first()]
+            .into_iter()
+            .flatten()
+            .any(|room| unread_marker_count(room) > 0);
         first > 2 && unread_first
     };
     let fab: View = ExtendedFAB(
@@ -419,11 +421,21 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         },
     );
 
+    let offline_message = offline.as_ref().and_then(|state| match state {
+        ConnectionState::Disconnected => Some(l10n::text("no_connection")),
+        ConnectionState::Connecting => Some(l10n::text("connecting")),
+        ConnectionState::Reconnecting { .. } => Some(l10n::text("reconnecting")),
+        ConnectionState::Connected | ConnectionState::Syncing => None,
+    });
+    let offline_banner = status_banner(offline_message, BannerType::Offline);
+    let progress = super::layout::screen_progress(is_loading, "rooms_loading_indicator");
     let scaffold_store = store.clone();
     let scaffold = Scaffold(
         move |padding: PaddingValues| -> View {
             let store = scaffold_store.clone();
-            let body: View = if is_loading && rooms.is_empty() {
+            let body: View = if type_filter == RoomTypeFilter::SendLater {
+                crate::components::scheduled::list_view(&store, &scheduled)
+            } else if is_loading && rooms.is_empty() {
                 shimmer_list(8)
             } else if !has_any && offline.is_some() {
                 empty_state(
@@ -539,7 +551,12 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                     },
                     LazyColumnConfig {
                         state: scroll.clone(),
-                        modifier: Modifier::new().fill_max_size(),
+                        modifier: crate::components::core::mouse_drag_scroll(
+                            Modifier::new().fill_max_size(),
+                            scroll.clone(),
+                            store.settings.get().drag_to_scroll,
+                            false,
+                        ),
                         content_padding: PaddingValues {
                             left: Dp::ZERO,
                             right: Dp::ZERO,
@@ -550,9 +567,19 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                     },
                 )
             };
-            Box(Modifier::new().fill_max_size().padding_values(padding)).child(body)
+            super::layout::screen_content(
+                padding,
+                false,
+                Column(Modifier::new().fill_max_size()).child((
+                    offline_banner.clone(),
+                    progress.clone(),
+                    Box(Modifier::new().weight(1.0)).child(body),
+                )),
+            )
         },
         ScaffoldConfig {
+            container_color: th.surface_container,
+            content_color: th.on_surface,
             top_bar: Some(top_bar),
             floating_action_button: Some(fab),
             modifier: Modifier::new().fill_max_size(),
@@ -923,8 +950,6 @@ fn selection_top_bar(store: Rc<Store>, selected_count: usize, selectable_ids: Ve
 
 fn rooms_top_bar(
     store: Rc<Store>,
-    offline: Option<ConnectionState>,
-    is_loading: bool,
     search: String,
     unread_only: bool,
     type_filter: RoomTypeFilter,
@@ -934,14 +959,27 @@ fn rooms_top_bar(
     unread_dms_count: u64,
     spaces_unread_count: u64,
     invite_count: usize,
+    scheduled_count: usize,
     show_switch_account: bool,
 ) -> View {
     let th = theme();
-    let title = Text(l10n::text("rooms"))
+    let mut title = Text(l10n::text("rooms"))
         .size(th.typography.title_large)
         .font_weight(FontWeight::SEMI_BOLD)
         .max_lines(1)
         .overflow_ellipsize();
+    let total_unread = store.total_unread.get();
+    if total_unread > 0 {
+        let cap = theme::limits::UNREAD_BADGE_CAP;
+        let count = if total_unread > cap { format!("{cap}+") } else { total_unread.to_string() };
+        title = Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER)).child((
+            title,
+            repose_material::material3::Badge(
+                Some(Text(count).size(th.typography.label_small)),
+                Default::default(),
+            ),
+        ));
+    }
 
     let mut actions: Vec<View> = Vec::new();
 
@@ -1012,31 +1050,9 @@ fn rooms_top_bar(
         actions,
         TopAppBarConfig {
             modifier: Modifier::new().fill_max_width(),
+            colors: super::layout::screen_app_bar_colors(),
             ..Default::default()
         },
-    );
-
-    let offline_message = offline
-        .as_ref()
-        .map(|state| match state {
-            ConnectionState::Disconnected => l10n::text("no_connection"),
-            ConnectionState::Connecting => l10n::text("connecting"),
-            ConnectionState::Reconnecting { .. } => l10n::text("reconnecting"),
-            ConnectionState::Connected | ConnectionState::Syncing => String::new(),
-        })
-        .filter(|m| !m.is_empty());
-    let offline_banner = status_banner(offline_message, BannerType::Offline);
-
-    let progress = AnimatedVisibility(
-        is_loading,
-        LinearProgressIndicator(
-            None,
-            LinearProgressIndicatorConfig {
-                modifier: Modifier::new().fill_max_width(),
-                ..Default::default()
-            },
-        ),
-        AnimatedVisibilityConfig::with_key("rooms_loading_indicator"),
     );
 
     let search_field = OutlinedTextField(
@@ -1051,7 +1067,7 @@ fn rooms_top_bar(
             center_placeholder_when_empty: true,
             shape_radius: Some(th.shapes.large),
             single_line: true,
-            leading_icon: Some(Icon(Symbols::search).size(Sp(20.0))),
+            leading_icon: Some(Icon(Symbols::search).size(Sp(24.0))),
             trailing_icon: (!search.is_empty()).then(|| {
                 let clear = store.clone();
                 repose_material::material3::IconButton(
@@ -1081,19 +1097,7 @@ fn rooms_top_bar(
         }
     });
 
-    let scroll = HorizontalScrollArea(
-        Modifier::new().fill_max_width().height(Dp(48.0)),
-        remember_with_key(
-            "rooms_filter_scroll",
-            repose_core::scroll::HorizontalScrollState::new,
-        ),
-        Row(Modifier::new()
-            .padding_values(crate::components::core::pad_hv(
-                theme::spacing::LG,
-                theme::spacing::XS,
-            ))
-            .gap(theme::spacing::SM))
-        .child((
+    let mut filters = vec![
             filter_chip(
                 with_count(l10n::text("unread_only"), unread_chat_count),
                 include_unread_only,
@@ -1146,7 +1150,30 @@ fn rooms_top_bar(
                     Rc::new(move || f(RoomTypeFilter::Favourites))
                 },
             ),
-        )),
+    ];
+    if scheduled_count > 0 {
+        filters.push(FilterChip(
+            type_filter == RoomTypeFilter::SendLater,
+            move || set_filter(RoomTypeFilter::SendLater),
+            Text(with_count(l10n::text("send_later"), scheduled_count as u64)),
+            Some(Icon(Symbols::schedule).size(Sp(18.0))),
+            None,
+            Default::default(),
+        ));
+    }
+    let scroll = HorizontalScrollArea(
+        Modifier::new().fill_max_width().height(Dp(48.0)),
+        remember_with_key(
+            "rooms_filter_scroll",
+            repose_core::scroll::HorizontalScrollState::new,
+        ),
+        Row(Modifier::new()
+            .padding_values(crate::components::core::pad_hv(
+                theme::spacing::LG,
+                theme::spacing::XS,
+            ))
+            .gap(theme::spacing::SM))
+        .with_children(filters),
     );
 
     let field =
@@ -1157,11 +1184,5 @@ fn rooms_top_bar(
                 theme::spacing::SM,
             )))
         .child(search_field);
-    Column(Modifier::new().fill_max_width()).child((
-        app_bar,
-        offline_banner,
-        progress,
-        field,
-        scroll,
-    ))
+    Column(Modifier::new().fill_max_width()).child((app_bar, field, scroll))
 }

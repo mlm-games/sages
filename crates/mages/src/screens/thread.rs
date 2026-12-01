@@ -2,15 +2,16 @@ use mages_core::MessageEvent;
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
-    DialogState, ExtendedFAB, FABConfig, SheetState, TextButton, TopAppBar, TopAppBarConfig,
+    DialogState, ExtendedFAB, FABConfig, Scaffold, ScaffoldConfig, SheetState, TextButton,
+    TopAppBar, TopAppBarConfig,
 };
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
 };
-use repose_ui::lazy::LazyColumn;
+use repose_ui::lazy::MeasuredLazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::*;
-use std::{cell::RefCell, collections::HashMap, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use super::timeline::message_row;
 use crate::components::avatar::avatar;
@@ -165,11 +166,14 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     });
     items.reverse();
     let list = remember_with_key(format!("thread:list:{root_id:?}"), LazyColumnState::new);
-    let list_visible = list.visible_range_signal();
-    let heights = remember_with_key(
-        format!("thread:heights:{root_id:?}"),
-        RefCell::<HashMap<u64, f32>>::default,
-    );
+    let first_item = list.first_visible_item();
+    let near_bottom = first_item.is_none_or(|(index, offset)| {
+        if index == 0 {
+            offset >= -Dp(8.0).to_px().0.round()
+        } else {
+            index <= 3
+        }
+    });
     let focus_index = focused
         .as_ref()
         .and_then(|id| items.iter().position(|m| &m.event_id == id));
@@ -200,6 +204,8 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         (room_id.as_ref(), root_id.as_ref(), items.first())
         && store.settings.get().auto_mark_read_trigger
             == crate::settings::AutoMarkReadTrigger::WhileOpen
+        && near_bottom
+        && focused.is_none()
         && &latest.event_id != root
         && !latest.event_id.is_empty()
         && *read.borrow() != latest.event_id
@@ -214,18 +220,9 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     }
     let grouped_items = items.clone();
     let root_for_rows = root_id.clone();
-    let sizes = heights.clone();
     let render = store.clone();
-    let root_height_key = root_for_rows.clone();
-    let thread = LazyColumn(
+    let thread = MeasuredLazyColumn(
         items.clone(),
-        move |m: &MessageEvent| {
-            if root_height_key.as_ref() == Some(&m.event_id) {
-                240.0 + if m.attachment.is_some() { 180.0 } else { 0.0 }
-            } else {
-                sizes.borrow().get(&key(m)).copied().unwrap_or(80.0)
-            }
-        },
         key,
         move |m: MessageEvent, index: usize| {
             let mine = me.as_deref() == Some(m.sender.as_str());
@@ -235,29 +232,21 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                     && m.timestamp_ms >= p.timestamp_ms
                     && m.timestamp_ms - p.timestamp_ms < 300_000
             });
-            let h = heights.clone();
-            let k = key(&m);
-            let bubble = message_row(render.clone(), &m, mine, grouped_prev, false);
-            let content = if root_for_rows.as_ref() == Some(&m.event_id) {
+            let bubble = message_row(render.clone(), &m, mine, grouped_prev, false, None);
+            if root_for_rows.as_ref() == Some(&m.event_id) {
                 thread_root_card(render.clone(), &m, bubble)
             } else {
                 bubble
-            };
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .flex_shrink(0.0)
-                    .on_size_changed(move |size| {
-                        if size.y > 0.0 && h.borrow_mut().insert(k, size.y) != Some(size.y) {
-                            repose_core::request_frame();
-                        }
-                    }),
-            )
-            .child(content)
+            }
         },
         LazyColumnConfig {
             state: list.clone(),
-            modifier: Modifier::new().fill_max_size(),
+            modifier: crate::components::core::mouse_drag_scroll(
+                Modifier::new().fill_max_size(),
+                list.clone(),
+                store.settings.get().drag_to_scroll,
+                true,
+            ),
             reverse_layout: true,
             content_padding: repose_core::PaddingValues {
                 bottom: Dp(20.0),
@@ -324,39 +313,25 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             Box(Modifier::new()),
         )
     };
-    let column = Column(Modifier::new().fill_max_size()).child((
-        bar,
-        ZStack(
-            Modifier::new()
-                .fill_max_width()
-                .weight(1.0)
-                .min_height(Dp::ZERO)
-                .clip_to_bounds(),
-        )
-        .child(thread),
-        composer,
-    ));
     let fab_theme = theme();
     let fab_list = list.clone();
     let fab = ExtendedFAB(
         Some(Icon(Symbols::keyboard_arrow_down).size(Sp(24.0))),
         l10n::text("latest"),
-        move || fab_list.animate_scroll_to_item(0, -Dp(8.0).to_px().0),
+        move || fab_list.animate_scroll_to_item(0, 0.0),
         FABConfig {
             container_color: fab_theme.primary_container,
             content_color: fab_theme.on_primary_container,
             ..Default::default()
         },
     );
-    let fab_overlay = Column(
-        Modifier::new()
-            .absolute()
-            .offset_right(Dp(16.0))
-            .offset_bottom(Dp(16.0))
-            .align_items(AlignItems::END),
-    )
-    .child(AnimatedVisibility(
-        list_visible.get().1 < items.len() && items.len() > 5,
+    let fab = AnimatedVisibility(
+        !near_bottom
+            && items
+                .iter()
+                .filter(|event| Some(&event.event_id) != root_id.as_ref())
+                .count()
+                > 5,
         fab,
         AnimatedVisibilityConfig {
             key: "thread:scroll-fab".into(),
@@ -364,10 +339,24 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             exit: ExitTransition::FadeOut,
             ..Default::default()
         },
-    ));
+    );
+    let column = Scaffold(
+        move |padding| {
+            Box(Modifier::new()
+                .fill_max_size()
+                .padding_values(padding)
+                .clip_to_bounds())
+            .child(thread.clone())
+        },
+        ScaffoldConfig {
+            top_bar: Some(bar),
+            bottom_bar: Some(composer),
+            floating_action_button: Some(fab),
+            ..Default::default()
+        },
+    );
     ZStack(Modifier::new().fill_max_size()).with_children(vec![
         column,
-        fab_overlay,
         selection_dialog,
         message_action_sheet(store.clone(), actions),
         crate::components::message_sheets::room_member_sheet(store.clone()),

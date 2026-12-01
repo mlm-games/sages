@@ -74,7 +74,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             })
             .count(),
     ];
-    let tab_view = tabs(
+    let tab_view = surface_tabs(
         current,
         tab_values
             .iter()
@@ -93,6 +93,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             let t = tab.clone();
             move |i| t.set(i)
         },
+        SecondaryTabRow,
     );
     let filtered: Vec<MessageEvent> = events
         .into_iter()
@@ -106,22 +107,15 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             }
         })
         .collect();
-    let body: View = if chosen == Tab::Images || chosen == Tab::Videos {
-        if filtered.is_empty() {
-            return page(
-                rows(vec![
-                    toolbar(&store, l10n::text("media_files"), vec![]),
-                    tab_view,
-                ]),
-                crate::components::core::empty_state(
-                    Icon(Symbols::image).size(Sp(48.0)),
-                    l10n::text("no_media_found"),
-                    None,
-                    None,
-                ),
-                None,
-            );
-        }
+    let shows_thumbnails = matches!(chosen, Tab::Images | Tab::Videos);
+    let body: View = if shows_thumbnails && filtered.is_empty() {
+        crate::components::core::empty_state(
+            Icon(Symbols::image).size(Sp(48.0)),
+            l10n::text("no_media_found"),
+            None,
+            None,
+        )
+    } else if shows_thumbnails {
         let cols = 3;
         let items = filtered.clone();
         let s = store.clone();
@@ -293,7 +287,12 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         ));
     }
     let bar = if selection.is_empty() {
-        toolbar(&store, l10n::text("media_files"), vec![])
+        toolbar_with_colors(
+            &store,
+            l10n::text("media_files"),
+            vec![],
+            screen_app_bar_colors(),
+        )
     } else {
         TopAppBar(
             Text(l10n::text_count("n_selected", selection.len() as u64)),
@@ -303,7 +302,10 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                 move || s.set(Vec::new())
             })),
             vec![],
-            Default::default(),
+            TopAppBarConfig {
+                colors: screen_app_bar_colors(),
+                ..Default::default()
+            },
         )
     };
     let action_bar = if bar_actions.is_empty() {
@@ -318,7 +320,14 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         .with_children(bar_actions)
     };
     ZStack(Modifier::new().fill_max_size()).with_children(vec![
-        page(rows(vec![bar, tab_view, action_bar]), body, None),
+        screen_page(
+            bar,
+            Column(Modifier::new().fill_max_size()).child((
+                tab_view,
+                Box(Modifier::new().weight(1.0)).child(body),
+            )),
+            Some(action_bar),
+        ),
         crate::components::image_viewer::image_viewer(
             store.clone(),
             viewer_state,

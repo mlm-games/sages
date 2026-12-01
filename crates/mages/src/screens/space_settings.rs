@@ -136,12 +136,6 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         .unwrap_or_default();
     let mode = members_and_mode.as_ref().and_then(|data| data.1.as_ref());
     let mut items = Vec::new();
-    if busy || store.room_info_loading.get() {
-        items.push(LinearProgressIndicator(
-            None,
-            LinearProgressIndicatorConfig::default(),
-        ));
-    }
     if let Some(profile) = profile {
         let picture = avatar(
             &store,
@@ -449,9 +443,13 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         ));
     }
 
-    let mut content = page(
+    let mut content = screen_page(
         bar,
-        scrolling(&format!("space:settings:{space_id}"), rows(items)),
+        Column(Modifier::new().fill_max_size()).child((
+            screen_progress(busy || store.room_info_loading.get(), "space-settings:progress"),
+            Box(Modifier::new().weight(1.0))
+                .child(scrolling(&format!("space:settings:{space_id}"), rows(items))),
+        )),
         None,
     );
     let Some(action) = current.get() else {

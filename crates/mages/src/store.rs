@@ -121,6 +121,7 @@ pub enum RoomTypeFilter {
     Groups,
     Dms,
     Invites,
+    SendLater,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -152,6 +153,10 @@ pub enum Command {
         matches: bool,
     },
     SessionJob(crate::request::SessionJob),
+    Scheduled(crate::components::scheduled::Operation),
+    OpenScheduledRoom { room_id: String, fallback: String },
+    SetInviteBlocking(bool),
+    SetMediaPreviews(mages_core::MediaPreviewMode),
     ProbeHomeserver {
         homeserver: String,
         generation: u64,
@@ -186,6 +191,7 @@ pub enum Command {
         room_id: String,
         body: String,
     },
+    LocalThumbnail { key: String, path: String },
     LoadImage {
         key: String,
         mxc: String,
@@ -509,6 +515,7 @@ pub enum Command {
 }
 
 pub enum Event {
+    ScheduledFinished(crate::components::scheduled::Operation, crate::components::scheduled::Outcome),
     Verification(Verification),
     Connected {
         user_id: String,
@@ -518,6 +525,7 @@ pub enum Event {
     HomeserverDetails(HomeserverLoginDetails),
     HomeserverProbeFailed(String),
     RoomsReset(Vec<RoomListEntry>),
+    RoomsCached(Vec<RoomListEntry>),
     RoomListFailed(String),
     TimelineDiff {
         room_id: String,
@@ -528,6 +536,7 @@ pub enum Event {
         message: String,
     },
     ChatPermissionsReady(mages_core::RoomActionState),
+    RoomRetention { room_id: String, max_lifetime_ms: Option<u64> },
     ThreadUnread(std::collections::HashMap<String, ThreadUnreadCount>),
     LoggedOut,
     ImageLoaded {
@@ -545,6 +554,11 @@ pub enum Event {
     QrSyncingSecrets,
     QrFailed(String),
     SyncStateChanged(ConnectionState),
+    TotalUnread(u64),
+    InvitesBlocked(bool),
+    MediaPreviews(mages_core::MediaPreviewMode),
+    ImagePacksChanged,
+    ScheduledRoomOpened { room_id: String, name: String },
     RoomActionFailed(String),
     ParentSpacesReady(std::collections::HashMap<String, Vec<SpaceParentInfo>>),
     RoomHeroesReady(std::collections::HashMap<String, Vec<RoomHeroInfo>>),
@@ -719,6 +733,7 @@ pub struct AttachmentUi {
     pub file_name: String,
     pub mime: String,
     pub size_bytes: u64,
+    pub preview_key: String,
     pub as_sticker: bool,
 }
 
@@ -1054,6 +1069,9 @@ pub struct Store {
     pub active_room: Signal<Option<String>>,
     pub active_room_name: Signal<String>,
     pub message_text: Signal<String>,
+    pub scheduled_edit: Signal<Option<crate::components::scheduled::Entry>>,
+    pub scheduled_pending: Signal<std::collections::HashSet<String>>,
+    pub total_unread: Signal<u64>,
     pub typing_users: Signal<Vec<String>>,
     pub live_location: Signal<Vec<mages_core::LiveLocationShareInfo>>,
     pub reply_to: Signal<Option<MessageEvent>>,
@@ -1064,6 +1082,7 @@ pub struct Store {
     pub poll_editor: Signal<Option<crate::components::poll::PollEditor>>,
     pub timeline_loading: Signal<bool>,
     pub chat_permissions: Signal<Option<mages_core::RoomActionState>>,
+    pub room_retention: Signal<Option<u64>>,
     pub timeline_error: Signal<Option<String>>,
     pub revealed_media: Signal<std::collections::HashSet<String>>,
     pub thread_root_id: Signal<Option<String>>,
@@ -1211,6 +1230,9 @@ impl Store {
             active_room: signal(None),
             active_room_name: signal(String::new()),
             message_text: signal(String::new()),
+            scheduled_edit: signal(None),
+            scheduled_pending: signal(std::collections::HashSet::new()),
+            total_unread: signal(0),
             typing_users: signal(Vec::new()),
             live_location: signal(Vec::new()),
             reply_to: signal(None),
@@ -1221,6 +1243,7 @@ impl Store {
             poll_editor: signal(None),
             timeline_loading: signal(false),
             chat_permissions: signal(None),
+            room_retention: signal(None),
             timeline_error: signal(None),
             revealed_media: signal(Default::default()),
             thread_root_id: signal(None),
@@ -1649,6 +1672,15 @@ impl Store {
 
     pub fn add_attachment(&self, attachment: crate::store::AttachmentUi) {
         let mut attachments = self.attachments.get();
+        if !attachment.as_sticker && (attachment.mime.starts_with("image/") || attachment.mime.starts_with("video/"))
+            && self.image_handle(&attachment.preview_key).is_none()
+            && self.image_pending.borrow_mut().insert(attachment.preview_key.clone())
+        {
+            let _ = self.commands.send(Command::LocalThumbnail {
+                key: attachment.preview_key.clone(),
+                path: attachment.path.clone(),
+            });
+        }
         attachments.push(attachment);
         self.attachments.set(attachments);
     }
@@ -1665,12 +1697,39 @@ impl Store {
         self.submit_composer(room_id, Some(root_event_id));
     }
 
+    pub fn begin_message_edit(&self, event: mages_core::MessageEvent) {
+        self.scheduled_edit.set(None);
+        self.reply_to.set(None);
+        self.message_text.set(crate::components::markdown::edit_draft(&event));
+        self.editing.set(Some(event));
+    }
+
+    pub fn begin_scheduled_edit(&self, entry: crate::components::scheduled::Entry) {
+        self.editing.set(None);
+        self.reply_to.set(None);
+        self.message_text.set(entry.draft().to_owned());
+        self.scheduled_edit.set(Some(entry));
+    }
+
+    pub fn clear_scheduled_edit(&self) {
+        self.scheduled_edit.set(None);
+        self.message_text.set(String::new());
+    }
+
     pub fn send_composer(&self, room_id: &str) {
         self.submit_composer(room_id, None);
     }
 
     fn submit_composer(&self, room_id: &str, thread_root: Option<&str>) {
         let draft = self.message_text.get();
+        if thread_root.is_none()
+            && self.editing.get().is_none()
+            && self.attachments.get().is_empty()
+            && self.settings.get().enable_slash_commands
+            && crate::components::scheduled::handle_command(self, room_id, &draft)
+        {
+            return;
+        }
         let mut draft = draft.trim().to_owned();
         if self.settings.get().enable_slash_commands
             && let Some(rest) = draft.strip_prefix("/shrug")
@@ -2005,6 +2064,7 @@ impl Store {
         self.thread_loading.set(true);
         self.thread_next_batch.set(None);
         self.message_text.set(String::new());
+        self.scheduled_edit.set(None);
         self.reply_to.set(None);
         self.editing.set(None);
         let _ = self.commands.send(Command::OpenThread {
@@ -2043,6 +2103,17 @@ impl Store {
     }
 
     pub fn open_room(&self, room_id: &str, event_id: Option<String>) {
+        let name = self
+            .rooms
+            .get()
+            .iter()
+            .find(|room| room.room_id == room_id)
+            .map(|room| room.name.clone())
+            .unwrap_or_else(|| room_id.to_string());
+        self.open_room_named(room_id, &name, event_id);
+    }
+
+    pub fn open_room_named(&self, room_id: &str, name: &str, event_id: Option<String>) {
         if let Some(previous) = self
             .active_room
             .get()
@@ -2052,15 +2123,9 @@ impl Store {
         {
             self.mark_room_read(&previous);
         }
-        let name = self
-            .rooms
-            .get()
-            .iter()
-            .find(|r| r.room_id == room_id)
-            .map(|r| r.name.clone())
-            .unwrap_or_else(|| room_id.to_string());
-        self.active_room_name.set(name.clone());
+        self.active_room_name.set(name.to_owned());
         self.message_text.set(String::new());
+        self.scheduled_edit.set(None);
         self.viewer_event_id.set(None);
         self.sticker_picker_open.set(false);
         self.messages.set(Vec::new());
@@ -2090,7 +2155,7 @@ impl Store {
         self.last_read_ts.set(None);
         let route = Route::Room {
             room_id: room_id.to_string(),
-            name,
+            name: name.to_owned(),
             event_id,
         };
         let mut stack = self.nav.get();
@@ -2103,6 +2168,7 @@ impl Store {
         }
         self.nav.set(stack);
         self.chat_permissions.set(None);
+        self.room_retention.set(None);
         self.reload_room_timeline(room_id);
         let _ = self.commands.send(Command::LoadChatPermissions {
             room_id: room_id.to_owned(),
@@ -2321,13 +2387,21 @@ fn start_sync_state(core: &Arc<CoreClient>, tx: &EventSender, guard: SessionGuar
     let core = core.clone();
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<SyncStateUpdate>();
     let spawn_guard = guard.clone();
+    let account_updates = upd_tx.clone();
     tokio::spawn(async move {
-        run_sync_state(core, upd_tx, spawn_guard).await;
+        tokio::join!(
+            run_sync_state(core.clone(), upd_tx, spawn_guard.clone()),
+            mages_core::driver::run_account_data(core, account_updates, spawn_guard),
+        );
     });
     start_forwarder(
         upd_rx,
         |upd| match upd {
             SyncStateUpdate::State(state) => Event::SyncStateChanged(state),
+            SyncStateUpdate::TotalUnread(count) => Event::TotalUnread(count),
+            SyncStateUpdate::InvitesBlocked(blocked) => Event::InvitesBlocked(blocked),
+            SyncStateUpdate::MediaPreviews(mode) => Event::MediaPreviews(mode),
+            SyncStateUpdate::ImagePacksChanged => Event::ImagePacksChanged,
         },
         tx.clone(),
         guard,
@@ -2349,6 +2423,7 @@ fn start_room_list(
     start_forwarder(
         upd_rx,
         |upd| match upd {
+            RoomListUpdate::Cached(items) => Event::RoomsCached(items),
             RoomListUpdate::Reset(items) => Event::RoomsReset(items),
             RoomListUpdate::Error(msg) => Event::RoomListFailed(msg),
         },
@@ -2357,23 +2432,41 @@ fn start_room_list(
     );
 }
 
-fn start_live_location(
+fn start_room_observers(
     core: &Arc<CoreClient>,
     room_id: String,
     tx: &EventSender,
     guard: SessionGuard,
 ) -> tokio::task::JoinHandle<()> {
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<LiveLocationUpdate>();
+    let (policy_tx, policy_rx) = crossbeam_channel::unbounded();
     let core2 = core.clone();
     let forward_guard = guard.clone();
+    let policy_room = room_id.clone();
+    let receive_room = room_id.clone();
     let task = tokio::spawn(async move {
-        mages_core::driver::run_live_location(core2, room_id, upd_tx, guard).await;
+        tokio::join!(
+            mages_core::driver::run_live_location(core2.clone(), room_id, upd_tx, guard.clone()),
+            mages_core::driver::run_room_policy(core2, &policy_room, policy_tx, guard),
+        );
     });
     start_forwarder(
         upd_rx,
         |upd| Event::LiveLocationShares {
             room_id: upd.room_id,
             shares: upd.shares,
+        },
+        tx.clone(),
+        forward_guard.clone(),
+    );
+    start_forwarder(
+        policy_rx,
+        move |update| match update {
+            mages_core::driver::RoomPolicyUpdate::Permissions(permissions) => Event::ChatPermissionsReady(permissions),
+            mages_core::driver::RoomPolicyUpdate::Retention(max_lifetime_ms) => Event::RoomRetention {
+                room_id: receive_room.clone(),
+                max_lifetime_ms,
+            },
         },
         tx.clone(),
         forward_guard,
@@ -2501,12 +2594,12 @@ fn finish_login_account(
     mages_core::spawn_session_supervision(core.clone(), store_dir.to_path_buf());
     let c = core.clone();
     tokio::spawn(async move { c.ensure_sync_active().await });
-    start_sync_state(core, tx, guard.clone());
-    start_room_list(core, store_dir.to_path_buf(), tx, guard.clone());
     let _ = tx.send(Event::Connected {
         user_id: user_id.clone(),
         restored: false,
     });
+    start_sync_state(core, tx, guard.clone());
+    start_room_list(core, store_dir.to_path_buf(), tx, guard.clone());
     (core.clone(), guard)
 }
 
@@ -2533,12 +2626,12 @@ async fn restore_active(
                 let guard = begin_session(generation);
                 mages_core::spawn_session_supervision(core.clone(), store_dir.clone());
                 core.ensure_sync_active().await;
-                start_sync_state(&core, tx, guard.clone());
-                start_room_list(&core, store_dir, tx, guard.clone());
                 let _ = tx.send(Event::Connected {
                     user_id,
                     restored: true,
                 });
+                start_sync_state(&core, tx, guard.clone());
+                start_room_list(&core, store_dir, tx, guard.clone());
                 Some((active, core, guard))
             }
             mages_core::RestoreOutcome::NoSession => None,
@@ -2774,7 +2867,7 @@ async fn background(
     let mut session_guard: Option<SessionGuard> = restored.as_ref().map(|(_, _, g)| g.clone());
     let mut session: Option<(String, Arc<CoreClient>)> = restored.map(|(id, core, _)| (id, core));
     let mut thread_task: Option<tokio::task::JoinHandle<()>> = None;
-    let mut live_task: Option<tokio::task::JoinHandle<()>> = None;
+    let mut room_observers_task: Option<tokio::task::JoinHandle<()>> = None;
     let mut timeline_tasks: Option<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>)> =
         None;
     let mut qr_session: Option<(String, QrLoginSession)> = None;
@@ -2832,6 +2925,61 @@ async fn background(
                 }
             }
             Command::SessionJob(job) => job(session.as_ref().map(|(_, core)| core.clone())),
+            Command::OpenScheduledRoom { room_id, fallback } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx = tx.clone();
+                    tokio::spawn(async move {
+                        let name = core
+                            .room_profile(room_id.clone())
+                            .await
+                            .ok()
+                            .flatten()
+                            .and_then(|profile| (!profile.name.trim().is_empty()).then_some(profile.name))
+                            .unwrap_or(fallback);
+                        let _ = tx.send(Event::ScheduledRoomOpened { room_id, name });
+                    });
+                }
+            }
+            Command::Scheduled(operation) => {
+                let core = session
+                    .as_ref()
+                    .filter(|(account, _)| account == &operation.account)
+                    .map(|(_, core)| core.clone());
+                let tx = tx.clone();
+                tokio::spawn(async move {
+                    let outcome = operation.execute(core.as_deref()).await;
+                    let _ = tx.send(Event::ScheduledFinished(operation, outcome));
+                });
+            }
+            Command::SetInviteBlocking(blocked) => {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        let result = core.set_invite_blocked(blocked).await;
+                        if guard.is_current() {
+                            let _ = tx.send(match result {
+                                Ok(()) => Event::InvitesBlocked(blocked),
+                                Err(error) => Event::RoomActionFailed(error.to_string()),
+                            });
+                        }
+                    });
+                }
+            }
+            Command::SetMediaPreviews(mode) => {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        let result = core.set_media_preview_config(mode).await;
+                        if guard.is_current() {
+                            let _ = tx.send(match result {
+                                Ok(()) => Event::MediaPreviews(mode),
+                                Err(error) => Event::RoomActionFailed(error.to_string()),
+                            });
+                        }
+                    });
+                }
+            }
             Command::ProbeHomeserver {
                 homeserver,
                 generation,
@@ -3236,15 +3384,14 @@ async fn background(
                     timeline.abort();
                     typing.abort();
                 }
-                if let Some(task) = live_task.take() {
+                if let Some(task) = room_observers_task.take() {
                     task.abort();
                 }
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let timeline = start_timeline(core, room_id.clone(), &tx, guard.clone());
                     let typing = start_typing(core, room_id.clone(), &tx, guard.clone());
-                    let live = start_live_location(core, room_id, &tx, guard.clone());
+                    room_observers_task = Some(start_room_observers(core, room_id, &tx, guard.clone()));
                     timeline_tasks = Some((timeline, typing));
-                    live_task = Some(live);
                 } else {
                     let _ = tx.send(Event::TimelineFailed {
                         room_id,
@@ -3262,6 +3409,16 @@ async fn background(
                         }
                     });
                 }
+            }
+            Command::LocalThumbnail { key, path } => {
+                let tx = tx.clone();
+                tokio::task::spawn_blocking(move || {
+                    let event = match local_thumbnail(&path) {
+                        Some(bytes) => Event::ImageLoaded { key, bytes },
+                        None => Event::ImageFailed { key },
+                    };
+                    let _ = tx.send(event);
+                });
             }
             Command::LoadImage {
                 key,
@@ -5083,6 +5240,22 @@ fn mime_from_extension(path: &Path) -> String {
     .to_string()
 }
 
+fn local_thumbnail(path: &str) -> Option<Vec<u8>> {
+    if let Ok(image) = image::open(path) {
+        let tile = image.resize_to_fill(160, 160, image::imageops::FilterType::Triangle);
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        tile.write_to(&mut encoded, image::ImageFormat::Png).ok()?;
+        return Some(encoded.into_inner());
+    }
+    // Extract a local video frame or decode a still format outside the image crate's codecs.
+    let output = std::process::Command::new("ffmpeg")
+        .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", path,
+               "-frames:v", "1", "-vf", "scale=160:160:force_original_aspect_ratio=increase,crop=160:160",
+               "-f", "image2pipe", "-c:v", "png", "pipe:1"])
+        .output().ok()?;
+    (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
+}
+
 pub fn attachment_from_path(path: &Path) -> Option<AttachmentUi> {
     let metadata = std::fs::metadata(path).ok()?;
     let file_name = path.file_name()?.to_string_lossy().to_string();
@@ -5091,6 +5264,7 @@ pub fn attachment_from_path(path: &Path) -> Option<AttachmentUi> {
         file_name,
         mime: mime_from_extension(path),
         size_bytes: metadata.len(),
+        preview_key: format!("local:{}:{}:{:?}", path.display(), metadata.len(), metadata.modified().ok()),
         as_sticker: false,
     })
 }

@@ -38,8 +38,9 @@ parity fixes are based on side-by-side evidence, not guesses.
   `Xwayland :73 -auth <xauth> -geometry 1280x900 -noreset`, then launch
   `desktopApp/build/compose/binaries/main/app/Mages/bin/Mages` with
   `DISPLAY=:73`, `XAUTHORITY=<xauth>` and `WAYLAND_DISPLAY` unset.
-- The Repose rewrite is a native Wayland window. `xdotool` clicks do **not**
-  reach it. Only the user should click through its screens and report overlaps.
+- Launch the Repose binary on the same isolated display with `WAYLAND_DISPLAY`
+  unset to send XTest input to both apps. Use separate copied profiles via
+  `XDG_CONFIG_HOME` and `XDG_DATA_HOME` for each app.
 
 ### Find and focus the native window
 
@@ -73,8 +74,8 @@ An earlier attempt built a `uinput` injector under `/tmp/opencode/`. It has
 ACL access (`/dev/uinput` user `ymsr:rw-`) and the device registers, but KWin
 does not apply its relative pointer events — the pointer stays at
 `x:1416 y:583`. Keyboard shortcuts such as Ctrl+Shift+I (inspector) also
-cannot be injected. Do not spend time on this again; ask the user to click the
-screen and describe the overlap.
+cannot be injected into the native Wayland window. Use the isolated Xwayland
+display for automated desktop comparisons.
 
 ### Fix rule
 
@@ -104,7 +105,7 @@ screen; `screens/placeholders.rs` has been removed.
 |---|---:|---|---|
 | LoginScreen.kt | 576 | `screens/connect.rs` | ported |
 | RoomsScreen.kt | 673 | `screens/rooms.rs` | ported (padding + avatar width + invitations) |
-| RoomScreen.kt | 2417 | `screens/timeline.rs` | partial (main timeline excludes thread replies; thread-linked jumps open the thread; scaffold FABs use first visible data item and offset; timeline, composer, history paging with explicit Load earlier button, selection, pinned messages with timestamps/reactions/empty state, event sheets, remove-caption action, blocked-preview Show button, expanded message-info details, attachment progress, two-line reply preview and DM "Seen <time>" status implemented; per-message read receipts outside DMs, swipe actions, clipboard paste, seek state, verified badge and call/location surfaces still differ) |
+| RoomScreen.kt | 2417 | `screens/timeline.rs` | partial (main timeline excludes thread replies; thread-linked jumps open the thread; scaffold FABs use the first visible data item and offset; Jump to bottom verified in Xwayland; timeline, composer, history paging with explicit Load earlier button, selection, pinned messages with timestamps/reactions/empty state, event sheets, remove-caption action, blocked-preview Show button, expanded message-info details, attachment progress, two-line reply preview and DM "Seen <time>" status implemented; per-message read receipts outside DMs, swipe actions, clipboard paste, seek state, verified badge and call/location surfaces still differ) |
 | ThreadScreen.kt | 1561 | `screens/thread.rs` | ported (root card, measured replies, paging, focus, mark-read, composer and shared sheets; root card reserves its full height so replies no longer overlap it) |
 | Security.kt | 1440 | `screens/security.rs` | ported (3 tabs, devices, profile, full preferences, SAS/recovery) |
 | RoomInfoScreen.kt | 1287 | `screens/room_info.rs` | ported (details, members, notifications, inline join-rule/history/directory settings, permissions section, tabbed editable permission sliders, advanced and danger rows) |
@@ -129,8 +130,8 @@ screen; `screens/placeholders.rs` has been removed.
 
 | Old bucket | LOC | Repose file | State |
 |---|---:|---|---|
-| components/sheets | 6773 | `components/sheets.rs`, `components/chat_sheets.rs` | partial (message info has caption/advanced/attachment rows and reaction groups; read-receipt loading/error states still differ) |
-| components/message | 2933 | `components/message_bubble.rs`, `components/message.rs`, `components/message_menu.rs`, `components/message_sheets.rs` | ported (action menu includes remove-caption; blocked media uses Show button; trailing block newlines in formatted bodies are trimmed so single-line bubbles like "ff" keep the timestamp inline) |
+| components/sheets | 6773 | `components/sheets.rs`, `components/chat_sheets.rs` | partial (message info has caption/advanced/attachment rows and reaction groups; mouse-wheel scrolling and drag-to-dismiss verified for the message action sheet; read-receipt loading/error states still differ) |
+| components/message | 2933 | `components/message_bubble.rs`, `components/message.rs`, `components/message_menu.rs`, `components/message_sheets.rs` | ported (action menu includes remove-caption; blocked media uses Show button; formatted bodies preserve internal line breaks and wrap within the Compose bubble width; trailing block newlines are trimmed so single-line timestamps stay inline) |
 | components/core | 2542 | `components/core.rs` | ported |
 | components/composer | 2210 | `components/composer.rs` | ported (offline placeholder, reply/edit preview line, upload progress bar) |
 | components/dialogs | 1119 | `components/sheets.rs`, `screens/security.rs` | ported (SAS, recovery, invite, confirmation) |
@@ -139,7 +140,7 @@ screen; `screens/placeholders.rs` has been removed.
 | components/voice | 637 | `components/message_bubble.rs` | partial (desktop recorder with waveform, playback and send implemented; microphone and send flow unverified) |
 | components/attachment | 255 | `components/composer.rs` | partial (progress/preparing/uploading/sending shown; cancel upload not wired) |
 | components/location | 230 | — | feature-gated (no Rust map renderer) |
-| components/settings | 206 | `screens/settings.rs` | ported (all rows typed and searchable; dependent rows stay visible but disabled; numeric rows use staged slider dialogs; single- and multi-select choices commit on confirmation) |
+| components/settings | 206 | `screens/settings.rs` | ported (all rows typed and searchable; dependent rows stay visible but disabled; numeric, choice and quiet-hours dialogs keep edits in a draft until confirmed; quiet hours uses a 24-hour clock face) |
 | components/sticker | 170 | `components/sticker_picker.rs` | ported |
 | components/snackbar | 163 | `app.rs` | ported via Scaffold |
 | components/timeline | 90 | `screens/timeline.rs` | ported |
@@ -310,6 +311,14 @@ Both temporary hooks were removed after capture; neither project retains them.
   rendering these screens inside `NavDisplay`'s entry scope squeezed the room
   list to ~50px; verified with a simulated 0.6 gesture
   (`/tmp/opencode/back-custom.png`).
+
+- Desktop scene changes use Repose's `SceneTransitionHost` for Compose-style
+  push and pop. Mages retains its route stack and back behavior. Rooms and
+  Room share a scene in expanded split-pane mode. With Reduce motion enabled,
+  Repose skips the transition while Compose uses a short fade.
+- At 300px pane width, both Rooms titles ellipsize before the action buttons.
+  At 255px, both hide the title as its slot reaches zero width. Verified at
+  the same pane widths in Xwayland.
 
   Repose's `CircularProgressIndicator` gained an optional two-colour sweep
   gradient; MediaCache now uses primary/tertiary like Compose, and its ring

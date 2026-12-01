@@ -18,6 +18,7 @@ use crate::platform;
 use crate::types::{LiveLocationObserver, LiveLocationShareInfo, RoomListEntry, TimelineDiffKind, TimelineObserver};
 
 pub enum RoomListUpdate {
+    Cached(Vec<RoomListEntry>),
     Reset(Vec<RoomListEntry>),
     Error(String),
 }
@@ -50,6 +51,10 @@ pub async fn run_room_list(
     tx: Sender<RoomListUpdate>,
     guard: SessionGuard,
 ) {
+    let cached = platform::load_room_list_cache(&store_dir).await;
+    if !guard.is_current() || (!cached.is_empty() && tx.send(RoomListUpdate::Cached(cached)).is_err()) {
+        return;
+    }
     core.ensure_sync_service().await;
     let svc = loop {
         if let Some(s) = core
@@ -94,6 +99,85 @@ pub enum TimelineUpdate {
 
 pub enum SyncStateUpdate {
     State(crate::types::ConnectionState),
+    TotalUnread(u64),
+    InvitesBlocked(bool),
+    MediaPreviews(crate::types::MediaPreviewMode),
+    ImagePacksChanged,
+}
+
+pub async fn run_account_data(
+    core: Arc<CoreClient>,
+    tx: Sender<SyncStateUpdate>,
+    guard: SessionGuard,
+) {
+    use matrix_sdk::ruma::events::{
+        GlobalAccountDataEvent, image_pack::rooms::ImagePackRoomsEventContent,
+        invite_permission_config::InvitePermissionAction,
+    };
+
+    let account = core.sdk.account();
+    let (invites, previews) = tokio::join!(
+        account.observe_invite_permission_config(),
+        account.observe_media_preview_config(),
+    );
+    let Ok((initial_invites, invites)) = invites else { return };
+    let Ok((initial_previews, previews)) = previews else { return };
+    let pack_handler = core.sdk.observe_events::<GlobalAccountDataEvent<ImagePackRoomsEventContent>, ()>();
+    let mut packs = pack_handler.subscribe();
+    let invites = futures_util::stream::iter(initial_invites).chain(invites);
+    let previews = futures_util::stream::iter(initial_previews).chain(previews);
+    tokio::pin!(invites, previews);
+    while guard.is_current() {
+        let update = tokio::select! {
+            Some(invites) = invites.next() => SyncStateUpdate::InvitesBlocked(
+                matches!(invites.default_action, Some(InvitePermissionAction::Block)),
+            ),
+            Some(previews) = previews.next() => SyncStateUpdate::MediaPreviews(
+                crate::core::media_preview_mode(previews.media_previews.as_ref()),
+            ),
+            Some(_) = packs.next() => SyncStateUpdate::ImagePacksChanged,
+            else => break,
+        };
+        if !guard.is_current() || tx.send(update).is_err() {
+            break;
+        }
+    }
+}
+
+pub enum RoomPolicyUpdate {
+    Permissions(crate::types::RoomActionState),
+    Retention(Option<u64>),
+}
+
+pub async fn run_room_policy(
+    core: Arc<CoreClient>,
+    room_id: &str,
+    tx: Sender<RoomPolicyUpdate>,
+    guard: SessionGuard,
+) {
+    use matrix_sdk::ruma::events::StateEventType;
+
+    let Some(room) = core.room(room_id) else { return };
+    let powers = room.subscribe_to_state_events(StateEventType::RoomPowerLevels);
+    let retention = room.subscribe_to_effective_retention();
+    tokio::pin!(powers, retention);
+    while guard.is_current() {
+        let update = tokio::select! {
+            Some(update) = powers.next() => {
+                if update.is_err() { continue; }
+                let Ok(permissions) = core.room_action_state(room_id.to_owned()).await else { continue };
+                RoomPolicyUpdate::Permissions(permissions)
+            }
+            Some(update) = retention.next() => RoomPolicyUpdate::Retention(
+                update.and_then(|retention| retention.max_lifetime())
+                    .and_then(|duration| duration.as_millis().try_into().ok()),
+            ),
+            else => break,
+        };
+        if !guard.is_current() || tx.send(update).is_err() {
+            break;
+        }
+    }
 }
 
 /// Subscribe to the sync service state and forward changes for the
@@ -118,22 +202,28 @@ pub async fn run_sync_state(
     };
 
     let mut sub = svc.state();
-    while let Some(state) = sub.next().await {
-        if !guard.is_current() {
-            return;
-        }
-        use matrix_sdk_ui::sync_service::State;
-        let mapped = match state {
-            State::Idle => crate::types::ConnectionState::Connecting,
-            State::Running => crate::types::ConnectionState::Connected,
-            State::Terminated => crate::types::ConnectionState::Disconnected,
-            State::Error(e) => {
-                warn!("sync service error: {e}");
-                crate::types::ConnectionState::Disconnected
+    let unread = core.sdk.observe_total_unread_notifications(std::time::Duration::from_millis(250));
+    tokio::pin!(unread);
+    while guard.is_current() {
+        let update = tokio::select! {
+            Some(state) = sub.next() => {
+                use crate::types::ConnectionState;
+                use matrix_sdk_ui::sync_service::State;
+                let state = match state {
+                    State::Idle => ConnectionState::Connecting,
+                    State::Running => ConnectionState::Connected,
+                    State::Terminated | State::Offline => ConnectionState::Disconnected,
+                    State::Error(error) => {
+                        warn!("sync service error: {error}");
+                        ConnectionState::Disconnected
+                    }
+                };
+                SyncStateUpdate::State(state)
             }
-            State::Offline => crate::types::ConnectionState::Disconnected,
+            Some(count) = unread.next() => SyncStateUpdate::TotalUnread(count),
+            else => break,
         };
-        if tx.send(SyncStateUpdate::State(mapped)).is_err() {
+        if !guard.is_current() || tx.send(update).is_err() {
             return;
         }
     }
@@ -214,7 +304,9 @@ pub async fn run_thread_timeline(
     let Ok(timeline) = room
         .timeline_builder()
         .event_filter(crate::timeline_event_filter)
-        .with_focus(TimelineFocus::Thread { root_event_id })
+        .with_focus(TimelineFocus::Thread {
+            thread_id: root_event_id,
+        })
         .build()
         .await
     else {

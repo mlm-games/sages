@@ -154,59 +154,73 @@ fn attachment_progress(store: Rc<Store>) -> View {
 
 fn attachment_tray(store: Rc<Store>) -> View {
     let attachments = store.attachments.get();
-    if attachments.is_empty() {
+    if attachments.is_empty() || store.attachment_busy.get().is_some() {
         return Space(Modifier::new());
     }
-    let mut chips: Vec<View> = Vec::new();
+    let th = theme();
+    let mut chips = Vec::new();
+    let mut tray_height = Dp(32.0);
     for (index, att) in attachments.iter().enumerate() {
         let remove_store = store.clone();
-        chips.push(
-            Box(Modifier::new().padding_values(repose_core::PaddingValues {
-                left: theme::spacing::XS,
-                right: Dp::ZERO,
-                top: theme::spacing::XS,
-                bottom: Dp::ZERO,
-            }))
-            .child(Surface(
-                SurfaceConfig {
-                    color: theme().surface_container_high,
-                    shape_radius: Dp(8.0),
-                    ..Default::default()
-                },
-                move || {
-                    Row(Modifier::new()
-                        .padding(theme::spacing::SM)
-                        .gap(theme::spacing::XS)
-                        .align_items(AlignItems::CENTER))
-                    .child((
-                        Icon(Symbols::attach_file)
-                            .size(Sp(16.0))
-                            .color(theme().on_surface_variant),
-                        Text(if att.as_sticker {
-                            format!("{} · {}", att.file_name, l10n::text("picker_sticker"))
-                        } else {
-                            att.file_name.clone()
-                        })
-                        .size(Sp(12.0))
-                        .max_lines(1)
-                        .overflow_ellipsize(),
-                        IconButton(
-                            Icon(Symbols::close).size(Sp(14.0)),
-                            move || remove_store.remove_attachment(index),
-                            IconButtonConfig::default(),
-                        ),
-                    ))
-                },
-            )),
-        );
+        let remove = move || remove_store.remove_attachment(index);
+        let remove_label = Semantics::new(Role::Button).with_label(l10n::text("remove_attachment"));
+        let video = att.mime.starts_with("video/");
+        if !att.as_sticker && (video || att.mime.starts_with("image/")) {
+            tray_height = Dp(56.0);
+            let mut layers = Vec::new();
+            if let Some(handle) = store.image_handle(&att.preview_key) {
+                layers.push(Image(Modifier::new().fill_max_size(), handle)
+                    .image_fit(repose_core::ImageFit::Cover)
+                    .semantics(Semantics::new(Role::Image).with_label(att.file_name.clone())));
+            } else if !video {
+                layers.push(Icon(Symbols::image).size(Sp(24.0)).color(th.on_surface_variant));
+            }
+            if video {
+                layers.push(Center(Modifier::new().size(Dp(22.0), Dp(22.0))
+                    .clip_rounded(Dp(11.0)).background(th.surface.with_alpha_f32(0.75)))
+                    .child(Icon(Symbols::play_arrow).size(Sp(14.0)).color(th.on_surface)));
+            }
+            layers.push(Center(Modifier::new().size(Dp(20.0), Dp(20.0))
+                .offset_top(Dp(3.0)).offset_right(Dp(3.0))
+                .clip_rounded(Dp(10.0)).background(th.surface.with_alpha_f32(0.8))
+                .on_click(remove))
+                .child(Icon(Symbols::close).size(Sp(12.0)).color(th.on_surface))
+                .semantics(remove_label));
+            chips.push(ZStack(Modifier::new().size(Dp(56.0), Dp(56.0)).flex_shrink(0.0)
+                .clip_rounded(Dp(10.0)).background(th.surface_variant)).with_children(layers));
+        } else {
+            let mut contents = Vec::new();
+            if !att.as_sticker {
+                let icon = if att.mime.starts_with("audio/") { Symbols::audio_file }
+                    else if att.mime == "application/pdf" { Symbols::picture_as_pdf }
+                    else { Symbols::attach_file };
+                contents.push(Icon(icon).size(Sp(18.0)).color(th.on_surface_variant));
+            }
+            let label = if att.as_sticker {
+                format!("{} {}", att.file_name, l10n::text("picker_sticker"))
+            } else { att.file_name.clone() };
+            contents.push(Box(Modifier::new().max_width(Dp(160.0))).child(
+                Text(label).size(th.typography.label_large).color(th.on_surface_variant)
+                    .max_lines(1).overflow_ellipsize()));
+            contents.push(Center(Modifier::new().size(Dp(24.0), Dp(24.0)).on_click(remove))
+                .child(Icon(Symbols::close).size(Sp(18.0)).color(th.on_surface_variant))
+                .semantics(remove_label));
+            chips.push(Row(Modifier::new().height(Dp(32.0)).flex_shrink(0.0)
+                .clip_rounded(Dp(8.0)).background(th.surface_container_low)
+                .padding_values(super::core::pad_hv(theme::spacing::SM, Dp::ZERO))
+                .gap(theme::spacing::SM).align_items(AlignItems::CENTER)).with_children(contents));
+        }
     }
     repose_ui::scroll::HorizontalScrollArea(
-        Modifier::new().fill_max_width(),
+        Modifier::new().fill_max_width().height(Dp(tray_height.0 + theme::spacing::SM.0)),
         remember_with_key(
             "composer:attachments:scroll",
             repose_core::scroll::HorizontalScrollState::new,
         ),
-        Row(Modifier::new()).with_children(chips),
+        Row(Modifier::new().padding_values(repose_core::PaddingValues {
+            left: theme::spacing::LG, right: theme::spacing::LG,
+            top: theme::spacing::SM, bottom: Dp::ZERO,
+        }).gap(theme::spacing::SM).align_items(AlignItems::START)).with_children(chips),
     )
 }
 
@@ -296,6 +310,29 @@ fn composer_suggestions(
     let mut rows = Vec::new();
     let th = theme();
     if marker == '@' {
+        if "room".starts_with(&normalized)
+            && store.chat_permissions.get().is_some_and(|permissions| {
+                permissions.room_id == room && permissions.can_mention_room
+            })
+        {
+            let avatar = store.rooms.get().into_iter()
+                .find(|entry| entry.room_id == room)
+                .and_then(|entry| entry.avatar_url);
+            let insert = insert.clone();
+            rows.push(repose_material::material3::ListItem(
+                l10n::text("everyone"),
+                Some("@room".into()),
+                None,
+                Some(super::avatar::avatar(
+                    store, "@room", avatar.as_deref(), Dp(36.0), th.primary_container,
+                    th.on_primary_container,
+                )),
+                None,
+                Some(Rc::new(move || insert(mages_core::ROOM_MENTION_LINK.into()))),
+                None,
+                Default::default(),
+            ));
+        }
         let request = remember_with_key(
             format!("composer:members:{room}"),
             crate::request::Request::<Vec<mages_core::MemberSummary>>::new,
@@ -549,6 +586,8 @@ ModalBottomSheet(
 }
 
 pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) -> View {
+    use super::scheduled;
+
     let th = theme();
     if let Some(permissions) = store.chat_permissions.get()
         && permissions.send_message.presentation != mages_core::ActionPresentation::Enabled
@@ -568,6 +607,8 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         );
     }
     let text = store.message_text.get();
+    let editing_scheduled = thread_root.is_none() && scheduled::editing(&store, &room_id);
+    let scheduling = thread_root.is_none() && scheduled::pending(&store, &room_id);
     let upload_busy = store.attachment_busy.get();
     let recorder = super::voice_recorder::remember_recorder(&room_id, thread_root.as_deref());
     if let Some(view) = recorder.bar(&store) {
@@ -577,6 +618,8 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let can_record = text.trim().is_empty()
         && store.attachments.get().is_empty()
         && store.editing.get().is_none()
+        && !editing_scheduled
+        && !scheduling
         && upload_busy.is_none();
 
     let input = remember_with_key(format!("composer:input:{room_id}:{thread_root:?}"), || {
@@ -604,13 +647,14 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         .editing
         .get()
         .is_some_and(|event| event.attachment.is_some());
-    let can_send = upload_busy.is_none()
-        && (!text.trim().is_empty() || !attachments.is_empty() || editing_caption);
+    let can_send = upload_busy.is_none() && !scheduling
+        && (!text.trim().is_empty() || !editing_scheduled && (!attachments.is_empty() || editing_caption));
     let settings = store.settings.get();
     let enter_sends = settings.enter_sends_message;
     let edit_latest = settings.edit_latest_with_up_arrow
         && text.is_empty()
         && attachments.is_empty()
+        && !editing_scheduled
         && store.editing.get().is_none();
     let edit_store = store.clone();
     let edit_in_thread = thread_root.is_some();
@@ -643,7 +687,10 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             .size(Sp(22.0))
             .color(th.on_surface_variant),
         move || attach_state.show(),
-        IconButtonConfig::default(),
+        IconButtonConfig {
+            enabled: !editing_scheduled && !scheduling,
+            ..Default::default()
+        },
     );
     let submit: Rc<dyn Fn()> = Rc::new({
         let (store, room, thread) = (store.clone(), room_id.clone(), thread_root.clone());
@@ -653,16 +700,43 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                 return;
             }
             send_typing(false);
+            if editing_scheduled {
+                scheduled::confirm_edit(&store, &room);
+                return;
+            }
             match &thread {
                 Some(root) => store.send_thread_composer(&room, root),
                 None => store.send_composer(&room),
             }
         }
     });
-    let send = {
+    let can_schedule = thread_root.is_none() && can_send && !editing_scheduled
+        && store.editing.get().is_none();
+    let (open_schedule, schedule_button, schedule_overlay) =
+        scheduled::composer_controls(&store, &room_id, can_schedule);
+    let send = if can_schedule {
+        let submit = submit.clone();
+        Center(Modifier::new().size(Dp(48.0), Dp(48.0))).child(
+            Center(
+                Modifier::new()
+                    .indication(repose_material::ripple::ripple(repose_material::ripple::RippleConfig {
+                        color: Some(th.on_primary),
+                        ..Default::default()
+                    }))
+                    .clickable()
+                    .size(Dp(40.0), Dp(40.0))
+                    .clip_rounded(Dp(20.0))
+                    .background(th.primary)
+                    .on_click(move || submit())
+                    .on_long_click(move || open_schedule()),
+            )
+            .child(Icon(Symbols::send).size(Sp(24.0)).color(th.on_primary))
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("send"))),
+        )
+    } else {
         let submit = submit.clone();
         FilledIconButton(
-            Icon(Symbols::send).size(Sp(24.0)),
+            Icon(if editing_scheduled { Symbols::check } else { Symbols::send }).size(Sp(24.0)),
             move || submit(),
             IconButtonConfig {
                 enabled: can_send,
@@ -690,15 +764,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                     && message.sticker.is_none()
                     && message.event_type == mages_core::EventType::Message
             }) {
-                edit_store.reply_to.set(None);
-                edit_store
-                    .message_text
-                    .set(if candidate.attachment.is_some() {
-                        format::media_caption(&candidate).unwrap_or_default()
-                    } else {
-                        candidate.body.clone()
-                    });
-                edit_store.editing.set(Some(candidate));
+                edit_store.begin_message_edit(candidate);
                 return true;
             }
         }
@@ -722,7 +788,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         "uploading"
     } else if store.offline_banner.get().is_some() {
         "offline_messages_queued"
-    } else if store.editing.get().is_some() {
+    } else if store.editing.get().is_some() || editing_scheduled {
         "edit_message"
     } else if store.reply_to.get().is_some() {
         "type_reply"
@@ -753,19 +819,44 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         OutlinedTextFieldConfig {
             placeholder: Some(l10n::text(placeholder)),
             single_line: false,
+            center_content_vertically: true,
             shape_radius: Some(Dp(24.0)),
             focus_tracker: Some(focused),
             colors: Some(colors),
+            visual_transformation: Some(Rc::new(super::markdown::RoomMentionDisplay)),
             ..Default::default()
         },
     );
+    let mut controls = vec![attach, field];
+    if let Some(button) = schedule_button {
+        controls.push(button);
+    }
+    controls.push(if can_record { recorder.mic_button() } else { send });
+    let schedule_edit_bar = editing_scheduled.then(|| {
+        let store = store.clone();
+        Row(Modifier::new()
+            .fill_max_width()
+            .background(th.tertiary_container)
+            .padding_values(super::core::pad_hv(Dp(16.0), Dp::ZERO))
+            .align_items(AlignItems::CENTER))
+        .child((
+            Text(l10n::text("editing")).modifier(Modifier::new().weight(1.0)),
+            IconButton(Icon(Symbols::close), move || store.clear_scheduled_edit(),
+                IconButtonConfig { enabled: !scheduling, ..Default::default() }),
+        ))
+    }).unwrap_or_else(|| Space(Modifier::new()));
     let composer = Column(
         Modifier::new()
             .fill_max_width()
-            .background(th.surface_container_low),
+            .background(if thread_root.is_none() {
+                th.surface_container
+            } else {
+                th.surface_container_low
+            }),
     )
     .child((
         action_banner(store.clone()),
+        schedule_edit_bar,
         attachment_progress(store.clone()),
         attachment_tray(store.clone()),
         suggestions,
@@ -774,19 +865,11 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             .padding(Dp(8.0))
             .gap(Dp(8.0))
             .align_items(AlignItems::CENTER))
-        .child((
-            attach,
-            field,
-            if can_record {
-                recorder.mic_button()
-            } else {
-                send
-            },
-        )),
+        .with_children(controls),
     ));
+    let mut layers = vec![composer, schedule_overlay];
     if let Some(preview) = preview {
-        Box(Modifier::new().fill_max_width()).child((composer, preview))
-    } else {
-        composer
+        layers.push(preview);
     }
+    Box(Modifier::new().fill_max_width()).with_children(layers)
 }

@@ -19,6 +19,7 @@ pub mod qr_grant_dialog;
 pub mod qr_login_dialog;
 pub mod reactions;
 pub mod room_list_item;
+pub mod scheduled;
 pub mod sheets;
 pub mod sticker_picker;
 pub mod voice_recorder;

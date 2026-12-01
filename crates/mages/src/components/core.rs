@@ -43,6 +43,80 @@ pub(crate) fn secondary_click(modifier: Modifier, action: Rc<dyn Fn()>) -> Modif
     })
 }
 
+/// Opt-in desktop mouse dragging for vertical lists. Touch uses the native
+/// scroll path. The gesture starts after vertical movement crosses the slop.
+pub fn mouse_drag_scroll(
+    modifier: Modifier,
+    state: Rc<LazyColumnState>,
+    enabled: bool,
+    reverse_layout: bool,
+) -> Modifier {
+    use repose_core::{PointerButton, PointerEventKind, PointerKind, Vec2};
+    use std::cell::Cell;
+
+    if !enabled {
+        return modifier;
+    }
+
+    let id = Rc::as_ptr(&state) as usize;
+    let press = remember_with_key(format!("list:mouse-drag:{id}"), || {
+        Cell::new(None::<(Vec2, bool)>)
+    });
+    let slop = Dp(8.0).to_px().0;
+    modifier
+        .on_pointer_down({
+            let press = press.clone();
+            move |event| {
+                if event.kind == PointerKind::Mouse
+                    && matches!(event.event, PointerEventKind::Down(PointerButton::Primary))
+                {
+                    press.set(Some((event.window_position, false)));
+                }
+            }
+        })
+        .on_pointer_move({
+            let press = press.clone();
+            move |event| {
+                if event.kind != PointerKind::Mouse {
+                    return;
+                }
+                let Some((previous, dragging)) = press.get() else {
+                    return;
+                };
+                let delta = event.window_position - previous;
+                let mut dy = delta.y;
+                if !dragging {
+                    if delta.x.abs() >= slop && delta.x.abs() > dy.abs() {
+                        press.set(None);
+                        return;
+                    }
+                    if dy.abs() <= slop {
+                        return;
+                    }
+                    dy -= slop.copysign(dy);
+                }
+                press.set(Some((event.window_position, true)));
+                state.scroll_by_px(if reverse_layout { dy } else { -dy });
+                event.consume();
+            }
+        })
+        .on_pointer_up({
+            let press = press.clone();
+            move |event| {
+                if event.kind == PointerKind::Mouse
+                    && matches!(event.event, PointerEventKind::Up(PointerButton::Primary))
+                {
+                    press.set(None);
+                }
+            }
+        })
+        .on_pointer_cancel(move |event| {
+            if event.kind == PointerKind::Mouse {
+                press.set(None);
+            }
+        })
+}
+
 pub fn pad_h(d: Dp) -> PaddingValues {
     PaddingValues {
         left: d,
@@ -489,8 +563,12 @@ pub fn swipe_row(
             drag_cancel(event);
             cancelling.set(false);
         });
-    ZStack(modifier).child((
-        behind,
+    // Only the foreground determines the row height. The reveal tracks its bounds.
+    Box(modifier).child((
+        Box(Modifier::new()
+            .absolute()
+            .inset(Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO)))
+        .child(behind),
         Box(Modifier::new()
             .fill_max_width()
             .translate(animated, 0.0))

@@ -91,7 +91,7 @@ pub(super) fn networks<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut Vec<
         auto_download_video
     )
 }
-pub(super) fn visible(s: &Settings, row: &SettingRow) -> bool {
+pub(super) fn enabled(s: &Settings, row: &SettingRow) -> bool {
     match row.depends_on {
         None => true,
         Some((id, None)) => s.bool_field(id).unwrap_or(false),
@@ -104,14 +104,6 @@ pub(super) fn visible(s: &Settings, row: &SettingRow) -> bool {
 }
 pub(super) fn text_value(s: &Settings, id: &str) -> String {
     match id {
-        "quiet_hours_start_minutes" | "quiet_hours_end_minutes" => {
-            let n = if id == "quiet_hours_start_minutes" {
-                s.quiet_hours_start_minutes
-            } else {
-                s.quiet_hours_end_minutes
-            };
-            format!("{:02}:{:02}", n / 60, n % 60)
-        }
         "message_double_tap_reaction" => s.message_double_tap_reaction.clone(),
         "status_message" => s.status_message.clone(),
         "proxy_url" => s.proxy_url.clone(),
@@ -121,18 +113,6 @@ pub(super) fn text_value(s: &Settings, id: &str) -> String {
 }
 pub(super) fn set_text(s: &mut Settings, id: &str, value: String) -> bool {
     match id {
-        "quiet_hours_start_minutes" | "quiet_hours_end_minutes" => {
-            let Ok(time) = chrono::NaiveTime::parse_from_str(&value, "%H:%M") else {
-                return false;
-            };
-            use chrono::Timelike;
-            let n = i64::from(time.hour() * 60 + time.minute());
-            if id == "quiet_hours_start_minutes" {
-                s.quiet_hours_start_minutes = n
-            } else {
-                s.quiet_hours_end_minutes = n
-            }
-        }
         "message_double_tap_reaction" => s.message_double_tap_reaction = value,
         "status_message" => s.status_message = value,
         "proxy_url" => s.proxy_url = value,

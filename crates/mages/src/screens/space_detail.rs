@@ -122,7 +122,10 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 })
             }),
         ],
-        TopAppBarConfig::default(),
+        TopAppBarConfig {
+            colors: screen_app_bar_colors(),
+            ..Default::default()
+        },
     );
 
     let header = parent.map(|space| {
@@ -374,12 +377,12 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         )
     };
     let frame = Scaffold(
-        move |padding| {
-            Box(Modifier::new().fill_max_size().padding_values(padding)).child(body.clone())
-        },
+        move |padding| screen_content(padding, false, body.clone()),
         ScaffoldConfig {
             top_bar: Some(bar),
             floating_action_button: Some(add),
+            container_color: theme().surface_container,
+            content_color: theme().on_surface,
             ..Default::default()
         },
     );

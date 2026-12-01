@@ -96,7 +96,8 @@ impl QrLoginSession {
 
         let task = tokio::spawn(async move {
             let oauth = sdk.oauth();
-            let login = oauth.login_with_qr_code(Some(&registration)).generate();
+            let mut login = oauth.login_with_qr_code(Some(&registration)).generate();
+            login.with_msc4388_support();
             let mut progress = login.subscribe_to_progress();
 
             let progress_tx = tx.clone();

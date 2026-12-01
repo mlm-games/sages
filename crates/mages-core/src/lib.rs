@@ -51,7 +51,7 @@ mod types;
 mod verification_flow;
 pub use verification_flow::{EmojiEntry, VerifEvent};
 
-pub use core::{CoreClient, TimelineManager};
+pub use core::{CoreClient, ROOM_MENTION_LINK, TimelineManager};
 pub use image_packs::{PackImageDraft, PackWrite, suggest_image_shortcodes};
 pub use types::*;
 
@@ -292,7 +292,27 @@ pub fn strip_matrix_path(mut u: Url) -> Url {
 pub fn is_hard_auth_error(e: &matrix_sdk::Error) -> bool {
     use matrix_sdk::ruma::api::error::ErrorKind;
     matches!(e, matrix_sdk::Error::AuthenticationRequired)
-        || matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(_)))
+        || matches!(e, matrix_sdk::Error::Http(inner) if is_hard_http_auth_error(inner))
+        || matches!(e.client_api_error_kind(), Some(ErrorKind::UnknownToken(info)) if !info.soft_logout)
+}
+
+fn is_hard_http_auth_error(error: &matrix_sdk::HttpError) -> bool {
+    use matrix_sdk::authentication::oauth::error::{BasicErrorResponseType, OAuthError, RequestTokenError};
+    use matrix_sdk::ruma::api::error::ErrorKind;
+    use matrix_sdk::{HttpError, RefreshTokenError};
+
+    match error {
+        HttpError::RefreshToken(RefreshTokenError::RefreshTokenRequired) => true,
+        HttpError::RefreshToken(RefreshTokenError::MatrixAuth(inner)) => {
+            matches!(inner.client_api_error_kind(), Some(ErrorKind::UnknownToken(info)) if !info.soft_logout)
+        }
+        HttpError::RefreshToken(RefreshTokenError::OAuth(error)) => matches!(
+            &**error,
+            OAuthError::RefreshToken(RequestTokenError::ServerResponse(response))
+                if *response.error() == BasicErrorResponseType::InvalidGrant
+        ),
+        _ => matches!(error.client_api_error_kind(), Some(ErrorKind::UnknownToken(info)) if !info.soft_logout),
+    }
 }
 
 fn cache_dir(dir: &PathBuf) -> PathBuf {
@@ -512,34 +532,32 @@ fn map_sender_profile(
     }
 }
 
-fn extract_reactions(content: &TimelineItemContent, me: &str) -> Vec<ReactionSummary> {
+fn extract_reactions(item: &EventTimelineItem, me: &str) -> Vec<ReactionSummary> {
     use matrix_sdk_ui::timeline::EventSendState;
     let mut reactions = Vec::new();
-    if let Some(reactions_map) = content.reactions() {
-        for (key, senders) in reactions_map.iter() {
-            let live_senders: Vec<_> = senders
-                .iter()
-                .filter(|(_, info)| {
-                    !matches!(info.send_state, Some(EventSendState::SendingFailed { .. }))
-                })
-                .collect();
-            if live_senders.is_empty() {
-                continue;
-            }
-            let count = live_senders.len() as u32;
-            let me_reacted = live_senders.iter().any(|(sender, _)| sender.as_str() == me);
-            let user_ids: Vec<String> = live_senders
-                .iter()
-                .take(3)
-                .map(|(u, _)| u.to_string())
-                .collect();
-            reactions.push(ReactionSummary {
-                key: key.clone(),
-                count,
-                mine: me_reacted,
-                user_ids,
-            });
+    for (key, senders) in item.reactions().iter() {
+        let live_senders: Vec<_> = senders
+            .iter()
+            .filter(|(_, info)| {
+                !matches!(info.send_state, Some(EventSendState::SendingFailed { .. }))
+            })
+            .collect();
+        if live_senders.is_empty() {
+            continue;
         }
+        let count = live_senders.len() as u32;
+        let me_reacted = live_senders.iter().any(|(sender, _)| sender.as_str() == me);
+        let user_ids: Vec<String> = live_senders
+            .iter()
+            .take(3)
+            .map(|(u, _)| u.to_string())
+            .collect();
+        reactions.push(ReactionSummary {
+            key: key.clone(),
+            count,
+            mine: me_reacted,
+            user_ids,
+        });
     }
     reactions
 }
@@ -996,7 +1014,7 @@ fn map_timeline_event(
     let (sender_display_name, sender_avatar_url) =
         map_sender_profile(ev.sender(), ev.sender_profile());
 
-    let reactions = extract_reactions(ev.content(), me);
+    let reactions = extract_reactions(ev, me);
 
     let shield = map_shield(ev);
     let send_failure = match send_state {
@@ -1041,12 +1059,22 @@ fn map_timeline_event(
         state_event_type,
         call_type,
         call_declined,
+        delay_id: raw_json.as_deref().and_then(delay_id_of),
         live_location,
         raw_json,
         shield,
         send_failure,
         utd,
     })
+}
+
+fn delay_id_of(raw: &str) -> Option<String> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    value
+        .pointer("/unsigned/org.matrix.msc4140.delay_id")
+        .or_else(|| value.pointer("/unsigned/delay_id"))
+        .and_then(|value| value.as_str())
+        .map(ToOwned::to_owned)
 }
 
 fn map_shield(ev: &EventTimelineItem) -> Option<MessageShield> {
@@ -3287,6 +3315,7 @@ pub async fn open_account(
             SdkClient::builder().server_name_or_homeserver_url(server_name_or_url.clone())
         }
         .request_config(request_config(is_probe))
+        .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::Discover)
         .with_encryption_settings(EncryptionSettings {
             auto_enable_cross_signing: true,
             auto_enable_backups: true,
@@ -3342,18 +3371,7 @@ pub async fn persist_session(core: &CoreClient, store_dir: &std::path::Path) {
 /// Everything that must happen after a successful login before the UI can
 /// leave the sign-in screen. Mirrors the old FFI `finish_login_setup`.
 pub async fn post_login_setup(core: &CoreClient, store_dir: &std::path::Path) {
-    core.sdk
-        .encryption()
-        .wait_for_e2ee_initialization_tasks()
-        .await;
-    core.ensure_sync_service().await;
-    if let Err(e) = core.sdk.event_cache().subscribe() {
-        warn!("event_cache.subscribe() failed after login: {e:?}");
-    }
-    core.sdk
-        .send_queue()
-        .respawn_tasks_for_rooms_with_unsent_requests()
-        .await;
+    core.finish_authenticated_setup_common().await;
     platform::build_and_persist_session(&core.sdk, store_dir).await;
 }
 
@@ -3431,18 +3449,7 @@ pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> 
     match result {
         Ok(()) => {
             tracing::info!("restore_session succeeded");
-            core.sdk
-                .encryption()
-                .wait_for_e2ee_initialization_tasks()
-                .await;
-            core.ensure_sync_service().await;
-            if let Err(e) = core.sdk.event_cache().subscribe() {
-                warn!("event_cache.subscribe() failed after restore: {e:?}");
-            }
-            core.sdk
-                .send_queue()
-                .respawn_tasks_for_rooms_with_unsent_requests()
-                .await;
+            core.finish_authenticated_setup_common().await;
             RestoreOutcome::Restored {
                 user_id: info.user_id,
             }
@@ -3677,4 +3684,18 @@ pub async fn login_sso_loopback(
         .await
         .ffi()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod delayed_event_tests {
+    use super::delay_id_of;
+
+    #[test]
+    fn reads_the_msc4140_delay_id_from_unsigned() {
+        let raw = r#"{"event_id":"$e","unsigned":{"org.matrix.msc4140.delay_id":"delay-1"}}"#;
+        assert_eq!(delay_id_of(raw).as_deref(), Some("delay-1"));
+        let unstable = r#"{"event_id":"$e","unsigned":{"delay_id":"delay-2"}}"#;
+        assert_eq!(delay_id_of(unstable).as_deref(), Some("delay-2"));
+        assert_eq!(delay_id_of(r#"{"event_id":"$e"}"#), None);
+    }
 }

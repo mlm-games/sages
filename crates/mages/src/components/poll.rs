@@ -13,6 +13,7 @@ use repose_ui::*;
 use mages_core::{MessageEvent, PollData, PollKind};
 
 use crate::components::core::ripple_clickable;
+use crate::components::scheduled;
 use crate::l10n;
 use crate::store::{Command, Store};
 use crate::symbols::Symbols;
@@ -25,7 +26,14 @@ pub enum PollEditor {
 
 pub fn poll_editor_sheet(store: Rc<Store>, room_id: &str) -> View {
     let state = remember_with_key("room:poll-editor", || SheetState::new(Dp(360.0)));
+    let schedule_open = remember_with_key("poll:editor:schedule-open", || signal(false));
     let editor = store.poll_editor.get();
+    if schedule_open.get() {
+        return editor.map_or_else(
+            || Box(Modifier::new()),
+            |editor| poll_editor_body(store, room_id, editor),
+        );
+    }
     super::sheets::sync_sheet_request(&state, editor.is_some(), || store.poll_editor.set(None));
     let content = editor.map_or_else(
         || Box(Modifier::new()),
@@ -35,6 +43,7 @@ pub fn poll_editor_sheet(store: Rc<Store>, room_id: &str) -> View {
 }
 
 fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View {
+    let schedule_store = store.clone();
     let event = match &editor {
         PollEditor::Edit(event) => Some(event),
         PollEditor::Create => None,
@@ -203,6 +212,7 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
         answers: answer_text,
         kind: initial.map_or(PollKind::Disclosed, |poll| poll.kind),
     };
+    let schedule_definition = definition.clone();
     let close = store.clone();
     let cancel = store.clone();
     let submit = {
@@ -228,6 +238,33 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
             });
         }
     };
+    let schedule_state = remember_with_key(format!("poll:{draft_id}:schedule-sheet"), || {
+        SheetState::new(Dp(460.0))
+    });
+    let schedule_open = remember_with_key("poll:editor:schedule-open", || signal(false));
+    if !schedule_state.is_visible() && schedule_open.get() {
+        schedule_open.set(false);
+    }
+    let open_schedule = {
+        let (state, schedule_open) = (schedule_state.clone(), schedule_open.clone());
+        move || {
+            schedule_open.set(true);
+            state.show();
+        }
+    };
+    let schedule_overlay = if editing || !schedule_open.get() {
+        Space(Modifier::new())
+    } else {
+        scheduled::poll_schedule_overlay(
+            &schedule_store,
+            room_id,
+            schedule_state,
+            &schedule_definition,
+        )
+    };
+    if schedule_open.get() {
+        return schedule_overlay;
+    }
     Column(
         Modifier::new()
             .fill_max_width()
@@ -235,6 +272,7 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
             .gap(Dp(12.0)),
     )
     .child((
+        schedule_overlay,
         Row(Modifier::new()
             .fill_max_width()
             .align_items(AlignItems::CENTER)
@@ -263,6 +301,13 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
                 Default::default(),
                 || Text(l10n::text("cancel")),
             ),
+            if !editing {
+                TextButton(Modifier::new(), open_schedule, Default::default(), || {
+                    Text(l10n::text("send_later"))
+                })
+            } else {
+                Space(Modifier::new())
+            },
             Button(
                 Modifier::new(),
                 submit,
