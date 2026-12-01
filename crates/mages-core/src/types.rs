@@ -788,6 +788,15 @@ pub struct ProfileField {
     pub value: String,
 }
 
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct ProfileCard {
+    pub user_id: String,
+    pub pronouns: Vec<String>,
+    pub bio: Option<String>,
+    pub status_emoji: Option<String>,
+    pub status_text: Option<String>,
+}
+
 #[derive(Clone, Default)]
 pub struct ProfileDetails {
     pub pronouns: Vec<String>,

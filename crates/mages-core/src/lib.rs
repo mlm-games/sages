@@ -297,7 +297,9 @@ pub fn is_hard_auth_error(e: &matrix_sdk::Error) -> bool {
 }
 
 fn is_hard_http_auth_error(error: &matrix_sdk::HttpError) -> bool {
-    use matrix_sdk::authentication::oauth::error::{BasicErrorResponseType, OAuthError, RequestTokenError};
+    use matrix_sdk::authentication::oauth::error::{
+        BasicErrorResponseType, OAuthError, RequestTokenError,
+    };
     use matrix_sdk::ruma::api::error::ErrorKind;
     use matrix_sdk::{HttpError, RefreshTokenError};
 
@@ -311,7 +313,9 @@ fn is_hard_http_auth_error(error: &matrix_sdk::HttpError) -> bool {
             OAuthError::RefreshToken(RequestTokenError::ServerResponse(response))
                 if *response.error() == BasicErrorResponseType::InvalidGrant
         ),
-        _ => matches!(error.client_api_error_kind(), Some(ErrorKind::UnknownToken(info)) if !info.soft_logout),
+        _ => {
+            matches!(error.client_api_error_kind(), Some(ErrorKind::UnknownToken(info)) if !info.soft_logout)
+        }
     }
 }
 

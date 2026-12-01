@@ -70,10 +70,10 @@ use tracing::warn;
 use crate::{
     ActionAvailability, ActionPresentation, AttachmentInfo, AttachmentKind, DeviceSummary,
     DirectoryUser, FfiError, FfiPushRule, FfiPushRuleKind, FfiRoomNotificationMode, FfiStoreSizes,
-    ForwardResult,
-    ImagePackSummary, KnockRequestSummary, LinkPreview, MediaPreviewMode, MemberActionState,
-    MemberSummary, MessageActionState, MessageEvent, MessageSendType, MutualRooms, OwnProfile, OwnReceipt,
-    PasswordLoginKind, PollDefinition, PollKind, PredecessorRoomInfo, Presence, PresenceInfo, ProfileDetails, ProfileField,
+    ForwardResult, ImagePackSummary, KnockRequestSummary, LinkPreview, MediaPreviewMode,
+    MemberActionState, MemberSummary, MessageActionState, MessageEvent, MessageSendType,
+    MutualRooms, OwnProfile, OwnReceipt, PasswordLoginKind, PollDefinition, PollKind,
+    PredecessorRoomInfo, Presence, PresenceInfo, ProfileCard, ProfileDetails, ProfileField,
     ProgressObserver, PublicRoom, PublicRoomsPage, ReactionSummary, RecentEmojiEntry,
     RecoveryState, RoomActionState, RoomCallState, RoomDirectoryVisibility, RoomHeroInfo,
     RoomHistoryVisibility, RoomInfoSnapshot, RoomJoinRule, RoomListEntry, RoomListMembership,
@@ -82,8 +82,7 @@ use crate::{
     SendState, SendUpdate, SpaceChildInfo, SpaceHierarchyPage, SpaceInfo, SpaceParentInfo,
     SpaceSection, SpaceUnread, SuccessorRoomInfo, ThreadPage, ThreadSummary, UnreadStats,
     VerificationInboxObserver, build_unstable_poll_content, latest_room_event_for,
-    map_event_id_via_timeline, map_timeline_event, map_timeline_item,
-    paginate_backwards_visible,
+    map_event_id_via_timeline, map_timeline_event, map_timeline_item, paginate_backwards_visible,
     search_hit_from_event, timeline_event_filter,
 };
 
@@ -289,13 +288,9 @@ fn typed_content_no_rel(
     send_type: MessageSendType,
 ) -> MsgNoRel {
     let mut content = match (formatted_body, send_type) {
-        (Some(fmt), MessageSendType::Text) => {
-            MsgNoRel::text_html(body, clean_room_mention(fmt))
-        }
+        (Some(fmt), MessageSendType::Text) => MsgNoRel::text_html(body, clean_room_mention(fmt)),
         (None, MessageSendType::Text) => MsgNoRel::text_plain(body),
-        (Some(fmt), MessageSendType::Emote) => {
-            MsgNoRel::emote_html(body, clean_room_mention(fmt))
-        }
+        (Some(fmt), MessageSendType::Emote) => MsgNoRel::emote_html(body, clean_room_mention(fmt)),
         (None, MessageSendType::Emote) => MsgNoRel::emote_plain(body),
     };
     if let Some(mentions) = mentions_for(formatted_body) {
@@ -616,7 +611,9 @@ impl TimelineManager {
         let room = self.client.get_room(room_id)?;
         let tl = Arc::new(
             room.timeline_builder()
-                .with_focus(TimelineFocus::Live { hide_threaded_events: true })
+                .with_focus(TimelineFocus::Live {
+                    hide_threaded_events: true,
+                })
                 .event_filter(timeline_event_filter)
                 .build()
                 .await
@@ -1012,13 +1009,29 @@ impl CoreClient {
     }
 
     pub async fn rebuild_search_index(&self) -> Result<(), FfiError> {
-        self.sdk.search_index().clear().await.ffi()?;
-        if let Some(cache) = self.sdk.event_cache() {
-            cache
-                .run_search_backfill(matrix_sdk::event_cache::SearchBackfillStrategy::Foreground)
-                .await;
-        }
+        self.clear_search_index().await?;
+        self.run_search_backfill().await
+    }
+
+    pub async fn clear_search_index(&self) -> Result<(), FfiError> {
+        self.sdk.search_index().clear().await.ffi()
+    }
+
+    pub async fn run_search_backfill(&self) -> Result<(), FfiError> {
+        use matrix_sdk::event_cache::SearchBackfillStrategy;
+        let Some(cache) = self.sdk.event_cache() else {
+            return Ok(());
+        };
+        cache
+            .run_search_backfill(SearchBackfillStrategy::Foreground)
+            .await;
         Ok(())
+    }
+
+    pub async fn fetch_missing_global_profiles(&self) {
+        for room in self.sdk.joined_rooms() {
+            let _ = room.fetch_missing_global_profiles_in_background().await;
+        }
     }
 
     pub async fn schedule_message(
@@ -1029,7 +1042,8 @@ impl CoreClient {
         delay_ms: u64,
     ) -> Result<String, FfiError> {
         let content = serde_json::to_value(text_content(body, formatted_body)).ffi()?;
-        self.send_delayed_raw(room_id, "m.room.message", content, delay_ms).await
+        self.send_delayed_raw(room_id, "m.room.message", content, delay_ms)
+            .await
     }
 
     pub async fn update_scheduled_message(
@@ -1039,8 +1053,15 @@ impl CoreClient {
     ) -> Result<(), FfiError> {
         use matrix_sdk::ruma::api::client::delayed_events::update_delayed_event::UpdateAction;
 
-        let action = if send_now { UpdateAction::Send } else { UpdateAction::Cancel };
-        self.sdk.update_delayed_event(delay_id, action, None).await.ffi()?;
+        let action = if send_now {
+            UpdateAction::Send
+        } else {
+            UpdateAction::Cancel
+        };
+        self.sdk
+            .update_delayed_event(delay_id, action, None)
+            .await
+            .ffi()?;
         Ok(())
     }
 
@@ -1267,7 +1288,10 @@ impl CoreClient {
         let mentions = mentions_for(formatted_caption.as_deref());
         let edited = EditedContent::MediaCaption {
             caption,
-            formatted_caption: formatted_caption.as_deref().map(clean_room_mention).map(FormattedBody::html),
+            formatted_caption: formatted_caption
+                .as_deref()
+                .map(clean_room_mention)
+                .map(FormattedBody::html),
             mentions,
         };
         tl.edit(&item.identifier(), edited).await.ffi()
@@ -2085,7 +2109,8 @@ impl CoreClient {
             video_call,
             send_message,
             send_reaction,
-            can_mention_room: me.is_some() && my_level >= i64::from(power_levels.notifications.room),
+            can_mention_room: me.is_some()
+                && my_level >= i64::from(power_levels.notifications.room),
             edit_name,
             edit_topic,
             edit_avatar,
@@ -2689,7 +2714,11 @@ impl CoreClient {
                 rule_id: rule.rule_id().to_string(),
                 enabled: rule.enabled(),
                 is_default: rule.is_server_default(),
-                actions: rule.actions().iter().map(|action| format!("{action:?}")).collect(),
+                actions: rule
+                    .actions()
+                    .iter()
+                    .map(|action| format!("{action:?}"))
+                    .collect(),
             });
         }
         Ok(rules)
@@ -3513,16 +3542,22 @@ impl CoreClient {
         delay_ms: u64,
     ) -> Result<String, FfiError> {
         if !self.supports_delayed_events().await? {
-            return Err(FfiError::Msg("homeserver does not support delayed events".into()));
+            return Err(FfiError::Msg(
+                "homeserver does not support delayed events".into(),
+            ));
         }
-        let room = self.room(room_id).ok_or_else(|| FfiError::Msg("room not found".into()))?;
+        let room = self
+            .room(room_id)
+            .ok_or_else(|| FfiError::Msg("room not found".into()))?;
         let response = room
             .send_raw(event_type, content)
             .into_delayed(Duration::from_millis(delay_ms))
             .await
             .ffi()?;
         if response.delay_id.is_empty() {
-            return Err(FfiError::Msg("homeserver did not schedule the message".into()));
+            return Err(FfiError::Msg(
+                "homeserver did not schedule the message".into(),
+            ));
         }
         Ok(response.delay_id)
     }
@@ -3536,7 +3571,8 @@ impl CoreClient {
     ) -> Result<String, FfiError> {
         let content: serde_json::Value =
             serde_json::from_str(&content_json).map_err(|e| FfiError::Msg(e.to_string()))?;
-        self.send_delayed_raw(&room_id, &event_type, content, delay_ms).await
+        self.send_delayed_raw(&room_id, &event_type, content, delay_ms)
+            .await
     }
 
     pub async fn upload_attachment_for_delayed(
@@ -3545,8 +3581,8 @@ impl CoreClient {
         mime: String,
         filename: String,
     ) -> Result<String, FfiError> {
-        let data = std::fs::read(&path)
-            .map_err(|e| FfiError::Msg(format!("cannot read file: {e}")))?;
+        let data =
+            std::fs::read(&path).map_err(|e| FfiError::Msg(format!("cannot read file: {e}")))?;
         let uri = self.upload_bytes(data.clone(), mime.clone()).await?;
         let kind = if mime.starts_with("image/") {
             AttachmentKind::Image
@@ -3585,8 +3621,13 @@ impl CoreClient {
         delay_ms: u64,
     ) -> Result<String, FfiError> {
         let content = Self::attachment_content(att, body, formatted_body)?;
-        self.send_delayed_raw(&room_id, "m.room.message", serde_json::to_value(content).ffi()?, delay_ms)
-            .await
+        self.send_delayed_raw(
+            &room_id,
+            "m.room.message",
+            serde_json::to_value(content).ffi()?,
+            delay_ms,
+        )
+        .await
     }
 
     pub async fn send_delayed_poll(
@@ -4138,7 +4179,10 @@ impl CoreClient {
         if let Some(c) = caption {
             let mentions = mentions_for(formatted_caption.as_deref());
             let text_content = if let Some(fc) = formatted_caption {
-                matrix_sdk::ruma::events::room::message::TextMessageEventContent::html(c, clean_room_mention(&fc))
+                matrix_sdk::ruma::events::room::message::TextMessageEventContent::html(
+                    c,
+                    clean_room_mention(&fc),
+                )
             } else {
                 matrix_sdk::ruma::events::room::message::TextMessageEventContent::plain(c)
             };
@@ -4239,42 +4283,104 @@ impl CoreClient {
         })
     }
 
+    fn profile_field<'a>(
+        profile: &'a matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
+        name: &str,
+    ) -> Option<&'a serde_json::Value> {
+        profile
+            .iter()
+            .find(|(field, _)| field.as_str() == name)
+            .map(|(_, value)| value)
+    }
+
+    fn profile_text(value: &serde_json::Value) -> Option<&str> {
+        value
+            .as_str()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+    }
+
+    fn profile_pronouns(
+        profile: &matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
+    ) -> Vec<String> {
+        Self::profile_field(profile, "io.fsky.nyx.pronouns")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.get("summary").and_then(Self::profile_text))
+            .take(8)
+            .map(|summary| summary.chars().take(16).collect())
+            .collect()
+    }
+
+    fn profile_bio(
+        profile: &matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
+    ) -> Option<String> {
+        ["m.biography", "gay.fomx.biography"]
+            .into_iter()
+            .filter_map(|name| Self::profile_field(profile, name))
+            .find_map(|entry| {
+                let values = entry.get("m.text")?.as_array()?;
+                values
+                    .iter()
+                    .find(|entry| {
+                        entry.get("mimetype").and_then(Self::profile_text) == Some("text/plain")
+                    })
+                    .or_else(|| values.iter().find(|entry| entry.get("mimetype").is_none()))
+                    .and_then(|entry| entry.get("body"))
+                    .and_then(Self::profile_text)
+            })
+            .map(str::to_owned)
+    }
+
+    fn profile_status(
+        profile: &matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
+    ) -> (Option<String>, Option<String>) {
+        let status = ["org.matrix.msc4426.status", "m.status"]
+            .into_iter()
+            .filter_map(|name| Self::profile_field(profile, name))
+            .find_map(|entry| {
+                let text = entry.get("text").and_then(Self::profile_text)?;
+                let emoji = entry
+                    .get("emoji")
+                    .and_then(Self::profile_text)
+                    .map(str::to_owned);
+                Some((emoji, Some(text.to_owned())))
+            })
+            .or_else(|| {
+                Self::profile_field(profile, "chat.commet.profile_status")
+                    .and_then(Self::profile_text)
+                    .map(|text| (None, Some(text.to_owned())))
+            });
+        status.unwrap_or((None, None))
+    }
+
     pub async fn profile_details(&self, user_id: String) -> Result<ProfileDetails, FfiError> {
         let uid = Self::parse_uid(&user_id)?;
         let profile = self.sdk.account().fetch_user_profile_of(&uid).await.ffi()?;
-        let field = |name: &str| profile.iter()
-            .find(|(field, _)| field.as_str() == name)
-            .map(|(_, value)| value);
-        fn text(value: &serde_json::Value) -> Option<&str> {
-            value.as_str().map(str::trim).filter(|text| !text.is_empty())
-        }
-        let pronouns = field("io.fsky.nyx.pronouns")
-            .and_then(serde_json::Value::as_array)
-            .into_iter().flatten()
-            .filter_map(|entry| entry.get("summary").and_then(text))
-            .take(8)
-            .map(|summary| summary.chars().take(16).collect())
-            .collect();
-        let bio = ["m.biography", "gay.fomx.biography"].into_iter()
-            .filter_map(field)
-            .find_map(|entry| {
-                let values = entry.get("m.text")?.as_array()?;
-                values.iter().find(|entry| entry.get("mimetype").and_then(text) == Some("text/plain"))
-                    .or_else(|| values.iter().find(|entry| entry.get("mimetype").is_none()))
-                    .and_then(|entry| entry.get("body")).and_then(text)
-            })
-            .map(str::to_owned);
-        let status = ["org.matrix.msc4426.status", "m.status"].into_iter()
-            .filter_map(field)
-            .find_map(|entry| {
-                let status = entry.get("text").and_then(text)?;
-                Some(entry.get("emoji").and_then(text).map_or_else(
-                    || status.to_owned(),
-                    |emoji| format!("{emoji} {status}"),
-                ))
-            })
-            .or_else(|| field("chat.commet.profile_status").and_then(text).map(str::to_owned));
-        Ok(ProfileDetails { pronouns, bio, status })
+        let status = match Self::profile_status(&profile) {
+            (Some(emoji), Some(text)) => Some(format!("{emoji} {text}")),
+            (None, Some(text)) => Some(text),
+            _ => None,
+        };
+        Ok(ProfileDetails {
+            pronouns: Self::profile_pronouns(&profile),
+            bio: Self::profile_bio(&profile),
+            status,
+        })
+    }
+
+    pub async fn profile_card(&self, user_id: String) -> Result<ProfileCard, FfiError> {
+        let uid = Self::parse_uid(&user_id)?;
+        let profile = self.sdk.account().fetch_user_profile_of(&uid).await.ffi()?;
+        let (status_emoji, status_text) = Self::profile_status(&profile);
+        Ok(ProfileCard {
+            user_id,
+            pronouns: Self::profile_pronouns(&profile),
+            bio: Self::profile_bio(&profile),
+            status_emoji,
+            status_text,
+        })
     }
 
     pub async fn mutual_rooms(&self, user_id: String) -> Result<MutualRooms, FfiError> {
@@ -6458,7 +6564,10 @@ impl CoreClient {
                 continue;
             };
             let Some(ts) = receipt.ts else { continue };
-            if best.as_ref().is_none_or(|(_, current)| u64::from(ts.0) > *current) {
+            if best
+                .as_ref()
+                .is_none_or(|(_, current)| u64::from(ts.0) > *current)
+            {
                 best = Some((event_id, ts.0.into()));
             }
         }
@@ -6563,7 +6672,10 @@ impl CoreClient {
         let room = self
             .room(&room_id)
             .ok_or_else(|| FfiError::Msg("room not found".into()))?;
-        room.set_own_member_display_name(Some(name)).await.ffi().map(|_| ())
+        room.set_own_member_display_name(Some(name))
+            .await
+            .ffi()
+            .map(|_| ())
     }
 }
 
