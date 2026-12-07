@@ -8,8 +8,83 @@ repository.workspace = true
 description = "Sages Matrix client (Repose)"
 default-run = "sages"
 
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[package.metadata.android]
+package = "org.mlm.sages"
+apk_name = "sages"
+build_targets = ["aarch64-linux-android"]
+java_sources = "android"
+
+[package.metadata.android.sdk]
+min_sdk_version = 26
+target_sdk_version = 35
+
+[package.metadata.android.application]
+label = "Sages"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+enable_on_back_invoked_callback = true
+
+[[package.metadata.android.application.activity]]
+name = "rust.rlobkit.RlobKitMainActivity"
+exported = true
+launch_mode = "singleTask"
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.MAIN"]
+categories = ["android.intent.category.LAUNCHER"]
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW"]
+categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"]
+data = [{ scheme = "matrix" }]
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW"]
+categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"]
+data = [{ scheme = "https", host = "matrix.to" }]
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW"]
+categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"]
+data = [{ scheme = "sages", host = "room" }]
+
+[[package.metadata.android.application.activity]]
+name = "org.mlm.sages.AuthCallbackActivity"
+exported = true
+
+[[package.metadata.android.application.activity.intent_filter]]
+actions = ["android.intent.action.VIEW"]
+categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"]
+data = [{ scheme = "com.github.mlm-games.sages" }]
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.INTERNET"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.CAMERA"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.RECORD_AUDIO"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
+
+[[package.metadata.android.application.activity]]
+name = "org.mlm.sages.CallCaptureActivity"
+exported = false
+theme = "@android:style/Theme.Translucent.NoTitleBar"
+
+[[package.metadata.android.application.service]]
+name = "org.mlm.sages.CallProjectionService"
+exported = false
+foreground_service_type = "mediaProjection"
+
 [dependencies]
-nokhwa = { version = "0.10", features = ["input-native"] }
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 sages-core.workspace = true
 sages-call.workspace = true
@@ -24,17 +99,13 @@ repose-text.workspace = true
 repose-canvas.workspace = true
 repame-l10n.workspace = true
 chrono.workspace = true
-arboard.workspace = true
-rfd.workspace = true
+clipawl = "0.4"
 log = "0.4"
 uuid = { version = "1.26", features = ["v4"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-env_logger = "0.11"
 crossbeam-channel = "0.5"
-dirs = "6"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
-open = "5"
 scraper = "0.29.0"
 ego-tree = "0.11.1"
 pulldown-cmark = "0.13.6"
@@ -42,3 +113,27 @@ regex = "1.13.1"
 rodio = "0.22.2"
 cpal = "0.17.3"
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+dirs = "6"
+nokhwa = { version = "0.10", features = ["input-native"] }
+open = "5"
+rfd.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+jni-webrtc = { package = "jni", version = "0.21" }
+libwebrtc = "=0.3.55"
+mime_guess = "2"
+ndk-context = "0.1"
+nokhwa = { version = "0.10", default-features = false }
+pollster = "1"
+rlobkit-app-events = "0.8"
+rlobkit-dialogs = "0.8"
+ruma-common = "0.21"
+rustls-platform-verifier = "0.7"
+url = "2"
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+
+[build-dependencies]
+webrtc-sys-build = "=0.3.21"

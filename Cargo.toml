@@ -9,22 +9,14 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/mlm-games/sages"
 
 [workspace.dependencies]
-repose-core = "0.36"
-repose-ui = "0.36"
-repose-material = "0.36"
-repose-navigation = "0.36"
-repose-platform = "0.36"
-repose-render-wgpu = "0.36"
-repose-text = "0.36"
-repose-canvas = "0.36"
-# repose-core = { path = "../repose/crates/repose-core" }
-# repose-ui = { path = "../repose/crates/repose-ui" }
-# repose-material = { path = "../repose/crates/repose-material" }
-# repose-navigation = { path = "../repose/crates/repose-navigation" }
-# repose-platform = { path = "../repose/crates/repose-platform" }
-# repose-render-wgpu = { path = "../repose/crates/repose-render-wgpu" }
-# repose-text = { path = "../repose/crates/repose-text" }
-# repose-canvas = { path = "../repose/crates/repose-canvas" }
+repose-core = "0.38.19"
+repose-ui = "0.38.19"
+repose-material = "0.38.19"
+repose-navigation = "0.38.19"
+repose-platform = "0.38.19"
+repose-render-wgpu = "0.38.19"
+repose-text = "0.38.19"
+repose-canvas = "0.38.19"
 repame-l10n = { path = "../repame/crates/repame-l10n" }
 sages-core = { path = "crates/sages-core" }
 sages-protocol = { path = "crates/sages-protocol" }
@@ -33,7 +25,7 @@ sages-chatmail = { path = "crates/sages-chatmail" }
 sages-nostr = { path = "crates/sages-nostr" }
 sages-irc = { path = "crates/sages-irc" }
 sages-backends = { path = "crates/sages-backends" }
-sages-call = { path = "../sages-call/crates/sages-call", features = ["fake"] }
+sages-call = { path = "../sages-call/crates/sages-call", features = ["fake", "matrixrtc"] }
 sages-call-repose = { path = "../sages-call/crates/sages-call-repose" }
 deltachat = { git = "https://github.com/chatmail/core.git", rev = "eb05e0c20442af2bcc0f49462e6bc1a2ddc341fb" }
 async-stream = "0.3"
@@ -46,6 +38,7 @@ rfd = "0.17"
 
 [patch.crates-io]
 rusqlite = { path = "vendor/rusqlite" }
+android-activity = { path = "vendor/android-activity" }
 matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
 matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
 matrix-sdk-common = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
@@ -55,3 +48,11 @@ matrix-sdk-store-encryption = { git = "https://github.com/mlm-games/matrix-rust-
 matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
 matrix-sdk-search = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
 matrix-sdk-indexeddb = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
+
+[patch."https://github.com/element-hq/matrix-rust-rtc"]
+matrix-rtc-matrix-sdk = { path = "../sages-call/crates/matrix-rtc-matrix-sdk" }
+
+[patch."https://github.com/matrix-org/matrix-rust-sdk"]
+matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
+matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
+matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
