@@ -55,7 +55,8 @@ pub fn save_accounts(base: &Path, file: &AccountsFile) {
     }
     match serde_json::to_string_pretty(file) {
         Ok(text) => {
-            if let Err(e) = std::fs::write(&path, text) {
+            let tmp = path.with_extension("tmp");
+            if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
                 log::error!("failed to write accounts.json: {e}");
             }
         }

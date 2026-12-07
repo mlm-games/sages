@@ -52,6 +52,15 @@ mod verification_flow;
 pub use verification_flow::{EmojiEntry, VerifEvent};
 
 pub use core::{CoreClient, ROOM_MENTION_LINK, TimelineManager};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasswordChange {
+    Changed,
+    WrongPassword,
+    Unsupported,
+    Rejected,
+    Failed,
+}
 pub use image_packs::{PackImageDraft, PackWrite, suggest_image_shortcodes};
 pub use types::*;
 
@@ -712,9 +721,13 @@ fn map_reply_preview(
                 attachment: None,
                 sticker: None,
             }),
-            MsgLikeKind::UnableToDecrypt(_) => Some(ReplyPreview {
+            MsgLikeKind::UnableToDecrypt(encrypted) => Some(ReplyPreview {
                 kind: ReplyPreviewKind::Encrypted,
-                text: Some("Unable to decrypt this message".to_owned()),
+                text: (!matches!(
+                    encrypted,
+                    matrix_sdk_ui::timeline::EncryptedMessage::Unknown
+                ))
+                .then(|| "Unable to decrypt this message".to_owned()),
                 attachment: None,
                 sticker: None,
             }),
@@ -1863,14 +1876,20 @@ fn render_timeline_text(ev: &EventTimelineItem) -> String {
     }
 }
 
-fn render_msg_like(_ev: &EventTimelineItem, ml: &MsgLikeContent) -> String {
+fn render_msg_like(ev: &EventTimelineItem, ml: &MsgLikeContent) -> String {
     use MsgLikeKind::*;
     match &ml.kind {
         Message(m) => render_message_text(m, ml.in_reply_to.is_some()),
         Sticker(_s) => "sent a sticker".to_string(),
         Poll(_p) => "started a poll".to_string(),
         Redacted => "Message deleted".to_string(),
-        UnableToDecrypt(_e) => "Unable to decrypt this message".to_string(),
+        UnableToDecrypt(_e) => {
+            if map_utd(ev).as_ref().is_some_and(|utd| utd.algorithm_known) {
+                "Unable to decrypt this message".to_string()
+            } else {
+                String::new()
+            }
+        }
         Other(_) => "Custom message".to_string(),
         LiveLocation(_) => "shared live location".to_string(),
     }
@@ -3390,7 +3409,7 @@ pub async fn post_login_setup(core: &CoreClient, store_dir: &std::path::Path) {
     platform::build_and_persist_session(&core.sdk, store_dir).await;
 }
 
-pub use platform::{StoredSession, has_session_file, read_stored_session};
+pub use platform::{StoredSession, has_session_file, init_tracing, read_stored_session};
 
 /// Outcome of a session restore attempt at startup.
 #[derive(Clone)]
@@ -3465,6 +3484,7 @@ pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> 
         Ok(()) => {
             tracing::info!("restore_session succeeded");
             core.finish_authenticated_setup_common().await;
+            platform::build_and_persist_session(&core.sdk, store_dir).await;
             RestoreOutcome::Restored {
                 user_id: info.user_id,
             }
@@ -3647,7 +3667,7 @@ pub async fn probe_homeserver(
 pub async fn login_oauth_loopback(
     core: &CoreClient,
     device_name: Option<String>,
-    open_url: impl FnOnce(String) + Send + 'static,
+    open_url: impl FnOnce(String) -> std::io::Result<()> + Send + 'static,
 ) -> Result<(), FfiError> {
     use matrix_sdk::authentication::oauth::ClientRegistrationData;
     use matrix_sdk::utils::UrlOrQuery;
@@ -3665,7 +3685,7 @@ pub async fn login_oauth_loopback(
         .build()
         .await
         .ffi()?;
-    open_url(auth_data.url.to_string());
+    open_url(auth_data.url.to_string())?;
     let callback_query = server_handle.await.or_ffi("No OAuth callback received")?;
     oauth
         .finish_login(UrlOrQuery::Query(callback_query.0))
@@ -3683,19 +3703,66 @@ pub async fn login_oauth_loopback(
 #[cfg(not(target_family = "wasm"))]
 pub async fn login_sso_loopback(
     core: &CoreClient,
-    open_url: impl FnOnce(String) + Send + 'static,
+    open_url: impl FnOnce(String) -> std::io::Result<()> + Send + 'static,
 ) -> Result<(), FfiError> {
     use matrix_sdk::utils::local_server::{LocalServerBuilder, LocalServerIpAddress};
 
     core.sdk
         .matrix_auth()
         .login_sso(move |sso_url: String| async move {
-            open_url(sso_url);
-            Ok::<(), matrix_sdk::Error>(())
+            open_url(sso_url).map_err(matrix_sdk::Error::from)
         })
         .server_builder(LocalServerBuilder::new().ip_address(LocalServerIpAddress::Localhostv4))
         .initial_device_display_name("Sages")
         .send()
+        .await
+        .ffi()?;
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub async fn oauth_browser_url(
+    core: &CoreClient,
+    redirect: Url,
+) -> Result<(String, String), FfiError> {
+    let registration = sages_client_metadata(&redirect).into();
+    let auth = core
+        .sdk
+        .oauth()
+        .login(redirect, None, Some(registration), None)
+        .build()
+        .await
+        .ffi()?;
+    Ok((auth.url.to_string(), auth.state.secret().to_owned()))
+}
+
+#[cfg(target_os = "android")]
+pub async fn finish_oauth_browser(core: &CoreClient, callback: Url) -> Result<(), FfiError> {
+    core.sdk
+        .oauth()
+        .finish_login(matrix_sdk::utils::UrlOrQuery::Url(callback))
+        .await
+        .ffi()?;
+    update_device_name(core, Some("Sages".into())).await;
+    Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub async fn sso_browser_url(core: &CoreClient, redirect: &Url) -> Result<String, FfiError> {
+    core.sdk
+        .matrix_auth()
+        .get_sso_login_url(redirect.as_str(), None)
+        .await
+        .ffi()
+}
+
+#[cfg(target_os = "android")]
+pub async fn finish_sso_browser(core: &CoreClient, callback: Url) -> Result<(), FfiError> {
+    core.sdk
+        .matrix_auth()
+        .login_with_sso_callback(matrix_sdk::utils::UrlOrQuery::Url(callback))
+        .ffi()?
+        .initial_device_display_name("Sages")
         .await
         .ffi()?;
     Ok(())

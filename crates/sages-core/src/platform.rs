@@ -91,7 +91,7 @@ impl Default for TracingConfiguration {
         Self {
             log_level: LogLevel::Info,
             trace_log_packs: Vec::new(),
-            extra_targets: vec!["sages-core".to_owned()],
+            extra_targets: vec!["sages".to_owned()],
         }
     }
 }
@@ -136,27 +136,25 @@ fn init_logging_once(config: &TracingConfiguration) {
         {
             use tracing_subscriber::layer::SubscriberExt as _;
             use tracing_subscriber::reload;
-            use tracing_subscriber::util::SubscriberInitExt as _;
             let (filter_layer, handle) = reload::Layer::new(filter);
             let _ = FILTER_HANDLE.set(handle);
             let android_layer = paranoid_android::layer(env!("CARGO_PKG_NAME"));
-            tracing_subscriber::registry()
+            let subscriber = tracing_subscriber::registry()
                 .with(filter_layer)
-                .with(android_layer)
-                .init();
+                .with(android_layer);
+            let _ = tracing::subscriber::set_global_default(subscriber);
         }
 
         #[cfg(not(target_os = "android"))]
         {
             use tracing_subscriber::layer::SubscriberExt as _;
             use tracing_subscriber::reload;
-            use tracing_subscriber::util::SubscriberInitExt as _;
             let (filter_layer, handle) = reload::Layer::new(filter);
             let _ = FILTER_HANDLE.set(handle);
-            tracing_subscriber::registry()
+            let subscriber = tracing_subscriber::registry()
                 .with(filter_layer)
-                .with(fmt::layer().with_target(true).without_time())
-                .init();
+                .with(fmt::layer().with_target(true).without_time());
+            let _ = tracing::subscriber::set_global_default(subscriber);
         }
     });
 

@@ -4681,6 +4681,14 @@ impl CoreClient {
         Ok(None)
     }
 
+    #[cfg(target_os = "android")]
+    pub fn has_joined_room(&self, id: &str) -> bool {
+        OwnedRoomId::try_from(id)
+            .ok()
+            .and_then(|id| self.sdk.get_room(&id))
+            .is_some_and(|room| room.state() == RoomState::Joined)
+    }
+
     pub async fn ensure_dm(&self, user_id: String) -> Result<String, FfiError> {
         let uid = Self::parse_uid(&user_id)?;
         if let Some(room) = self.sdk.get_dm_room(&uid) {
@@ -5855,6 +5863,73 @@ impl CoreClient {
             .set_display_name(name.as_deref())
             .await
             .ffi()
+    }
+
+    pub async fn change_password(
+        &self,
+        expected_user: String,
+        current: String,
+        replacement: String,
+        logout_devices: bool,
+    ) -> Result<crate::PasswordChange, FfiError> {
+        use crate::PasswordChange;
+        use matrix_sdk::ruma::{
+            api::client::{
+                account::change_password::v3::Request,
+                uiaa::{AuthData, AuthType, Password, UserIdentifier},
+            },
+            api::error::ErrorKind,
+        };
+
+        let user_id = self.sdk.user_id().or_ffi("not logged in")?;
+        if user_id.as_str() != expected_user {
+            return Ok(PasswordChange::Failed);
+        }
+        let mut request = Request::new(replacement);
+        request.logout_devices = logout_devices;
+        let session = match self.sdk.send(request.clone()).await {
+            Ok(_) => return Ok(PasswordChange::Changed),
+            Err(error) => match error.as_uiaa_response() {
+                Some(info)
+                    if info.flows.iter().any(|flow| {
+                        flow.stages
+                            .iter()
+                            .filter(|stage| !info.completed.contains(stage))
+                            .eq(std::iter::once(&AuthType::Password))
+                    }) =>
+                {
+                    info.session.clone()
+                }
+                Some(_) => return Ok(PasswordChange::Unsupported),
+                None => return Ok(PasswordChange::Failed),
+            },
+        };
+        let mut auth = Password::new(
+            UserIdentifier::Matrix(MatrixUserIdentifier::new(user_id.to_string())),
+            current,
+        );
+        auth.session = session;
+        request.auth = Some(AuthData::Password(auth));
+        match self.sdk.send(request).await {
+            Ok(_) => Ok(PasswordChange::Changed),
+            Err(error) => {
+                let outcome = match error
+                    .as_uiaa_response()
+                    .and_then(|uiaa| uiaa.auth_error.as_deref())
+                {
+                    Some(body) if body.kind == ErrorKind::Forbidden => {
+                        PasswordChange::WrongPassword
+                    }
+                    Some(body) if body.kind == ErrorKind::WeakPassword => PasswordChange::Rejected,
+                    _ if error.as_uiaa_response().is_some() => PasswordChange::WrongPassword,
+                    _ if error.client_api_error_kind() == Some(&ErrorKind::WeakPassword) => {
+                        PasswordChange::Rejected
+                    }
+                    _ => PasswordChange::Failed,
+                };
+                Ok(outcome)
+            }
+        }
     }
 
     pub async fn set_avatar(&self, bytes: Vec<u8>, mime: String) -> Result<String, FfiError> {

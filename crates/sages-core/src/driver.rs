@@ -15,7 +15,9 @@ use tracing::{info, warn};
 use crate::CoreClient;
 use crate::observe::drive_timeline;
 use crate::platform;
-use crate::types::{LiveLocationObserver, LiveLocationShareInfo, RoomListEntry, TimelineDiffKind, TimelineObserver};
+use crate::types::{
+    LiveLocationObserver, LiveLocationShareInfo, RoomListEntry, TimelineDiffKind, TimelineObserver,
+};
 
 pub enum RoomListUpdate {
     Cached(Vec<RoomListEntry>),
@@ -52,7 +54,9 @@ pub async fn run_room_list(
     guard: SessionGuard,
 ) {
     let cached = platform::load_room_list_cache(&store_dir).await;
-    if !guard.is_current() || (!cached.is_empty() && tx.send(RoomListUpdate::Cached(cached)).is_err()) {
+    if !guard.is_current()
+        || (!cached.is_empty() && tx.send(RoomListUpdate::Cached(cached)).is_err())
+    {
         return;
     }
     core.ensure_sync_service().await;
@@ -120,9 +124,15 @@ pub async fn run_account_data(
         account.observe_invite_permission_config(),
         account.observe_media_preview_config(),
     );
-    let Ok((initial_invites, invites)) = invites else { return };
-    let Ok((initial_previews, previews)) = previews else { return };
-    let pack_handler = core.sdk.observe_events::<GlobalAccountDataEvent<ImagePackRoomsEventContent>, ()>();
+    let Ok((initial_invites, invites)) = invites else {
+        return;
+    };
+    let Ok((initial_previews, previews)) = previews else {
+        return;
+    };
+    let pack_handler = core
+        .sdk
+        .observe_events::<GlobalAccountDataEvent<ImagePackRoomsEventContent>, ()>();
     let mut packs = pack_handler.subscribe();
     let invites = futures_util::stream::iter(initial_invites).chain(invites);
     let previews = futures_util::stream::iter(initial_previews).chain(previews);
@@ -157,7 +167,9 @@ pub async fn run_room_policy(
 ) {
     use matrix_sdk::ruma::events::StateEventType;
 
-    let Some(room) = core.room(room_id) else { return };
+    let Some(room) = core.room(room_id) else {
+        return;
+    };
     let powers = room.subscribe_to_state_events(StateEventType::RoomPowerLevels);
     let retention = room.subscribe_to_effective_retention();
     tokio::pin!(powers, retention);
@@ -202,7 +214,9 @@ pub async fn run_sync_state(
     };
 
     let mut sub = svc.state();
-    let unread = core.sdk.observe_total_unread_notifications(std::time::Duration::from_millis(250));
+    let unread = core
+        .sdk
+        .observe_total_unread_notifications(std::time::Duration::from_millis(250));
     tokio::pin!(unread);
     while guard.is_current() {
         let update = tokio::select! {
@@ -398,10 +412,6 @@ pub async fn run_live_location(
     let Ok(parsed) = OwnedRoomId::try_from(room_id.as_str()) else {
         return;
     };
-    let forwarder = Arc::new(LiveLocationForwarder {
-        room_id,
-        tx,
-        guard,
-    });
+    let forwarder = Arc::new(LiveLocationForwarder { room_id, tx, guard });
     core.drive_live_location(&parsed, forwarder).await;
 }

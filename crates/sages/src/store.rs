@@ -7,17 +7,18 @@ use crossbeam_channel::{Receiver, Sender};
 use repose_core::prelude::*;
 use repose_core::signal::signal;
 use serde::{Deserialize, Serialize};
+use tokio::sync::oneshot;
 
+use repose_core::{ImageHandle, RenderContext};
 use sages_core::driver::{
-    LiveLocationUpdate, RoomListUpdate, SessionGuard, SyncStateUpdate, TimelineUpdate, TypingUpdate, run_room_list,
-    run_sync_state, run_thread_timeline, run_timeline, run_typing,
+    LiveLocationUpdate, RoomListUpdate, SessionGuard, SyncStateUpdate, TimelineUpdate,
+    TypingUpdate, run_room_list, run_sync_state, run_thread_timeline, run_timeline, run_typing,
 };
 use sages_core::qr_login::{QrLoginEvent, QrLoginSession, QrMatrix};
 use sages_core::{AttachmentInfo, ImagePackSummary, SeenByEntry, ThreadUnreadCount};
 use sages_core::{ConnectionState, RoomHeroInfo, SpaceParentInfo};
 use sages_core::{CoreClient, TimelineDiffKind};
 use sages_core::{HomeserverLoginDetails, MessageEvent, RoomListEntry};
-use repose_core::{ImageHandle, RenderContext};
 
 use crate::accounts::{self, StoredAccount};
 use crate::settings::Settings;
@@ -54,6 +55,7 @@ impl sages_core::ProgressObserver for UploadProgress {
 
 #[derive(Clone, PartialEq, Debug)]
 pub enum Route {
+    Connect,
     Rooms,
     Room {
         room_id: String,
@@ -99,12 +101,16 @@ pub enum Route {
         room_id: String,
         event_ids: Vec<String>,
     },
-    JoinRoom {
-        room_id_or_alias: String,
-    },
+    JoinRoom(crate::matrix_links::RoomLink),
     Settings,
     About,
     DeveloperTools,
+}
+
+#[derive(Clone, Copy)]
+pub enum BrowserLogin {
+    Sso,
+    OAuth,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -144,6 +150,13 @@ pub enum QrPhase {
 }
 
 pub enum Command {
+    StartCall {
+        room_id: String,
+        room_name: String,
+        attempt: u64,
+    },
+    #[cfg(target_os = "android")]
+    OpenMatrixLink(crate::matrix_links::MatrixLink),
     Verify {
         user: String,
         device: Option<String>,
@@ -156,7 +169,10 @@ pub enum Command {
     },
     SessionJob(crate::request::SessionJob),
     Scheduled(crate::components::scheduled::Operation),
-    OpenScheduledRoom { room_id: String, fallback: String },
+    OpenScheduledRoom {
+        room_id: String,
+        fallback: String,
+    },
     SetInviteBlocking(bool),
     SetMediaPreviews(sages_core::MediaPreviewMode),
     ProbeHomeserver {
@@ -170,11 +186,17 @@ pub enum Command {
         country: String,
         password: String,
     },
-    LoginSso {
+    LoginInBrowser {
         homeserver: String,
+        method: BrowserLogin,
+        cancelled: oneshot::Receiver<()>,
+        attempt: u64,
+        browser_generation: Arc<AtomicU64>,
     },
-    LoginOauth {
-        homeserver: String,
+    FinishBrowserLogin {
+        attempt: u64,
+        browser_generation: Arc<AtomicU64>,
+        result: Result<(String, Arc<CoreClient>, PathBuf), String>,
     },
     StartQrLogin {
         homeserver: String,
@@ -193,7 +215,10 @@ pub enum Command {
         room_id: String,
         body: String,
     },
-    LocalThumbnail { key: String, path: String },
+    LocalThumbnail {
+        key: String,
+        path: String,
+    },
     LoadImage {
         key: String,
         mxc: String,
@@ -517,15 +542,33 @@ pub enum Command {
 }
 
 pub enum Event {
-    ScheduledFinished(crate::components::scheduled::Operation, crate::components::scheduled::Outcome),
+    CallStarted {
+        attempt: u64,
+        result: Result<ActiveCall, String>,
+    },
+    CallEnded(u64),
+    #[cfg(target_os = "android")]
+    MatrixLinkReady {
+        link: crate::matrix_links::RoomLink,
+        joined: Option<String>,
+    },
+    ScheduledFinished(
+        crate::components::scheduled::Operation,
+        crate::components::scheduled::Outcome,
+    ),
     Verification(Verification),
     Connected {
         user_id: String,
         restored: bool,
     },
+    SignInRequired,
     LoginFailed(String),
-    HomeserverDetails(HomeserverLoginDetails),
-    HomeserverProbeFailed(String),
+    BrowserLoginFailed {
+        attempt: u64,
+        message: String,
+    },
+    HomeserverProbeStarted(u64),
+    HomeserverProbeFinished(u64, Option<HomeserverLoginDetails>),
     RoomsReset(Vec<RoomListEntry>),
     RoomsCached(Vec<RoomListEntry>),
     RoomListFailed(String),
@@ -538,7 +581,10 @@ pub enum Event {
         message: String,
     },
     ChatPermissionsReady(sages_core::RoomActionState),
-    RoomRetention { room_id: String, max_lifetime_ms: Option<u64> },
+    RoomRetention {
+        room_id: String,
+        max_lifetime_ms: Option<u64>,
+    },
     ThreadUnread(std::collections::HashMap<String, ThreadUnreadCount>),
     LoggedOut,
     ImageLoaded {
@@ -560,7 +606,10 @@ pub enum Event {
     InvitesBlocked(bool),
     MediaPreviews(sages_core::MediaPreviewMode),
     ImagePacksChanged,
-    ScheduledRoomOpened { room_id: String, name: String },
+    ScheduledRoomOpened {
+        room_id: String,
+        name: String,
+    },
     RoomActionFailed(String),
     ParentSpacesReady(std::collections::HashMap<String, Vec<SpaceParentInfo>>),
     RoomHeroesReady(std::collections::HashMap<String, Vec<RoomHeroInfo>>),
@@ -742,9 +791,48 @@ pub struct AttachmentUi {
 #[derive(Clone)]
 pub enum AttachmentDownload {
     PlayVoice,
+    Share(String),
+    OpenFile(String),
+    #[cfg(not(target_os = "android"))]
     Open,
+    #[cfg(not(target_os = "android"))]
     Reveal,
+    #[cfg(not(target_os = "android"))]
     Save(PathBuf),
+    #[cfg(target_os = "android")]
+    Export(String),
+}
+
+impl AttachmentDownload {
+    pub fn open(attachment: &sages_core::AttachmentInfo) -> Self {
+        #[cfg(target_os = "android")]
+        return Self::export(attachment);
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = attachment;
+            Self::Open
+        }
+    }
+
+    pub fn reveal(attachment: &sages_core::AttachmentInfo) -> Self {
+        #[cfg(target_os = "android")]
+        return Self::export(attachment);
+        #[cfg(not(target_os = "android"))]
+        {
+            let _ = attachment;
+            Self::Reveal
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    fn export(attachment: &sages_core::AttachmentInfo) -> Self {
+        Self::Export(
+            attachment
+                .file_name
+                .clone()
+                .unwrap_or_else(|| "attachment".into()),
+        )
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1007,21 +1095,63 @@ impl sages_core::VerificationInboxObserver for VerificationInbox {
 
 #[derive(Clone)]
 pub struct CallSession {
-    pub handle: sages_call::CallHandle,
-    runtime: std::sync::Arc<tokio::runtime::Runtime>,
-    capture: Option<std::sync::Arc<crate::call_capture::CallCapture>>,
-    preview: Option<std::rc::Rc<sages_call::FrameSlot>>,
+    pub active: Arc<ActiveCall>,
+    attempt: u64,
 }
 
-impl CallSession {
+pub struct ActiveCall {
+    pub handle: sages_call::CallHandle,
+    pub room_name: String,
+    runtime: tokio::runtime::Handle,
+    #[cfg(not(target_os = "android"))]
+    capture: Option<crate::call_capture::CallCapture>,
+    #[cfg(target_os = "android")]
+    capture: Option<crate::platform::call_media::CaptureLease>,
+    output: Arc<crate::call_capture::CpalAudioSink>,
+}
+
+impl ActiveCall {
+    pub fn audio_output(&self) -> sages_call_repose::AudioOutputControls {
+        let list = self.output.clone();
+        let select = self.output.clone();
+        sages_call_repose::AudioOutputControls {
+            list: Rc::new(move || list.outputs()),
+            select: Rc::new(move |id| select.select_output(id)),
+        }
+    }
+
     pub fn preview(&self) -> Option<std::rc::Rc<sages_call::FrameSlot>> {
-        self.preview.clone()
+        #[cfg(target_os = "android")]
+        return self
+            .capture
+            .as_ref()
+            .map(|capture| std::rc::Rc::new(capture.preview()));
+        #[cfg(not(target_os = "android"))]
+        self.capture
+            .as_ref()
+            .map(|capture| std::rc::Rc::new(capture.slot()))
+    }
+}
+
+impl Drop for ActiveCall {
+    fn drop(&mut self) {
+        #[cfg(not(target_os = "android"))]
+        if let Some(capture) = &self.capture {
+            capture.stop();
+        }
+        #[cfg(target_os = "android")]
+        self.capture.take();
+        self.output.stop();
+        let handle = self.handle.clone();
+        self.runtime.spawn(async move { handle.shutdown().await });
     }
 }
 
 pub struct Store {
     pub verification: Signal<Option<Verification>>,
     pub call: Signal<Option<CallSession>>,
+    call_attempt: std::cell::Cell<u64>,
+    pub call_connecting: Signal<Option<String>>,
     pub commands: Sender<Command>,
     pub events: Receiver<Event>,
     pub nav: Signal<Vec<Route>>,
@@ -1031,6 +1161,8 @@ pub struct Store {
     pub password: Signal<String>,
     pub busy: Signal<bool>,
     pub status: Signal<Option<String>>,
+    browser_login_cancel: std::cell::RefCell<Option<oneshot::Sender<()>>>,
+    browser_login_generation: Arc<AtomicU64>,
     pub homeserver_details: Signal<Option<HomeserverLoginDetails>>,
     pub checking_server: Signal<bool>,
     pub password_login_kind: Signal<PasswordLoginKind>,
@@ -1056,6 +1188,7 @@ pub struct Store {
     pub selection_mode: Signal<bool>,
     pub selected_rooms: Signal<Vec<String>>,
     pub offline_banner: Signal<Option<ConnectionState>>,
+    pub offline_banner_debouncer: repose_core::timer::Debouncer,
 
     pub room_actions_sheet: Signal<Option<(String, String)>>,
     pub decline_invite: Signal<Option<DeclineInviteUi>>,
@@ -1159,9 +1292,7 @@ pub struct Store {
 }
 
 pub fn base_store_dir() -> PathBuf {
-    dirs::data_dir()
-        .map(|d| d.join("sages"))
-        .unwrap_or_else(|| PathBuf::from(".sages"))
+    crate::platform::data_dir()
 }
 
 impl Store {
@@ -1183,6 +1314,8 @@ impl Store {
         Rc::new(Self {
             verification: signal(None),
             call: signal(None),
+            call_attempt: std::cell::Cell::new(0),
+            call_connecting: signal(None),
             commands: cmd_tx,
             events: evt_rx,
             nav: signal(Vec::new()),
@@ -1192,6 +1325,8 @@ impl Store {
             password: signal(String::new()),
             busy: signal(false),
             status: signal(None),
+            browser_login_cancel: Default::default(),
+            browser_login_generation: Default::default(),
             homeserver_details: signal(None),
             checking_server: signal(false),
             password_login_kind: signal(PasswordLoginKind::Username),
@@ -1217,6 +1352,9 @@ impl Store {
             selection_mode: signal(false),
             selected_rooms: signal(Vec::new()),
             offline_banner: signal(None),
+            offline_banner_debouncer: repose_core::timer::Debouncer::new(
+                std::time::Duration::from_millis(1000),
+            ),
 
             room_actions_sheet: signal(None),
             decline_invite: signal(None),
@@ -1336,70 +1474,67 @@ impl Store {
         let _ = self.render_cx.set(cx);
     }
 
-    pub fn start_fake_call(&self) {
-        if self.call.peek().is_some() {
+    pub fn start_call(&self) {
+        if self.call.peek().is_some() || self.call_connecting.peek().is_some() {
             return;
         }
-        let runtime = match tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .build()
+        let Some(room_id) = self.active_room.get() else {
+            return;
+        };
+        let attempt = self.call_attempt.get().wrapping_add(1);
+        self.call_attempt.set(attempt);
+        let room_name = self.active_room_name.get();
+        if self
+            .commands
+            .send(Command::StartCall {
+                room_id,
+                room_name: room_name.clone(),
+                attempt,
+            })
+            .is_ok()
         {
-            Ok(runtime) => std::sync::Arc::new(runtime),
-            Err(error) => {
-                log::error!("failed to start call runtime: {error}");
-                return;
-            }
-        };
-        let handle = runtime.handle().clone();
-        let sink: std::sync::Arc<dyn sages_call::AudioSink> =
-            std::sync::Arc::new(sages_call::NullAudioSink::default());
-        let config = sages_call::FakeConfig {
-            publish_camera: true,
-            ..Default::default()
-        };
-        match runtime.block_on(sages_call::open_fake_call(handle, config, sink)) {
-            Ok(handle) => {
-                let enabled = runtime.block_on(async {
-                    let mic = handle.set_microphone_enabled(true).await;
-                    let camera = handle.set_camera_enabled(true).await;
-                    mic.and(camera)
-                });
-                if let Err(error) = enabled {
-                    log::error!("failed to enable local media: {error}");
+            self.call_connecting.set(Some(room_name));
+        }
+    }
+
+    pub fn call_started(&self, attempt: u64, result: Result<ActiveCall, String>) {
+        if attempt != self.call_attempt.get() || self.call_connecting.peek().is_none() {
+            return;
+        }
+        self.call_connecting.set(None);
+        match result {
+            #[allow(unused_mut)]
+            Ok(mut active) => {
+                #[cfg(target_os = "android")]
+                {
+                    active.capture = Some(crate::platform::call_media::CaptureLease::attach(
+                        attempt,
+                        active.handle.clone(),
+                        active.runtime.clone(),
+                    ));
                 }
-                let capture = match crate::call_capture::start(handle.clone()) {
-                    Ok(capture) => Some(std::sync::Arc::new(capture)),
-                    Err(error) => {
-                        log::error!("failed to start call capture: {error}");
-                        None
-                    }
-                };
-                let preview = capture
-                    .as_ref()
-                    .map(|capture| std::rc::Rc::new(capture.slot()));
                 self.call.set(Some(CallSession {
-                    handle,
-                    runtime,
-                    capture,
-                    preview,
+                    active: Arc::new(active),
+                    attempt,
                 }));
             }
-            Err(error) => log::error!("failed to open call: {error}"),
+            Err(error) => crate::app::show_snackbar(error),
+        }
+    }
+
+    pub fn call_ended(&self, attempt: u64) {
+        if self
+            .call
+            .peek()
+            .is_some_and(|session| session.attempt == attempt)
+        {
+            self.end_call();
         }
     }
 
     pub fn end_call(&self) {
-        if let Some(session) = self.call.peek() {
-            let handle = session.handle.clone();
-            let runtime = session.runtime.clone();
-            if let Some(capture) = session.capture.as_ref() {
-                capture.stop();
-            }
-            self.call.set(None);
-            std::thread::spawn(move || {
-                let _ = runtime.block_on(handle.leave());
-            });
-        }
+        self.call_connecting.set(None);
+        self.call.set(None);
     }
 
     pub fn image_handle(&self, key: &str) -> Option<ImageHandle> {
@@ -1498,7 +1633,7 @@ impl Store {
                     "Open Sans",
                 );
             } else {
-                log::info!("switching back to the system font takes effect after restart");
+                let _ = repose_text::unregister_font_as("Open Sans");
             }
         }
     }
@@ -1674,9 +1809,13 @@ impl Store {
 
     pub fn add_attachment(&self, attachment: crate::store::AttachmentUi) {
         let mut attachments = self.attachments.get();
-        if !attachment.as_sticker && (attachment.mime.starts_with("image/") || attachment.mime.starts_with("video/"))
+        if !attachment.as_sticker
+            && (attachment.mime.starts_with("image/") || attachment.mime.starts_with("video/"))
             && self.image_handle(&attachment.preview_key).is_none()
-            && self.image_pending.borrow_mut().insert(attachment.preview_key.clone())
+            && self
+                .image_pending
+                .borrow_mut()
+                .insert(attachment.preview_key.clone())
         {
             let _ = self.commands.send(Command::LocalThumbnail {
                 key: attachment.preview_key.clone(),
@@ -1702,7 +1841,8 @@ impl Store {
     pub fn begin_message_edit(&self, event: sages_core::MessageEvent) {
         self.scheduled_edit.set(None);
         self.reply_to.set(None);
-        self.message_text.set(crate::components::markdown::edit_draft(&event));
+        self.message_text
+            .set(crate::components::markdown::edit_draft(&event));
         self.editing.set(Some(event));
     }
 
@@ -1902,11 +2042,58 @@ impl Store {
             self.checking_server.set(false);
             return;
         }
-        self.checking_server.set(true);
         let _ = self.commands.send(Command::ProbeHomeserver {
             homeserver,
             generation,
         });
+    }
+
+    pub fn start_browser_login(&self, method: BrowserLogin) {
+        let homeserver = self.homeserver.get().trim().to_owned();
+        if self.busy.get() || homeserver.is_empty() {
+            return;
+        }
+        self.busy.set(true);
+        self.status.set(None);
+        self.sso_in_progress
+            .set(matches!(method, BrowserLogin::Sso));
+        self.oauth_in_progress
+            .set(matches!(method, BrowserLogin::OAuth));
+        let attempt = self.browser_login_generation.fetch_add(1, Ordering::SeqCst) + 1;
+        let (cancel, cancelled) = oneshot::channel();
+        self.browser_login_cancel.replace(Some(cancel));
+        if self
+            .commands
+            .send(Command::LoginInBrowser {
+                homeserver,
+                method,
+                cancelled,
+                attempt,
+                browser_generation: self.browser_login_generation.clone(),
+            })
+            .is_err()
+        {
+            self.cancel_browser_login();
+            self.status.set(Some(crate::l10n::text("no_connection")));
+        }
+    }
+
+    pub fn cancel_browser_login(&self) {
+        self.browser_login_generation.fetch_add(1, Ordering::SeqCst);
+        if self.browser_login_cancel.take().is_some() {
+            log::debug!("cleared pending browser login");
+        }
+        self.sso_in_progress.set(false);
+        self.oauth_in_progress.set(false);
+        self.busy.set(false);
+    }
+
+    pub fn is_current_browser_login(&self, attempt: u64) -> bool {
+        self.browser_login_generation.load(Ordering::SeqCst) == attempt
+    }
+
+    pub fn is_current_probe(&self, generation: u64) -> bool {
+        self.probe_generation.load(Ordering::SeqCst) == generation
     }
 
     pub fn push_route(&self, route: Route) {
@@ -1977,11 +2164,21 @@ impl Store {
         }
         let mut stack = self.nav.get();
         if stack.len() > 1 {
-            if let Some(Route::Room { room_id, .. }) = stack.pop()
-                && self.settings.get().auto_mark_read_trigger
-                    == crate::settings::AutoMarkReadTrigger::OnRoomClose
-            {
-                self.mark_room_read(&room_id);
+            match stack.pop() {
+                Some(Route::Room { room_id, .. })
+                    if self.settings.get().auto_mark_read_trigger
+                        == crate::settings::AutoMarkReadTrigger::OnRoomClose =>
+                {
+                    self.mark_room_read(&room_id);
+                }
+                Some(Route::Connect) => {
+                    if self.browser_login_cancel.borrow().is_some() {
+                        self.cancel_browser_login();
+                    }
+                    self.adding_account.set(false);
+                    self.password.set(String::new());
+                }
+                _ => {}
             }
             if let Some(route) = stack.last() {
                 self.load_space_detail(route);
@@ -2332,7 +2529,18 @@ fn restore_default_homeserver(accounts_file: &accounts::AccountsFile) -> String 
         .active_id
         .as_deref()
         .and_then(|id| accounts_file.accounts.iter().find(|a| a.id == id))
-        .map(|a| a.homeserver.clone())
+        .map(|account| {
+            if account.homeserver.starts_with("http://") {
+                return account.homeserver.clone();
+            }
+            account
+                .user_id
+                .split_once(':')
+                .map(|(_, server)| server)
+                .filter(|server| !server.is_empty())
+                .unwrap_or(&account.homeserver)
+                .to_owned()
+        })
         .unwrap_or_else(|| "https://matrix.org".to_string())
 }
 
@@ -2464,11 +2672,15 @@ fn start_room_observers(
     start_forwarder(
         policy_rx,
         move |update| match update {
-            sages_core::driver::RoomPolicyUpdate::Permissions(permissions) => Event::ChatPermissionsReady(permissions),
-            sages_core::driver::RoomPolicyUpdate::Retention(max_lifetime_ms) => Event::RoomRetention {
-                room_id: receive_room.clone(),
-                max_lifetime_ms,
-            },
+            sages_core::driver::RoomPolicyUpdate::Permissions(permissions) => {
+                Event::ChatPermissionsReady(permissions)
+            }
+            sages_core::driver::RoomPolicyUpdate::Retention(max_lifetime_ms) => {
+                Event::RoomRetention {
+                    room_id: receive_room.clone(),
+                    max_lifetime_ms,
+                }
+            }
         },
         tx.clone(),
         forward_guard,
@@ -2605,6 +2817,27 @@ fn finish_login_account(
     (core.clone(), guard)
 }
 
+fn is_transient_network_error(e: &str) -> bool {
+    let e = e.to_ascii_lowercase();
+    [
+        "dns",
+        "connect",
+        "timeout",
+        "timed out",
+        "temporarily",
+        "network",
+        "eof",
+        "tls",
+        "handshake",
+        "connection refused",
+        "connection reset",
+        "broken pipe",
+        "unreachable",
+    ]
+    .iter()
+    .any(|needle| e.contains(needle))
+}
+
 async fn restore_active(
     base: &Path,
     tx: &EventSender,
@@ -2622,35 +2855,56 @@ async fn restore_active(
         return None;
     }
     let stored = sages_core::read_stored_session(&store_dir)?;
-    match open_core(&stored.homeserver, base, Some(&active)).await {
-        Ok((core, store_dir)) => match sages_core::restore_session(&core, &store_dir).await {
-            sages_core::RestoreOutcome::Restored { user_id } => {
-                let guard = begin_session(generation);
-                sages_core::spawn_session_supervision(core.clone(), store_dir.clone());
-                core.ensure_sync_active().await;
-                let _ = tx.send(Event::Connected {
-                    user_id,
-                    restored: true,
-                });
-                start_sync_state(&core, tx, guard.clone());
-                start_room_list(&core, store_dir, tx, guard.clone());
-                Some((active, core, guard))
-            }
-            sages_core::RestoreOutcome::NoSession => None,
-            sages_core::RestoreOutcome::Invalidated { message } => {
-                let mut file = accounts::load_accounts(base);
-                file.accounts.retain(|a| a.id != active);
-                if file.active_id.as_deref() == Some(active.as_str()) {
-                    file.active_id = file.accounts.first().map(|a| a.id.clone());
+    if !file.accounts.iter().any(|a| a.id == active) {
+        let mut file = file;
+        file.accounts.push(StoredAccount {
+            id: active.clone(),
+            user_id: stored.user_id.clone(),
+            homeserver: stored.homeserver.clone(),
+            added_at_ms: 0,
+            share_history_on_invite: true,
+            room_privacy: std::collections::HashMap::new(),
+        });
+        accounts::save_accounts(base, &file);
+    }
+    let mut attempt = 0u32;
+    loop {
+        match open_core(&stored.homeserver, base, Some(&active)).await {
+            Ok((core, store_dir)) => match sages_core::restore_session(&core, &store_dir).await {
+                sages_core::RestoreOutcome::Restored { user_id } => {
+                    let guard = begin_session(generation);
+                    sages_core::spawn_session_supervision(core.clone(), store_dir.clone());
+                    core.ensure_sync_active().await;
+                    let _ = tx.send(Event::Connected {
+                        user_id,
+                        restored: true,
+                    });
+                    start_sync_state(&core, tx, guard.clone());
+                    start_room_list(&core, store_dir, tx, guard.clone());
+                    break Some((active, core, guard));
                 }
-                accounts::save_accounts(base, &file);
-                let _ = tx.send(Event::LoginFailed(message));
-                None
+                sages_core::RestoreOutcome::NoSession => break None,
+                sages_core::RestoreOutcome::Invalidated { message } => {
+                    let mut file = accounts::load_accounts(base);
+                    file.accounts.retain(|a| a.id != active);
+                    if file.active_id.as_deref() == Some(active.as_str()) {
+                        file.active_id = file.accounts.first().map(|a| a.id.clone());
+                    }
+                    accounts::save_accounts(base, &file);
+                    let _ = tx.send(Event::LoginFailed(message));
+                    break None;
+                }
+            },
+            Err(e) => {
+                if attempt >= 7 || !is_transient_network_error(&e) {
+                    let _ = tx.send(Event::LoginFailed(format!("session restore failed: {e}")));
+                    break None;
+                }
+                attempt += 1;
+                let delay_ms = (1000u64 << attempt.min(5)).min(30_000);
+                log::warn!("session restore attempt {attempt} failed ({e}); retrying in {delay_ms}ms");
+                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             }
-        },
-        Err(e) => {
-            let _ = tx.send(Event::LoginFailed(format!("session restore failed: {e}")));
-            None
         }
     }
 }
@@ -2702,72 +2956,33 @@ async fn login_password(
     }
 }
 
-async fn login_sso(
+async fn login_in_browser(
     homeserver: String,
+    method: BrowserLogin,
     base: &Path,
-    tx: &EventSender,
-    generation: &Arc<AtomicU64>,
-) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
+) -> Result<(String, Arc<CoreClient>, PathBuf), String> {
     let account_id = accounts::new_account_id();
-    let (core, store_dir) = match open_core(&homeserver, base, Some(&account_id)).await {
-        Ok(pair) => pair,
-        Err(e) => {
-            let _ = tx.send(Event::LoginFailed(format!("could not connect: {e}")));
-            return None;
+    let (core, store_dir) = open_core(&homeserver, base, Some(&account_id))
+        .await
+        .map_err(|error| format!("could not connect: {error}"))?;
+    #[cfg(target_os = "android")]
+    let result = crate::platform::sign_in(&core, method).await;
+    #[cfg(not(target_os = "android"))]
+    let result = {
+        let open_url = |url: String| crate::platform::open_url(&url);
+        match method {
+            BrowserLogin::Sso => sages_core::login_sso_loopback(&core, open_url).await,
+            BrowserLogin::OAuth => {
+                sages_core::login_oauth_loopback(&core, Some("Sages".to_owned()), open_url).await
+            }
         }
     };
-    match sages_core::login_sso_loopback(&core, |url| {
-        if let Err(e) = open::that_detached(&url) {
-            log::error!("failed to open browser: {e}");
-        }
-    })
-    .await
-    {
-        Ok(()) => {
-            sages_core::post_login_setup(&core, &store_dir).await;
-            let (core, guard) =
-                finish_login_account(base, &account_id, &core, &store_dir, tx, generation);
-            Some((account_id, core, guard))
-        }
-        Err(e) => {
-            let _ = tx.send(Event::LoginFailed(format!("SSO sign-in failed: {e}")));
-            None
-        }
-    }
-}
-
-async fn login_oauth(
-    homeserver: String,
-    base: &Path,
-    tx: &EventSender,
-    generation: &Arc<AtomicU64>,
-) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
-    let account_id = accounts::new_account_id();
-    let (core, store_dir) = match open_core(&homeserver, base, Some(&account_id)).await {
-        Ok(pair) => pair,
-        Err(e) => {
-            let _ = tx.send(Event::LoginFailed(format!("could not connect: {e}")));
-            return None;
-        }
+    let name = match method {
+        BrowserLogin::Sso => "SSO",
+        BrowserLogin::OAuth => "OAuth",
     };
-    match sages_core::login_oauth_loopback(&core, Some("Sages".to_string()), |url| {
-        if let Err(e) = open::that_detached(&url) {
-            log::error!("failed to open browser: {e}");
-        }
-    })
-    .await
-    {
-        Ok(()) => {
-            sages_core::post_login_setup(&core, &store_dir).await;
-            let (core, guard) =
-                finish_login_account(base, &account_id, &core, &store_dir, tx, generation);
-            Some((account_id, core, guard))
-        }
-        Err(e) => {
-            let _ = tx.send(Event::LoginFailed(format!("OAuth sign-in failed: {e}")));
-            None
-        }
-    }
+    result.map_err(|error| format!("{name} sign-in failed: {error}"))?;
+    Ok((account_id, core, store_dir))
 }
 
 /// One search page. Room-scoped searches ask that room once (the SDK pages
@@ -2857,6 +3072,54 @@ async fn search_page(
     }
 }
 
+async fn open_room_call(
+    core: &CoreClient,
+    room_id: &str,
+    room_name: String,
+) -> Result<ActiveCall, String> {
+    #[cfg(target_os = "android")]
+    crate::platform::call_media::initialize()?;
+    let room = core
+        .require_room(room_id)
+        .map_err(|error| error.to_string())?;
+    let (intent, mut request) = if room.has_active_room_call() {
+        (
+            sages_call::CallIntent::JoinExisting,
+            sages_call::StartRequest::join_existing(),
+        )
+    } else {
+        (
+            sages_call::CallIntent::StartCall,
+            sages_call::StartRequest::start_call(),
+        )
+    };
+    request.element_call_compat = sages_call::ElementCallCompat::StateEvents;
+    let runtime = tokio::runtime::Handle::current();
+    let output = Arc::new(crate::call_capture::CpalAudioSink::new());
+    let handle = sages_call::open_call(
+        runtime.clone(),
+        sages_call::matrixrtc::CallTarget::new(room),
+        intent,
+        request,
+        output.clone(),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
+    #[cfg(not(target_os = "android"))]
+    let capture = crate::call_capture::start(handle.clone())
+        .inspect_err(|error| log::warn!("call capture: {error}"))
+        .ok();
+    #[cfg(target_os = "android")]
+    let capture = None;
+    Ok(ActiveCall {
+        handle,
+        room_name,
+        runtime,
+        capture,
+        output,
+    })
+}
+
 async fn background(
     rx: Receiver<Command>,
     tx: EventSender,
@@ -2866,6 +3129,9 @@ async fn background(
     let base = base_store_dir();
     let session_generation = Arc::new(AtomicU64::new(0));
     let restored = restore_active(&base, &tx, &session_generation).await;
+    if restored.is_none() {
+        let _ = tx.send(Event::SignInRequired);
+    }
     let mut session_guard: Option<SessionGuard> = restored.as_ref().map(|(_, _, g)| g.clone());
     let mut session: Option<(String, Arc<CoreClient>)> = restored.map(|(id, core, _)| (id, core));
     let mut thread_task: Option<tokio::task::JoinHandle<()>> = None;
@@ -2877,6 +3143,72 @@ async fn background(
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
+            Command::StartCall {
+                room_id,
+                room_name,
+                attempt,
+            } => {
+                let (Some((_, core)), Some(guard)) = (&session, &session_guard) else {
+                    let _ = tx.send(Event::CallStarted {
+                        attempt,
+                        result: Err("You are offline".into()),
+                    });
+                    continue;
+                };
+                let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
+                tokio::spawn(async move {
+                    let result = open_room_call(&core, &room_id, room_name).await;
+                    if !guard.is_current() {
+                        return;
+                    }
+                    let state = result.as_ref().ok().map(|call| call.handle.subscribe());
+                    if tx.send(Event::CallStarted { attempt, result }).is_err() {
+                        return;
+                    }
+                    if let Some(mut state) = state {
+                        let _ = state
+                            .wait_for(|snapshot| {
+                                matches!(
+                                    snapshot.connection,
+                                    sages_call::ConnectionState::Idle
+                                        | sages_call::ConnectionState::Ended
+                                )
+                            })
+                            .await;
+                        let _ = tx.send(Event::CallEnded(attempt));
+                    }
+                });
+            }
+            #[cfg(target_os = "android")]
+            Command::OpenMatrixLink(link) => {
+                use crate::matrix_links::{MatrixLink, RoomLink};
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
+                    tokio::spawn(async move {
+                        let event = match link {
+                            MatrixLink::Room(link) => {
+                                let joined = core
+                                    .resolve_room_id(link.target.clone())
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .filter(|id| core.has_joined_room(id));
+                                Event::MatrixLinkReady { link, joined }
+                            }
+                            MatrixLink::User(user) => match core.ensure_dm(user).await {
+                                Ok(id) => Event::MatrixLinkReady {
+                                    link: RoomLink::room(id.clone()),
+                                    joined: Some(id),
+                                },
+                                Err(error) => Event::RoomActionFailed(error.to_string()),
+                            },
+                        };
+                        if guard.is_current() {
+                            let _ = tx.send(event);
+                        }
+                    });
+                }
+            }
             Command::Verify {
                 user,
                 device,
@@ -2937,7 +3269,9 @@ async fn background(
                             .await
                             .ok()
                             .flatten()
-                            .and_then(|profile| (!profile.name.trim().is_empty()).then_some(profile.name))
+                            .and_then(|profile| {
+                                (!profile.name.trim().is_empty()).then_some(profile.name)
+                            })
                             .unwrap_or(fallback);
                         let _ = tx.send(Event::ScheduledRoomOpened { room_id, name });
                     });
@@ -2994,20 +3328,20 @@ async fn background(
                     if probe_generation2.load(Ordering::SeqCst) != generation {
                         return;
                     }
-                    match sages_core::probe_homeserver(
+                    let _ = tx2.send(Event::HomeserverProbeStarted(generation));
+                    let result = sages_core::probe_homeserver(
                         &homeserver,
                         base2.to_string_lossy().as_ref(),
                         None,
                     )
-                    .await
-                    {
-                        Ok(details) => {
-                            let _ = tx2.send(Event::HomeserverDetails(details));
-                        }
-                        Err(e) => {
-                            let _ = tx2.send(Event::HomeserverProbeFailed(format!("{e}")));
-                        }
+                    .await;
+                    if probe_generation2.load(Ordering::SeqCst) != generation {
+                        return;
                     }
+                    let details = result
+                        .map_err(|error| log::warn!("homeserver discovery failed: {error}"))
+                        .ok();
+                    let _ = tx2.send(Event::HomeserverProbeFinished(generation, details));
                 });
             }
             Command::LoginPassword {
@@ -3036,20 +3370,59 @@ async fn background(
                     session = Some((id, core));
                 }
             }
-            Command::LoginSso { homeserver } => {
-                if let Some((id, core, guard)) =
-                    login_sso(homeserver, &base, &tx, &session_generation).await
-                {
-                    session_guard = Some(guard);
-                    session = Some((id, core));
-                }
+            Command::LoginInBrowser {
+                homeserver,
+                method,
+                mut cancelled,
+                attempt,
+                browser_generation,
+            } => {
+                let base = base.clone();
+                let commands = cmd_tx_holder.clone();
+                tokio::spawn(async move {
+                    let result = tokio::select! {
+                        biased;
+                        _ = &mut cancelled => {
+                            log::info!("browser sign-in cancelled");
+                            return;
+                        }
+                        result = async {
+                            let (id, core, store_dir) = login_in_browser(homeserver, method, &base).await?;
+                            sages_core::post_login_setup(&core, &store_dir).await;
+                            Ok((id, core, store_dir))
+                        } => result,
+                    };
+                    let _ = commands.send(Command::FinishBrowserLogin {
+                        attempt,
+                        browser_generation,
+                        result,
+                    });
+                });
             }
-            Command::LoginOauth { homeserver } => {
-                if let Some((id, core, guard)) =
-                    login_oauth(homeserver, &base, &tx, &session_generation).await
-                {
-                    session_guard = Some(guard);
-                    session = Some((id, core));
+            Command::FinishBrowserLogin {
+                attempt,
+                browser_generation,
+                result,
+            } => {
+                if browser_generation.load(Ordering::SeqCst) != attempt {
+                    continue;
+                }
+                match result {
+                    Ok((id, core, store_dir)) => {
+                        let (core, guard) = finish_login_account(
+                            &base,
+                            &id,
+                            &core,
+                            &store_dir,
+                            &tx,
+                            &session_generation,
+                        );
+                        session_guard = Some(guard);
+                        session = Some((id, core));
+                    }
+                    Err(message) => {
+                        let _ = tx.send(Event::BrowserLoginFailed { attempt, message });
+                    }
                 }
             }
             Command::StartQrLogin { homeserver } => {
@@ -3392,7 +3765,8 @@ async fn background(
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let timeline = start_timeline(core, room_id.clone(), &tx, guard.clone());
                     let typing = start_typing(core, room_id.clone(), &tx, guard.clone());
-                    room_observers_task = Some(start_room_observers(core, room_id, &tx, guard.clone()));
+                    room_observers_task =
+                        Some(start_room_observers(core, room_id, &tx, guard.clone()));
                     timeline_tasks = Some((timeline, typing));
                 } else {
                     let _ = tx.send(Event::TimelineFailed {
@@ -3755,7 +4129,14 @@ async fn background(
                     tokio::spawn(async move {
                         match core.download_attachment(&attachment).await {
                             Ok(bytes) => {
-                                let path = if let AttachmentDownload::Save(path) = &destination {
+                                #[cfg(not(target_os = "android"))]
+                                let save_path = match &destination {
+                                    AttachmentDownload::Save(path) => Some(path),
+                                    _ => None,
+                                };
+                                #[cfg(target_os = "android")]
+                                let save_path: Option<&PathBuf> = None;
+                                let path = if let Some(path) = save_path {
                                     if let Err(error) = tokio::fs::write(path, &bytes).await {
                                         log::warn!("attachment save failed: {error}");
                                         let _ = tx2.send(Event::AttachmentDownloadFailed { key });
@@ -5251,10 +5632,26 @@ fn local_thumbnail(path: &str) -> Option<Vec<u8>> {
     }
     // Extract a local video frame or decode a still format outside the image crate's codecs.
     let output = std::process::Command::new("ffmpeg")
-        .args(["-nostdin", "-v", "error", "-protocol_whitelist", "file,pipe", "-i", path,
-               "-frames:v", "1", "-vf", "scale=160:160:force_original_aspect_ratio=increase,crop=160:160",
-               "-f", "image2pipe", "-c:v", "png", "pipe:1"])
-        .output().ok()?;
+        .args([
+            "-nostdin",
+            "-v",
+            "error",
+            "-protocol_whitelist",
+            "file,pipe",
+            "-i",
+            path,
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=160:160:force_original_aspect_ratio=increase,crop=160:160",
+            "-f",
+            "image2pipe",
+            "-c:v",
+            "png",
+            "pipe:1",
+        ])
+        .output()
+        .ok()?;
     (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
 }
 
@@ -5266,7 +5663,12 @@ pub fn attachment_from_path(path: &Path) -> Option<AttachmentUi> {
         file_name,
         mime: mime_from_extension(path),
         size_bytes: metadata.len(),
-        preview_key: format!("local:{}:{}:{:?}", path.display(), metadata.len(), metadata.modified().ok()),
+        preview_key: format!(
+            "local:{}:{}:{:?}",
+            path.display(),
+            metadata.len(),
+            metadata.modified().ok()
+        ),
         as_sticker: false,
     })
 }

@@ -1260,6 +1260,11 @@ pub enum TimelineDiffKind {
         item_id: String,
         value: MessageEvent,
     },
+    InsertNear {
+        predecessor_item_id: Option<String>,
+        successor_item_id: Option<String>,
+        value: MessageEvent,
+    },
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
