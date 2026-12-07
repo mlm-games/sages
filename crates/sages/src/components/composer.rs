@@ -564,18 +564,15 @@ pub fn attachment_sheet(
             let (store, sheet) = (store.clone(), attach_state.clone());
             picker_option(symbol, title, detail, move || {
                 sheet.dismiss();
-                let mut dialog = rfd::FileDialog::new();
-                if !extensions.is_empty() {
-                    dialog = dialog.add_filter(l10n::text(title), extensions);
-                }
-                if let Some(paths) = dialog.pick_files() {
+                let store = store.clone();
+                crate::platform::pick_files(l10n::text(title), extensions, true, move |paths| {
                     for path in paths {
                         if let Some(mut attachment) = attachment_from_path(&path) {
                             attachment.as_sticker = as_sticker;
                             store.add_attachment(attachment);
                         }
                     }
-                }
+                });
             })
         };
     const IMAGES: &[&str] = &["png", "jpeg", "jpg", "gif", "webp", "avif"];
@@ -585,6 +582,25 @@ pub fn attachment_sheet(
         "picker_photo_sub",
         IMAGES,
         false,
+    ));
+    attachment_actions.push(picker_option(
+        Symbols::photo_camera,
+        "picker_camera",
+        "picker_camera_sub",
+        {
+            let (store, sheet) = (store.clone(), attach_state.clone());
+            move || {
+                sheet.dismiss();
+                let store = store.clone();
+                crate::platform::capture_photo(move |paths| {
+                    for path in paths {
+                        if let Some(attachment) = attachment_from_path(&path) {
+                            store.add_attachment(attachment);
+                        }
+                    }
+                });
+            }
+        },
     ));
     attachment_actions.push(picker_option(
         Symbols::collections_bookmark,

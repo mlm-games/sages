@@ -8,7 +8,15 @@ use nokhwa::{
     utils::{ApiBackend, RequestedFormat, RequestedFormatType},
 };
 
+pub fn capture_photo_frame() -> Result<PathBuf, String> {
+    capture_frame(format!("sages-capture-{}.jpg", std::process::id()))
+}
+
 pub fn capture_qr_frame() -> Result<PathBuf, String> {
+    capture_frame(format!("sages-qr-{}.png", std::process::id()))
+}
+
+fn capture_frame(filename: String) -> Result<PathBuf, String> {
     let devices = query(ApiBackend::Auto).map_err(|error| error.to_string())?;
     let info = devices
         .first()
@@ -26,7 +34,7 @@ pub fn capture_qr_frame() -> Result<PathBuf, String> {
         frame.buffer().to_vec(),
     )
     .ok_or_else(|| "Camera returned an unexpected frame size".to_string())?;
-    let path = std::env::temp_dir().join(format!("sages-qr-{}.png", std::process::id()));
+    let path = std::env::temp_dir().join(filename);
     buffer.save(&path).map_err(|error| error.to_string())?;
     Ok(path)
 }
