@@ -79,14 +79,16 @@ pub fn screen_page(bar: View, body: View, bottom: Option<View>) -> View {
 }
 
 pub fn screen_progress(visible: bool, key: &str) -> View {
-    use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
+    use repose_ui::anim_ext::{AnimatedVisibilityConfig, AnimatedVisibilityLazy};
 
-    AnimatedVisibility(
+    AnimatedVisibilityLazy(
         visible,
-        Box(Modifier::new()
-            .fill_max_width()
-            .padding_values(pad_hv(SCREEN_CONTENT_RADIUS, Dp::ZERO)))
-        .child(WavyProgressIndicator(None, Default::default())),
+        || {
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(pad_hv(SCREEN_CONTENT_RADIUS, Dp::ZERO)))
+            .child(WavyProgressIndicator(None, Default::default()))
+        },
         AnimatedVisibilityConfig::with_key(key),
     )
 }

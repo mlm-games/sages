@@ -10,15 +10,18 @@ use sages_core::TimelineDiffKind;
 
 use repose_core::RenderContext;
 use repose_material::material3::{SnackbarDuration, show_simple_snackbar};
-use repose_navigation::{TransitionDir, scene::SceneTransitionHost};
+use repose_navigation::{
+    TransitionDir,
+    scene::{SceneMotion, SceneTransitionHostWithMotion},
+};
 use repose_ui::overlay::SnackbarController;
 use repose_ui::{Box as UiBox, ViewExt, ZStack};
 
 use crate::screens::{
     about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
-    join_room, media_cache,
-    media_gallery, message_menu, notification_rules, quick_reactions, room_info, rooms, search,
-    security, settings, space_detail, space_settings, spaces, thread, timeline, wallpaper,
+    join_room, media_cache, media_gallery, message_menu, notification_rules, quick_reactions,
+    room_info, rooms, search, security, settings, space_detail, space_settings, spaces, thread,
+    timeline, wallpaper,
 };
 use crate::store::{Command, Event, QrPhase, Route, Store};
 
@@ -39,6 +42,29 @@ fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffK
         }
         TimelineDiffKind::Truncate { length } => items.truncate(length as usize),
         TimelineDiffKind::Clear => items.clear(),
+        TimelineDiffKind::InsertNear {
+            predecessor_item_id,
+            successor_item_id,
+            value,
+        } => {
+            if let Some(existing) = items.iter_mut().find(|m| m.item_id == value.item_id) {
+                *existing = value;
+            } else {
+                let pos = successor_item_id
+                    .as_ref()
+                    .and_then(|id| items.iter().position(|m| &m.item_id == id))
+                    .or_else(|| {
+                        predecessor_item_id
+                            .as_ref()
+                            .and_then(|id| items.iter().position(|m| &m.item_id == id))
+                            .map(|p| p + 1)
+                    })
+                    .unwrap_or_else(|| {
+                        items.partition_point(|m| m.timestamp_ms <= value.timestamp_ms)
+                    });
+                items.insert(pos.min(items.len()), value);
+            }
+        }
         TimelineDiffKind::UpdateByItemId { item_id, value }
         | TimelineDiffKind::UpsertByItemId { item_id, value } => {
             if let Some(existing) = items.iter_mut().find(|m| m.item_id == item_id) {
@@ -64,9 +90,7 @@ pub fn show_snackbar(message: String) {
 }
 
 fn clear_login_flow(store: &Store) {
-    store.busy.set(false);
-    store.sso_in_progress.set(false);
-    store.oauth_in_progress.set(false);
+    store.cancel_browser_login();
     store.qr_phase.set(QrPhase::Idle);
     store.qr_matrix.set(None);
     store.qr_user_code.set(None);
@@ -84,8 +108,20 @@ fn connection_banner(state: &ConnectionState) -> Option<ConnectionState> {
 
 pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     store.set_render_cx(render_cx.clone());
+    #[cfg(target_os = "android")]
+    crate::platform::complete_picker();
     while let Ok(evt) = store.events.try_recv() {
         match evt {
+            Event::CallStarted { attempt, result } => store.call_started(attempt, result),
+            Event::CallEnded(attempt) => store.call_ended(attempt),
+            #[cfg(target_os = "android")]
+            Event::MatrixLinkReady { link, joined } => {
+                if let Some(room_id) = joined {
+                    store.open_room(&room_id, link.event_id);
+                } else {
+                    store.push_route(Route::JoinRoom(link));
+                }
+            }
             Event::ScheduledFinished(operation, outcome) => {
                 crate::components::scheduled::complete(&store, operation, outcome);
             }
@@ -93,6 +129,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.verification.set(Some(verification));
             }
             Event::Connected { user_id, restored } => {
+                store.end_call();
                 log::info!("connected as {user_id} (restored={restored})");
                 clear_login_flow(&store);
                 store.password.set(String::new());
@@ -107,15 +144,16 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .find(|account| account.user_id == user_id)
                     .map(|account| account.homeserver.clone())
                     .unwrap_or_default();
-                let homeserver = if remembered.starts_with("http://") || remembered.starts_with("https://") {
-                    remembered
-                } else {
-                    user_id
-                        .split_once(':')
-                        .map(|(_, server)| server.to_owned())
-                        .filter(|server| !server.trim().is_empty())
-                        .unwrap_or(remembered)
-                };
+                let homeserver =
+                    if remembered.starts_with("http://") || remembered.starts_with("https://") {
+                        remembered
+                    } else {
+                        user_id
+                            .split_once(':')
+                            .map(|(_, server)| server.to_owned())
+                            .filter(|server| !server.trim().is_empty())
+                            .unwrap_or(remembered)
+                    };
                 if !homeserver.is_empty() {
                     store.homeserver.set(homeserver);
                 }
@@ -128,23 +166,40 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.offline_banner.set(None);
                 store.nav.set(vec![Route::Rooms]);
             }
+            Event::SignInRequired => {
+                store.end_call();
+                if store.is_current_probe(0) && !store.busy.get() {
+                    store.begin_probe();
+                }
+            }
             Event::LoginFailed(msg) => {
                 clear_login_flow(&store);
                 store.reload_accounts();
                 store.status.set(Some(msg));
             }
-            Event::HomeserverDetails(details) => {
-                store.checking_server.set(false);
-                store.homeserver_details.set(Some(details));
+            Event::BrowserLoginFailed { attempt, message } => {
+                if store.is_current_browser_login(attempt) {
+                    clear_login_flow(&store);
+                    store.status.set(Some(message));
+                }
             }
-            Event::HomeserverProbeFailed(msg) => {
-                store.checking_server.set(false);
-                store.homeserver_details.set(None);
-                store.status.set(Some(msg));
+            Event::HomeserverProbeStarted(generation) => {
+                if store.is_current_probe(generation) {
+                    store.checking_server.set(true);
+                }
+            }
+            Event::HomeserverProbeFinished(generation, details) => {
+                if store.is_current_probe(generation) {
+                    store.checking_server.set(false);
+                    store.homeserver_details.set(details);
+                }
             }
             Event::RoomsReset(items) => {
                 store.rooms_loading.set(false);
-                if items.is_empty() && !store.rooms.get().is_empty() && store.offline_banner.get().is_some() {
+                if items.is_empty()
+                    && !store.rooms.get().is_empty()
+                    && store.offline_banner.get().is_some()
+                {
                     continue;
                 }
                 let ids: Vec<String> = items.iter().map(|r| r.room_id.clone()).collect();
@@ -175,7 +230,8 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         TimelineDiffKind::PushBack { value }
                         | TimelineDiffKind::PushFront { value }
                         | TimelineDiffKind::UpdateByItemId { value, .. }
-                        | TimelineDiffKind::UpsertByItemId { value, .. } => vec![value.clone()],
+                        | TimelineDiffKind::UpsertByItemId { value, .. }
+                        | TimelineDiffKind::InsertNear { value, .. } => vec![value.clone()],
                         _ => Vec::new(),
                     };
                     crate::components::scheduled::forget_fired(&store, &fired);
@@ -215,7 +271,10 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.chat_permissions.set(Some(permissions));
                 }
             }
-            Event::RoomRetention { room_id, max_lifetime_ms } => {
+            Event::RoomRetention {
+                room_id,
+                max_lifetime_ms,
+            } => {
                 if store.active_room.get().as_ref() == Some(&room_id) {
                     store.room_retention.set_neq(max_lifetime_ms);
                 }
@@ -241,6 +300,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.room_heroes.set(std::collections::HashMap::new());
                 store.offline_banner.set(None);
                 store.nav.set(Vec::new());
+                store.begin_probe();
                 store.attachments.set(Vec::new());
                 store.attachment_busy.set(None);
                 store.attachment_progress.set(0.0);
@@ -282,7 +342,10 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if banner.is_some() && store.rooms.get().is_empty() {
                     store.rooms_loading.set(false);
                 }
-                store.offline_banner.set(banner);
+                let target = store.clone();
+                store
+                    .offline_banner_debouncer
+                    .call(move || target.offline_banner.set(banner));
             }
             Event::RoomActionFailed(msg) => {
                 show_snackbar(msg);
@@ -296,7 +359,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::MediaPreviews(mode) => {
                 let mode = match mode {
                     sages_core::MediaPreviewMode::On => crate::settings::MediaPreviewsMode::On,
-                    sages_core::MediaPreviewMode::Private => crate::settings::MediaPreviewsMode::Private,
+                    sages_core::MediaPreviewMode::Private => {
+                        crate::settings::MediaPreviewsMode::Private
+                    }
                     sages_core::MediaPreviewMode::Off => crate::settings::MediaPreviewsMode::Off,
                 };
                 if store.settings.get().media_previews != mode {
@@ -307,7 +372,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.open_room_named(&room_id, &name, None);
             }
             Event::ImagePacksChanged => {
-                let _ = store.commands.send(Command::ListImagePacks { refresh: false });
+                let _ = store
+                    .commands
+                    .send(Command::ListImagePacks { refresh: false });
             }
             Event::ParentSpacesReady(map) => {
                 store.parent_spaces.set(map);
@@ -428,15 +495,28 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 use crate::store::AttachmentDownload;
                 store.attachment_busy.set(None);
                 match destination {
+                    #[cfg(not(target_os = "android"))]
                     AttachmentDownload::Open => {
                         let _ = open::that_detached(&path);
                     }
+                    #[cfg(not(target_os = "android"))]
                     AttachmentDownload::Reveal => {
                         if let Some(parent) = std::path::Path::new(&path).parent() {
                             let _ = open::that_detached(parent);
                         }
                     }
+                    #[cfg(not(target_os = "android"))]
                     AttachmentDownload::Save(_) => show_snackbar(crate::l10n::text("download")),
+                    #[cfg(target_os = "android")]
+                    AttachmentDownload::Export(filename) => {
+                        crate::platform::export_file(path.into(), filename);
+                    }
+                    AttachmentDownload::Share(mime) => {
+                        crate::platform::share_file(std::path::Path::new(&path), &mime);
+                    }
+                    AttachmentDownload::OpenFile(mime) => {
+                        crate::platform::open_file(std::path::Path::new(&path), &mime);
+                    }
                     AttachmentDownload::PlayVoice => {
                         if store.take_voice_pending().as_deref() == Some(key.as_str()) {
                             let _ = store.commands.send(crate::store::Command::PlayVoice {
@@ -778,64 +858,211 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
 
     let nav = store.nav.get();
     let back_store = store.clone();
+    let back_check_store = store.clone();
     let back_check = nav.clone();
     repose_navigation::back::set_checked(
         Some(Rc::new(move || {
+            if back_store.viewer_event_id.get().is_some() {
+                back_store.viewer_event_id.set(None);
+                return true;
+            }
             back_store.pop_route();
             true
         })),
-        Some(Rc::new(move || back_check.len() > 1)),
+        Some(Rc::new(move || {
+            back_check.len() > 1 || back_check_store.viewer_event_id.peek().is_some()
+        })),
     );
-    let route = nav.last().cloned().unwrap_or(Route::Rooms);
+    let route = nav.last().cloned().unwrap_or(Route::Connect);
     let current = screen_for_route(&store, &route);
     let previous_depth = remember_state_with_key("mages:route-depth", || nav.len());
     let popped = nav.len() < previous_depth.replace(nav.len());
     let gesture_committed = popped && repose_core::back::take_committed();
     let split_panes = split_pane_route(&store, &route);
     let scene_key = if split_panes {
-        Route::Rooms
+        "rooms".to_owned()
     } else {
-        route.clone()
+        match &route {
+            Route::Connect => "connect".to_owned(),
+            Route::Rooms => "rooms".to_owned(),
+            Route::Room { room_id, .. } => format!("room:{room_id}"),
+            Route::Thread {
+                room_id,
+                root_event_id,
+                ..
+            } => format!("thread:{room_id}:{root_event_id}"),
+            Route::SpaceDetail { space_id, .. } => format!("space-detail:{space_id}"),
+            Route::SpaceSettings { space_id } => format!("space-settings:{space_id}"),
+            Route::RoomInfo { room_id } => format!("room-info:{room_id}"),
+            Route::MediaGallery { room_id } => format!("media-gallery:{room_id}"),
+            Route::RoomWallpaper { room_id } => format!("room-wallpaper:{room_id}"),
+            Route::ImagePackEditor { room_id } => format!("image-pack:{room_id}"),
+            Route::ForwardPicker { room_id, .. } => format!("forward:{room_id}"),
+            Route::JoinRoom(_) => "join-room".to_owned(),
+            other => format!("{other:?}"),
+        }
     };
-    let base = SceneTransitionHost(
-        "mages",
-        scene_key,
-        if gesture_committed {
-            TransitionDir::None
-        } else if popped {
-            TransitionDir::Pop
-        } else {
-            TransitionDir::Push
-        },
-        AnimationSpec::tween(Duration::from_millis(450), Easing::FastOutSlowIn),
-        current.clone(),
-    );
+    use crate::settings::NavAnimation;
+    let settings = store.settings.get();
+    let motion = match (settings.nav_animation, settings.reduce_motion) {
+        (NavAnimation::Fade, _) | (_, true) => SceneMotion::Fade,
+        _ => SceneMotion::Slide,
+    };
+    let transition_spec = match motion {
+        SceneMotion::Fade => {
+            AnimationSpec::tween(Duration::from_millis(450), Easing::FastOutSlowIn)
+        }
+        _ => AnimationSpec::tween(Duration::from_millis(350), Easing::FastOutSlowIn),
+    };
+    fn predictive_vertical_offset(touch_delta_y: f32, scale: f32, height: f32, margin: f32) -> f32 {
+        let travel_limit = height * (1.0 - scale) / 2.0 - margin;
+        if travel_limit <= 0.0 || height <= 0.0 {
+            return 0.0;
+        }
+        let travel = (touch_delta_y.abs() / (height / 2.0)).min(1.0);
+        let decelerated = 1.0 - (1.0 - travel) * (1.0 - travel);
+        travel_limit * decelerated * touch_delta_y.signum()
+    }
+
     let gesture = repose_core::back::gesture();
-    let base = if gesture.progress > 0.0 && nav.len() > 1 {
+    let touch_start = remember_state_with_key("predictive-back-touch-start", || f32::NAN);
+    if gesture.active && touch_start.borrow().is_nan() {
+        *touch_start.borrow_mut() = gesture.touch_y;
+    }
+    if !gesture.active && gesture.progress <= 0.0 {
+        *touch_start.borrow_mut() = f32::NAN;
+    }
+    let touch_delta_y = if touch_start.borrow().is_nan() {
+        0.0
+    } else {
+        gesture.touch_y - *touch_start.borrow()
+    };
+    let predictive = gesture.progress > 0.0
+        && nav.len() > 1
+        && settings.nav_animation != NavAnimation::Instant
+        && motion != SceneMotion::Fade
+        && !split_panes;
+    let base = if predictive {
         let previous = screen_for_route(&store, &nav[nav.len() - 2]);
         let width = Dp(get_window_container_width()).to_px().0;
-        let dx = match gesture.edge {
-            repose_core::back::SwipeEdge::Left => gesture.progress * width,
-            repose_core::back::SwipeEdge::Right => -gesture.progress * width,
+        let (background, foreground) = if settings.nav_animation == NavAnimation::Aosp {
+            let height = Dp(get_window_container_height()).to_px().0;
+            let margin = Dp(8.0).to_px().0;
+            let progress = gesture.progress.clamp(0.0, 1.0);
+            let eased =
+                Easing::Custom(repose_core::animation::CubicBezier::new(0.1, 0.1, 0.0, 1.0))
+                    .interpolate(progress);
+            let scale = 1.0 - 0.15 * eased;
+            let slide_x = match gesture.edge {
+                repose_core::back::SwipeEdge::Right => 0.0,
+                repose_core::back::SwipeEdge::Left => (width * 0.15 / 2.0 - margin).max(0.0) * eased,
+            };
+            let shift_y = predictive_vertical_offset(touch_delta_y, scale, height, margin) / scale;
+            let commit_phase = repose_core::back::commit_phase();
+            let alpha = match commit_phase {
+                Some(phase) => 1.0 - Easing::FastOutSlowIn.interpolate(phase),
+                None => 1.0,
+            };
+            let settle = match commit_phase {
+                Some(phase) => Easing::FastOutSlowIn.interpolate(phase),
+                None => 0.0,
+            };
+            let scrim_alpha = if theme().background.relative_luminance() < 0.5 {
+                0.8
+            } else {
+                0.2
+            };
+            let corner_radius = Px(repose_core::locals::window_insets().corner_radius).to_dp();
+            let background_shift = -Dp(96.0).to_px().0 * (1.0 - settle);
+            let background = UiBox(
+                Modifier::new()
+                    .fill_max_size()
+                    .translate(background_shift, 0.0)
+                    .clip_rounded(corner_radius),
+            )
+            .child(
+                ZStack(Modifier::new().fill_max_size()).child((
+                    previous,
+                    UiBox(
+                        Modifier::new()
+                            .fill_max_size()
+                            .background(
+                                Color::BLACK
+                                    .with_alpha_f32(scrim_alpha * (1.0 - settle)),
+                            ),
+                    )
+                    .child(UiBox(Modifier::new())),
+                )),
+            );
+            let foreground = Modifier::new()
+                .scale(scale)
+                .translate(slide_x, shift_y)
+                .clip_rounded(corner_radius)
+                .alpha(alpha);
+            (background, foreground)
+        } else {
+            let progress = gesture.progress.clamp(0.0, 1.0);
+            let (dx, background_dx) = match gesture.edge {
+                repose_core::back::SwipeEdge::Left => {
+                    (progress * width, -(1.0 - progress) * width)
+                }
+                repose_core::back::SwipeEdge::Right => {
+                    (-progress * width, (1.0 - progress) * width)
+                }
+            };
+            (
+                UiBox(
+                    Modifier::new()
+                        .fill_max_size()
+                        .translate(background_dx, 0.0)
+                        .alpha(progress),
+                )
+                .child(previous),
+                Modifier::new().translate(dx, 0.0).alpha(1.0 - progress),
+            )
         };
         ZStack(Modifier::new().fill_max_size()).child((
-            previous,
-            UiBox(Modifier::new().fill_max_size().translate(dx, 0.0)).child(current),
+            background,
+            UiBox(Modifier::new().fill_max_size().then(foreground)).child(current),
         ))
     } else {
-        base
+        SceneTransitionHostWithMotion(
+            "mages",
+            scene_key,
+            if gesture_committed || settings.nav_animation == NavAnimation::Instant {
+                TransitionDir::None
+            } else if popped {
+                TransitionDir::Pop
+            } else {
+                TransitionDir::Push
+            },
+            motion,
+            transition_spec,
+            current,
+        )
     };
     match store.call.get() {
         Some(session) => {
-            let screen = match session.preview() {
-                Some(slot) => {
-                    sages_call_repose::call_screen_with_local_preview(session.handle.clone(), slot)
-                }
-                None => sages_call_repose::call_screen_avatar_only(session.handle.clone()),
-            };
+            let screen = sages_call_repose::room_call_screen(
+                session.active.handle.clone(),
+                sages_call_repose::CallPresentation {
+                    title: &session.active.room_name,
+                    local_preview: session.active.preview(),
+                    #[cfg(target_os = "android")]
+                    set_media: Some(Rc::new(crate::platform::call_media::set_media)),
+                    #[cfg(not(target_os = "android"))]
+                    set_media: None,
+                    audio_output: Some(session.active.audio_output()),
+                },
+            );
             ZStack(Modifier::new().fill_max_size()).child((base, screen))
         }
-        None => base,
+        None => match store.call_connecting.get() {
+            Some(title) => {
+                sages_call_repose::connecting_call_screen(title, move || store.end_call())
+            }
+            None => base,
+        },
     }
 }
 
@@ -879,6 +1106,7 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
     }
 
     match route {
+        Route::Connect => connect::connect_screen(store),
         Route::Rooms => rooms::rooms_screen(store),
         Route::Room { .. } => timeline::timeline_screen(store),
         Route::QuickReactions => quick_reactions::quick_reactions_screen(store),
@@ -900,9 +1128,7 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
             image_pack_editor::image_pack_editor_screen(store, room_id.clone())
         }
         Route::Discover => discover::discover_screen(store),
-        Route::JoinRoom { room_id_or_alias } => {
-            join_room::join_room_screen(store, room_id_or_alias.clone())
-        }
+        Route::JoinRoom(link) => join_room::join_room_screen(store, link.clone()),
         Route::ForwardPicker { room_id, event_ids } => {
             forward_picker::forward_picker_screen(store, room_id.clone(), event_ids.clone())
         }

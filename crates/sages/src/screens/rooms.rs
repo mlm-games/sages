@@ -23,6 +23,7 @@ use crate::components::account_switcher::account_switcher_sheet;
 use crate::components::chat_sheets::{create_room_sheet, start_chat_sheet};
 use crate::components::core::{
     BannerType, empty_state, list_item_divider, section_header, shimmer_list, status_banner,
+    unread_badge_count,
 };
 use crate::components::room_list_item::{invite_list_item, room_list_item, unread_marker_count};
 use crate::components::sheets::{
@@ -731,9 +732,9 @@ fn render_node(
                 &store,
                 &entry,
                 Rc::new(move || {
-                    nav.push_route(Route::JoinRoom {
-                        room_id_or_alias: id.clone(),
-                    });
+                    nav.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
+                        id.clone(),
+                    )));
                 }),
             );
             if divider {
@@ -968,15 +969,8 @@ fn rooms_top_bar(
         .overflow_ellipsize();
     let total_unread = store.total_unread.get();
     if total_unread > 0 {
-        let cap = theme::limits::UNREAD_BADGE_CAP;
-        let count = if total_unread > cap { format!("{cap}+") } else { total_unread.to_string() };
-        title = Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER)).child((
-            title,
-            repose_material::material3::Badge(
-                Some(Text(count).size(th.typography.label_small)),
-                Default::default(),
-            ),
-        ));
+        title = Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER))
+            .child((title, unread_badge_count(total_unread)));
     }
 
     let mut actions: Vec<View> = Vec::new();
@@ -989,21 +983,13 @@ fn rooms_top_bar(
         }),
     );
     if spaces_unread_count > 0 {
-        let badge_text = if spaces_unread_count > theme::limits::UNREAD_BADGE_CAP {
-            format!("{}+", theme::limits::UNREAD_BADGE_CAP)
-        } else {
-            spaces_unread_count.to_string()
-        };
         actions.push(
             ZStack(Modifier::new().size(Dp(48.0), Dp(48.0))).child((
                 spaces_icon,
                 Box(Modifier::new()
                     .absolute()
                     .inset(Some(Dp(26.0)), Some(Dp(2.0)), None, None))
-                .child(repose_material::material3::Badge(
-                    Some(Text(badge_text).size(th.typography.label_small)),
-                    repose_material::material3::BadgeConfig::default(),
-                )),
+                .child(unread_badge_count(spaces_unread_count)),
             )),
         );
     } else {
@@ -1062,7 +1048,8 @@ fn rooms_top_bar(
         },
         OutlinedTextFieldConfig {
             placeholder: Some(l10n::text("search_rooms")),
-            center_placeholder_when_empty: true,
+            center_placeholder_when_empty: false,
+            center_content_vertically: true,
             shape_radius: Some(th.shapes.large),
             single_line: true,
             leading_icon: Some(Icon(Symbols::search).size(Sp(24.0))),
@@ -1096,58 +1083,58 @@ fn rooms_top_bar(
     });
 
     let mut filters = vec![
-            filter_chip(
-                with_count(l10n::text("unread_only"), unread_chat_count),
+        filter_chip(
+            with_count(l10n::text("unread_only"), unread_chat_count),
+            include_unread_only,
+            Rc::new({
+                let s = store.clone();
+                move || s.unread_only.set(!s.unread_only.get())
+            }),
+        ),
+        filter_chip(
+            with_count_when(
+                l10n::text("groups"),
+                unread_groups_count,
                 include_unread_only,
-                Rc::new({
-                    let s = store.clone();
-                    move || s.unread_only.set(!s.unread_only.get())
-                }),
             ),
-            filter_chip(
-                with_count_when(
-                    l10n::text("groups"),
-                    unread_groups_count,
-                    include_unread_only,
-                ),
-                groups_selected,
-                {
-                    let f = set_filter.clone();
-                    Rc::new(move || f(RoomTypeFilter::Groups))
-                },
+            groups_selected,
+            {
+                let f = set_filter.clone();
+                Rc::new(move || f(RoomTypeFilter::Groups))
+            },
+        ),
+        filter_chip(
+            with_count_when(l10n::text("dms"), unread_dms_count, include_unread_only),
+            dms_selected,
+            {
+                let f = set_filter.clone();
+                Rc::new(move || f(RoomTypeFilter::Dms))
+            },
+        ),
+        filter_chip(
+            if invite_count > 0 {
+                format!("{} ({})", l10n::text("invites"), invite_count)
+            } else {
+                l10n::text("invites")
+            },
+            invites_selected,
+            {
+                let f = set_filter.clone();
+                Rc::new(move || f(RoomTypeFilter::Invites))
+            },
+        ),
+        filter_chip(
+            with_count_when(
+                l10n::text("favourites"),
+                unread_favourites_count,
+                include_unread_only,
             ),
-            filter_chip(
-                with_count_when(l10n::text("dms"), unread_dms_count, include_unread_only),
-                dms_selected,
-                {
-                    let f = set_filter.clone();
-                    Rc::new(move || f(RoomTypeFilter::Dms))
-                },
-            ),
-            filter_chip(
-                if invite_count > 0 {
-                    format!("{} ({})", l10n::text("invites"), invite_count)
-                } else {
-                    l10n::text("invites")
-                },
-                invites_selected,
-                {
-                    let f = set_filter.clone();
-                    Rc::new(move || f(RoomTypeFilter::Invites))
-                },
-            ),
-            filter_chip(
-                with_count_when(
-                    l10n::text("favourites"),
-                    unread_favourites_count,
-                    include_unread_only,
-                ),
-                favourites_selected,
-                {
-                    let f = set_filter.clone();
-                    Rc::new(move || f(RoomTypeFilter::Favourites))
-                },
-            ),
+            favourites_selected,
+            {
+                let f = set_filter.clone();
+                Rc::new(move || f(RoomTypeFilter::Favourites))
+            },
+        ),
     ];
     if scheduled_count > 0 {
         filters.push(FilterChip(
