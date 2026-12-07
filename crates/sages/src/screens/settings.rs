@@ -89,7 +89,9 @@ fn preference(
             let link = s.clone();
             click = Some(Rc::new(move || {
                 if id == "block_invites" {
-                    let _ = link.commands.send(crate::store::Command::SetInviteBlocking(!checked));
+                    let _ = link
+                        .commands
+                        .send(crate::store::Command::SetInviteBlocking(!checked));
                 } else {
                     link.update_settings(|s| s.set_bool_field(id, !checked));
                 }
@@ -203,7 +205,10 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
         time: signal(None),
     });
     let search = query.trim().to_lowercase();
-    let reindex = remember_with_key("settings:rebuild-search", crate::request::Request::<()>::new);
+    let reindex = remember_with_key(
+        "settings:rebuild-search",
+        crate::request::Request::<()>::new,
+    );
     if let Some(Err(error)) = reindex.take() {
         crate::app::show_snackbar(error);
     }
@@ -226,13 +231,19 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
                 let (store, reindex) = (store.clone(), reindex.clone());
                 group.push(ListItem(
                     label,
-                    None, None, None, None,
+                    None,
+                    None,
+                    None,
+                    None,
                     Some(Rc::new(move || {
                         if !reindex.pending() {
-                            reindex.start(&store, |client| async move { client.rebuild_search_index().await });
+                            reindex.start(&store, |client| async move {
+                                client.rebuild_search_index().await
+                            });
                         }
                     })),
-                    None, ListItemConfig::default(),
+                    None,
+                    ListItemConfig::default(),
                 ));
             }
         }
@@ -454,8 +465,14 @@ fn settings_editor(
         move || {
             if id == "media_previews" {
                 use sages_core::MediaPreviewMode::{Off, On, Private};
-                if let Some(mode) = edit.selection.get().and_then(|index| [On, Private, Off].get(index).copied()) {
-                    let _ = store.commands.send(crate::store::Command::SetMediaPreviews(mode));
+                if let Some(mode) = edit
+                    .selection
+                    .get()
+                    .and_then(|index| [On, Private, Off].get(index).copied())
+                {
+                    let _ = store
+                        .commands
+                        .send(crate::store::Command::SetMediaPreviews(mode));
                 }
                 edit.state.dismiss();
                 return;

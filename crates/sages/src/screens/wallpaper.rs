@@ -142,30 +142,30 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
     children.push(Button(
         Modifier::new().fill_max_width(),
         move || {
-            let Some(path) = rfd::FileDialog::new()
-                .add_filter("Images", &["png", "jpg", "jpeg", "gif", "webp", "bmp"])
-                .pick_file()
-            else {
-                return;
-            };
-            let mime = match path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| e.to_ascii_lowercase())
-                .as_deref()
-            {
-                Some("png") => "image/png",
-                Some("jpg") | Some("jpeg") => "image/jpeg",
-                Some("gif") => "image/gif",
-                Some("webp") => "image/webp",
-                _ => "image/png",
-            }
-            .to_string();
-            let _ = choose_store.commands.send(Command::UploadWallpaperImage {
-                path: path.to_string_lossy().into_owned(),
-                mime,
-                room_id: choose_room.clone(),
-            });
+            let (store, room) = (choose_store.clone(), choose_room.clone());
+            crate::platform::pick_file(
+                "Images".into(),
+                &["png", "jpg", "jpeg", "gif", "webp", "bmp"],
+                move |path| {
+                    let mime = match path
+                        .extension()
+                        .and_then(|e| e.to_str())
+                        .map(|e| e.to_ascii_lowercase())
+                        .as_deref()
+                    {
+                        Some("png") => "image/png",
+                        Some("jpg") | Some("jpeg") => "image/jpeg",
+                        Some("gif") => "image/gif",
+                        Some("webp") => "image/webp",
+                        _ => "image/png",
+                    };
+                    let _ = store.commands.send(Command::UploadWallpaperImage {
+                        path: path.to_string_lossy().into_owned(),
+                        mime: mime.into(),
+                        room_id: room,
+                    });
+                },
+            );
         },
         ButtonConfig::default(),
         move || Text(choose_label.clone()),

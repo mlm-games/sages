@@ -6,12 +6,11 @@ use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
     AlertDialog, AlertDialogConfig, Button, ButtonConfig, CircularProgressIndicator, DialogState,
-    HorizontalDivider, ListItem,
-    ListItemConfig, ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig, SheetState,
-    Surface, SurfaceConfig, TextButton,
+    HorizontalDivider, ListItem, ListItemConfig, ModalBottomSheet, OutlinedTextField,
+    OutlinedTextFieldConfig, SheetState, Surface, SurfaceConfig, TextButton,
 };
-use repose_ui::scroll::HorizontalScrollArea;
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
+use repose_ui::scroll::HorizontalScrollArea;
 use repose_ui::*;
 
 use sages_core::{MessageEvent, SendState};
@@ -74,17 +73,27 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         crate::request::Request::<sages_core::MemberActionState>::new,
     );
     let started = remember_with_key(format!("{key}:started"), || Cell::new(false));
-    let profile = remember_with_key(format!("{key}:profile"), crate::request::Request::<sages_core::ProfileDetails>::new);
-    let shared = remember_with_key(format!("{key}:shared"), crate::request::Request::<sages_core::MutualRooms>::new);
+    let profile = remember_with_key(
+        format!("{key}:profile"),
+        crate::request::Request::<sages_core::ProfileDetails>::new,
+    );
+    let shared = remember_with_key(
+        format!("{key}:shared"),
+        crate::request::Request::<sages_core::MutualRooms>::new,
+    );
     if !started.replace(true) {
         let (room, user) = (member.room_id.clone(), member.user_id.clone());
         permissions.start(&store, move |client| async move {
             client.member_action_state(room, user).await
         });
         let user = member.user_id.clone();
-        profile.start(&store, move |client| async move { client.profile_details(user).await });
+        profile.start(&store, move |client| async move {
+            client.profile_details(user).await
+        });
         let user = member.user_id.clone();
-        shared.start(&store, move |client| async move { client.mutual_rooms(user).await });
+        shared.start(&store, move |client| async move {
+            client.mutual_rooms(user).await
+        });
     }
     let pending_dm = remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new);
     let pending_edit = remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new);
@@ -113,18 +122,23 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         .unwrap_or_else(|| format::format_display_name(&member.user_id));
     let copy = member.user_id.clone();
     let profile = profile.value().and_then(Result::ok).unwrap_or_default();
-    let shared_count = shared.value().and_then(Result::ok).map_or(0, |rooms| rooms.count);
-    let details = |id: &str, visible: bool, view| AnimatedVisibility(
-        visible, view, AnimatedVisibilityConfig::with_key(format!("{key}:{id}")),
-    );
-    let mut rows = vec![
-        Row(
-            Modifier::new()
-                .fill_max_width()
-                .padding(Dp(16.0))
-                .gap(Dp(12.0))
-                .align_items(AlignItems::CENTER),
+    let shared_count = shared
+        .value()
+        .and_then(Result::ok)
+        .map_or(0, |rooms| rooms.count);
+    let details = |id: &str, visible: bool, view| {
+        AnimatedVisibility(
+            visible,
+            view,
+            AnimatedVisibilityConfig::with_key(format!("{key}:{id}")),
         )
+    };
+    let mut rows = vec![
+        Row(Modifier::new()
+            .fill_max_width()
+            .padding(Dp(16.0))
+            .gap(Dp(12.0))
+            .align_items(AlignItems::CENTER))
         .child((
             avatar(
                 &store,
@@ -135,32 +149,65 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 th.on_primary_container,
             ),
             Column(Modifier::new().weight(1.0)).child((
-                Text(name).size(th.typography.title_medium).font_weight(FontWeight::BOLD)
-                    .max_lines(1).overflow_ellipsize(),
-                details("pronouns", !profile.pronouns.is_empty(),
-                    Text(profile.pronouns.join(", ")).size(th.typography.body_small)
-                        .color(th.on_surface_variant).max_lines(1).overflow_ellipsize()),
-                Text(member.user_id.clone()).size(th.typography.body_small)
-                    .color(th.on_surface_variant).max_lines(1).overflow_ellipsize()
-                    .modifier(super::core::ripple_clickable(th.on_surface_variant).on_click(move || {
-                        if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                            let _ = clipboard.set_text(copy.clone());
-                        }
-                    })),
-                details("status", profile.status.is_some(),
-                    Text(profile.status.clone().unwrap_or_default()).size(th.typography.body_small)
-                        .color(th.primary).max_lines(2).overflow_ellipsize()),
-                details("shared", shared_count > 0,
+                Text(name)
+                    .size(th.typography.title_medium)
+                    .font_weight(FontWeight::BOLD)
+                    .max_lines(1)
+                    .overflow_ellipsize(),
+                details(
+                    "pronouns",
+                    !profile.pronouns.is_empty(),
+                    Text(profile.pronouns.join(", "))
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                ),
+                Text(member.user_id.clone())
+                    .size(th.typography.body_small)
+                    .color(th.on_surface_variant)
+                    .max_lines(1)
+                    .overflow_ellipsize()
+                    .modifier(
+                        super::core::ripple_clickable(th.on_surface_variant).on_click(move || {
+                            let _ = clipawl::blocking::write(&copy);
+                        }),
+                    ),
+                details(
+                    "status",
+                    profile.status.is_some(),
+                    Text(profile.status.clone().unwrap_or_default())
+                        .size(th.typography.body_small)
+                        .color(th.primary)
+                        .max_lines(2)
+                        .overflow_ellipsize(),
+                ),
+                details(
+                    "shared",
+                    shared_count > 0,
                     Text(l10n::text_count("shared_rooms_count", shared_count))
-                        .size(th.typography.body_small).color(th.on_surface_variant)),
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant),
+                ),
             )),
         )),
-        details("bio", profile.bio.is_some(), Box(Modifier::new()
-            .fill_max_width().margin_horizontal(Dp(16.0)).margin_vertical(Dp(8.0))
-            .clip_rounded(th.shapes.medium).background(th.surface_variant.with_alpha_f32(0.35))
-            .padding(Dp(12.0)))
-            .child(Text(profile.bio.clone().unwrap_or_default()).size(th.typography.body_medium)
-                .max_lines(6).overflow_ellipsize())),
+        details(
+            "bio",
+            profile.bio.is_some(),
+            Box(Modifier::new()
+                .fill_max_width()
+                .margin_horizontal(Dp(16.0))
+                .margin_vertical(Dp(8.0))
+                .clip_rounded(th.shapes.medium)
+                .background(th.surface_variant.with_alpha_f32(0.35))
+                .padding(Dp(12.0)))
+            .child(
+                Text(profile.bio.clone().unwrap_or_default())
+                    .size(th.typography.body_medium)
+                    .max_lines(6)
+                    .overflow_ellipsize(),
+            ),
+        ),
     ];
     if let Some(selected) = action.get() {
         let busy = pending_edit.pending();
@@ -752,9 +799,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         Symbols::content_copy,
                         l10n::text("copy"),
                         Rc::new(move || {
-                            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                                let _ = clipboard.set_text(body.clone());
-                            }
+                            let _ = clipawl::blocking::write(&body);
                         }),
                     );
                 }
@@ -787,10 +832,11 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                 let _ = share.commands.send(Command::DownloadAttachment {
                                     key: attachment.mxc_uri.clone(),
                                     attachment: attachment.clone(),
-                                    destination: crate::store::AttachmentDownload::Reveal,
+                                    destination: crate::store::AttachmentDownload::reveal(
+                                        attachment,
+                                    ),
                                 });
-                            } else if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                                let _ = clipboard.set_text(body.clone());
+                            } else if clipawl::blocking::write(&body).is_ok() {
                                 crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
                             }
                         }),
@@ -1026,9 +1072,7 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                 Text(value).size(th.typography.body_medium),
             )),
             crate::components::core::icon_button(Symbols::content_copy, move || {
-                if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                    let _ = clipboard.set_text(copied.clone());
-                }
+                let _ = clipawl::blocking::write(&copied);
             }),
         ))
     };
@@ -1210,9 +1254,11 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                     ]
                 }
                 Some(Ok(entries)) if entries.is_empty() => {
-                    vec![Text(l10n::text("no_read_receipts_yet"))
-                        .size(th.typography.body_medium)
-                        .color(th.on_surface_variant)]
+                    vec![
+                        Text(l10n::text("no_read_receipts_yet"))
+                            .size(th.typography.body_medium)
+                            .color(th.on_surface_variant),
+                    ]
                 }
                 Some(Ok(entries)) => entries
                     .iter()
@@ -1224,9 +1270,11 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                         Text(name).size(th.typography.body_medium)
                     })
                     .collect(),
-                None => vec![Text(l10n::text("no_read_receipts_yet"))
-                    .size(th.typography.body_medium)
-                    .color(th.on_surface_variant)],
+                None => vec![
+                    Text(l10n::text("no_read_receipts_yet"))
+                        .size(th.typography.body_medium)
+                        .color(th.on_surface_variant),
+                ],
             }
         };
         children.push(section("read_receipts", reader_rows));
@@ -1238,9 +1286,7 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                     TextButton(
                         Modifier::new(),
                         move || {
-                            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                                let _ = clipboard.set_text(json.clone());
-                            }
+                            let _ = clipawl::blocking::write(&json);
                         },
                         ButtonConfig::default(),
                         || Text(l10n::text("copy")),
@@ -1359,10 +1405,10 @@ pub fn seen_by_chip(
             )),
         );
     }
-    let mut text_children: Vec<View> = vec![Row(
-        Modifier::new().width(Dp(16.0 + 8.0 * shown.len().saturating_sub(1) as f32)),
-    )
-    .with_children(avatars)];
+    let mut text_children: Vec<View> = vec![
+        Row(Modifier::new().width(Dp(16.0 + 8.0 * shown.len().saturating_sub(1) as f32)))
+            .with_children(avatars),
+    ];
     if overflow > 0 {
         text_children.push(
             Text(format!("+{overflow}"))

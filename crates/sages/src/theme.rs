@@ -1,4 +1,6 @@
-use repose_core::{Color, ColorScheme, Dp, Shapes, Theme, set_theme_default};
+use repose_core::{
+    Brush, Color, ColorScheme, Dp, LinearGradient, Shapes, Theme, set_theme_default, theme,
+};
 use repose_text::register_font_as;
 
 use crate::settings::ThemeMode;
@@ -81,6 +83,11 @@ pub fn code_background() -> Color {
 
 pub const FONT_GOOGLE_SANS_FLEX: &str = "Google Sans Flex";
 
+pub fn login_background() -> Brush {
+    let colors = theme();
+    LinearGradient::vertical(colors.surface_container_lowest, colors.surface_container)
+}
+
 const GOOGLE_SANS_FLEX: &[u8] = include_bytes!("../assets/fonts/google_sans_flex.ttf");
 
 pub fn install(theme_mode: ThemeMode, oled_black: bool, app_font_google_sans: bool) {
@@ -89,6 +96,8 @@ pub fn install(theme_mode: ThemeMode, oled_black: bool, app_font_google_sans: bo
         let _ = register_font_as(GOOGLE_SANS_FLEX, "Open Sans");
     }
     let dark = resolve_dark(theme_mode, system_is_dark());
+    #[cfg(target_os = "android")]
+    set_android_bar_icons(dark);
     set_theme_default(theme_for(dark, oled_black));
 }
 
@@ -108,6 +117,8 @@ pub fn apply(settings: &crate::settings::Settings) {
     repose_core::animation::set_reduce_motion(settings.reduce_motion);
     crate::l10n::set_locale_tag(settings.language);
     let dark = resolve_dark(settings.theme_mode, system_is_dark());
+    #[cfg(target_os = "android")]
+    set_android_bar_icons(dark);
     set_theme_default(theme_for(dark, settings.oled_black));
 }
 
@@ -160,6 +171,20 @@ fn themed(colors: ColorScheme) -> Theme {
     }
 }
 
+#[cfg(target_os = "android")]
+pub use crate::platform::system_is_dark;
+
+#[cfg(target_os = "android")]
+fn set_android_bar_icons(dark: bool) {
+    use rlobkit_app_events::system_bars::{BarIcons, set_bar_icons};
+    set_bar_icons(if dark {
+        BarIcons::Light
+    } else {
+        BarIcons::Dark
+    });
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn system_is_dark() -> bool {
     fn out_is_dark(cmd: &mut std::process::Command) -> Option<bool> {
         let out = cmd.output().ok()?;

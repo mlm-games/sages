@@ -44,7 +44,7 @@ pub fn start_chat_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 return;
             };
             let link = format!("https://matrix.to/#/{user_id}");
-            match arboard::Clipboard::new().and_then(|mut c| c.set_text(link)) {
+            match clipawl::blocking::write(&link) {
                 Ok(()) => crate::app::show_snackbar(l10n::text("copied_to_clipboard")),
                 Err(e) => {
                     log::warn!("clipboard copy failed: {e}");

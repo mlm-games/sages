@@ -4,9 +4,6 @@ use std::{
     sync::Arc,
 };
 
-use sages_core::{
-    DeviceSummary, DirectoryUser, OwnProfile, ProfileField, RecoveryState, VerifEvent,
-};
 use repose_core::prelude::*;
 use repose_core::{FontWeight, PaddingValues, TextAlign};
 use repose_material::Icon;
@@ -16,6 +13,9 @@ use repose_ui::anim_ext::{
     EnterTransition, ExitTransition,
 };
 use repose_ui::*;
+use sages_core::{
+    DeviceSummary, DirectoryUser, OwnProfile, ProfileField, RecoveryState, VerifEvent,
+};
 
 use super::layout::*;
 use crate::{
@@ -273,11 +273,15 @@ fn devices_tab(
                 }
                 if reset {
                     encrypted_rooms.start(&key_store, |core| async move {
-                        core.sdk.has_encrypted_rooms(std::time::Duration::from_secs(10))
-                            .await.map_err(|error| sages_core::FfiError::Msg(error.to_string()))
+                        core.sdk
+                            .has_encrypted_rooms(std::time::Duration::from_secs(10))
+                            .await
+                            .map_err(|error| sages_core::FfiError::Msg(error.to_string()))
                     });
                 } else {
-                    start_recovery.start(&key_store, |core| async move { core.recovery_key(false).await });
+                    start_recovery.start(&key_store, |core| async move {
+                        core.recovery_key(false).await
+                    });
                 }
             }),
             action_card(
@@ -482,11 +486,10 @@ fn devices_tab(
                             let state = key_state.clone();
                             let copied = recovery_copied.clone();
                             move || {
-                                if let Ok(mut c) = arboard::Clipboard::new() {
-                                    let _ = c.set_text(key.clone());
+                                if clipawl::blocking::write(&key).is_ok() {
+                                    copied.set(true);
+                                    state.dismiss();
                                 }
-                                copied.set(true);
-                                state.dismiss();
                             }
                         },
                     ),
@@ -533,12 +536,15 @@ fn devices_tab(
     let enter_dialog = Dialog(
         enter_state.clone(),
         Modifier::new(),
-        DialogProperties::default(),
+        DialogProperties {
+            use_platform_default_width: false,
+            ..Default::default()
+        },
         Surface(
             SurfaceConfig {
                 color: theme().surface_container_high,
                 shape_radius: Dp(24.0),
-                modifier: Modifier::new().padding(Dp(20.0)),
+                modifier: Modifier::new().fill_max_width().padding(Dp(20.0)),
                 ..Default::default()
             },
             move || {
@@ -588,7 +594,7 @@ fn devices_tab(
     )
 }
 
-fn profile_tab(s: &Rc<Store>) -> View {
+fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     let data = remember_with_key("security:profile-data", || RefCell::new(None::<OwnProfile>));
     let req = remember_with_key("security:profile", Request::<OwnProfile>::new);
     let loaded = remember_with_key("security:profile-loaded", || Cell::new(false));
@@ -851,6 +857,16 @@ fn profile_tab(s: &Rc<Store>) -> View {
             ));
         }
     }
+    items.push(ListItem(
+        l10n::text("change_password"),
+        Some(l10n::text("change_password_description")),
+        None,
+        Some(Icon(Symbols::lock).size(Sp(24.0))),
+        None,
+        Some(Rc::new(move || password_dialog.show())),
+        None,
+        Default::default(),
+    ));
     items.push(section("ignored_users"));
     if let Some(Ok(list)) = ignored.value() {
         if list.is_empty() {
@@ -1234,6 +1250,8 @@ pub fn security_screen(store: Rc<Store>) -> View {
     let content_verify = open_verify.clone();
     let content_grant = grant.clone();
     let content_query = query.clone();
+    let password_dialog = remember_with_key("security:password-dialog", DialogState::new);
+    let profile_password_dialog = password_dialog.clone();
     let content = AnimatedContent(
         selected,
         move |selected| match selected {
@@ -1242,7 +1260,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
                 content_verify.clone(),
                 content_grant.clone(),
             ),
-            1 => profile_tab(&content_store),
+            1 => profile_tab(&content_store, profile_password_dialog.clone()),
             _ => super::settings::settings_content(content_store.clone(), content_query.clone()),
         },
         AnimatedContentConfig {
@@ -1391,6 +1409,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
     );
     let mut overlays = vec![
         verify_dialog,
+        crate::components::password_change::dialog(store.clone(), password_dialog),
         crate::components::account_switcher::account_switcher_sheet(
             store.clone(),
             account_switcher,

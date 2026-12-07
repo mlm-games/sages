@@ -6,10 +6,10 @@ use repose_core::animation::{AnimationSpec, CubicBezier, Easing, RepeatableSpec,
 use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
-use repose_material::ripple::{RippleConfig, ripple};
 use repose_material::material3::{
-    Badge, BadgeConfig, DividerConfig, HorizontalDivider, Surface, SurfaceConfig,
+    BadgeConfig, DividerConfig, HorizontalDivider, Surface, SurfaceConfig, TextBadge,
 };
+use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::anim::animate_f32_from;
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::*;
@@ -286,24 +286,21 @@ pub fn status_banner(message: Option<String>, banner_type: BannerType) -> View {
 }
 
 pub fn unread_badge_count(unread: u64) -> View {
-    let th = theme();
-    Badge(
-        Some(
-            Text(if unread > theme::limits::UNREAD_BADGE_CAP {
-                format!("{}+", theme::limits::UNREAD_BADGE_CAP)
-            } else {
-                unread.to_string()
-            })
-            .size(th.typography.label_small),
-        ),
+    let cap = theme::limits::UNREAD_BADGE_CAP;
+    TextBadge(
+        if unread > cap {
+            format!("{cap}+")
+        } else {
+            unread.to_string()
+        },
         BadgeConfig::default(),
     )
 }
 
 pub fn silent_unread_dot() -> View {
     let th = theme();
-    Badge(
-        Some(Text("•").size(th.typography.label_small)),
+    TextBadge(
+        "•",
         BadgeConfig {
             container_color: th.surface_variant,
             content_color: th.on_surface_variant,
@@ -428,7 +425,6 @@ pub fn unread_divider() -> View {
     ))
 }
 
-
 /// Visual descriptor for one side of a swipe reveal.
 #[derive(Clone, Copy)]
 pub struct SwipeVisual {
@@ -520,12 +516,7 @@ pub fn swipe_row(
     } else {
         AnimationSpec::spring(SpringSpec::new(1.0, 1500.0))
     };
-    let animated = animate_f32_from(
-        format!("{key}:swipe"),
-        0.0,
-        offset.get(),
-        spec,
-    );
+    let animated = animate_f32_from(format!("{key}:swipe"), 0.0, offset.get(), spec);
     let progress = (animated.abs() / threshold).clamp(0.0, 1.0);
     let visual = if animated > 0.0 { right } else { left };
     let (colour, reveal_tint, icon, label) = visual
@@ -599,20 +590,18 @@ pub fn swipe_row(
         });
     // Only the foreground determines the row height. The reveal tracks its bounds.
     Box(modifier).child((
-        Box(Modifier::new()
-            .absolute()
-            .inset(Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO)))
+        Box(Modifier::new().absolute().inset(
+            Some(Dp::ZERO),
+            Some(Dp::ZERO),
+            Some(Dp::ZERO),
+            Some(Dp::ZERO),
+        ))
         .child(behind),
-        Box(Modifier::new()
-            .fill_max_width()
-            .translate(animated, 0.0))
-        .child(content),
+        Box(Modifier::new().fill_max_width().translate(animated, 0.0)).child(content),
     ))
 }
 
-pub fn message_swipe_visual(
-    action: crate::settings::MessageSwipeAction,
-) -> Option<SwipeVisual> {
+pub fn message_swipe_visual(action: crate::settings::MessageSwipeAction) -> Option<SwipeVisual> {
     use crate::settings::MessageSwipeAction;
     let (icon, label) = match action {
         MessageSwipeAction::Reply => (Symbols::reply, "reply_action"),
@@ -720,7 +709,14 @@ mod swipe_action_tests {
             Action::MarkRead
         );
         assert_eq!(
-            swipe_action_at(-80.0, 72.0, true, true, Action::MarkRead, Action::MarkUnread),
+            swipe_action_at(
+                -80.0,
+                72.0,
+                true,
+                true,
+                Action::MarkRead,
+                Action::MarkUnread
+            ),
             Action::MarkUnread
         );
         assert_eq!(
@@ -728,7 +724,14 @@ mod swipe_action_tests {
             Action::Nothing
         );
         assert_eq!(
-            swipe_action_at(80.0, 72.0, false, true, Action::MarkRead, Action::MarkUnread),
+            swipe_action_at(
+                80.0,
+                72.0,
+                false,
+                true,
+                Action::MarkRead,
+                Action::MarkUnread
+            ),
             Action::Nothing
         );
     }

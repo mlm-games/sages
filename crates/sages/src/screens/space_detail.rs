@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
-use sages_core::SpaceSection;
 use repose_core::{FontWeight, prelude::*};
 use repose_material::{Icon, material3::*};
 use repose_ui::{scroll::ScrollArea, *};
+use sages_core::SpaceSection;
 
 use super::layout::*;
 use crate::{
@@ -292,9 +292,9 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                         child.membership,
                         Some(sages_core::RoomListMembership::Joined)
                     ) {
-                        nav.push_route(Route::JoinRoom {
-                            room_id_or_alias: child_id.clone(),
-                        });
+                        nav.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
+                            child_id.clone(),
+                        )));
                     } else if is_space {
                         nav.push_route(Route::SpaceDetail {
                             space_id: child_id.clone(),

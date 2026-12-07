@@ -1,10 +1,20 @@
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    rc::Rc,
+};
+
+use repose_core::TextAlign;
 use repose_core::prelude::*;
-use repose_material::Icon;
+use repose_material::Icon as MaterialIcon;
+use repose_material::Symbol;
 use repose_material::material3::{
     Dialog, DialogProperties, DialogState, IconButton, IconButtonConfig,
 };
+use repose_ui::anim::animate_f32_snapping;
+use repose_ui::pager::{HorizontalPager, PagerConfig, PagerState};
 use repose_ui::*;
-use std::rc::Rc;
+use sages_core::MessageEvent;
 
 use crate::{
     l10n,
@@ -12,165 +22,633 @@ use crate::{
     symbols::Symbols,
 };
 
-pub fn image_viewer(
-    store: Rc<Store>,
-    state: Rc<DialogState>,
-    events: Vec<sages_core::MessageEvent>,
-) -> View {
-    let open = store.viewer_event_id.get();
-    let images = events
-        .into_iter()
-        .filter(|event| {
-            event
-                .attachment
-                .as_ref()
-                .is_some_and(|attachment| attachment.kind == sages_core::AttachmentKind::Image)
+const ZOOM_MIN: f32 = 1.0;
+const ZOOM_MAX: f32 = 5.0;
+const DRAG_THRESHOLD: f32 = 0.12;
+
+struct ZoomCell {
+    scale: Signal<f32>,
+    offset: Signal<Vec2>,
+    dismiss: Signal<f32>,
+    dragging: Signal<bool>,
+    bounds: Cell<Vec2>,
+    intrinsic: Cell<Vec2>,
+}
+
+impl ZoomCell {
+    fn new() -> Self {
+        Self {
+            scale: signal(1.0),
+            offset: signal(Vec2::ZERO),
+            dismiss: signal(0.0),
+            dragging: signal(false),
+            bounds: Cell::new(Vec2 { x: 1.0, y: 1.0 }),
+            intrinsic: Cell::new(Vec2::ZERO),
+        }
+    }
+
+    fn zoomed(&self) -> bool {
+        self.scale.get() > ZOOM_MIN * 1.01
+    }
+
+    fn fitted(&self) -> Vec2 {
+        let bounds = self.bounds.get();
+        let intrinsic = self.intrinsic.get();
+        if intrinsic.x <= 0.0 || intrinsic.y <= 0.0 || bounds.x <= 0.0 || bounds.y <= 0.0 {
+            return bounds;
+        }
+        let fit = (bounds.x / intrinsic.x).min(bounds.y / intrinsic.y);
+        Vec2 {
+            x: intrinsic.x * fit,
+            y: intrinsic.y * fit,
+        }
+    }
+
+    fn clamp_offset(&self) {
+        let fitted = self.fitted();
+        let scale = self.scale.get();
+        let limit_x = ((fitted.x * scale - self.bounds.get().x) / 2.0).max(0.0);
+        let limit_y = ((fitted.y * scale - self.bounds.get().y) / 2.0).max(0.0);
+        let offset = self.offset.get();
+        self.offset.set(Vec2 {
+            x: offset.x.clamp(-limit_x, limit_x),
+            y: offset.y.clamp(-limit_y, limit_y),
+        });
+    }
+
+    fn set_bounds(&self, bounds: Vec2) {
+        if bounds.x > 0.0 && bounds.y > 0.0 {
+            self.bounds.set(bounds);
+            self.clamp_offset();
+        }
+    }
+
+    fn set_intrinsic(&self, intrinsic: Vec2) {
+        if intrinsic.x > 0.0 && intrinsic.y > 0.0 && self.intrinsic.get() != intrinsic {
+            self.intrinsic.set(intrinsic);
+            self.clamp_offset();
+        }
+    }
+
+    fn reset(&self) {
+        self.scale.set(ZOOM_MIN);
+        self.offset.set(Vec2::ZERO);
+        self.dismiss.set(0.0);
+    }
+
+    fn transform(&self, centroid: Vec2, zoom_change: f32, pan_change: Vec2) {
+        let current = self.scale.get();
+        let next = (current * zoom_change).clamp(ZOOM_MIN, ZOOM_MAX);
+        if (next - current).abs() > f32::EPSILON {
+            let bounds = self.bounds.get();
+            let center = Vec2 {
+                x: bounds.x / 2.0,
+                y: bounds.y / 2.0,
+            };
+            let offset = self.offset.get();
+            self.offset.set(Vec2 {
+                x: offset.x + (centroid.x - center.x - offset.x) * (1.0 - next / current),
+                y: offset.y + (centroid.y - center.y - offset.y) * (1.0 - next / current),
+            });
+            self.scale.set(next);
+        }
+        if pan_change.x != 0.0 || pan_change.y != 0.0 {
+            let offset = self.offset.get();
+            self.offset.set(Vec2 {
+                x: offset.x + pan_change.x,
+                y: offset.y + pan_change.y,
+            });
+        }
+        if self.scale.get() <= ZOOM_MIN * 1.01 {
+            self.offset.set(Vec2::ZERO);
+            self.dismiss.set(0.0);
+        }
+        self.clamp_offset();
+    }
+
+    fn toggle(&self) {
+        let scale = self.scale.get();
+        let target = if scale < 1.75 {
+            2.0
+        } else if scale < 2.75 {
+            3.0
+        } else {
+            ZOOM_MIN
+        };
+        if target <= ZOOM_MIN * 1.01 {
+            self.reset();
+            return;
+        }
+        let offset = self.offset.get();
+        self.offset.set(Vec2 {
+            x: offset.x * (1.0 - target / scale),
+            y: offset.y * (1.0 - target / scale),
+        });
+        self.scale.set(target);
+        self.clamp_offset();
+    }
+}
+
+fn is_viewable(event: &MessageEvent) -> bool {
+    event
+        .attachment
+        .as_ref()
+        .is_some_and(|attachment| attachment.kind == sages_core::AttachmentKind::Image)
+        || event.sticker.is_some()
+}
+
+fn sticker_attachment(event: &MessageEvent) -> Option<sages_core::AttachmentInfo> {
+    event
+        .sticker
+        .as_ref()
+        .map(|sticker| sages_core::AttachmentInfo {
+            kind: sages_core::AttachmentKind::Image,
+            mxc_uri: sticker.mxc_uri.clone(),
+            file_name: None,
+            mime: sticker.mime.clone(),
+            size_bytes: sticker.size_bytes,
+            width: sticker.width,
+            height: sticker.height,
+            duration_ms: None,
+            thumbnail_mxc_uri: sticker.thumbnail_mxc_uri.clone(),
+            encrypted: None,
+            thumbnail_encrypted: None,
+            waveform: None,
+            is_voice: None,
+            blurhash: None,
         })
-        .collect::<Vec<_>>();
+}
+
+fn preview_handle(store: &Rc<Store>, event: &MessageEvent) -> Option<repose_core::ImageHandle> {
+    let attachment = event.attachment.as_ref();
+    let full = attachment.and_then(|attachment| store.attachment_image(attachment, 2048, false));
+    full.or_else(|| attachment.and_then(|attachment| store.attachment_image(attachment, 512, true)))
+        .or_else(|| {
+            attachment.and_then(|attachment| store.attachment_image(attachment, 1024, true))
+        })
+        .or_else(|| {
+            sticker_attachment(event).and_then(|as_attachment| {
+                store
+                    .attachment_image(&as_attachment, 1024, false)
+                    .or_else(|| store.attachment_image(&as_attachment, 512, true))
+            })
+        })
+}
+
+fn icon_button(icon: Symbol, click: impl Fn() + 'static) -> View {
+    IconButton(
+        MaterialIcon(icon).size(Sp(24.0)).color(Color::WHITE),
+        click,
+        IconButtonConfig::default(),
+    )
+}
+
+fn top_chrome(event: &MessageEvent, store: Rc<Store>) -> View {
+    let name = event
+        .sender_display_name
+        .clone()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| event.sender.clone());
+    let time = crate::components::format::format_pinned_timestamp(event.timestamp_ms, true);
+    let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
+    let mut actions: Vec<View> = Vec::new();
+    let media = event
+        .attachment
+        .clone()
+        .or_else(|| sticker_attachment(event));
+    if let Some(attachment) = &media {
+        let mime = attachment
+            .mime
+            .clone()
+            .unwrap_or_else(|| "application/octet-stream".to_owned());
+        let share_store = store.clone();
+        let share = attachment.clone();
+        let share_mime = mime.clone();
+        actions.push(icon_button(Symbols::share, move || {
+            let _ = share_store.commands.send(Command::DownloadAttachment {
+                key: share.mxc_uri.clone(),
+                attachment: share.clone(),
+                destination: crate::store::AttachmentDownload::Share(share_mime.clone()),
+            });
+        }));
+        let open_store = store.clone();
+        let open = attachment.clone();
+        actions.push(icon_button(Symbols::open_in_new, move || {
+            let _ = open_store.commands.send(Command::DownloadAttachment {
+                key: open.mxc_uri.clone(),
+                attachment: open.clone(),
+                destination: crate::store::AttachmentDownload::OpenFile(mime.clone()),
+            });
+        }));
+    }
+    let status_inset = Px(repose_core::locals::window_insets().top).to_dp();
+    println!(
+        "VIEWERTOP status_inset={}dp density={}",
+        status_inset.0,
+        repose_core::locals::density().scale
+    );
+    Row(Modifier::new()
+        .fill_max_width()
+        .background(Color::BLACK.with_alpha_f32(0.45))
+        .padding_values(repose_core::PaddingValues {
+            left: Dp(8.0),
+            right: Dp(8.0),
+            top: Dp(8.0 + status_inset.0),
+            bottom: Dp(8.0),
+        })
+        .align_items(AlignItems::CENTER))
+    .child((
+        icon_button(Symbols::arrow_back, {
+            let store = store.clone();
+            move || store.viewer_event_id.set(None)
+        }),
+        Column(Modifier::new().weight(1.0).gap(Dp(2.0))).child((
+            Text(name)
+                .size(theme().typography.title_small)
+                .color(Color::WHITE)
+                .single_line(),
+            Text(time)
+                .size(theme().typography.label_small)
+                .color(Color::WHITE.with_alpha_f32(0.75))
+                .single_line(),
+        )),
+        Row(Modifier::new().gap(Dp(4.0))).with_children(actions),
+    ))
+}
+
+fn bottom_chrome(event: &MessageEvent, index: usize, total: usize) -> View {
+    let th = theme();
+    let caption = crate::components::format::media_caption(event);
+    let info = Column(
+        Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .gap(Dp(4.0)),
+    )
+    .child((
+        caption
+            .map(|caption| {
+                Text(caption)
+                    .size(th.typography.body_medium)
+                    .color(Color::WHITE)
+                    .max_lines(4)
+                    .overflow_ellipsize()
+                    .text_align(TextAlign::Center)
+            })
+            .unwrap_or_else(|| Box(Modifier::new())),
+        (total > 1)
+            .then(|| {
+                Text(format!("{} / {}", index + 1, total))
+                    .size(th.typography.label_small)
+                    .color(Color::WHITE.with_alpha_f32(0.75))
+            })
+            .unwrap_or_else(|| Box(Modifier::new())),
+    ));
+    let nav_inset = Px(repose_core::locals::window_insets().bottom).to_dp();
+    Column(
+        Modifier::new()
+            .fill_max_width()
+            .background(Color::BLACK.with_alpha_f32(0.45))
+            .padding_values(repose_core::PaddingValues {
+                left: th.spacing.sm,
+                right: th.spacing.sm,
+                top: th.spacing.sm,
+                bottom: Dp(th.spacing.sm.0 + nav_inset.0),
+            })
+            .gap(Dp(8.0)),
+    )
+    .child(info)
+}
+
+fn image_page(
+    store: Rc<Store>,
+    event: MessageEvent,
+    zoom: Rc<ZoomCell>,
+    chrome: Rc<Signal<bool>>,
+) -> View {
+    let handle = preview_handle(&store, &event);
+    if let Some(handle) = handle {
+        if let Some((width, height)) = repose_core::image_intrinsic_size(handle) {
+            zoom.set_intrinsic(Vec2 {
+                x: width as f32,
+                y: height as f32,
+            });
+        }
+    }
+    let image = handle.map(|handle| {
+        Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
+    });
+    let loading = Text(l10n::text("loading"))
+        .size(theme().typography.body_medium)
+        .color(Color::WHITE.with_alpha_f32(0.75));
+    let stack = ZStack(Modifier::new().fill_max_size().background(Color::BLACK))
+        .child(image.unwrap_or_else(|| Center(Modifier::new().fill_max_size()).child(loading)));
+    let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
+    let transforms = {
+        let zoom = zoom.clone();
+        let scope = scope.clone();
+        remember_with_key(format!("viewer:transform:{}", event.item_id), move || {
+            let zoom = zoom.clone();
+            let scope = scope.clone();
+            repose_core::gesture::TransformableState::new(
+                move |zoom_change, pan_or_center, _rotation| {
+                    if (zoom_change - 1.0).abs() > f32::EPSILON {
+                        zoom.transform(pan_or_center, zoom_change, Vec2::ZERO);
+                    } else if zoom.zoomed() {
+                        zoom.transform(Vec2::ZERO, 1.0, pan_or_center);
+                    } else {
+                        return;
+                    }
+                    repose_core::scope_cache::mark_scope_dirty(&scope);
+                },
+            )
+        })
+    };
+    let visual = {
+        let zoom = zoom.clone();
+        let transforms = transforms.clone();
+        let item_id = event.item_id.clone();
+        move || {
+            let spec = AnimationSpec::spring(SpringSpec::new(1.0, 1500.0));
+            let dragging = zoom.dragging.get();
+            let dismiss = animate_f32_snapping(
+                format!("viewer:dismiss:{item_id}"),
+                zoom.dismiss.get(),
+                dragging,
+                spec.clone(),
+            );
+            let scale = animate_f32_snapping(
+                format!("viewer:scale:{item_id}"),
+                zoom.scale.get(),
+                dragging,
+                spec.clone(),
+            );
+            let offset = zoom.offset.get();
+            let offset_x = animate_f32_snapping(
+                format!("viewer:offx:{item_id}"),
+                offset.x,
+                dragging,
+                spec.clone(),
+            );
+            let offset_y =
+                animate_f32_snapping(format!("viewer:offy:{item_id}"), offset.y, dragging, spec);
+            let bounds_y = zoom.bounds.get().y.max(1.0);
+            let fraction = (dismiss.abs() / bounds_y).clamp(0.0, 1.0);
+            let dismiss_scale = 1.0 - fraction * 0.2;
+            Box(Modifier::new()
+                .fill_max_size()
+                .scale(dismiss_scale)
+                .translate(0.0, dismiss))
+            .child(
+                Box(Modifier::new()
+                    .fill_max_size()
+                    .scale(scale)
+                    .translate(offset_x, offset_y)
+                    .transformable(&transforms, true, true))
+                .child(stack.clone()),
+            )
+        }
+    };
+    // Pager owns horizontal moves. This page claims vertical-dominant
+    // drags (dismiss) and any drag while zoomed (pan).
+    struct DragSession {
+        id: repose_core::PointerId,
+        start: Vec2,
+        last: Vec2,
+        claimed: bool,
+        rejected: bool,
+    }
+    let drag_state = remember_with_key(format!("viewer:drag:{}", event.item_id), || {
+        RefCell::new(None::<DragSession>)
+    });
+    let pressed = remember_with_key(format!("viewer:pressed:{}", event.item_id), || {
+        Cell::new(false)
+    });
+    let slop = Dp(8.0).to_px().0;
+    let finish_drag = {
+        let zoom = zoom.clone();
+        let store = store.clone();
+        let scope = scope.clone();
+        let drag_state = drag_state.clone();
+        move |dismiss_ok: bool| {
+            let was_claimed = drag_state.borrow().as_ref().is_some_and(|s| s.claimed);
+            *drag_state.borrow_mut() = None;
+            zoom.dragging.set(false);
+            if !zoom.zoomed() {
+                if was_claimed
+                    && dismiss_ok
+                    && zoom.dismiss.get().abs() > zoom.bounds.get().y * DRAG_THRESHOLD
+                {
+                    store.viewer_event_id.set(None);
+                    return;
+                }
+                zoom.dismiss.set(0.0);
+            }
+            repose_core::scope_cache::mark_scope_dirty(&scope);
+        }
+    };
+    ZStack(Modifier::new().fill_max_size().on_size_changed({
+        let zoom = zoom.clone();
+        move |size: Vec2| {
+            zoom.set_bounds(Vec2 {
+                x: size.x,
+                y: size.y,
+            })
+        }
+    }))
+    .child((
+        visual(),
+        Box(Modifier::new()
+            .fill_max_size()
+            .on_pointer_down({
+                let drag_state = drag_state.clone();
+                let pressed = pressed.clone();
+                move |ev| {
+                    if !matches!(
+                        ev.event,
+                        repose_core::PointerEventKind::Down(repose_core::PointerButton::Primary)
+                    ) {
+                        return;
+                    }
+                    pressed.set(true);
+                    *drag_state.borrow_mut() = Some(DragSession {
+                        id: ev.id,
+                        start: ev.position,
+                        last: ev.position,
+                        claimed: false,
+                        rejected: false,
+                    });
+                }
+            })
+            .on_pointer_move({
+                let drag_state = drag_state.clone();
+                let zoom = zoom.clone();
+                let scope = scope.clone();
+                move |ev| {
+                    let mut state = drag_state.borrow_mut();
+                    let Some(session) = state.as_mut() else {
+                        return;
+                    };
+                    if session.id != ev.id {
+                        return;
+                    }
+                    let total = Vec2 {
+                        x: ev.position.x - session.start.x,
+                        y: ev.position.y - session.start.y,
+                    };
+                    let delta = Vec2 {
+                        x: ev.position.x - session.last.x,
+                        y: ev.position.y - session.last.y,
+                    };
+                    session.last = ev.position;
+                    if session.rejected {
+                        return;
+                    }
+                    if !session.claimed {
+                        let past_slop = total.x.abs() >= slop || total.y.abs() >= slop;
+                        if !past_slop {
+                            return;
+                        }
+                        if zoom.zoomed() || total.y.abs() > total.x.abs() {
+                            session.claimed = true;
+                            zoom.dragging.set(true);
+                            if !zoom.zoomed() {
+                                zoom.dismiss.set(total.y - slop.copysign(total.y));
+                            }
+                        } else {
+                            session.rejected = true;
+                            return;
+                        }
+                    } else if zoom.zoomed() {
+                        let offset = zoom.offset.get();
+                        zoom.offset.set(Vec2 {
+                            x: offset.x + delta.x,
+                            y: offset.y + delta.y,
+                        });
+                        zoom.clamp_offset();
+                    } else {
+                        zoom.dismiss.set(zoom.dismiss.get() + delta.y);
+                    }
+                    drop(state);
+                    ev.consume();
+                    repose_core::scope_cache::mark_scope_dirty(&scope);
+                }
+            })
+            .on_pointer_up({
+                let finish_drag = finish_drag.clone();
+                move |_ev| finish_drag(true)
+            })
+            .on_pointer_cancel({
+                let finish_drag = finish_drag.clone();
+                move |_ev| finish_drag(false)
+            })
+            .on_double_click({
+                let zoom = zoom.clone();
+                let scope = scope.clone();
+                move || {
+                    zoom.toggle();
+                    repose_core::scope_cache::mark_scope_dirty(&scope);
+                }
+            })
+            .clickable()
+            .on_click({
+                let chrome = chrome.clone();
+                let pressed = pressed.clone();
+                move || {
+                    if pressed.take() {
+                        chrome.set(!chrome.get());
+                    }
+                }
+            })),
+    ))
+}
+
+pub fn image_viewer(store: Rc<Store>, events: Vec<MessageEvent>) -> View {
+    let open = store.viewer_event_id.get();
+    if open.is_none() {
+        return Box(Modifier::new());
+    }
+    let images: Vec<MessageEvent> = events.into_iter().filter(is_viewable).collect();
+    let total = images.len();
     let index = open
         .as_ref()
-        .and_then(|id| images.iter().position(|event| &event.item_id == id));
-    let zoom = remember_with_key("viewer:zoom", || signal(1.0f32));
-    let props = DialogProperties {
-        on_dismiss_request: Some({
-            let s = store.clone();
-            Rc::new(move || s.viewer_event_id.set(None))
-        }),
-        ..Default::default()
-    };
-    let content = if let Some(index) = index {
-        let event = images[index].clone();
-        let handle = event.attachment.as_ref().and_then(|attachment| {
-            store
-                .attachment_image(attachment, 1024, false)
-                .or_else(|| store.attachment_image(attachment, 512, true))
-        });
-        let (prev_store, next_store) = (store.clone(), store.clone());
-        let prev = (index > 0).then(|| {
-            let imgs = images.clone();
-            Rc::new(move || {
-                if let Some(e) = imgs.get(index - 1) {
-                    prev_store.viewer_event_id.set(Some(e.item_id.clone()));
-                }
-            }) as Rc<dyn Fn()>
-        });
-        let next = (index + 1 < images.len()).then(|| {
-            let imgs = images.clone();
-            Rc::new(move || {
-                if let Some(e) = imgs.get(index + 1) {
-                    next_store.viewer_event_id.set(Some(e.item_id.clone()));
-                }
-            }) as Rc<dyn Fn()>
-        });
-        let scale = zoom.get();
-        let img = match handle {
-            Some(h) => {
-                Image(Modifier::new().fill_max_size(), h).image_fit(repose_core::ImageFit::Contain)
-            }
-            None => Text("Loading…").size(Sp(14.0)),
-        };
-        let (share_store, download_store) = (store.clone(), store.clone());
-        let ev = event.clone();
-        Column(Modifier::new().fill_max_size().background(Color::BLACK)).child((
-            Row(Modifier::new()
-                .fill_max_width()
-                .padding(Dp(8.0))
-                .justify_content(JustifyContent::SPACE_BETWEEN))
-            .child((
-                IconButton(
-                    Icon(Symbols::close).size(Sp(24.0)).color(Color::WHITE),
-                    {
-                        let s = store.clone();
-                        move || s.viewer_event_id.set(None)
-                    },
-                    IconButtonConfig::default(),
-                ),
-                Row(Modifier::new().gap(Dp(4.0))).child((
-                    IconButton(
-                        Icon(Symbols::remove).size(Sp(24.0)).color(Color::WHITE),
-                        {
-                            let z = zoom.clone();
-                            move || z.set((z.get() - 0.25).max(0.25))
-                        },
-                        IconButtonConfig::default(),
-                    ),
-                    Text(format!("{:.0}%", scale * 100.0)).color(Color::WHITE),
-                    IconButton(
-                        Icon(Symbols::add).size(Sp(24.0)).color(Color::WHITE),
-                        {
-                            let z = zoom.clone();
-                            move || z.set((z.get() + 0.25).min(4.0))
-                        },
-                        IconButtonConfig::default(),
-                    ),
-                )),
-                IconButton(
-                    Icon(Symbols::share).size(Sp(24.0)).color(Color::WHITE),
-                    move || {
-                        if let Some(attachment) = &ev.attachment {
-                            let _ = share_store.commands.send(Command::DownloadAttachment {
-                                key: attachment.mxc_uri.clone(),
-                                attachment: attachment.clone(),
-                                destination: crate::store::AttachmentDownload::Reveal,
-                            });
-                        }
-                    },
-                    IconButtonConfig::default(),
-                ),
-            )),
-            Box(Modifier::new().weight(1.0).fill_max_width()).child(
-                ZStack(Modifier::new().fill_max_size().padding(Dp(12.0)))
-                    .child(Box(Modifier::new().fill_max_size().scale(scale)).child(img)),
-            ),
-            Row(Modifier::new()
-                .fill_max_width()
-                .padding(Dp(12.0))
-                .justify_content(JustifyContent::CENTER))
-            .child((
-                prev.map(|f| {
-                    IconButton(
-                        Icon(Symbols::arrow_back).size(Sp(24.0)).color(Color::WHITE),
-                        move || f(),
-                        IconButtonConfig::default(),
-                    )
-                })
-                .unwrap_or(Box(Modifier::new().size(Dp(48.0), Dp(48.0)))),
-                Text(format!("{}/{}", index + 1, images.len())).color(Color::WHITE),
-                next.map(|f| {
-                    IconButton(
-                        Icon(Symbols::arrow_forward)
-                            .size(Sp(24.0))
-                            .color(Color::WHITE),
-                        move || f(),
-                        IconButtonConfig::default(),
-                    )
-                })
-                .unwrap_or(Box(Modifier::new().size(Dp(48.0), Dp(48.0)))),
-            )),
-            Row(Modifier::new()
-                .fill_max_width()
-                .justify_content(JustifyContent::CENTER))
-            .child(IconButton(
-                Icon(Symbols::download).size(Sp(24.0)).color(Color::WHITE),
-                move || {
-                    if let Some(att) = &event.attachment {
-                        let filename = att.file_name.as_deref().unwrap_or("image");
-                        if let Some(path) =
-                            rfd::FileDialog::new().set_file_name(filename).save_file()
-                        {
-                            let _ = download_store.commands.send(Command::DownloadAttachment {
-                                key: att.mxc_uri.clone(),
-                                attachment: att.clone(),
-                                destination: crate::store::AttachmentDownload::Save(path),
-                            });
-                        }
-                    }
-                },
-                IconButtonConfig::default(),
-            )),
-        ))
+        .and_then(|id| images.iter().position(|event| &event.item_id == id))
+        .unwrap_or(0);
+    let pager = remember_with_key("viewer:pager", || PagerState::new(total.max(1)));
+    pager.set_page_count(total);
+    let chrome = remember_with_key("viewer:chrome", || signal(true));
+    let synced = remember_with_key("viewer:synced", || RefCell::new(None::<String>));
+    if let Some(id) = &open {
+        if synced.borrow().as_deref() != Some(id.as_str()) {
+            pager.scroll_to_page(index);
+            chrome.set(true);
+            *synced.borrow_mut() = Some(id.clone());
+        }
+    }
+    let displayed = if total == 0 {
+        0
     } else {
-        Box(Modifier::new())
+        pager.current_page().min(total - 1)
     };
-    Dialog(state, Modifier::new().fill_max_size(), props, content)
+    let Some(event) = images.get(displayed).cloned() else {
+        store.viewer_event_id.set(None);
+        return Box(Modifier::new());
+    };
+    let zooms = remember_with_key("viewer:zooms", || {
+        RefCell::new(HashMap::<String, Rc<ZoomCell>>::new())
+    });
+    let zoom_for = {
+        let zooms = zooms.clone();
+        move |item_id: &str| -> Rc<ZoomCell> {
+            let mut map = zooms.borrow_mut();
+            map.entry(item_id.to_owned())
+                .or_insert_with(|| Rc::new(ZoomCell::new()))
+                .clone()
+        }
+    };
+    let page = {
+        let store = store.clone();
+        let images = Rc::new(images);
+        let chrome = chrome.clone();
+        let zoom_for = zoom_for.clone();
+        move |page: usize| {
+            let Some(entry) = images.get(page).cloned() else {
+                return Box(Modifier::new().fill_max_size());
+            };
+            let zoom = zoom_for(&entry.item_id);
+            image_page(store.clone(), entry, zoom, chrome.clone())
+        }
+    };
+    let current_zoom = zoom_for(&event.item_id);
+    let alpha = if chrome.get() { 1.0 } else { 0.0 };
+    ZStack(Modifier::new().fill_max_size().background(Color::BLACK)).child((
+        HorizontalPager(
+            "viewer",
+            pager.clone(),
+            page,
+            PagerConfig {
+                modifier: Modifier::new().fill_max_size(),
+                beyond_viewport_page_count: 1,
+                user_scroll_enabled: !current_zoom.zoomed(),
+                ..Default::default()
+            },
+        ),
+        Box(Modifier::new()
+            .fill_max_width()
+            .align_self(AlignSelf::START))
+        .child({
+            let mut chrome_view = top_chrome(&event, store.clone());
+            chrome_view.modifier.alpha = Some(alpha);
+            chrome_view
+        }),
+        Box(Modifier::new()
+            .fill_max_width()
+            .absolute()
+            .offset_bottom(Dp::ZERO))
+        .child({
+            let mut chrome_view = bottom_chrome(&event, displayed, total);
+            chrome_view.modifier.alpha = Some(alpha);
+            chrome_view
+        }),
+    ))
 }

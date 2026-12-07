@@ -13,6 +13,7 @@ pub mod message;
 pub mod message_bubble;
 pub mod message_menu;
 pub mod message_sheets;
+pub mod password_change;
 pub mod poll;
 pub mod qr_code;
 pub mod qr_grant_dialog;

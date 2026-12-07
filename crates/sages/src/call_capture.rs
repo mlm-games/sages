@@ -3,10 +3,11 @@
 //! Frames are pushed into the call actor for peers and into a local `FrameSlot`
 //! for the self-tile preview. Remote audio is played through a cpal sink.
 
+use std::num::{NonZeroU16, NonZeroU32};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc::{SyncSender, sync_channel},
+    mpsc::{Receiver, SyncSender, sync_channel},
 };
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -14,22 +15,21 @@ use cpal::{
     FromSample, Sample, SizedSample,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
-use sages_call::{
-    AudioSink, CallHandle, CaptureError, FrameSlot, PcmFrame, PixelFormat, Plane, Rotation,
-    SinkFormat, VideoFrame,
-};
 use nokhwa::{
     Camera,
     pixel_format::RgbFormat,
     query,
     utils::{ApiBackend, FrameFormat, RequestedFormat, RequestedFormatType, Resolution},
 };
+use sages_call::{
+    AudioSink, CallHandle, CaptureError, FrameSlot, PcmFrame, PixelFormat, Plane, Rotation,
+    SinkFormat, VideoFrame,
+};
 
 pub struct CallCapture {
     slot: FrameSlot,
     stop: Arc<AtomicBool>,
-    mic_level: Arc<Mutex<f32>>,
-    output: Arc<CpalAudioSink>,
+    _microphone: cpal::Stream,
 }
 
 impl CallCapture {
@@ -37,30 +37,27 @@ impl CallCapture {
         self.slot.clone()
     }
 
-    pub fn mic_level(&self) -> f32 {
-        *self.mic_level.lock().expect("mic level")
-    }
-
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.output.stop();
     }
 }
 
 pub fn start(handle: CallHandle) -> Result<CallCapture, String> {
     let slot = FrameSlot::new();
     let stop = Arc::new(AtomicBool::new(false));
-    let mic_level = Arc::new(Mutex::new(0f32));
-    let output = Arc::new(CpalAudioSink::new()?);
-
     start_camera(handle.clone(), slot.clone(), stop.clone())?;
-    start_microphone(handle, mic_level.clone(), stop.clone())?;
+    let microphone = match start_microphone(handle, stop.clone()) {
+        Ok(microphone) => microphone,
+        Err(error) => {
+            stop.store(true, Ordering::Relaxed);
+            return Err(error);
+        }
+    };
 
     Ok(CallCapture {
         slot,
         stop,
-        mic_level,
-        output,
+        _microphone: microphone,
     })
 }
 
@@ -206,11 +203,10 @@ fn clamp(value: i32) -> u8 {
     value.clamp(0, 255) as u8
 }
 
-fn start_microphone(
+pub(crate) fn start_microphone(
     handle: CallHandle,
-    level: Arc<Mutex<f32>>,
     stop: Arc<AtomicBool>,
-) -> Result<(), String> {
+) -> Result<cpal::Stream, String> {
     let host = cpal::default_host();
     let device = host
         .default_input_device()
@@ -225,7 +221,7 @@ fn start_microphone(
             &config.into(),
             move |data: &[f32], _| {
                 let mono = mono_i16(data, channels);
-                push_audio(&handle, &level, mono, rate, &stop);
+                push_audio(&handle, mono, rate, &stop);
             },
             |error| log::warn!("call microphone: {error}"),
             None,
@@ -235,7 +231,7 @@ fn start_microphone(
             move |data: &[i16], _| {
                 let samples: Vec<f32> = data.iter().map(|s| f32::from(*s) / 32768.0).collect();
                 let mono = mono_i16(&samples, channels);
-                push_audio(&handle, &level, mono, rate, &stop);
+                push_audio(&handle, mono, rate, &stop);
             },
             |error| log::warn!("call microphone: {error}"),
             None,
@@ -244,23 +240,13 @@ fn start_microphone(
     }
     .map_err(|error| error.to_string())?;
     stream.play().map_err(|error| error.to_string())?;
-    std::mem::forget(stream);
-    Ok(())
+    Ok(stream)
 }
 
-fn push_audio(
-    handle: &CallHandle,
-    level: &Mutex<f32>,
-    samples: Vec<i16>,
-    rate: u32,
-    stop: &AtomicBool,
-) {
+fn push_audio(handle: &CallHandle, samples: Vec<i16>, rate: u32, stop: &AtomicBool) {
     if stop.load(Ordering::Relaxed) || samples.is_empty() {
         return;
     }
-    let sum: f64 = samples.iter().map(|s| f64::from(*s) * f64::from(*s)).sum();
-    let rms = (sum / samples.len() as f64).sqrt() / 32768.0;
-    *level.lock().expect("mic level") = rms.clamp(0.0, 1.0) as f32;
     handle.push_microphone_frame(PcmFrame::new(samples, rate, 1));
 }
 
@@ -282,50 +268,177 @@ where
         .collect()
 }
 
-struct CpalAudioSink {
+pub(crate) struct CpalAudioSink {
     tx: SyncSender<i16>,
-    format: SinkFormat,
-    stream: Option<cpal::Stream>,
+    rx: Arc<Mutex<Receiver<i16>>>,
+    output: Mutex<Option<AudioOutputStream>>,
+}
+
+struct AudioOutputStream {
+    id: String,
+    stream: cpal::Stream,
+    healthy: Arc<AtomicBool>,
 }
 
 impl CpalAudioSink {
-    fn new() -> Result<Self, String> {
+    pub(crate) fn new() -> Self {
         let (tx, rx) = sync_channel::<i16>(4096);
-        let host = cpal::default_host();
-        let device = host
-            .default_output_device()
-            .ok_or_else(|| "no audio output device".to_owned())?;
-        let config = cpal::StreamConfig {
-            channels: 1,
-            sample_rate: 48_000,
-            buffer_size: cpal::BufferSize::Default,
-        };
-        let stream = device
-            .build_output_stream(
-                &config,
-                move |data: &mut [f32], _| {
-                    for sample in data.iter_mut() {
-                        *sample = rx
-                            .try_recv()
-                            .map_or(0.0, |value| f32::from(value) / 32768.0);
-                    }
-                },
-                |error| log::warn!("call audio output: {error}"),
-                None,
-            )
-            .map_err(|error| error.to_string())?;
-        stream.play().map_err(|error| error.to_string())?;
-        Ok(Self {
+        let sink = Self {
             tx,
-            format: SinkFormat::DEFAULT,
-            stream: Some(stream),
-        })
+            rx: Arc::new(Mutex::new(rx)),
+            output: Mutex::new(None),
+        };
+        if let Err(error) = sink.select_output(String::new()) {
+            log::warn!("could not open default call audio output: {error}");
+        }
+        sink
     }
+
+    pub(crate) fn outputs(&self) -> Vec<sages_call_repose::AudioOutput> {
+        let selected = self
+            .output
+            .lock()
+            .expect("call audio output")
+            .as_ref()
+            .filter(|output| output.healthy.load(Ordering::Relaxed))
+            .map(|output| output.id.clone());
+        let host = cpal::default_host();
+        let mut outputs = vec![sages_call_repose::AudioOutput {
+            id: String::new(),
+            name: "System default".into(),
+            selected: selected.as_ref().is_some_and(String::is_empty),
+        }];
+        if let Ok(devices) = host.output_devices() {
+            outputs.extend(devices.filter_map(|device| {
+                let id = device.id().ok()?.1;
+                let name = device.description().ok()?.name().to_owned();
+                Some(sages_call_repose::AudioOutput {
+                    name,
+                    selected: selected.as_ref() == Some(&id),
+                    id,
+                })
+            }));
+        }
+        outputs
+    }
+
+    pub(crate) fn select_output(&self, id: String) -> Result<(), String> {
+        let mut output = self.output.lock().expect("call audio output");
+        if output
+            .as_ref()
+            .is_some_and(|active| active.id == id && active.healthy.load(Ordering::Relaxed))
+        {
+            return Ok(());
+        }
+        let host = cpal::default_host();
+        let device = if id.is_empty() {
+            host.default_output_device()
+        } else {
+            host.device_by_id(&cpal::DeviceId(host.id(), id.clone()))
+        }
+        .ok_or_else(|| "This audio output is no longer available".to_owned())?;
+        let default = device
+            .default_output_config()
+            .map_err(|error| error.to_string())?;
+        let rate = SinkFormat::DEFAULT.sample_rate;
+        let preferred = device
+            .supported_output_configs()
+            .ok()
+            .and_then(|mut configs| {
+                configs
+                    .find(|config| {
+                        config.sample_format() == default.sample_format()
+                            && config.channels() == default.channels()
+                            && (config.min_sample_rate()..=config.max_sample_rate()).contains(&rate)
+                    })
+                    .map(|config| config.with_sample_rate(rate))
+            });
+        let supported = preferred.unwrap_or(default);
+        let config = supported.config();
+        let healthy = Arc::new(AtomicBool::new(true));
+        use cpal::SampleFormat::*;
+        macro_rules! open {
+            ($sample:ty) => {
+                playback_stream::<$sample>(&device, &config, self.rx.clone(), healthy.clone())
+            };
+        }
+        let stream = match supported.sample_format() {
+            F32 => open!(f32),
+            F64 => open!(f64),
+            I8 => open!(i8),
+            I16 => open!(i16),
+            I24 => open!(cpal::I24),
+            I32 => open!(i32),
+            I64 => open!(i64),
+            U8 => open!(u8),
+            U16 => open!(u16),
+            U24 => open!(cpal::U24),
+            U32 => open!(u32),
+            U64 => open!(u64),
+            format => return Err(format!("Unsupported audio output format: {format}")),
+        }
+        .map_err(|error| error.to_string())?;
+        if let Some(previous) = output.as_ref() {
+            let _ = previous.stream.pause();
+        }
+        if let Err(error) = stream.play() {
+            if let Some(previous) = output.as_ref() {
+                let _ = previous.stream.play();
+            }
+            return Err(error.to_string());
+        }
+        *output = Some(AudioOutputStream {
+            id,
+            stream,
+            healthy,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn stop(&self) {
+        self.output.lock().expect("call audio output").take();
+    }
+}
+
+fn playback_stream<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    queue: Arc<Mutex<Receiver<i16>>>,
+    healthy: Arc<AtomicBool>,
+) -> Result<cpal::Stream, cpal::BuildStreamError> {
+    let channels = usize::from(config.channels);
+    let source = std::iter::repeat_with(move || {
+        let sample = queue
+            .try_lock()
+            .ok()
+            .and_then(|queue| queue.try_recv().ok())
+            .unwrap_or(0);
+        f32::from(sample) / 32_768.0
+    });
+    let mut resampled = rodio::conversions::SampleRateConverter::new(
+        source,
+        NonZeroU32::new(SinkFormat::DEFAULT.sample_rate).unwrap(),
+        NonZeroU32::new(config.sample_rate).expect("valid audio sample rate"),
+        NonZeroU16::MIN,
+    );
+    device.build_output_stream(
+        config,
+        move |data: &mut [T], _| {
+            for frame in data.chunks_mut(channels) {
+                frame.fill(T::from_sample(resampled.next().unwrap_or(0.0)));
+            }
+        },
+        move |error| {
+            healthy.store(false, Ordering::Relaxed);
+            log::warn!("call audio output: {error}");
+        },
+        None,
+    )
 }
 
 impl AudioSink for CpalAudioSink {
     fn format(&self) -> SinkFormat {
-        self.format
+        SinkFormat::DEFAULT
     }
 
     fn write(&self, samples: &[i16]) -> Result<(), CaptureError> {
@@ -336,8 +449,6 @@ impl AudioSink for CpalAudioSink {
     }
 
     fn stop(&self) {
-        if let Some(stream) = self.stream.as_ref() {
-            let _ = stream.pause();
-        }
+        CpalAudioSink::stop(self);
     }
 }

@@ -6,12 +6,12 @@ use std::{
     sync::Arc,
 };
 
-use sages_core::{
-    CoreClient, FfiError, ImagePackImageEntry, ImagePackSummary, PackImageDraft, PackWrite,
-};
 use repose_core::{FontWeight, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
 use repose_ui::*;
+use sages_core::{
+    CoreClient, FfiError, ImagePackImageEntry, ImagePackSummary, PackImageDraft, PackWrite,
+};
 
 use super::layout::{error, form, loading, page, scrolling, stacked};
 use crate::{
@@ -355,25 +355,22 @@ fn pack_grid(
         let add = pack_button(Symbols::add_photo_alternate, editable, {
             let (store, work) = (store.clone(), work.clone());
             move || {
-                let Some(paths) = rfd::FileDialog::new()
-                    .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif", "tgs"])
-                    .pick_files()
-                else {
-                    return;
-                };
-                import_images(&store, &work, index, move || read_images(paths));
+                let (store, work) = (store.clone(), work.clone());
+                crate::platform::pick_files(
+                    "Images".into(),
+                    &["png", "jpg", "jpeg", "webp", "gif", "tgs"],
+                    true,
+                    move |paths| import_images(&store, &work, index, move || read_images(paths)),
+                );
             }
         });
         let zip = pack_button(Symbols::folder_zip, editable, {
             let (store, work) = (store.clone(), work.clone());
             move || {
-                let Some(path) = rfd::FileDialog::new()
-                    .add_filter("ZIP", &["zip"])
-                    .pick_file()
-                else {
-                    return;
-                };
-                import_images(&store, &work, index, move || read_zip(path));
+                let (store, work) = (store.clone(), work.clone());
+                crate::platform::pick_file("ZIP".into(), &["zip"], move |path| {
+                    import_images(&store, &work, index, move || read_zip(path));
+                });
             }
         });
         let remove = pack_button(Symbols::delete, editable, {

@@ -1,14 +1,14 @@
 use std::{future::Future, rc::Rc, sync::Arc};
 
-use sages_core::{
-    ActionAvailability, ActionPresentation, CoreClient, FfiError, FfiRoomNotificationMode,
-    MemberSummary, RoomJoinRule, SpaceChildInfo,
-};
 use repose_core::{FontWeight, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
 use repose_ui::{
     scroll::{ScrollArea, remember_scroll_state},
     *,
+};
+use sages_core::{
+    ActionAvailability, ActionPresentation, CoreClient, FfiError, FfiRoomNotificationMode,
+    MemberSummary, RoomJoinRule, SpaceChildInfo,
 };
 
 use super::layout::*;
@@ -446,9 +446,14 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     let mut content = screen_page(
         bar,
         Column(Modifier::new().fill_max_size()).child((
-            screen_progress(busy || store.room_info_loading.get(), "space-settings:progress"),
-            Box(Modifier::new().weight(1.0))
-                .child(scrolling(&format!("space:settings:{space_id}"), rows(items))),
+            screen_progress(
+                busy || store.room_info_loading.get(),
+                "space-settings:progress",
+            ),
+            Box(Modifier::new().weight(1.0)).child(scrolling(
+                &format!("space:settings:{space_id}"),
+                rows(items),
+            )),
         )),
         None,
     );

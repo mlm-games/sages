@@ -2,6 +2,14 @@
 
 use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum NavAnimation {
+    Slide,
+    Fade,
+    Aosp,
+    Instant,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum AppFontFamily {
     System,
     GoogleSansFlex,
@@ -168,6 +176,7 @@ pub struct Settings {
     pub hide_deleted_messages_after: f64,
     pub bubble_animations: bool,
     pub reduce_motion: bool,
+    pub nav_animation: NavAnimation,
     pub compact_public_room_membership_events: HideInRoomsMode,
     pub compact_public_room_profile_change_events: HideInRoomsMode,
     pub compact_public_room_topic_events: HideInRoomsMode,
@@ -277,6 +286,7 @@ impl Default for Settings {
             hide_deleted_messages_after: 0.0,
             bubble_animations: false,
             reduce_motion: false,
+            nav_animation: NavAnimation::Slide,
             compact_public_room_membership_events: HideInRoomsMode::PublicRooms,
             compact_public_room_profile_change_events: HideInRoomsMode::PublicRooms,
             compact_public_room_topic_events: HideInRoomsMode::PublicRooms,
@@ -787,6 +797,21 @@ pub const ROWS: &[SettingRow] = &[
         options_key: None,
         inline_options: None,
         options_count: 0,
+        min: 0.0,
+        max: 1.0,
+        step: 1.0,
+        depends_on: None,
+        action: None,
+    },
+    SettingRow {
+        id: "nav_animation",
+        category: CATEGORY_APPEARANCE,
+        title_key: "setting_nav_animation",
+        description_key: Some("setting_nav_animation_description"),
+        control: SettingControl::Dropdown,
+        options_key: Some("setting_nav_animation_options"),
+        inline_options: None,
+        options_count: 4,
         min: 0.0,
         max: 1.0,
         step: 1.0,

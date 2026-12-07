@@ -15,7 +15,7 @@ const SOURCE_URL: &str = "https://github.com/mlm-games/sages";
 const ISSUES_URL: &str = "https://github.com/mlm-games/sages/issues";
 
 fn open_link(url: &str) {
-    let _ = open::that(url);
+    let _ = crate::platform::open_url(url);
 }
 
 pub fn about_screen(store: Rc<Store>) -> View {

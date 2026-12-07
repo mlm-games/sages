@@ -352,7 +352,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     }
     header.push(
         Text(poll.question.clone())
-            .size(Sp(14.0))
+            .size(th.typography.title_small)
             .font_weight(FontWeight(600))
             .color(content)
             .modifier(Modifier::new().weight(1.0)),
@@ -364,16 +364,22 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     if poll.is_ended {
         children.push(
             Text(l10n::text("poll_ended"))
-                .size(Sp(11.0))
+                .size(th.typography.label_small)
                 .color(winner)
-                .modifier(Modifier::new().padding(Dp(2.0))),
+                .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
+                    top: Dp(2.0),
+                    ..Default::default()
+                })),
         );
     } else if poll.kind == PollKind::Undisclosed {
         children.push(
             Text(l10n::text("results_hidden_until_ended"))
-                .size(Sp(11.0))
+                .size(th.typography.label_small)
                 .color(faint)
-                .modifier(Modifier::new().padding(Dp(2.0))),
+                .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
+                    top: Dp(2.0),
+                    ..Default::default()
+                })),
         );
     }
 
@@ -383,9 +389,12 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
                 "select_up_to",
                 &[poll.max_selections.to_string().as_str()],
             ))
-            .size(Sp(11.0))
+            .size(th.typography.label_small)
             .color(faint)
-            .modifier(Modifier::new().padding(Dp(2.0))),
+            .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
+                top: Dp(2.0),
+                ..Default::default()
+            })),
         );
     }
 
@@ -412,14 +421,18 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     children.push(Space(Modifier::new().height(Dp(8.0))));
 
     let votes_text = l10n::text_count("poll_vote_count", poll.total_votes as u64);
-    let mut footer: Vec<View> = vec![Text(votes_text).size(Sp(11.0)).color(faint)];
+    let mut footer: Vec<View> = vec![
+        Text(votes_text)
+            .size(th.typography.label_small)
+            .color(content.with_alpha_f32(0.7)),
+    ];
     if is_mine && !poll.is_ended {
         let room_id = event.room_id.clone();
         let end_event_id = event.event_id.clone();
         footer.push(
             Text(l10n::text("end_poll"))
-                .size(Sp(11.0))
-                .font_weight(FontWeight(600))
+                .size(th.typography.label_small)
+                .font_weight(FontWeight(500))
                 .color(th.error)
                 .modifier(
                     ripple_clickable(th.on_primary_container)
@@ -469,7 +482,7 @@ fn poll_option(
     } else {
         0.0
     };
-    let rounded = (pct * 100.0).round() as u32;
+    let rounded = (pct * 100.0) as u32;
 
     let border = if option.is_winner {
         winner.with_alpha_f32(0.7)
@@ -516,19 +529,20 @@ fn poll_option(
 
     let mut layers: Vec<View> = Vec::new();
     if show_results && pct > 0.0 {
-        layers.push(Box(Modifier::new()
-            .fill_max_height()
-            .fill_max_width_frac(pct)
-            .background(bar_color)
-            .clip_rounded(Dp(8.0))));
+        layers.push(
+            Row(Modifier::new().fill_max_size()).child(Box(Modifier::new()
+                .fill_max_height()
+                .fill_max_width_frac(pct.clamp(0.0, 1.0))
+                .background(bar_color))),
+        );
     }
 
     let mut row: Vec<View> = vec![
         Icon(icon).size(Sp(18.0)).color(icon_color),
         Text(option.text.clone())
-            .size(Sp(14.0))
+            .size(theme().typography.body_small)
             .font_weight(if option.is_selected || option.is_winner {
-                FontWeight(600)
+                FontWeight(500)
             } else {
                 FontWeight(400)
             })
@@ -540,8 +554,8 @@ fn poll_option(
     if show_results {
         row.push(
             Text(format!("{rounded}%"))
-                .size(Sp(11.0))
-                .font_weight(FontWeight(700))
+                .size(theme().typography.label_small)
+                .font_weight(FontWeight(600))
                 .color(if option.is_winner { winner } else { accent }),
         );
     }
@@ -563,14 +577,18 @@ fn poll_option(
         Modifier::new()
     } else {
         let th = theme();
-        ripple_clickable(if is_mine { th.on_primary_container } else { th.on_surface })
-            .on_click(move || {
-                let _ = store.commands.send(Command::VotePoll {
-                    room_id: room_id.clone(),
-                    event_id: poll_event_id.clone(),
-                    answers: selections.clone(),
-                });
-            })
+        ripple_clickable(if is_mine {
+            th.on_primary_container
+        } else {
+            th.on_surface
+        })
+        .on_click(move || {
+            let _ = store.commands.send(Command::VotePoll {
+                room_id: room_id.clone(),
+                event_id: poll_event_id.clone(),
+                answers: selections.clone(),
+            });
+        })
     };
     ZStack(
         modifier

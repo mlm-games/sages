@@ -1,4 +1,3 @@
-use sages_core::MessageEvent;
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
@@ -11,6 +10,7 @@ use repose_ui::anim_ext::{
 use repose_ui::lazy::MeasuredLazyColumn;
 use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
 use repose_ui::*;
+use sages_core::MessageEvent;
 use std::{cell::RefCell, rc::Rc};
 
 use super::timeline::message_row;
@@ -279,12 +279,6 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     } else {
         thread
     };
-    let viewer = remember_with_key("thread:viewer", DialogState::new);
-    if store.viewer_event_id.get().is_some() {
-        viewer.show();
-    } else {
-        viewer.dismiss();
-    }
     let actions = remember_with_key("thread:actions", || SheetState::new(Dp(320.0)));
     let receipts = remember_with_key("thread:receipts", || SheetState::new(Dp(320.0)));
     let report = remember_with_key("thread:report", DialogState::new);
@@ -363,7 +357,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         message_info_sheet(store.clone()),
         read_receipts_sheet(store.clone(), receipts),
         report_content_dialog(store.clone(), report),
-        crate::components::image_viewer::image_viewer(store.clone(), viewer, messages),
+        crate::components::image_viewer::image_viewer(store.clone(), messages),
         crate::components::sticker_picker::sticker_picker(
             store.clone(),
             stickers,

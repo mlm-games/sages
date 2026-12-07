@@ -47,16 +47,18 @@ pub fn reaction_chips_row(
         .into_iter()
         .map(|chip| reaction_chip(store.clone(), room_id, event_id, chip, show_avatars))
         .collect();
-    Some(FlowRow(
-        Modifier::new()
-            .padding_values(repose_core::PaddingValues {
-                left: Dp(2.0),
-                ..Default::default()
-            })
-            .row_gap(Dp(2.0)),
-        Default::default(),
+    Some(
+        FlowRow(
+            Modifier::new()
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp(2.0),
+                    ..Default::default()
+                })
+                .row_gap(Dp(2.0)),
+            Default::default(),
+        )
+        .with_children(rows),
     )
-    .with_children(rows))
 }
 
 fn reaction_chip(
@@ -98,22 +100,18 @@ fn reaction_chip(
             if index > 0 {
                 avatar_modifier.margin_left = Some(Dp(-6.0));
             }
-            avatar_row.push(
-                Box(avatar_modifier).child(avatar(
-                    &store,
-                    user_id,
-                    None,
-                    Dp(20.0),
-                    th.surface_container_high,
-                    th.on_surface,
-                )),
-            );
+            avatar_row.push(Box(avatar_modifier).child(avatar(
+                &store,
+                user_id,
+                None,
+                Dp(20.0),
+                th.surface_container_high,
+                th.on_surface,
+            )));
         }
         let hidden = chip.count.saturating_sub(avatar_row.len() as u32);
-        children.push(
-            Row(Modifier::new().align_items(AlignItems::CENTER))
-                .with_children(avatar_row),
-        );
+        children
+            .push(Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(avatar_row));
         if hidden > 0 {
             children.push(
                 Text(format!("+{hidden}"))

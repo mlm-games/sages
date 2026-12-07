@@ -479,11 +479,10 @@ pub fn search_screen(store: Rc<Store>) -> View {
         top.push(super::layout::toolbar(&store, title, vec![]));
     }
     top.push(bar);
-    if loading {
-        top.push(LinearProgressIndicator(
-            None,
-            LinearProgressIndicatorConfig::default(),
-        ));
-    }
+    top.push(repose_ui::anim_ext::AnimatedVisibility(
+        loading,
+        LinearProgressIndicator(None, LinearProgressIndicatorConfig::default()),
+        repose_ui::anim_ext::AnimatedVisibilityConfig::with_key("search:progress"),
+    ));
     super::layout::page(super::layout::rows(top), body, None)
 }

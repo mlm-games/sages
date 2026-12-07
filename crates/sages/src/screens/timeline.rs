@@ -1,13 +1,13 @@
-use std::rc::Rc;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::time::Duration;
 
 use repose_core::TextAlign;
 use repose_core::animation::{AnimationSpec, CubicBezier};
 use repose_core::prelude::*;
 use repose_material::material3::{
-    CircularProgressIndicator, ExtendedFAB, FABConfig, IconButton, IconButtonConfig, OutlinedButton,
-    SmallFAB, TopAppBar, TopAppBarConfig,
+    CircularProgressIndicator, ExtendedFAB, FABConfig, IconButton, IconButtonConfig,
+    OutlinedButton, SmallFAB, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::anim::animate_f32;
 use repose_ui::anim_ext::{
@@ -193,7 +193,11 @@ fn system_row(store: &Store, m: &MessageEvent) -> View {
         } else {
             Symbols::call
         };
-        let tint = if m.call_declined { th.error } else { th.on_surface_variant };
+        let tint = if m.call_declined {
+            th.error
+        } else {
+            th.on_surface_variant
+        };
         let text = if m.call_declined && video {
             l10n::text("video_call_declined")
         } else if m.call_declined && audio {
@@ -210,8 +214,12 @@ fn system_row(store: &Store, m: &MessageEvent) -> View {
         let time = format::format_time(m.timestamp_ms, store.settings.get().use_24_hour_time);
         Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
             Icon(icon).size(Sp(16.0)).color(tint),
-            Text(text).size(th.typography.body_medium).color(th.on_surface_variant),
-            Text(time).size(th.typography.label_small).color(th.on_surface_variant),
+            Text(text)
+                .size(th.typography.body_medium)
+                .color(th.on_surface_variant),
+            Text(time)
+                .size(th.typography.label_small)
+                .color(th.on_surface_variant),
         ))
     } else {
         let text = if m.is_redacted {
@@ -224,17 +232,20 @@ fn system_row(store: &Store, m: &MessageEvent) -> View {
             .color(th.colors.on_surface_variant)
             .text_align(TextAlign::Center)
     };
-    Center(Modifier::new()
-        .fill_max_width()
-        .padding_values(repose_core::PaddingValues {
-            left: Dp(16.0),
-            right: Dp(16.0),
-            top: Dp(4.0),
-            bottom: Dp(4.0),
-        }))
+    Center(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(4.0),
+                bottom: Dp(4.0),
+            }),
+    )
     .child(
         Box(Modifier::new()
-            .min_width(Dp(80.0)).max_width(Dp(320.0))
+            .min_width(Dp(80.0))
+            .max_width(Dp(320.0))
             .clip_rounded(Dp(8.0))
             .padding_values(repose_core::PaddingValues {
                 left: Dp(8.0),
@@ -271,8 +282,8 @@ pub(super) fn message_row(
             } else {
                 let _ = open_store.commands.send(Command::DownloadAttachment {
                     key: att.mxc_uri.clone(),
+                    destination: crate::store::AttachmentDownload::open(&att),
                     attachment: att,
-                    destination: crate::store::AttachmentDownload::Open,
                 });
             }
         }
@@ -296,9 +307,7 @@ pub(super) fn message_row(
     let copy: Rc<dyn Fn()> = {
         let body = m.body.clone();
         Rc::new(move || {
-            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                let _ = clipboard.set_text(body.clone());
-            }
+            let _ = clipawl::blocking::write(&body);
         })
     };
     let reply: Rc<dyn Fn()> = {
@@ -505,7 +514,12 @@ pub(super) fn message_row(
             bubble,
             Box(Modifier::new()
                 .absolute()
-                .inset(Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO))
+                .inset(
+                    Some(Dp::ZERO),
+                    Some(Dp::ZERO),
+                    Some(Dp::ZERO),
+                    Some(Dp::ZERO),
+                )
                 .on_click(move || select())
                 .on_long_click(move || long_select())),
         ));
@@ -516,9 +530,15 @@ pub(super) fn message_row(
     use crate::settings::MessageSwipeAction;
     let settings = store.settings.get();
     let (right, left) = if is_mine {
-        (settings.message_swipe_left_action, settings.message_swipe_right_action)
+        (
+            settings.message_swipe_left_action,
+            settings.message_swipe_right_action,
+        )
     } else {
-        (settings.message_swipe_right_action, settings.message_swipe_left_action)
+        (
+            settings.message_swipe_right_action,
+            settings.message_swipe_left_action,
+        )
     };
     let visual = crate::components::core::message_swipe_visual;
     let action = Rc::new({
@@ -540,9 +560,7 @@ pub(super) fn message_row(
                     });
                 }
                 MessageSwipeAction::Copy => {
-                    if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                        let _ = clipboard.set_text(event.body.clone());
-                    }
+                    let _ = clipawl::blocking::write(&event.body);
                 }
                 MessageSwipeAction::Nothing => {}
             }
@@ -646,8 +664,7 @@ pub(super) fn selected_message_bars(
         l10n::text("share"),
         Rc::new(move || {
             if attachments.is_empty() {
-                if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                    let _ = clipboard.set_text(text.clone());
+                if clipawl::blocking::write(&text).is_ok() {
                     crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
                 }
             } else {
@@ -655,7 +672,7 @@ pub(super) fn selected_message_bars(
                     let _ = sharer.commands.send(Command::DownloadAttachment {
                         key: attachment.mxc_uri.clone(),
                         attachment: attachment.clone(),
-                        destination: crate::store::AttachmentDownload::Reveal,
+                        destination: crate::store::AttachmentDownload::reveal(attachment),
                     });
                 }
             }
@@ -860,15 +877,25 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     });
     let room_id = store.active_room.get().unwrap_or_default();
     let hide_deleted_after = settings_snapshot.hide_deleted_messages_after;
-    let local_retention = (hide_deleted_after > 0.0).then_some((hide_deleted_after * 60_000.0) as u64);
-    if let Some(retention) = local_retention.into_iter().chain(store.room_retention.get()).min() {
+    let local_retention =
+        (hide_deleted_after > 0.0).then_some((hide_deleted_after * 60_000.0) as u64);
+    if let Some(retention) = local_retention
+        .into_iter()
+        .chain(store.room_retention.get())
+        .min()
+    {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
-        messages.retain(|message| !message.is_redacted || message.timestamp_ms.saturating_add(retention) > now);
-        if let Some(expires) = messages.iter().filter(|message| message.is_redacted)
-            .map(|message| message.timestamp_ms.saturating_add(retention)).min()
+        messages.retain(|message| {
+            !message.is_redacted || message.timestamp_ms.saturating_add(retention) > now
+        });
+        if let Some(expires) = messages
+            .iter()
+            .filter(|message| message.is_redacted)
+            .map(|message| message.timestamp_ms.saturating_add(retention))
+            .min()
         {
             repose_core::timer::scoped_delay_with_key(
                 (room_id.clone(), expires),
@@ -903,9 +930,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let highlight = remember_with_key(format!("timeline:highlight:{room_id}"), || {
         signal(None::<String>)
     });
-    let highlight_target = remember_with_key(format!("timeline:highlight-target:{room_id}"), || {
-        signal(target.clone())
-    });
+    let highlight_target =
+        remember_with_key(format!("timeline:highlight-target:{room_id}"), || {
+            signal(target.clone())
+        });
     if highlight_target.get() != target {
         highlight_target.set(target.clone());
         highlight.set(target.clone());
@@ -986,9 +1014,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let report_state = remember_with_key("report_content_dialog", {
         repose_material::material3::DialogState::new
     });
-    let viewer_state = remember_with_key("image_viewer_dialog", {
-        repose_material::material3::DialogState::new
-    });
     let sticker_state = remember_with_key("sticker_picker_sheet", || {
         repose_material::material3::SheetState::new(Dp(360.0))
     });
@@ -996,14 +1021,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     sync_sheet_request(&sticker_state, store.sticker_picker_open.get(), || {
         store.sticker_picker_open.set(false);
     });
-
-    if store.viewer_event_id.get().is_some() != viewer_state.is_visible() {
-        if store.viewer_event_id.get().is_some() {
-            viewer_state.show();
-        } else {
-            viewer_state.dismiss();
-        }
-    }
 
     sync_sheet_request(
         &actions_state,
@@ -1079,13 +1096,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                             || prev_is_from_me
                             || prev.is_some_and(|p| p.timestamp_ms <= t))
                 });
-            (
-                is_from_me,
-                grouped_prev && !day,
-                grouped_next,
-                day,
-                unread,
-            )
+            (is_from_me, grouped_prev && !day, grouped_next, day, unread)
         })
         .collect();
     grouping.reverse();
@@ -1113,7 +1124,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let room_id = room_id.clone();
         let list = list.clone();
         let return_position = return_position.clone();
-        let item_ids: Vec<_> = messages.iter().map(|message| message.item_id.clone()).collect();
+        let item_ids: Vec<_> = messages
+            .iter()
+            .map(|message| message.item_id.clone())
+            .collect();
         move |event_id| {
             if return_position.peek().is_none()
                 && let Some((index, offset)) = list.first_visible_item()
@@ -1217,10 +1231,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .single_line()
         .overflow_ellipsize();
     let mut labels = vec![if verified.get() {
-        Row(Modifier::new()
-            .gap(Dp(4.0))
-            .align_items(AlignItems::CENTER))
-        .child((
+        Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER)).child((
             Icon(Symbols::verified)
                 .size(Sp(16.0))
                 .color(crate::theme::VERIFIED),
@@ -1230,13 +1241,18 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         title_text
     }];
     let typing = store.typing_users.get();
-    if !typing.is_empty() {
-        labels.push(
-            Text(format::format_typing_text(&typing))
-                .size(theme().typography.body_small)
-                .color(theme().primary),
-        );
-    }
+    labels.push(repose_ui::anim_ext::AnimatedVisibility(
+        !typing.is_empty(),
+        Text(format::format_typing_text(&typing))
+            .size(theme().typography.body_small)
+            .color(theme().primary),
+        AnimatedVisibilityConfig {
+            key: "timeline:typing".to_owned(),
+            enter: EnterTransition::fade_in(),
+            exit: ExitTransition::fade_out(),
+            ..Default::default()
+        },
+    ));
     let focus_index = target
         .as_ref()
         .and_then(|id| messages.iter().position(|m| &m.event_id == id));
@@ -1290,12 +1306,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     if pending {
                         CircularProgressIndicator(None, Default::default())
                     } else {
-                        OutlinedButton(
-                            Modifier::new(),
-                            click,
-                            Default::default(),
-                            move || Text(l10n::text("load_earlier_messages")),
-                        )
+                        OutlinedButton(Modifier::new(), click, Default::default(), move || {
+                            Text(l10n::text("load_earlier_messages"))
+                        })
                     }
                 }),
             );
@@ -1320,128 +1333,135 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .flatten()
         .next()
         .map(|message| message.timestamp_ms);
-    let last_scroll_position = remember_with_key(
-        format!("timeline:date-scroll-position:{room_id}"),
-        || Cell::new(None),
-    );
-    let show_scroll_date = remember_with_key(
-        format!("timeline:show-scroll-date:{room_id}"),
-        || signal(false),
-    );
-    let hide_scroll_date = remember_with_key(
-        format!("timeline:hide-scroll-date:{room_id}"),
-        || repose_core::timer::Debouncer::new(std::time::Duration::from_millis(750)),
-    );
-    let previous_position = last_scroll_position.replace(first_item);
+    let scroll_date_label =
+        remember_with_key(format!("timeline:scroll-date-label:{room_id}"), || {
+            Cell::new(None)
+        });
+    if let Some(epoch) = visible_date {
+        scroll_date_label.set(Some(epoch));
+    }
+    let show_scroll_date =
+        remember_with_key(format!("timeline:show-scroll-date:{room_id}"), || {
+            signal(false)
+        });
+    let hide_scroll_date =
+        remember_with_key(format!("timeline:hide-scroll-date:{room_id}"), || {
+            repose_core::timer::Debouncer::new(std::time::Duration::from_millis(750))
+        });
+    let was_scrolling =
+        remember_with_key(format!("timeline:date-was-scrolling:{room_id}"), || {
+            Cell::new(false)
+        });
     let floating_date_enabled = store.settings.get().floating_date;
-    if !floating_date_enabled || visible_date.is_none() {
+    let scrolling = list.is_scroll_in_progress();
+    let label_epoch = scroll_date_label.get();
+    if !floating_date_enabled || label_epoch.is_none() {
+        was_scrolling.set(false);
         hide_scroll_date.cancel_pending();
         show_scroll_date.set_neq(false);
-    } else if previous_position.is_some() && previous_position != first_item {
+    } else if scrolling {
+        was_scrolling.set(true);
+        hide_scroll_date.cancel_pending();
         show_scroll_date.set_neq(true);
+    } else if was_scrolling.replace(false) {
         let visible = show_scroll_date.clone();
         hide_scroll_date.call(move || visible.set_neq(false));
     }
     let banner_view = history_banner.clone();
-    let render_row =
-        move |item: Option<MessageEvent>, index: usize| {
-            let Some(m) = item else {
-                return banner_view.clone().unwrap_or_else(|| Box(Modifier::new()));
-            };
-            let (mine, prev, next, day, unread) = grouping[index];
-            let mut nodes = Vec::new();
-            if day {
-                let epoch = m.timestamp_ms;
-                let date = date_for_rows.clone();
-                nodes.push(day_divider(
-                    format::format_timeline_date(
-                        epoch,
-                        &l10n::text("today"),
-                        &l10n::text("yesterday"),
-                    ),
-                    move || date.set(Some(epoch)),
-                ));
-            }
-            if unread {
-                nodes.push(unread_divider());
-            }
-            nodes.push(message_row(
-                render_store.clone(),
-                &m,
-                mine,
-                prev,
-                next,
-                Some(reply_jump.clone()),
-                highlight.get(),
+    let render_row = move |item: Option<MessageEvent>, index: usize| {
+        let Some(m) = item else {
+            return banner_view.clone().unwrap_or_else(|| Box(Modifier::new()));
+        };
+        let (mine, prev, next, day, unread) = grouping[index];
+        let mut nodes = Vec::new();
+        if day {
+            let epoch = m.timestamp_ms;
+            let date = date_for_rows.clone();
+            nodes.push(day_divider(
+                format::format_timeline_date(epoch, &l10n::text("today"), &l10n::text("yesterday")),
+                move || date.set(Some(epoch)),
             ));
-            use sages_core::SendState;
-            let sending = |state| matches!(state, Some(SendState::Sending | SendState::Retrying));
-            let status = if sending(m.edit_send_state) {
-                Some(l10n::text("saving_edit"))
-            } else if sending(m.redaction_send_state) {
-                Some(l10n::text("deleting"))
-            } else if sending(m.send_state) {
-                Some(l10n::text("sending"))
-            } else if m.send_state == Some(SendState::Enqueued) {
-                Some(l10n::text("queued"))
-            } else if matches!(m.send_state, None | Some(SendState::Sent))
-                && latest_outgoing.as_ref() == Some(&m.item_id)
-            {
-                if receipt_id.as_ref() == Some(&m.event_id) && !receipt_entries.is_empty() {
-                    if is_dm {
-                        Some(l10n::text_with(
-                            "seen",
-                            &[&format::format_time(
-                                m.timestamp_ms,
-                                render_store.settings.get().use_24_hour_time,
-                            )],
-                        ))
-                    } else {
-                        let store = render_store.clone();
-                        let event_id = m.event_id.clone();
-                        let entries = receipt_entries.as_ref().clone();
-                        nodes.push(
-                            Box(Modifier::new()
-                                .align_self(AlignSelf::END)
-                                .margin_horizontal(Dp(12.0)))
-                            .child(seen_by_chip(
-                                store.clone(),
-                                entries.clone(),
-                                Rc::new(move || {
-                                    store.read_receipts.set(Some(crate::store::ReadReceiptsUi {
-                                        event_id: event_id.clone(),
-                                        entries: entries.clone(),
-                                    }));
-                                }),
-                            )),
-                        );
-                        None
-                    }
+        }
+        if unread {
+            nodes.push(unread_divider());
+        }
+        nodes.push(message_row(
+            render_store.clone(),
+            &m,
+            mine,
+            prev,
+            next,
+            Some(reply_jump.clone()),
+            highlight.get(),
+        ));
+        use sages_core::SendState;
+        let sending = |state| matches!(state, Some(SendState::Sending | SendState::Retrying));
+        let status = if sending(m.edit_send_state) {
+            Some(l10n::text("saving_edit"))
+        } else if sending(m.redaction_send_state) {
+            Some(l10n::text("deleting"))
+        } else if sending(m.send_state) {
+            Some(l10n::text("sending"))
+        } else if m.send_state == Some(SendState::Enqueued) {
+            Some(l10n::text("queued"))
+        } else if matches!(m.send_state, None | Some(SendState::Sent))
+            && latest_outgoing.as_ref() == Some(&m.item_id)
+        {
+            if receipt_id.as_ref() == Some(&m.event_id) && !receipt_entries.is_empty() {
+                if is_dm {
+                    Some(l10n::text_with(
+                        "seen",
+                        &[&format::format_time(
+                            m.timestamp_ms,
+                            render_store.settings.get().use_24_hour_time,
+                        )],
+                    ))
                 } else {
-                    Some(l10n::text("delivered"))
+                    let store = render_store.clone();
+                    let event_id = m.event_id.clone();
+                    let entries = receipt_entries.as_ref().clone();
+                    nodes.push(
+                        Box(Modifier::new()
+                            .align_self(AlignSelf::END)
+                            .margin_horizontal(Dp(12.0)))
+                        .child(seen_by_chip(
+                            store.clone(),
+                            entries.clone(),
+                            Rc::new(move || {
+                                store.read_receipts.set(Some(crate::store::ReadReceiptsUi {
+                                    event_id: event_id.clone(),
+                                    entries: entries.clone(),
+                                }));
+                            }),
+                        )),
+                    );
+                    None
                 }
             } else {
-                None
-            };
-            if let Some(status) = status {
-                let th = theme();
-                nodes.push(
-                    Box(Modifier::new()
-                        .align_self(AlignSelf::END)
-                        .margin_horizontal(Dp(12.0))
-                        .margin_vertical(Dp(2.0))
-                        .clip_rounded(Dp(12.0))
-                        .background(th.primary.with_alpha(20))
-                        .padding_values(crate::components::core::pad_hv(Dp(10.0), Dp(4.0))))
-                    .child(
-                        Text(status)
-                            .size(th.typography.label_small)
-                            .color(th.on_primary_container.with_alpha_f32(0.85)),
-                    ),
-                );
+                Some(l10n::text("delivered"))
             }
-            Column(Modifier::new().fill_max_width()).with_children(nodes)
+        } else {
+            None
         };
+        if let Some(status) = status {
+            let th = theme();
+            nodes.push(
+                Box(Modifier::new()
+                    .align_self(AlignSelf::END)
+                    .margin_horizontal(Dp(12.0))
+                    .margin_vertical(Dp(2.0))
+                    .clip_rounded(Dp(12.0))
+                    .background(th.primary.with_alpha(20))
+                    .padding_values(crate::components::core::pad_hv(Dp(10.0), Dp(4.0))))
+                .child(
+                    Text(status)
+                        .size(th.typography.label_small)
+                        .color(th.on_primary_container.with_alpha_f32(0.85)),
+                ),
+            );
+        }
+        Column(Modifier::new().fill_max_width()).with_children(nodes)
+    };
     let timeline = MeasuredLazyColumn(
         list_items,
         |item: &Option<MessageEvent>| match item {
@@ -1450,7 +1470,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         },
         move |item, index| {
             let row = render_row(item, index);
-            if index == 0 && let Some(section) = &scheduled_section {
+            if index == 0
+                && let Some(section) = &scheduled_section
+            {
                 return Column(Modifier::new().fill_max_width()).child((row, section.clone()));
             }
             row
@@ -1537,17 +1559,19 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         && first_item.is_some_and(|(visible, _)| visible.abs_diff(index) > 2)
     {
         let unread_list = list.clone();
-        fab_children.push(SmallFAB(
-            Icon(Symbols::mark_chat_unread).size(Sp(24.0)),
-            move || unread_list.animate_scroll_to_item(index, -80.0),
-            FABConfig {
-                modifier: Modifier::new().key(stable_u64("timeline:unread-fab")),
-                container_color: fab_theme.secondary_container,
-                content_color: fab_theme.on_secondary_container,
-                ..Default::default()
-            },
-        )
-        .semantics(Semantics::new(Role::Button).with_label(l10n::text("jump_to_unread"))));
+        fab_children.push(
+            SmallFAB(
+                Icon(Symbols::mark_chat_unread).size(Sp(24.0)),
+                move || unread_list.animate_scroll_to_item(index, -80.0),
+                FABConfig {
+                    modifier: Modifier::new().key(stable_u64("timeline:unread-fab")),
+                    container_color: fab_theme.secondary_container,
+                    content_color: fab_theme.on_secondary_container,
+                    ..Default::default()
+                },
+            )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("jump_to_unread"))),
+        );
     }
     let fab_store = store.clone();
     let fab_room = room_id.clone();
@@ -1642,12 +1666,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .child(state),
         );
     }
-    if floating_date_enabled
-        && let Some(epoch) = visible_date
-    {
+    if floating_date_enabled && let Some(epoch) = label_epoch {
+        let click_epoch = visible_date.unwrap_or(epoch);
         let chip_click = {
             let date_open = date_open.clone();
-            move || date_open.set(Some(epoch))
+            move || date_open.set(Some(click_epoch))
         };
         let chip = Box(Modifier::new()
             .on_click(chip_click)
@@ -1661,31 +1684,30 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 top: Dp(6.0),
                 bottom: Dp(6.0),
             }))
-        .child(Text(format::format_timeline_date(
-            epoch,
-            &l10n::text("today"),
-            &l10n::text("yesterday"),
-        ))
-        .size(theme().typography.body_small)
-        .color(theme().colors.on_surface_variant));
-        layers.push(
-            AnimatedVisibility(
-                show_scroll_date.get(),
-                Row(Modifier::new()
-                    .fill_max_width()
-                    .absolute()
-                    .offset_top(Dp(12.0))
-                    .justify_content(JustifyContent::CENTER))
-                .child(chip),
-                AnimatedVisibilityConfig {
-                    key: "timeline:floating-date".to_owned(),
-                    enter: EnterTransition::fade_in()
-                        .and(EnterTransition::scale_in(0.92)),
-                    exit: ExitTransition::fade_out().and(ExitTransition::scale_out(0.92)),
-                    ..Default::default()
-                },
-            ),
+        .child(
+            Text(format::format_timeline_date(
+                epoch,
+                &l10n::text("today"),
+                &l10n::text("yesterday"),
+            ))
+            .size(theme().typography.body_small)
+            .color(theme().colors.on_surface_variant),
         );
+        layers.push(AnimatedVisibility(
+            show_scroll_date.get(),
+            Row(Modifier::new()
+                .fill_max_width()
+                .absolute()
+                .offset_top(Dp(12.0))
+                .justify_content(JustifyContent::CENTER))
+            .child(chip),
+            AnimatedVisibilityConfig {
+                key: "timeline:floating-date".to_owned(),
+                enter: EnterTransition::fade_in().and(EnterTransition::scale_in(0.92)),
+                exit: ExitTransition::fade_out().and(ExitTransition::scale_out(0.92)),
+                ..Default::default()
+            },
+        ));
     }
     let pins = store.pinned_ids.get();
     let mut live_banner: Option<View> = None;
@@ -1713,7 +1735,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         vec![
             icon_button(Symbols::videocam, {
                 let store = store.clone();
-                move || store.start_fake_call()
+                move || store.start_call()
             }),
             icon_button(Symbols::info, move || {
                 info.push_route(Route::RoomInfo {
@@ -1830,11 +1852,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         .width(Dp(2.0))
                         .fill_max_height()
                         .clip_rounded(Dp(1.0))
-                        .background(if index == active_pin || index - first_visible_pin < shown_pins {
-                            th.primary
-                        } else {
-                            th.outline_variant
-                        })))
+                        .background(
+                            if index == active_pin || index - first_visible_pin < shown_pins {
+                                th.primary
+                            } else {
+                                th.outline_variant
+                            },
+                        )))
                 })
                 .collect(),
         );
@@ -2033,23 +2057,24 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         Default::default(),
     );
 
-    if store.offline_banner.get().is_some() {
-        offline_banner = Some(
-            Box(Modifier::new()
-                .fill_max_width()
-                .background(th.error_container)
-                .padding(Dp(8.0)))
-            .child(Text(l10n::text("offline_queued")).color(th.on_error_container)),
-        );
-    }
-    let content_header: Vec<View> = [
-        pinned_banner,
-        offline_banner,
-        live_banner,
-    ]
-    .into_iter()
-    .flatten()
-    .collect();
+    offline_banner = Some(AnimatedVisibility(
+        store.offline_banner.get().is_some(),
+        Box(Modifier::new()
+            .fill_max_width()
+            .background(th.error_container)
+            .padding(Dp(8.0)))
+        .child(Text(l10n::text("offline_queued")).color(th.on_error_container)),
+        AnimatedVisibilityConfig {
+            key: "timeline:offline-banner".to_owned(),
+            enter: EnterTransition::expand_vertically().and(EnterTransition::fade_in()),
+            exit: ExitTransition::shrink_vertically().and(ExitTransition::fade_out()),
+            ..Default::default()
+        },
+    ));
+    let content_header: Vec<View> = [pinned_banner, offline_banner, live_banner]
+        .into_iter()
+        .flatten()
+        .collect();
 
     let (composer, selection_dialog) = if store.message_selection.get() {
         let (top, bottom, dialog) = selected_message_bars(&store, &room_id, &copy_messages);
@@ -2105,7 +2130,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         ),
         read_receipts_sheet(store.clone(), receipts_state),
         report_content_dialog(store.clone(), report_state),
-        crate::components::image_viewer::image_viewer(store.clone(), viewer_state, viewer_events),
+        crate::components::image_viewer::image_viewer(store.clone(), viewer_events),
         crate::components::sticker_picker::sticker_picker(
             store.clone(),
             sticker_state,

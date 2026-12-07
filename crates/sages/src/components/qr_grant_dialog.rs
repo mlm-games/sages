@@ -1,13 +1,13 @@
 use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
 
 use crossbeam_channel::Receiver;
+use repose_core::{FontWeight, TextAlign, prelude::*};
+use repose_material::material3::*;
+use repose_ui::*;
 use sages_core::{
     CoreClient, FfiError,
     qr_login::{QrGrantEvent, QrGrantSession, decode_grant_image},
 };
-use repose_core::{FontWeight, TextAlign, prelude::*};
-use repose_material::material3::*;
-use repose_ui::*;
 
 use crate::{app::show_snackbar, l10n, request::Request, store::Store};
 
@@ -80,7 +80,7 @@ impl GrantDialog {
             }
             Some(QrGrantEvent::WaitingForAuth { verification_uri }) => {
                 let open = move || {
-                    if let Err(error) = open::that_detached(&verification_uri) {
+                    if let Err(error) = crate::platform::open_url(&verification_uri) {
                         show_snackbar(error.to_string());
                     }
                 };
@@ -149,13 +149,12 @@ impl GrantDialog {
                         },
                     ),
                     action("qr_scan_choose_image", move || {
-                        let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Images", &["png", "jpg", "jpeg", "webp"])
-                            .pick_file()
-                        else {
-                            return;
-                        };
-                        request.start(&store, move |core| start_grant(core, path));
+                        let (store, request) = (store.clone(), request.clone());
+                        crate::platform::pick_file(
+                            "Images".into(),
+                            &["png", "jpg", "jpeg", "webp"],
+                            move |path| request.start(&store, move |core| start_grant(core, path)),
+                        );
                     }),
                 ];
                 "qr_scan_title"

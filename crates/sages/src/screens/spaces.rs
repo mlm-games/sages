@@ -76,9 +76,9 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
                 space.topic.clone(),
                 Symbols::mail,
                 move || {
-                    nav.push_route(Route::JoinRoom {
-                        room_id_or_alias: id.clone(),
-                    })
+                    nav.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
+                        id.clone(),
+                    )))
                 },
             ));
         }

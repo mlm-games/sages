@@ -1,0 +1,85 @@
+#![recursion_limit = "256"]
+
+mod accounts;
+mod app;
+mod call_capture;
+mod components;
+mod drafts;
+mod l10n;
+mod matrix_links;
+mod platform;
+mod request;
+mod screens;
+mod settings;
+mod settings_file;
+mod store;
+#[allow(non_upper_case_globals)]
+mod symbols;
+mod theme;
+
+#[cfg(not(target_os = "android"))]
+pub fn desktop_main() {
+    sages_core::init_tracing();
+    let store = initialize();
+    repose_platform::run_desktop_app_with_config(
+        move |_sched, _rc| app::root_view(store.clone(), _rc),
+        repose_platform::AppConfig {
+            window_title: "Sages".into(),
+            window_size: (800, 600),
+            ..Default::default()
+        },
+    )
+    .expect("could not run Sages");
+}
+
+fn initialize() -> std::rc::Rc<store::Store> {
+    let settings = settings_file::load_settings();
+    theme::apply_log_level(&settings);
+    repose_core::animation::set_reduce_motion(settings.reduce_motion);
+    theme::install(
+        settings.theme_mode,
+        settings.oled_black,
+        matches!(settings.app_font, settings::AppFontFamily::GoogleSansFlex),
+    );
+    l10n::set_locale_tag(settings.language);
+    store::Store::new()
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    sages_core::init_tracing();
+    if let Err(error) = platform::initialize_android(&app) {
+        log::error!("Android initialization failed: {error}");
+        return;
+    }
+    let store = initialize();
+    let mut pending_link = None;
+    if let Err(error) = repose_platform::android::run_android_app_with_options(
+        app,
+        move |_, context| {
+            let link_can_open = || {
+                matches!(store.nav.get().first(), Some(store::Route::Rooms))
+                    && !store.adding_account.get()
+            };
+            if let Some(link) = platform::take_matrix_link() {
+                log::info!("received Android Matrix link");
+                pending_link = Some(link);
+            }
+            if link_can_open()
+                && let Some(link) = pending_link.take()
+            {
+                let _ = store.commands.send(store::Command::OpenMatrixLink(link));
+            }
+            let content = app::root_view(store.clone(), context);
+            if pending_link.is_some() && link_can_open() {
+                repose_core::request_frame();
+            }
+            let login = matches!(store.current_route(), None | Some(store::Route::Connect));
+            platform::layout(content, login)
+        },
+        Default::default(),
+    ) {
+        log::error!("could not run Sages: {error}");
+    }
+}

@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
-use sages_core::{FfiPushRule, FfiPushRuleKind, FfiStoreSizes};
 use repose_core::FontWeight;
 use repose_core::prelude::*;
 use repose_material::material3::{
     ListItem, ListItemConfig, MenuState, SwitchConfig, SwitchIndicator, TextButton,
 };
 use repose_ui::*;
+use sages_core::{FfiPushRule, FfiPushRuleKind, FfiStoreSizes};
 
 use crate::components::core::pad_hv;
 use crate::l10n;
@@ -31,9 +31,7 @@ fn copy_row(title: String, value: String) -> View {
         None,
         None,
         Some(Rc::new(move || {
-            if let Ok(mut clipboard) = arboard::Clipboard::new() {
-                let _ = clipboard.set_text(value.clone());
-            }
+            let _ = clipawl::blocking::write(&value);
         })),
         None,
         ListItemConfig::default(),

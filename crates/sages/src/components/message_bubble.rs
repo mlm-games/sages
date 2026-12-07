@@ -11,7 +11,9 @@ use sages_core::{
 };
 
 use crate::components::avatar::avatar;
-use crate::components::core::{ripple_clickable, secondary_click};
+use crate::components::core::{
+    ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
+};
 use crate::components::format;
 use crate::components::message::{body_text, bubble_radii, redacted_body};
 use crate::components::poll::poll_bubble;
@@ -24,9 +26,9 @@ use crate::theme;
 const SENT_SURFACE_MIX: f32 = 0.45;
 const PREVIEW_PX: u32 = 512;
 const STICKER_PX: u32 = 256;
-const MEDIA_TILE_HEIGHT: Dp = Dp(220.0);
-const MEDIA_MIN_WIDTH: f32 = 120.0;
 const MEDIA_MAX_WIDTH: f32 = 560.0;
+const MEDIA_MIN_HEIGHT: f32 = 100.0;
+const MEDIA_MAX_HEIGHT: f32 = 360.0;
 const FILE_MAX_WIDTH: Dp = Dp(320.0);
 
 pub struct BubbleArgs {
@@ -422,8 +424,6 @@ fn media_tile(
         (Some(w), Some(h)) if w > 0 && h > 0 => (w as f32 / h as f32).clamp(0.001, 10.0),
         _ => 4.0 / 3.0,
     };
-    let height = MEDIA_TILE_HEIGHT;
-    let width = Dp((height.0 * aspect).clamp(MEDIA_MIN_WIDTH, MEDIA_MAX_WIDTH));
     let caption = format::media_caption(event);
 
     let preview_blocked = args.preview_blocked;
@@ -495,8 +495,7 @@ fn media_tile(
 
     let (_, content_color) = bubble_colors(&th, args.is_mine, event.is_redacted);
     let tile_modifier = ripple_clickable(content_color)
-        .width(width)
-        .height(height)
+        .fill_max_size()
         .clip_rounded(Dp(8.0))
         .background(th.surface_variant.with_alpha_f32(0.4))
         .on_click(move || on_open())
@@ -526,7 +525,18 @@ fn media_tile(
         );
     }
 
-    let media = ZStack(Modifier::new().width(width).height(height)).with_children(layers);
+    let media = BoxWithConstraints(
+        Modifier::new()
+            .max_width(Dp(MEDIA_MAX_WIDTH))
+            .align_self(AlignSelf::CENTER),
+        move |bounds| {
+            let available_width = bounds.max_width.0.min(MEDIA_MAX_WIDTH);
+            let height_at_width = available_width / aspect;
+            let height = height_at_width.clamp(MEDIA_MIN_HEIGHT, MEDIA_MAX_HEIGHT);
+            let width = available_width.min(height * aspect);
+            ZStack(Modifier::new().size(Dp(width), Dp(height))).with_children(layers.clone())
+        },
+    );
 
     match caption {
         Some(_) => Column(Modifier::new().align_items(if args.is_mine {
@@ -806,18 +816,9 @@ fn thread_badge(count: u32, args: &BubbleArgs, on_click: Rc<dyn Fn()>) -> View {
     else {
         return badge;
     };
-    let (label, background, content) = match args.thread_unread_indicator {
-        ThreadUnreadIndicator::Count => {
-            let cap = theme::limits::UNREAD_BADGE_CAP;
-            let count = unread.messages;
-            let label = if count > cap {
-                format!("{cap}+")
-            } else {
-                count.to_string()
-            };
-            (label, th.error, th.on_error)
-        }
-        ThreadUnreadIndicator::Dot => ("•".to_owned(), th.surface_variant, th.on_surface_variant),
+    let unread_badge = match args.thread_unread_indicator {
+        ThreadUnreadIndicator::Count => unread_badge_count(unread.messages),
+        ThreadUnreadIndicator::Dot => silent_unread_dot(),
         ThreadUnreadIndicator::Off => return badge,
     };
     Box(Modifier::new()).child((
@@ -826,14 +827,9 @@ fn thread_badge(count: u32, args: &BubbleArgs, on_click: Rc<dyn Fn()>) -> View {
             .absolute()
             .offset_right(Dp(-4.0))
             .offset_top(Dp(-4.0))
-            .min_width(Dp(16.0))
-            .min_height(Dp(16.0))
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER)
-            .padding_values(crate::components::core::pad_h(Dp(4.0)))
-            .background(background)
-            .clip_rounded(Dp(999.0)))
-        .child(Text(label).size(th.typography.label_small).color(content)),
+            .hidden_from_accessibility()
+            .hit_passthrough())
+        .child(unread_badge),
     ))
 }
 

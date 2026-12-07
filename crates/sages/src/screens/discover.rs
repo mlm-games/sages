@@ -1,8 +1,8 @@
-use sages_core::{DirectoryUser, PublicRoom};
 use repose_core::prelude::*;
 use repose_material::material3::*;
 use repose_material::{Icon, Symbol};
 use repose_ui::*;
+use sages_core::{DirectoryUser, PublicRoom};
 use std::rc::Rc;
 
 use super::layout::*;
@@ -159,9 +159,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
             Some(id.clone()),
             Symbols::arrow_forward,
             move || {
-                s.push_route(Route::JoinRoom {
-                    room_id_or_alias: id.clone(),
-                })
+                s.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
+                    id.clone(),
+                )))
             },
         ));
     }
@@ -235,9 +235,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                     Some(pic),
                     None,
                     Some(Rc::new(move || {
-                        s.push_route(Route::JoinRoom {
-                            room_id_or_alias: id.clone(),
-                        })
+                        s.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
+                            id.clone(),
+                        )))
                     })),
                     None,
                     Default::default(),

@@ -1,13 +1,13 @@
 use std::rc::Rc;
 
 use chrono::{Datelike, Days, Local, NaiveDate, TimeZone, Timelike};
-use sages_core::{CoreClient, EventType};
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::*;
 use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::anim::animate_f32;
 use repose_ui::*;
+use sages_core::{CoreClient, EventType};
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
 
@@ -933,18 +933,22 @@ pub fn timeline_section(store: &Rc<Store>, room: &str) -> (Option<View>, View) {
         .rev()
         .map(|entry| scheduled_card(store, entry, selected.clone(), reschedule.clone()))
         .collect();
-    let cards = repose_ui::anim_ext::AnimatedVisibility(
-        visible,
-        Column(Modifier::new().fill_max_width()).with_children(cards),
-        repose_ui::anim_ext::AnimatedVisibilityConfig::with_key(format!("schedule:cards:{room}")),
-    );
-    let section = Column(Modifier::new().fill_max_width()).child((
+    let mut children = vec![
         Box(Modifier::new()
             .fill_max_width()
             .padding_values(pad_hv(Dp(12.0), Dp(4.0))))
         .child(toggle),
-        cards,
-    ));
+    ];
+    if visible {
+        children.extend(cards);
+    }
+    let section = Column(
+        Modifier::new()
+            .fill_max_width()
+            .clip_to_bounds()
+            .animate_content_size(theme().motion.default_spatial),
+    )
+    .with_children(children);
     (Some(section), overlay)
 }
 

@@ -1,15 +1,15 @@
 use std::{future::Future, rc::Rc, sync::Arc};
 
-use sages_core::{
-    ActionAvailability, ActionPresentation, CoreClient, FfiError, FfiRoomNotificationMode,
-    KnockRequestSummary, MemberSummary, RoomDirectoryVisibility, RoomHistoryVisibility,
-    RoomJoinRule, RoomPowerLevelChanges, RoomPowerLevels, RoomUpgradeLinks,
-};
-use repose_core::{FontWeight, TextAlign, prelude::*};
+use repose_core::{FontWeight, PaddingValues, TextAlign, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
 use repose_ui::{
     scroll::{ScrollArea, remember_scroll_state},
     *,
+};
+use sages_core::{
+    ActionAvailability, ActionPresentation, CoreClient, FfiError, FfiRoomNotificationMode,
+    KnockRequestSummary, MemberSummary, RoomDirectoryVisibility, RoomHistoryVisibility,
+    RoomJoinRule, RoomPowerLevelChanges, RoomPowerLevels, RoomUpgradeLinks,
 };
 
 use super::layout::*;
@@ -176,7 +176,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .background(theme().primary)
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER)
-                .on_click(move || pick_avatar(&store, &action, &room)))
+                .on_click(move || pick_avatar(store.clone(), action.clone(), room.clone())))
             .child(
                 Icon(Symbols::photo_camera)
                     .size(Sp(15.0))
@@ -847,13 +847,20 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         theme().primary_container,
                         theme().on_primary_container,
                     );
-                    entries.push(action_row_with_title(
-                        display,
-                        None,
-                        Some(member.user_id.clone()),
-                        pic,
-                        move || select(Panel::Member(member.clone()), String::new()),
-                    ));
+                    let status_text = [
+                        member.status_emoji.as_deref(),
+                        member.status_text.as_deref(),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .filter(|part| !part.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                    let member_id = member.user_id.clone();
+                    let select = select.clone();
+                    let click =
+                        Rc::new(move || select(Panel::Member(member.clone()), String::new()));
+                    entries.push(member_row(display, member_id, status_text, pic, click));
                 }
             }
             if details.pending() {
@@ -866,25 +873,188 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             )
         }
         Panel::Member(member) => {
-            let mut entries =
-                vec![Text(member.user_id.clone()).size(theme().typography.body_medium)];
+            let profile_request = remember_with_key(
+                format!("room-info:member-profile:{}", member.user_id),
+                crate::request::Request::<sages_core::ProfileCard>::new,
+            );
+            let shared_request = remember_with_key(
+                format!("room-info:member-mutual:{}", member.user_id),
+                crate::request::Request::<sages_core::MutualRooms>::new,
+            );
+            if !profile_request.pending() {
+                let member_user = member.user_id.clone();
+                profile_request.start(&store, move |core| async move {
+                    core.profile_card(member_user).await
+                });
+            }
+            if !member.is_me && !shared_request.pending() {
+                let member_user = member.user_id.clone();
+                shared_request.start(&store, move |core| async move {
+                    core.mutual_rooms(member_user).await
+                });
+            }
+
+            let card = profile_request.take().and_then(Result::ok);
+            let shared = shared_request.take().and_then(Result::ok);
+            let details_ready = card.is_some() || shared.is_some();
+            let display = member
+                .display_name
+                .clone()
+                .unwrap_or_else(|| member.user_id.clone());
+            let status_parts = [
+                member.status_emoji.as_deref(),
+                member.status_text.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            .filter(|part| !part.trim().is_empty())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+            let card_status = card
+                .as_ref()
+                .map(|card| [card.status_emoji.clone(), card.status_text.clone()])
+                .unwrap_or([None, None]);
+            let status_parts = [card_status[0].clone(), card_status[1].clone()]
+                .into_iter()
+                .flatten()
+                .chain(status_parts)
+                .filter(|part| !part.trim().is_empty())
+                .collect::<Vec<_>>();
+            let pronouns = card
+                .as_ref()
+                .and_then(|card| (!card.pronouns.is_empty()).then(|| card.pronouns.join(", ")))
+                .filter(|text| !text.trim().is_empty());
+            let bio = card
+                .as_ref()
+                .and_then(|card| card.bio.clone())
+                .filter(|text| !text.trim().is_empty());
+            let shared_count = shared
+                .as_ref()
+                .map(|shared| shared.count)
+                .filter(|count| *count > 0);
+            let th = theme();
+
+            let mut header = vec![
+                avatar(
+                    &store,
+                    &display,
+                    member.avatar_url.as_deref(),
+                    Dp(56.0),
+                    th.primary_container,
+                    th.on_primary_container,
+                ),
+                Text(display.clone())
+                    .size(th.typography.title_medium)
+                    .font_weight(FontWeight::MEDIUM),
+                Text(member.user_id.clone())
+                    .size(th.typography.body_small)
+                    .color(th.on_surface_variant)
+                    .max_lines(1)
+                    .overflow_ellipsize(),
+            ];
+            if let Some(pronouns) = pronouns {
+                header.push(
+                    Text(pronouns)
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                );
+            }
+            if !status_parts.is_empty() {
+                header.push(
+                    Text(status_parts.join(" "))
+                        .size(th.typography.body_small)
+                        .color(th.primary)
+                        .max_lines(2)
+                        .overflow_ellipsize(),
+                );
+            }
+            if let Some(joined) = member.call_joined_ts_ms {
+                header.push(
+                    Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER)).child((
+                        Icon(Symbols::call).size(Sp(14.0)).color(th.primary),
+                        Text(l10n::text("in_call_chip"))
+                            .size(th.typography.label_small)
+                            .color(th.primary),
+                    )),
+                );
+            }
+            if let Some(count) = shared_count {
+                header.push(
+                    Text(l10n::text_with("shared_rooms_count", &[&count.to_string()]))
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant),
+                );
+            }
+
+            let mut entries: Vec<View> = vec![Surface(
+                SurfaceConfig {
+                    modifier: Modifier::new().fill_max_width().padding(Dp(12.0)),
+                    color: th.surface_container_low,
+                    shape_radius: Dp(16.0),
+                    ..Default::default()
+                },
+                move || {
+                    Column(Modifier::new().fill_max_width().gap(Dp(6.0))).with_children({
+                        let mut children = header.clone();
+                        if let Some(bio) = bio.clone() {
+                            children.push(Box(Modifier::new().height(Dp(4.0))));
+                            children.push(
+                                Box(Modifier::new()
+                                    .fill_max_width()
+                                    .background(th.surface_variant.with_alpha_f32(0.35))
+                                    .clip_rounded(Dp(12.0))
+                                    .padding(Dp(10.0)))
+                                .child(
+                                    Text(bio)
+                                        .size(th.typography.body_medium)
+                                        .max_lines(6)
+                                        .overflow_ellipsize(),
+                                ),
+                            );
+                        }
+                        children
+                    })
+                },
+            )];
+
             if !member.is_me {
-                let (id, store, dialog) = (member.user_id.clone(), store.clone(), dialog.clone());
+                let verify_store = store.clone();
+                let verify_dialog = dialog.clone();
+                let verify_user = member.user_id.clone();
                 entries.push(nav_row(
                     "verify_user",
-                    None,
+                    Some(l10n::text("start_an_emoji_verification_with_them")),
                     Symbols::verified_user,
                     move || {
-                        let _ = store.commands.send(Command::Verify {
-                            user: id.clone(),
+                        let _ = verify_store.commands.send(Command::Verify {
+                            user: verify_user.clone(),
                             device: None,
                             incoming: None,
                         });
-                        dialog.dismiss();
+                        verify_dialog.dismiss();
+                    },
+                ));
+                let ignore_store = store.clone();
+                let ignore_user = member.user_id.clone();
+                entries.push(action_row(
+                    l10n::text("ignore_user"),
+                    Some(l10n::text("hide_their_messages_everywhere")),
+                    Symbols::block,
+                    move || {
+                        let _ = ignore_store.commands.send(Command::IgnoreUser {
+                            user_id: ignore_user.clone(),
+                        });
                     },
                 ));
             }
-            ("people", rows(entries), no_button())
+            let _ = details_ready;
+            (
+                "people",
+                panel_list("room-info:member-detail", entries),
+                no_button(),
+            )
         }
         Panel::Knocks => {
             let mut entries = Vec::new();
@@ -1588,6 +1758,50 @@ fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
     )
 }
 
+/// A member row whose details arrive after the list does.
+///
+/// The status comes from a separate profile lookup, so the row gains it once
+/// the lookup answers instead of every row below it jumping.
+fn member_row(
+    name: String,
+    user_id: String,
+    status: String,
+    avatar: View,
+    click: Rc<dyn Fn()>,
+) -> View {
+    let row = ListItem(
+        name,
+        Some(user_id.clone()),
+        None,
+        Some(avatar),
+        Some(Icon(Symbols::chevron_right)),
+        Some(click),
+        None,
+        Default::default(),
+    );
+    let revealed = repose_ui::anim_ext::AnimatedVisibility(
+        !status.is_empty(),
+        Box(Modifier::new()
+            .fill_max_width()
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(72.0),
+                right: Dp(16.0),
+                top: Dp::ZERO,
+                bottom: Dp(10.0),
+            }))
+        .child(
+            Text(status)
+                .size(theme().typography.body_small)
+                .color(theme().on_surface_variant),
+        ),
+        repose_ui::anim_ext::AnimatedVisibilityConfig::with_key(format!("member-row:{user_id}")),
+    );
+    Box(Modifier::new()
+        .fill_max_width()
+        .animate_content_size(theme().motion.default_spatial))
+    .child((row, revealed))
+}
+
 fn panel_list(key: &str, entries: Vec<View>) -> View {
     ScrollArea(
         Modifier::new().fill_max_width().max_height(Dp(360.0)),
@@ -1674,34 +1888,33 @@ fn privacy_row(
     )
 }
 
-fn pick_avatar(store: &Store, request: &Request<bool>, room: &str) {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter("Images", &["png", "jpg", "jpeg", "webp", "gif"])
-        .pick_file()
-    else {
-        return;
-    };
-    let mime = match path
-        .extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .as_str()
-    {
-        "jpg" | "jpeg" => "image/jpeg",
-        "webp" => "image/webp",
-        "gif" => "image/gif",
-        _ => "image/png",
-    };
-    let room = room.to_owned();
-    perform(store, request, move |core| async move {
-        let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
-            .await
-            .map_err(|error| FfiError::Msg(error.to_string()))?
-            .map_err(FfiError::from)?;
-        core.set_room_avatar(room, bytes, mime.to_owned()).await?;
-        Ok(false)
-    });
+fn pick_avatar(store: Rc<Store>, request: Rc<Request<bool>>, room: String) {
+    crate::platform::pick_file(
+        "Images".into(),
+        &["png", "jpg", "jpeg", "webp", "gif"],
+        move |path| {
+            let mime = match path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                _ => "image/png",
+            };
+            perform(&store, &request, move |core| async move {
+                let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
+                    .await
+                    .map_err(|error| FfiError::Msg(error.to_string()))?
+                    .map_err(FfiError::from)?;
+                core.set_room_avatar(room, bytes, mime.to_owned()).await?;
+                Ok(false)
+            });
+        },
+    );
 }
 
 #[cfg(test)]

@@ -1,10 +1,10 @@
-use sages_core::{RoomJoinRule, RoomPreview, RoomPreviewMembership as Membership};
 use repose_core::{TextAlign, prelude::*};
 use repose_material::{
     Icon, Symbol,
     material3::{Button, ButtonConfig, DialogState, OutlinedButton, Surface, SurfaceConfig},
 };
 use repose_ui::*;
+use sages_core::{RoomJoinRule, RoomPreview, RoomPreviewMembership as Membership};
 use std::rc::Rc;
 
 use super::layout::*;
@@ -83,13 +83,21 @@ fn full_width_button(text: String, enabled: bool, click: impl Fn() + 'static) ->
     )
 }
 
-pub fn join_room_screen(store: Rc<Store>, target: String) -> View {
-    let data = remember_with_key(format!("preview:{target}"), Request::<RoomPreview>::new);
+pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -> View {
+    let crate::matrix_links::RoomLink {
+        target,
+        event_id,
+        via,
+    } = link;
+    let data = remember_with_key(
+        format!("preview:{target}:{via:?}"),
+        Request::<RoomPreview>::new,
+    );
     let reload: Rc<dyn Fn()> = Rc::new({
-        let (s, r, id) = (store.clone(), data.clone(), target.clone());
+        let (s, r, id, via) = (store.clone(), data.clone(), target.clone(), via.clone());
         move || {
-            let id = id.clone();
-            r.start(&s, move |c| async move { c.room_preview(id, vec![]).await });
+            let (id, via) = (id.clone(), via.clone());
+            r.start(&s, move |c| async move { c.room_preview(id, via).await });
         }
     });
     let action = remember_with_key(format!("preview:action:{target}"), Request::<bool>::new);
@@ -148,7 +156,7 @@ pub fn join_room_screen(store: Rc<Store>, target: String) -> View {
                         name: open_name.clone(),
                     });
                 } else {
-                    s.open_room(&open_id, None);
+                    s.open_room(&open_id, event_id.clone());
                 }
             });
             if let Some(done) = action.take() {
@@ -223,6 +231,7 @@ pub fn join_room_screen(store: Rc<Store>, target: String) -> View {
                     } else {
                         let s = store.clone();
                         let target = target.clone();
+                        let via = via.clone();
                         if matches!(info.join_rule, Some(RoomJoinRule::Invite)) {
                             actions.push(status_note(
                                 l10n::text("invite_only"),
@@ -248,12 +257,12 @@ pub fn join_room_screen(store: Rc<Store>, target: String) -> View {
                                 l10n::text(if knock { "knock" } else { "join" }),
                                 !action.pending(),
                                 move || {
-                                    let target = target.clone();
+                                    let (target, via) = (target.clone(), via.clone());
                                     action.start(&s, move |c| async move {
                                         if knock {
-                                            c.knock(target, vec![]).await?;
+                                            c.knock(target, via).await?;
                                         } else {
-                                            c.join_by_id_or_alias(target, vec![]).await?;
+                                            c.join_by_id_or_alias(target, via).await?;
                                         }
                                         Ok(!knock)
                                     });
