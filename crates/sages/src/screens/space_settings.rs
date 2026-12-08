@@ -450,7 +450,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 busy || store.room_info_loading.get(),
                 "space-settings:progress",
             ),
-            Box(Modifier::new().weight(1.0)).child(scrolling(
+            Box(Modifier::new().fill_max_width().weight(1.0)).child(scrolling(
                 &format!("space:settings:{space_id}"),
                 rows(items),
             )),

@@ -481,7 +481,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         screen_page(
             bar,
             Column(Modifier::new().fill_max_size())
-                .child((tab_view, Box(Modifier::new().weight(1.0)).child(body))),
+                .child((tab_view, Box(Modifier::new().fill_max_width().weight(1.0)).child(body))),
             Some(action_bar),
         ),
         crate::components::image_viewer::image_viewer(store.clone(), filtered.clone()),

@@ -572,7 +572,7 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                 Column(Modifier::new().fill_max_size()).child((
                     offline_banner.clone(),
                     progress.clone(),
-                    Box(Modifier::new().weight(1.0)).child(body),
+                    Box(Modifier::new().fill_max_width().weight(1.0)).child(body),
                 )),
             )
         },

@@ -2094,7 +2094,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 true,
                 Column(Modifier::new().fill_max_size()).child((
                     Column(Modifier::new().fill_max_width()).with_children(header_views),
-                    Box(Modifier::new().weight(1.0)).child(
+                    Box(Modifier::new().fill_max_width().weight(1.0)).child(
                         ZStack(Modifier::new().fill_max_size().clip_to_bounds())
                             .with_children(layers.clone()),
                     ),
