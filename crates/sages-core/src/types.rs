@@ -734,6 +734,8 @@ pub struct RoomListEntry {
     pub notifications: u64,
     pub messages: u64,
     pub mentions: u64,
+    #[serde(default)]
+    pub notification_mode: FfiRoomNotificationMode,
     pub marked_unread: bool,
     pub is_favourite: bool,
     pub is_low_priority: bool,
@@ -1196,11 +1198,17 @@ pub enum NotificationKind {
     StateEvent,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum FfiRoomNotificationMode {
     AllMessages,
     MentionsAndKeywordsOnly,
     Mute,
+}
+
+impl Default for FfiRoomNotificationMode {
+    fn default() -> Self {
+        Self::AllMessages
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

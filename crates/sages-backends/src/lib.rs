@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use sages_chatmail::ChatmailFactory;
 use sages_matrix::MatrixFactory;
+#[cfg(feature = "irc")]
 use sages_irc::IrcFactory;
+#[cfg(feature = "nostr")]
 use sages_nostr::NostrFactory;
 use sages_protocol::{BackendFactory, ProtocolError, ProtocolKind};
 
@@ -23,8 +24,9 @@ impl BackendRegistry {
             factories: HashMap::new(),
         };
         registry.register(Arc::new(MatrixFactory::default()));
-        registry.register(Arc::new(ChatmailFactory));
+        #[cfg(feature = "nostr")]
         registry.register(Arc::new(NostrFactory));
+        #[cfg(feature = "irc")]
         registry.register(Arc::new(IrcFactory));
         registry
     }
@@ -56,12 +58,14 @@ mod tests {
     fn registry_exposes_matrix() {
         let registry = BackendRegistry::new();
         assert!(registry.protocols().contains(&ProtocolKind::Matrix));
-        assert!(registry.protocols().contains(&ProtocolKind::Chatmail));
+        #[cfg(feature = "nostr")]
         assert!(registry.protocols().contains(&ProtocolKind::Nostr));
+        #[cfg(feature = "irc")]
         assert!(registry.protocols().contains(&ProtocolKind::Irc));
         assert!(registry.factory(ProtocolKind::Matrix).is_ok());
-        assert!(registry.factory(ProtocolKind::Chatmail).is_ok());
+        #[cfg(feature = "nostr")]
         assert!(registry.factory(ProtocolKind::Nostr).is_ok());
+        #[cfg(feature = "irc")]
         assert!(registry.factory(ProtocolKind::Irc).is_ok());
     }
 }

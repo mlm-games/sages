@@ -1012,10 +1012,13 @@ impl CoreClient {
     }
 
     pub async fn finish_authenticated_setup_common(&self) {
-        self.sdk
-            .encryption()
-            .wait_for_e2ee_initialization_tasks()
-            .await;
+        let sdk = self.sdk.clone();
+        tokio::spawn(async move {
+            sdk.encryption()
+                .wait_for_e2ee_initialization_tasks()
+                .await;
+            tracing::info!("e2ee initialization tasks finished");
+        });
 
         self.ensure_sync_service().await;
 
@@ -2999,6 +3002,27 @@ impl CoreClient {
             .await
             .ffi()
             .map(|_| ())
+    }
+
+    pub async fn register_http_pusher(
+        &self,
+        endpoint: String,
+        app_id: String,
+        device_name: String,
+        lang: String,
+        profile_tag: Option<String>,
+    ) -> Result<(), FfiError> {
+        use matrix_sdk::ruma::api::client::push::{PusherInit, PusherIds, PusherKind};
+        use matrix_sdk::ruma::push::HttpPusherData;
+        let pusher = PusherInit {
+            ids: PusherIds::new(endpoint.clone(), app_id),
+            app_display_name: "Sages".to_owned(),
+            kind: PusherKind::Http(HttpPusherData::new(endpoint)),
+            lang,
+            device_display_name: device_name,
+            profile_tag,
+        };
+        self.sdk.pusher().set(pusher.into(), false).await.ffi()
     }
 
     pub async fn set_room_name(&self, room_id: String, name: String) -> Result<(), FfiError> {
@@ -6430,6 +6454,19 @@ impl CoreClient {
                 notifications: room.num_unread_notifications(),
                 messages: room.num_unread_messages(),
                 mentions: room.num_unread_mentions(),
+                notification_mode:
+                    match room.cached_user_defined_notification_mode() {
+                        Some(
+                            matrix_sdk_base::notification_settings::RoomNotificationMode::AllMessages,
+                        ) => FfiRoomNotificationMode::AllMessages,
+                        Some(
+                            matrix_sdk_base::notification_settings::RoomNotificationMode::MentionsAndKeywordsOnly,
+                        ) => FfiRoomNotificationMode::MentionsAndKeywordsOnly,
+                        Some(matrix_sdk_base::notification_settings::RoomNotificationMode::Mute) => {
+                            FfiRoomNotificationMode::Mute
+                        }
+                        None => FfiRoomNotificationMode::AllMessages,
+                    },
                 marked_unread: room.is_marked_unread(),
                 is_favourite: room.is_favourite(),
                 is_low_priority: room.is_low_priority(),

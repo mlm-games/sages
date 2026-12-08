@@ -7,9 +7,13 @@ license.workspace = true
 repository.workspace = true
 description = "Backend factory registry for Sages"
 
+[features]
+default = []
+nostr = ["dep:sages-nostr"]
+irc = ["dep:sages-irc"]
+
 [dependencies]
 sages-protocol.workspace = true
 sages-matrix.workspace = true
-sages-chatmail.workspace = true
-sages-nostr.workspace = true
-sages-irc.workspace = true
+sages-nostr = { workspace = true, optional = true }
+sages-irc = { workspace = true, optional = true }
