@@ -395,7 +395,7 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
             .into_iter()
             .flatten()
             .any(|room| unread_marker_count(room) > 0);
-        first > 2 && unread_first
+        first > 2 && unread_first && scroll.can_scroll_backward()
     };
     let fab: View = ExtendedFAB(
         Some(Icon(Symbols::keyboard_arrow_up).size(Sp(24.0))),

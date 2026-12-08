@@ -37,6 +37,87 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
 }
 
 #[cfg(not(target_os = "android"))]
+pub fn app_lock_available() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn request_app_unlock(_title: &str, _subtitle: &str) -> bool {
+    true
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn open_bubble_settings() {}
+
+#[cfg(not(target_os = "android"))]
+pub fn set_screen_security_enabled(_enabled: bool) {}
+
+#[cfg(not(target_os = "android"))]
+pub fn unified_push_distributors() -> Vec<(String, String)> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn select_unified_push_distributor(_package: &str) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn register_unified_push() {}
+
+#[cfg(not(target_os = "android"))]
+pub fn unified_push_endpoint() -> Option<String> {
+    None
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn device_model() -> String {
+    "Desktop".to_string()
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn network_kind() -> &'static str {
+    "Wi-Fi"
+}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub fn notify_room(title: &str, body: &str, _room_id: &str, _vibrate: bool, _number: u32) {
+    let _ = notify_rust::Notification::new()
+        .summary(title)
+        .body(body)
+        .show();
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn notify_room(_title: &str, _body: &str, _room_id: &str, _vibrate: bool, _number: u32) {}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub fn cancel_room_notifications(_room_id: &str) {}
+
+#[cfg(target_arch = "wasm32")]
+pub fn cancel_room_notifications(_room_id: &str) {}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub fn notifications_granted() -> bool {
+    true
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn notifications_granted() -> bool {
+    false
+}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub fn request_notification_permission() -> bool {
+    true
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn request_notification_permission() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn pick_files(
     title: String,
     extensions: &'static [&'static str],

@@ -101,6 +101,22 @@ pub fn set_locale_tag(language: crate::settings::AppLanguage) {
     }
 }
 
+pub fn tag_for(language: crate::settings::AppLanguage) -> String {
+    if let Some(tag) = language_tag(language) {
+        return tag.to_string();
+    }
+    std::env::var("LANG")
+        .ok()
+        .and_then(|value| {
+            value
+                .split(['.', '@'])
+                .next()
+                .map(str::to_string)
+                .filter(|tag| !tag.is_empty())
+        })
+        .unwrap_or_else(|| "en".to_string())
+}
+
 pub fn text(key: &str) -> String {
     translator()
         .read()

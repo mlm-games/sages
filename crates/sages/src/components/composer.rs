@@ -319,11 +319,43 @@ fn picker_option(
     ))
 }
 
+fn paste_clipboard_image(store: &Store) -> bool {
+    if store.editing.get().is_some() {
+        return false;
+    }
+    let Ok(bytes) = clipawl::blocking::read_as("image/png") else {
+        return false;
+    };
+    if bytes.is_empty() {
+        return false;
+    }
+    let dir = crate::platform::data_dir().join("cache").join("clipboard");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return false;
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("paste-{stamp}.png"));
+    if std::fs::write(&path, bytes).is_err() {
+        return false;
+    }
+    match crate::store::attachment_from_path(&path) {
+        Some(attachment) => {
+            store.add_attachment(attachment);
+            true
+        }
+        None => false,
+    }
+}
+
 fn composer_suggestions(
     store: &Rc<Store>,
     room: &str,
     input: &Rc<RefCell<TextFieldState>>,
     focus: &repose_core::runtime::FocusRequester,
+    in_thread: bool,
 ) -> View {
     let value = input.borrow();
     let selection = value.selection_range();
@@ -342,7 +374,7 @@ fn composer_suggestions(
     else {
         return Box(Modifier::new());
     };
-    if !matches!(marker, '@' | ':')
+    if !matches!(marker, '@' | ':' | '/')
         || query.len() > 96
         || query
             .chars()
@@ -373,7 +405,29 @@ fn composer_suggestions(
     });
     let mut rows = Vec::new();
     let th = theme();
-    if marker == '@' {
+    if marker == '/' {
+        let developer_mode = store.settings.get().developer_mode;
+        for suggestion in
+            super::slash_commands::suggestions_for(&normalized, in_thread, developer_mode)
+        {
+            let insert = insert.clone();
+            let command = suggestion.command.to_string();
+            rows.push(repose_material::material3::ListItem(
+                suggestion.usage.to_string(),
+                Some(suggestion.description.to_string()),
+                None,
+                Some(
+                    Text(suggestion.command.to_string())
+                        .size(th.typography.label_large)
+                        .color(th.primary),
+                ),
+                None,
+                Some(Rc::new(move || insert(format!("{command} ")))),
+                None,
+                Default::default(),
+            ));
+        }
+    } else if marker == '@' {
         if "room".starts_with(&normalized)
             && store.chat_permissions.get().is_some_and(|permissions| {
                 permissions.room_id == room && permissions.can_mention_room
@@ -636,7 +690,7 @@ pub fn attachment_sheet(
         false,
     ));
     if thread_root.is_none() {
-        let (store, sheet) = (store.clone(), attach_state.clone());
+        let (poll_store, poll_sheet) = (store.clone(), attach_state.clone());
         attachment_actions.push(
             Box(Modifier::new()
                 .fill_max_width()
@@ -658,8 +712,32 @@ pub fn attachment_sheet(
             "picker_poll",
             "picker_poll_sub",
             move || {
-                sheet.dismiss();
-                store.poll_editor.set(Some(super::poll::PollEditor::Create));
+                poll_sheet.dismiss();
+                poll_store.poll_editor.set(Some(super::poll::PollEditor::Create));
+            },
+        ));
+        attachment_actions.push(picker_option(
+            Symbols::location_on,
+            "picker_location",
+            "picker_location_sub",
+            {
+                let (store, sheet) = (store.clone(), attach_state.clone());
+                move || {
+                    sheet.dismiss();
+                    store.open_location_picker();
+                }
+            },
+        ));
+        attachment_actions.push(picker_option(
+            Symbols::timeline,
+            "picker_live_location",
+            "picker_live_location_sub",
+            {
+                let (store, sheet) = (store.clone(), attach_state.clone());
+                move || {
+                    sheet.dismiss();
+                    store.live_location_sheet_open.set(true);
+                }
             },
         ));
     }
@@ -731,7 +809,8 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         format!("composer:focused:{room_id}:{thread_root:?}"),
         || Cell::new(false),
     );
-    let suggestions = composer_suggestions(&store, &room_id, &input, &focus);
+    let suggestions =
+        composer_suggestions(&store, &room_id, &input, &focus, thread_root.is_some());
 
     let text_store = store.clone();
     let attachments = store.attachments.get();
@@ -848,6 +927,12 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let shortcut = move |event: repose_core::input::KeyEvent| {
         if event.event_type != KeyEventType::Down {
             return false;
+        }
+        if matches!(event.key, Key::Character('v' | 'V'))
+            && (event.is_ctrl_pressed() || event.is_meta_pressed())
+            && paste_clipboard_image(&edit_store)
+        {
+            return true;
         }
         if edit_latest && event.key == Key::ArrowUp {
             let messages = if edit_in_thread {

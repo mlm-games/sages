@@ -12,6 +12,7 @@ use rlobkit_dialogs::{OpenFileOptions, RlobKit, RlobKitMode, RlobKitType, SaveFi
 use winit::platform::android::activity::AndroidApp;
 
 mod browser;
+#[cfg(feature = "calls")]
 pub(crate) mod call_media;
 pub use browser::sign_in;
 
@@ -44,6 +45,15 @@ pub fn initialize_android(app: &AndroidApp) -> Result<(), Box<dyn std::error::Er
         .ok_or_else(|| std::io::Error::other("Android app data directory is unavailable"))?;
     let _ = DATA_DIR.set(dir);
     rlobkit_dialogs::init();
+    let _ = with_context(|env, context| {
+        let _ = unsafe {
+            mln_rs::mln_engine::storage::android::init(
+                env.get_raw().cast(),
+                context.as_raw().cast(),
+            )
+        };
+        Ok(())
+    });
     rlobkit_app_events::intents::set_on_new_intent(repose_platform::wake_event_loop);
     with_context(rustls_platform_verifier::android::init_with_env)?;
     Ok(())
@@ -108,6 +118,187 @@ fn with_context<T>(
         let application = env.new_local_ref(&application)?;
         task(env, application)
     })
+}
+
+pub fn app_lock_available() -> bool {
+    rlobkit_dialogs::is_device_secure()
+}
+
+pub fn request_app_unlock(title: &str, subtitle: &str) -> bool {
+    rlobkit_dialogs::request_device_credential_blocking(title, subtitle).unwrap_or(false)
+}
+
+pub fn open_bubble_settings() {
+    let _ = with_context(|env, application| {
+        let action = env.new_string("android.settings.APP_NOTIFICATION_BUBBLE_SETTINGS")?;
+        let intent_class = env.find_class(jni_str!("android/content/Intent"))?;
+        let intent = env.new_object(
+            intent_class,
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[(&action).into()],
+        )?;
+        let key = env.new_string("android.provider.extra.APP_PACKAGE")?;
+        let package = env
+            .call_method(
+                &application,
+                jni_str!("getPackageName"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        let _ = env.call_method(
+            &intent,
+            jni_str!("putExtra"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)Landroid/content/Intent;"),
+            &[(&key).into(), (&package).into()],
+        )?;
+        env.call_method(
+            &intent,
+            jni_str!("addFlags"),
+            jni_sig!("(I)Landroid/content/Intent;"),
+            &[jni::objects::JValue::Int(0x1000_0000)],
+        )?;
+        env.call_method(
+            &application,
+            jni_str!("startActivity"),
+            jni_sig!("(Landroid/content/Intent;)V"),
+            &[(&intent).into()],
+        )?;
+        Ok(())
+    });
+}
+
+pub fn network_kind() -> &'static str {
+    with_context(|env, application| {
+        let service = env.new_string("connectivity")?;
+        let manager = env
+            .call_method(
+                &application,
+                jni_str!("getSystemService"),
+                jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
+                &[(&service).into()],
+            )?
+            .l()?;
+        if manager.is_null() {
+            return Ok("Wi-Fi");
+        }
+        let active = env
+            .call_method(
+                &manager,
+                jni_str!("getActiveNetwork"),
+                jni_sig!("()Landroid/net/Network;"),
+                &[],
+            )?
+            .l()?;
+        if active.is_null() {
+            return Ok("Wi-Fi");
+        }
+        let capabilities = env
+            .call_method(
+                &manager,
+                jni_str!("getNetworkCapabilities"),
+                jni_sig!("(Landroid/net/Network;)Landroid/net/NetworkCapabilities;"),
+                &[(&active).into()],
+            )?
+            .l()?;
+        if capabilities.is_null() {
+            return Ok("Wi-Fi");
+        }
+        let caps_class = env.find_class(jni_str!("android/net/NetworkCapabilities"))?;
+        let not_metered = env
+            .get_static_field(&caps_class, jni_str!("NET_CAPABILITY_NOT_METERED"), jni_sig!("I"))?
+            .i()?;
+        let not_roaming = env
+            .get_static_field(&caps_class, jni_str!("NET_CAPABILITY_NOT_ROAMING"), jni_sig!("I"))?
+            .i()?;
+        let mut has = |capability: i32| -> jni::errors::Result<bool> {
+            Ok(env
+                .call_method(
+                    &capabilities,
+                    jni_str!("hasCapability"),
+                    jni_sig!("(I)Z"),
+                    &[jni::objects::JValue::Int(capability)],
+                )?
+                .z()?)
+        };
+        let metered = !has(not_metered)?;
+        let roaming = metered && !has(not_roaming)?;
+        Ok(if roaming {
+            "Roaming"
+        } else if metered {
+            "Mobile data"
+        } else {
+            "Wi-Fi"
+        })
+    })
+    .unwrap_or("Wi-Fi")
+}
+
+pub fn set_screen_security_enabled(enabled: bool) {
+    rlobkit_app_events::system_bars::set_screen_security(enabled);
+}
+
+pub fn unified_push_distributors() -> Vec<(String, String)> {
+    rlobkit_app_events::push::distributors()
+        .into_iter()
+        .map(|d| (d.package, d.name))
+        .collect()
+}
+
+pub fn select_unified_push_distributor(package: &str) -> bool {
+    rlobkit_app_events::push::select_distributor(package)
+}
+
+pub fn register_unified_push() {
+    rlobkit_app_events::push::register();
+}
+
+pub fn unified_push_endpoint() -> Option<String> {
+    rlobkit_app_events::push::endpoint()
+}
+
+pub fn device_model() -> String {
+    with_context(|env, _application| {
+        let build_class = env.find_class(jni_str!("android/os/Build"))?;
+        let model = env.get_static_field(&build_class, jni_str!("MODEL"), jni_sig!("Ljava/lang/String;"))?;
+        let model = unsafe { jni::objects::JString::from_raw(env, model.l()?.as_raw()) };
+        Ok(String::from(env.get_string(&model)?))
+    })
+    .unwrap_or_else(|_| "Android".to_string())
+}
+
+pub fn notify_room(title: &str, body: &str, room_id: &str, vibrate: bool, number: u32) {
+    let deep_link = format!("https://matrix.to/#/{room_id}");
+    rlobkit_app_events::notifications::post_room(
+        title,
+        body,
+        room_id,
+        &deep_link,
+        vibrate,
+        number as i32,
+    );
+}
+
+pub fn cancel_room_notifications(room_id: &str) {
+    rlobkit_app_events::notifications::cancel_room(room_id);
+}
+
+pub fn notifications_granted() -> bool {
+    with_context(|env, application| {
+        let permission = env.new_string("android.permission.POST_NOTIFICATIONS")?;
+        let granted = env.call_method(
+            &application,
+            jni_str!("checkSelfPermission"),
+            jni_sig!("(Ljava/lang/String;)I"),
+            &[(&permission).into()],
+        )?;
+        Ok(granted.i()? == 0)
+    })
+    .unwrap_or(false)
+}
+
+pub fn request_notification_permission() -> bool {
+    rlobkit_dialogs::request_notification_permission_blocking().unwrap_or(false)
 }
 
 pub fn open_url(url: &str) -> std::io::Result<()> {

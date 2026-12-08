@@ -15,7 +15,7 @@ use repose_navigation::{
     scene::{SceneMotion, SceneTransitionHostWithMotion},
 };
 use repose_ui::overlay::SnackbarController;
-use repose_ui::{Box as UiBox, ViewExt, ZStack};
+use repose_ui::{Box as UiBox, Center, Column, Text, TextStyle as _, ViewExt, ZStack};
 
 use crate::screens::{
     about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
@@ -24,6 +24,62 @@ use crate::screens::{
     timeline, wallpaper,
 };
 use crate::store::{Command, Event, QrPhase, Route, Store};
+
+fn tgs_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    if bytes.len() > 8 * 1024 * 1024 {
+        return None;
+    }
+    let json: Vec<u8> = if bytes.starts_with(&[0x1f, 0x8b]) {
+        use std::io::Read;
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(bytes)
+            .take(4 * 1024 * 1024 + 1)
+            .read_to_end(&mut out)
+            .ok()?;
+        if out.len() > 4 * 1024 * 1024 {
+            return None;
+        }
+        out
+    } else {
+        let start = bytes.iter().position(|b| !b.is_ascii_whitespace())?;
+        if bytes[start] != b'{' {
+            return None;
+        }
+        bytes.to_vec()
+    };
+    let text = std::str::from_utf8(&json).ok()?;
+    let animation = rasterlottie::Animation::from_json_str(text).ok()?;
+    if animation.width == 0
+        || animation.height == 0
+        || animation.width > 1024
+        || animation.height > 1024
+    {
+        return None;
+    }
+    let span = animation.out_point - animation.in_point;
+    if !(span > 0.0) {
+        return None;
+    }
+    let max_dim = animation.width.max(animation.height) as f32;
+    let scale = (256.0 / max_dim).clamp(0.05, 4.0);
+    let config = rasterlottie::RenderConfig::new(rasterlottie::Rgba8::TRANSPARENT, scale);
+    let renderer = rasterlottie::Renderer::default();
+    let mut best: Option<(u64, rasterlottie::RasterFrame)> = None;
+    for i in 0..8 {
+        let frame_no = animation.in_point + span * (i as f32 / 8.0);
+        if let Ok(frame) = renderer.render_frame(&animation, frame_no, config) {
+            let coverage = frame.pixels.iter().skip(3).step_by(4).filter(|a| **a > 0).count() as u64;
+            if best.as_ref().is_none_or(|(c, _)| coverage > *c) {
+                best = Some((coverage, frame));
+            }
+        }
+    }
+    let (_, frame) = best?;
+    if frame.width == 0 || frame.height == 0 {
+        return None;
+    }
+    Some((frame.width, frame.height, frame.pixels))
+}
 
 fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffKind) {
     let mut items = messages.get();
@@ -112,7 +168,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     crate::platform::complete_picker();
     while let Ok(evt) = store.events.try_recv() {
         match evt {
+            #[cfg(feature = "calls")]
             Event::CallStarted { attempt, result } => store.call_started(attempt, result),
+            #[cfg(feature = "calls")]
             Event::CallEnded(attempt) => store.call_ended(attempt),
             #[cfg(target_os = "android")]
             Event::MatrixLinkReady { link, joined } => {
@@ -137,6 +195,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.adding_account.set(false);
                 store.total_unread.set(0);
                 store.reload_accounts();
+                if let Some(endpoint) = crate::platform::unified_push_endpoint() {
+                    dispatch_register_pusher(&store, &endpoint);
+                }
                 let remembered = store
                     .accounts
                     .get()
@@ -202,7 +263,52 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 {
                     continue;
                 }
+                let previous_rooms = store.rooms.get();
                 let ids: Vec<String> = items.iter().map(|r| r.room_id.clone()).collect();
+                if !previous_rooms.is_empty() {
+                    let me = store.active_user_id();
+                    let active_room = store.active_room.get();
+                    for entry in &items {
+                        let increased = previous_rooms.iter().find(|r| r.room_id == entry.room_id).is_some_and(|previous| {
+                            entry.notifications > previous.notifications
+                                || entry.mentions > previous.mentions
+                        });
+                        if !increased
+                            || active_room.as_deref() == Some(entry.room_id.as_str())
+                        {
+                            continue;
+                        }
+                        let Some(latest) = &entry.latest_event else {
+                            continue;
+                        };
+                        if me.as_deref() == Some(latest.sender.as_str()) {
+                            continue;
+                        }
+                        let previous_mentions = previous_rooms
+                            .iter()
+                            .find(|r| r.room_id == entry.room_id)
+                            .map(|p| p.mentions)
+                            .unwrap_or(0);
+                        let latest_body = latest.body.as_deref().unwrap_or("");
+                        let is_mention = entry.mentions > previous_mentions
+                            || latest_body.contains("@room")
+                            || me.as_ref().is_some_and(|me| latest_body.contains(me.as_str()));
+                        if !mode_allows(&entry.notification_mode, is_mention) {
+                            continue;
+                        }
+                        let title = if entry.name.trim().is_empty() {
+                            crate::components::format::format_display_name(&latest.sender)
+                        } else {
+                            entry.name.clone()
+                        };
+                        maybe_notify(
+                            &store,
+                            &title,
+                            latest.body.as_deref().unwrap_or(""),
+                            &entry.room_id,
+                        );
+                    }
+                }
                 store.rooms.set(items);
                 store.maybe_fetch_room_meta(&ids);
             }
@@ -246,6 +352,52 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         })
                         .map(|message| message.event_id);
                     store.timeline_loading.set(false);
+                    if store.app_in_background.get() {
+                        let me = store.active_user_id();
+                        let room_mode = store
+                            .rooms
+                            .get()
+                            .iter()
+                            .find(|r| r.room_id == room_id)
+                            .map(|r| r.notification_mode.clone())
+                            .unwrap_or_default();
+                        let visible_thread = match store.current_route() {
+                            Some(Route::Thread { root_event_id, .. }) => Some(root_event_id),
+                            _ => None,
+                        };
+                        for event in arrivals {
+                            if event.event_type != sages_core::EventType::Message
+                                || event.is_redacted
+                                || me.as_deref() == Some(event.sender.as_str())
+                            {
+                                continue;
+                            }
+                            if let Some(root_id) = &visible_thread
+                                && event.thread_root_event_id.as_deref() == Some(root_id.as_str())
+                            {
+                                continue;
+                            }
+                            let body = event.body.trim();
+                            if body.is_empty() {
+                                continue;
+                            }
+                            let is_mention = event.mentions_room
+                                || me.as_ref().is_some_and(|me| {
+                                    event.mentioned_user_ids.iter().any(|id| id == me)
+                                });
+                            if !mode_allows(&room_mode, is_mention) {
+                                continue;
+                            }
+                            let title = event
+                                .sender_display_name
+                                .clone()
+                                .filter(|name| !name.trim().is_empty())
+                                .unwrap_or_else(|| {
+                                    crate::components::format::format_display_name(&event.sender)
+                                });
+                            maybe_notify(&store, &title, body, &room_id);
+                        }
+                    }
                     apply_timeline_diff(&store.messages, diff);
                     let current = store
                         .messages
@@ -327,7 +479,14 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.qr_phase.set(QrPhase::SyncingSecrets);
             }
             Event::ImageLoaded { key, bytes } => {
-                let handle = render_cx.image_from_encoded(bytes, true);
+                let handle = match tgs_raster(&bytes) {
+                    Some((width, height, rgba)) => {
+                        let handle = render_cx.alloc_image_handle();
+                        render_cx.set_image_rgba8(handle, width, height, rgba, true);
+                        handle
+                    }
+                    None => render_cx.image_from_encoded(bytes, true),
+                };
                 store.image_loaded(key, handle);
             }
             Event::ImageFailed { key } => {
@@ -458,6 +617,103 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::LiveLocationShares { shares, .. } => {
                 store.live_location.set(shares);
             }
+            Event::LiveLocationShareState { sharing_rooms } => {
+                store.live_location_busy.set(false);
+                if !sharing_rooms.is_empty() {
+                    store.live_location_sheet_open.set(false);
+                }
+                store.live_sharing_rooms.set(sharing_rooms);
+            }
+            Event::LiveLocationShareError(message) => {
+                store.live_location_busy.set(false);
+                store.location_picker_sending.set(false);
+                store.live_sharing_error.set(Some(message.clone()));
+                show_snackbar(message);
+            }
+            Event::LiveLocationStopped => {
+                store.live_location_busy.set(false);
+                show_snackbar(crate::l10n::text("location_sharing_stopped"));
+            }
+            Event::StaticLocationShared => {
+                store.location_picker_sending.set(false);
+                store.location_picker_open.set(false);
+                show_snackbar(crate::l10n::text("location_shared"));
+            }
+            Event::CurrentLocationReady(position) => {
+                let centering = store.picker_centering.get();
+                store.picker_centering.set(false);
+                store.picker_initial.set(position);
+                store.picker_center_seq.set(store.picker_center_seq.get() + 1);
+                if centering && position.is_none() {
+                    show_snackbar(crate::l10n::text("could_not_get_location"));
+                }
+            }
+            Event::LinkPreviewReady { event_id, preview } => {
+                let mut previews = store.link_previews.get();
+                previews.insert(event_id.clone(), preview);
+                store.link_previews.set(previews);
+                let mut inflight = store.link_preview_inflight.get();
+                inflight.remove(&event_id);
+                store.link_preview_inflight.set(inflight);
+            }
+            Event::SlashActionMessage(message) => show_snackbar(message),
+            Event::SlashLeftRoom => store.pop_route(),
+            Event::AppWentToBackground => {
+                store.app_in_background.set(true);
+                let settings = store.settings.get();
+                log::info!(
+                    "app backgrounded (lock enabled={}, available={})",
+                    settings.app_lock_enabled,
+                    crate::platform::app_lock_available()
+                );
+                if settings.app_lock_enabled && crate::platform::app_lock_available() {
+                    *store.app_backgrounded_at.borrow_mut() =
+                        Some(std::time::Instant::now());
+                    if settings.app_lock_timeout.seconds() == 0 {
+                        lock_app(&store);
+                    }
+                }
+            }
+            Event::AppWentToForeground => {
+                store.app_in_background.set(false);
+                log::info!("app foregrounded");
+                let settings = store.settings.get();
+                if !settings.app_lock_enabled {
+                    store.app_locked.set(false);
+                    *store.app_backgrounded_at.borrow_mut() = None;
+                } else if let Some(at) = store.app_backgrounded_at.borrow_mut().take() {
+                    let timeout = settings.app_lock_timeout.seconds();
+                    if timeout >= 0 && at.elapsed().as_secs() as i64 >= timeout {
+                        lock_app(&store);
+                    }
+                }
+            }
+            Event::AppUnlockResult(ok) => {
+                store.app_unlock_inflight.set(false);
+                if ok {
+                    store.app_locked.set(false);
+                }
+            }
+            Event::ThemeChanged => {
+                crate::theme::apply(&store.settings.get());
+            }
+            Event::ScreenSecurityChanged(enabled) => {
+                log::info!("screen security -> {enabled}");
+                crate::platform::set_screen_security_enabled(enabled);
+            }
+            Event::PushReceived => {
+                let _ = store.commands.send(Command::RefreshSync);
+            }
+            Event::PushEndpointReceived(endpoint) => {
+                dispatch_register_pusher(&store, &endpoint);
+            }
+            Event::NotificationPermissionReady(ok) => {
+                show_snackbar(crate::l10n::text(if ok {
+                    "notification_permission_granted"
+                } else {
+                    "notification_permission_denied"
+                }));
+            }
             Event::TypingUsers { room_id, users } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
                     store.typing_users.set(users);
@@ -522,6 +778,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                             let _ = store.commands.send(crate::store::Command::PlayVoice {
                                 event_id: key,
                                 path,
+                                speed: store.voice_speed.get(),
                             });
                         }
                     }
@@ -862,6 +1119,26 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     let back_check = nav.clone();
     repose_navigation::back::set_checked(
         Some(Rc::new(move || {
+            if back_store.app_locked.get() {
+                return true;
+            }
+            if back_store.avatar_viewer.get().is_some() {
+                back_store.avatar_viewer.set(None);
+                return true;
+            }
+            if back_store.location_viewer.get().is_some() {
+                back_store.location_viewer.set(None);
+                return true;
+            }
+            if back_store.location_picker_open.get() {
+                back_store.location_picker_open.set(false);
+                back_store.picker_initial.set(None);
+                return true;
+            }
+            if back_store.expanded_message_id.get().is_some() {
+                back_store.expanded_message_id.set(None);
+                return true;
+            }
             if back_store.viewer_event_id.get().is_some() {
                 back_store.viewer_event_id.set(None);
                 return true;
@@ -870,9 +1147,35 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             true
         })),
         Some(Rc::new(move || {
-            back_check.len() > 1 || back_check_store.viewer_event_id.peek().is_some()
+            back_check.len() > 1
+                || back_check_store.app_locked.peek()
+                || back_check_store.avatar_viewer.peek().is_some()
+                || back_check_store.viewer_event_id.peek().is_some()
+                || back_check_store.location_picker_open.peek()
+                || back_check_store.expanded_message_id.peek().is_some()
+                || back_check_store.location_viewer.peek().is_some()
         })),
     );
+    let last_lifecycle =
+        remember_state_with_key("app-lifecycle", || None::<repose_platform::AppLifecycle>);
+    let lifecycle_now = repose_platform::current_lifecycle();
+    if let Some(previous) = *last_lifecycle.borrow()
+        && Some(previous) != lifecycle_now
+        && let Some(state) = lifecycle_now
+    {
+        let _ = store.commands.send(match state {
+            repose_platform::AppLifecycle::Foreground => Command::AppForegrounded,
+            repose_platform::AppLifecycle::Background => Command::AppBackgrounded,
+        });
+    }
+    *last_lifecycle.borrow_mut() = lifecycle_now;
+    let active_room_now = store.active_room.get().unwrap_or_default();
+    let last_clear_room = remember_state_with_key("notif-clear-room", String::new);
+    if last_clear_room.replace(active_room_now.clone()) != active_room_now
+        && !active_room_now.is_empty()
+    {
+        crate::platform::cancel_room_notifications(&active_room_now);
+    }
     let route = nav.last().cloned().unwrap_or(Route::Connect);
     let current = screen_for_route(&store, &route);
     let previous_depth = remember_state_with_key("mages:route-depth", || nav.len());
@@ -1041,7 +1344,10 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             current,
         )
     };
-    match store.call.get() {
+    let locked = store.app_locked.get();
+    let lock_store = store.clone();
+    #[cfg(feature = "calls")]
+    let content = match store.call.get() {
         Some(session) => {
             let screen = sages_call_repose::room_call_screen(
                 session.active.handle.clone(),
@@ -1063,7 +1369,126 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             None => base,
         },
+    };
+    #[cfg(not(feature = "calls"))]
+    let content = base;
+    if locked {
+        ZStack(Modifier::new().fill_max_size()).child((content, app_lock_screen(&lock_store)))
+    } else {
+        content
     }
+}
+
+fn mode_allows(mode: &sages_core::FfiRoomNotificationMode, is_mention: bool) -> bool {
+    match mode {
+        sages_core::FfiRoomNotificationMode::AllMessages => true,
+        sages_core::FfiRoomNotificationMode::MentionsAndKeywordsOnly => is_mention,
+        sages_core::FfiRoomNotificationMode::Mute => false,
+    }
+}
+
+fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str) {
+    let settings = store.settings.get();
+    if !settings.notifications_enabled || !crate::platform::notifications_granted() {
+        return;
+    }
+    let shown_body = if settings.notification_show_preview && !body.trim().is_empty() {
+        body.to_string()
+    } else {
+        crate::l10n::text("notif_new_message")
+    };
+    let number = if settings.show_total_unread_badge {
+        store.total_unread.get() as u32
+    } else {
+        0
+    };
+    crate::platform::notify_room(
+        title,
+        &shown_body,
+        room_id,
+        settings.notification_vibrate,
+        number,
+    );
+}
+
+fn dispatch_register_pusher(store: &Store, endpoint: &str) {
+    let _ = store.commands.send(Command::RegisterPusher {
+        endpoint: endpoint.to_string(),
+        app_id: "org.mlm.sages".to_string(),
+        device_name: crate::platform::device_model(),
+        lang: crate::l10n::tag_for(store.settings.get().language),
+        profile_tag: store.active_user_id(),
+    });
+}
+
+fn lock_app(store: &Store) {
+    log::info!("app locked");
+    if !store.app_locked.get() {
+        store
+            .app_lock_episode
+            .set(store.app_lock_episode.get() + 1);
+    }
+    store.app_locked.set(true);
+}
+
+fn request_unlock(store: &Store) {
+    if store.app_unlock_inflight.get() {
+        return;
+    }
+    store.app_unlock_inflight.set(true);
+    let tx = store.commands.clone();
+    let title = crate::l10n::text("sages_is_locked");
+    let subtitle = crate::l10n::text("unlock_with_biometrics_or_device_pin");
+    std::thread::spawn(move || {
+        let ok = crate::platform::request_app_unlock(&title, &subtitle);
+        let _ = tx.send(Command::AppUnlockResult(ok));
+    });
+}
+
+fn app_lock_screen(store: &Rc<Store>) -> View {
+    let th = theme();
+    let episode = store.app_lock_episode.get();
+    let inflight = store.app_unlock_inflight.get();
+    let prompted: Rc<std::cell::Cell<bool>> = remember_with_key(
+        format!("app-lock:prompted:{episode}"),
+        || std::cell::Cell::new(false),
+    );
+    if !prompted.replace(true) && !inflight {
+        request_unlock(store);
+    }
+    let button_store = store.clone();
+    UiBox(Modifier::new()
+        .fill_max_size()
+        .background(th.background))
+    .child(
+        Center(Modifier::new().fill_max_size()).child(
+            Column(Modifier::new()
+                .padding(Dp(32.0))
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(8.0)))
+            .child((
+                repose_material::Icon(crate::symbols::Symbols::lock)
+                    .size(Sp(80.0))
+                    .color(th.primary),
+                Text(crate::l10n::text("sages_is_locked"))
+                    .size(th.typography.headline_small)
+                    .color(th.on_background),
+                Text(crate::l10n::text("unlock_with_biometrics_or_device_pin"))
+                    .size(th.typography.body_medium)
+                    .color(th.on_surface_variant),
+                UiBox(Modifier::new().height(Dp(24.0))),
+                repose_material::material3::Button(
+                    Modifier::new(),
+                    move || request_unlock(&button_store),
+                    repose_material::material3::ButtonConfig {
+                        enabled: !inflight,
+                        ..Default::default()
+                    },
+                    || Text(crate::l10n::text("unlock")),
+                ),
+            )),
+        ),
+    )
 }
 
 fn split_pane_route(store: &Store, route: &Route) -> bool {

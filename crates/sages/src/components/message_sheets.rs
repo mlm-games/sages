@@ -133,6 +133,9 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
             AnimatedVisibilityConfig::with_key(format!("{key}:{id}")),
         )
     };
+    let avatar_store = store.clone();
+    let avatar_url = member.avatar_url.clone();
+    let avatar_name = name.clone();
     let mut rows = vec![
         Row(Modifier::new()
             .fill_max_width()
@@ -140,14 +143,21 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
             .gap(Dp(12.0))
             .align_items(AlignItems::CENTER))
         .child((
-            avatar(
+            Box(Modifier::new().on_click(move || {
+                if let Some(url) = &avatar_url {
+                    avatar_store
+                        .avatar_viewer
+                        .set(Some((url.clone(), avatar_name.clone())));
+                }
+            }))
+            .child(avatar(
                 &store,
                 &name,
                 member.avatar_url.as_deref(),
                 theme::sizes::AVATAR_MEDIUM,
                 th.primary_container,
                 th.on_primary_container,
-            ),
+            )),
             Column(Modifier::new().weight(1.0)).child((
                 Text(name)
                     .size(th.typography.title_medium)

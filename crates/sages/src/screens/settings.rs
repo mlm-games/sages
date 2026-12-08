@@ -11,6 +11,14 @@ use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::*;
 use std::rc::Rc;
 
+fn request_notification_permission(store: &Store) {
+    let tx = store.commands.clone();
+    std::thread::spawn(move || {
+        let ok = crate::platform::request_notification_permission();
+        let _ = tx.send(crate::store::Command::NotificationPermissionResult(ok));
+    });
+}
+
 fn action(action: Option<&str>) -> Option<Route> {
     Some(match action? {
         "OpenWallpaperAction" => Route::Wallpaper,
@@ -43,6 +51,8 @@ struct Editor {
     selection: Signal<Option<usize>>,
     networks: Signal<Vec<String>>,
     time: Signal<Option<Rc<TimePickerState>>>,
+    distributor_state: Rc<DialogState>,
+    distributors: Signal<Vec<(String, String)>>,
 }
 
 const NETWORKS: [&str; 3] = ["Wi-Fi", "Mobile data", "Roaming"];
@@ -92,13 +102,61 @@ fn preference(
                     let _ = link
                         .commands
                         .send(crate::store::Command::SetInviteBlocking(!checked));
+                } else if id == "app_lock_enabled"
+                    && !checked
+                    && !crate::platform::app_lock_available()
+                {
+                    crate::app::show_snackbar(crate::l10n::text("app_lock_requires_device_lock"));
                 } else {
                     link.update_settings(|s| s.set_bool_field(id, !checked));
                 }
             }));
         }
         SettingControl::Button => {
-            if let Some(route) = action(row.action) {
+            if row.action == Some("OpenBubbleSettingsAction") {
+                click = Some(Rc::new(move || crate::platform::open_bubble_settings()));
+            } else if row.action == Some("TestNotificationAction") {
+                let s = s.clone();
+                click = Some(Rc::new(move || {
+                    let settings = s.settings.get();
+                    crate::platform::notify_room(
+                        "Sages",
+                        &crate::l10n::text("test_notification_body"),
+                        "__test__",
+                        settings.notification_vibrate,
+                        0,
+                    );
+                }));
+            } else if row.action == Some("RequestNotificationPermissionAction") {
+                let s = s.clone();
+                click = Some(Rc::new(move || request_notification_permission(&s)));
+            } else if row.action == Some("SelectUnifiedPushDistributorAction") {
+                let edit = editor.clone();
+                click = Some(Rc::new(move || {
+                    edit.distributors
+                        .set(crate::platform::unified_push_distributors());
+                    edit.distributor_state.show();
+                }));
+            } else if row.action == Some("ReRegisterUnifiedPushAction") {
+                click = Some(Rc::new(move || {
+                    crate::platform::register_unified_push();
+                    crate::app::show_snackbar(crate::l10n::text("unified_push_reregistering"));
+                }));
+            } else if row.action == Some("CopyUnifiedPushEndpointAction") {
+                click = Some(Rc::new(move || {
+                    match crate::platform::unified_push_endpoint() {
+                        Some(endpoint) => {
+                            let _ = clipawl::blocking::write(&endpoint);
+                            crate::app::show_snackbar(crate::l10n::text(
+                                "unified_push_endpoint_copied",
+                            ));
+                        }
+                        None => crate::app::show_snackbar(crate::l10n::text(
+                            "unified_push_no_endpoint",
+                        )),
+                    }
+                }));
+            } else if let Some(route) = action(row.action) {
                 let s = s.clone();
                 click = Some(Rc::new(move || s.push_route(route.clone())));
             }
@@ -195,6 +253,8 @@ fn preference(
 pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
     let mut prefs = store.settings.get();
     let state = remember_with_key("settings:editor:dialog", DialogState::new);
+    let distributor_state =
+        remember_with_key("settings:distributor-dialog", DialogState::new);
     let editor = remember_with_key("settings:editor", || Editor {
         state,
         row: signal(None),
@@ -203,6 +263,8 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
         selection: signal(None),
         networks: signal(Vec::new()),
         time: signal(None),
+        distributor_state,
+        distributors: signal(Vec::new()),
     });
     let search = query.trim().to_lowercase();
     let reindex = remember_with_key(
@@ -279,10 +341,16 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
         )
         .with_children(groups),
     );
-    let Some(row) = editor.row.get() else {
-        return list;
+    let base = if let Some(row) = editor.row.get() {
+        stacked(list, settings_editor(store.clone(), &mut prefs, row, &editor))
+    } else {
+        list
     };
-    stacked(list, settings_editor(store, &mut prefs, row, &editor))
+    if editor.distributor_state.is_visible() {
+        stacked(base, distributor_dialog(&editor))
+    } else {
+        base
+    }
 }
 
 fn option_row(
@@ -354,6 +422,54 @@ fn time_editor(store: Rc<Store>, row: &'static SettingRow, editor: &Editor) -> V
             Default::default(),
             || Text(l10n::text("apply")),
         ),
+    )
+}
+
+fn distributor_dialog(editor: &Editor) -> View {
+    let th = theme();
+    let distributors = editor.distributors.get();
+    let body: View = if distributors.is_empty() {
+        Text(l10n::text("unified_push_no_distributor"))
+            .size(th.typography.body_medium)
+            .color(th.on_surface)
+    } else {
+        let mut rows: Vec<View> = Vec::new();
+        for (package, name) in distributors {
+            let state = editor.distributor_state.clone();
+            let pkg = package.clone();
+            let click_name = name.clone();
+            rows.push(TextButton(
+                Modifier::new().fill_max_width(),
+                move || {
+                    if crate::platform::select_unified_push_distributor(&pkg) {
+                        crate::app::show_snackbar(click_name.clone());
+                    }
+                    state.dismiss();
+                },
+                Default::default(),
+                move || Text(name.clone()),
+            ));
+        }
+        Column(Modifier::new().fill_max_width().gap(Dp(4.0))).with_children(rows)
+    };
+    let cancel = editor.distributor_state.clone();
+    AlertDialog(
+        editor.distributor_state.clone(),
+        Text(l10n::text("setting_select_unified_push_distributor"))
+            .size(th.typography.headline_small),
+        body,
+        TextButton(
+            Modifier::new(),
+            move || cancel.dismiss(),
+            Default::default(),
+            || Text(l10n::text("cancel")),
+        ),
+        None,
+        AlertDialogConfig {
+            modifier: Modifier::new().fill_max_width(),
+            container_color: th.surface,
+            ..Default::default()
+        },
     )
 }
 

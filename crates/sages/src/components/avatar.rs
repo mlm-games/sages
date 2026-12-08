@@ -1,8 +1,19 @@
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use repose_core::gesture::TransformableState;
 use repose_core::prelude::*;
-use repose_material::material3::Surface;
-use repose_ui::{Box, Image, ImageExt, Text, TextStyle as _, ViewExt};
+use repose_material::Icon;
+use repose_material::material3::{
+    CircularProgressIndicator, CircularProgressIndicatorConfig, FilledIconButton,
+    IconButtonColors, IconButtonConfig, Surface,
+};
+use repose_ui::anim::animate_f32_snapping;
+use repose_ui::{Box, Center, Column, Image, ImageExt, Row, Text, TextStyle as _, ViewExt, ZStack};
 
 use crate::store::Store;
+use crate::symbols::Symbols;
+use crate::theme;
 
 pub fn initials(name: &str) -> String {
     let clean = name.trim();
@@ -87,4 +98,215 @@ pub fn shaped_avatar(
             )
         },
     )
+}
+
+pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
+    let Some((url, name)) = store.avatar_viewer.get() else {
+        return Box(Modifier::new());
+    };
+    let th = theme();
+    let scale: Rc<Cell<f32>> = remember_with_key("avatar-viewer:scale", || Cell::new(1.0));
+    let offset: Rc<Cell<Vec2>> =
+        remember_with_key("avatar-viewer:offset", || Cell::new(Vec2::ZERO));
+    let bounds: Rc<Cell<Vec2>> = remember_with_key("avatar-viewer:bounds", || {
+        Cell::new(Vec2 { x: 1.0, y: 1.0 })
+    });
+    let dismiss: Rc<Cell<f32>> = remember_with_key("avatar-viewer:dismiss", || Cell::new(0.0));
+    let dragging: Rc<Cell<bool>> = remember_with_key("avatar-viewer:dragging", || Cell::new(false));
+    let chrome: Rc<Signal<bool>> = remember_with_key("avatar-viewer:chrome", || signal(true));
+    let was_open: Rc<Cell<bool>> =
+        remember_with_key("avatar-viewer:was-open", || Cell::new(false));
+    if !was_open.replace(true) {
+        scale.set(1.0);
+        offset.set(Vec2::ZERO);
+        dismiss.set(0.0);
+        chrome.set(true);
+    }
+    let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
+    let transforms = {
+        let scale = scale.clone();
+        let offset = offset.clone();
+        let bounds = bounds.clone();
+        let scope = scope.clone();
+        remember_with_key("avatar-viewer:transform", move || {
+            TransformableState::new(move |zoom_change, pan_or_center, _rotation| {
+                if (zoom_change - 1.0).abs() > f32::EPSILON {
+                    let current = scale.get();
+                    let next = (current * zoom_change).clamp(1.0, 5.0);
+                    if (next - current).abs() > f32::EPSILON {
+                        let b = bounds.get();
+                        let center = Vec2 {
+                            x: b.x / 2.0,
+                            y: b.y / 2.0,
+                        };
+                        let o = offset.get();
+                        offset.set(Vec2 {
+                            x: o.x + (pan_or_center.x - center.x - o.x) * (1.0 - next / current),
+                            y: o.y + (pan_or_center.y - center.y - o.y) * (1.0 - next / current),
+                        });
+                        scale.set(next);
+                    }
+                } else if scale.get() > 1.01 {
+                    offset.set(offset.get() + pan_or_center);
+                }
+                repose_core::scope_cache::mark_scope_dirty(&scope);
+            })
+        })
+    };
+    let spec = AnimationSpec::spring(SpringSpec::new(1.0, 1500.0));
+    let anim_scale =
+        animate_f32_snapping("avatar-viewer:scale", scale.get(), dragging.get(), spec.clone());
+    let anim_x =
+        animate_f32_snapping("avatar-viewer:offx", offset.get().x, dragging.get(), spec.clone());
+    let anim_y =
+        animate_f32_snapping("avatar-viewer:offy", offset.get().y, dragging.get(), spec.clone());
+    let anim_dismiss = animate_f32_snapping(
+        "avatar-viewer:dismiss",
+        dismiss.get(),
+        dragging.get(),
+        spec,
+    );
+    let handle = store.image_handle(&format!("{url}@512")).or_else(|| {
+        store.request_image(&url, 512);
+        None
+    });
+    let content: View = if let Some(handle) = handle {
+        Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
+    } else {
+        Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
+            None,
+            CircularProgressIndicatorConfig {
+                modifier: Modifier::new().size(Dp(32.0), Dp(32.0)),
+                color: Color::WHITE,
+                ..Default::default()
+            },
+        ))
+    };
+    let drag: Rc<RefCell<Option<(repose_core::PointerId, Vec2, Vec2)>>> =
+        remember_with_key("avatar-viewer:drag", || RefCell::new(None));
+    let close_store = store.clone();
+    let chrome_toggle = chrome.clone();
+    let bounds_down = bounds.clone();
+    let drag_down = drag.clone();
+    let scope_down = scope.clone();
+    let dbl_store = store.clone();
+    let dbl_scale = scale.clone();
+    let dbl_offset = offset.clone();
+    let dbl_scope = scope.clone();
+    let drag_move = drag.clone();
+    let move_scale = scale.clone();
+    let move_dismiss = dismiss.clone();
+    let move_dragging = dragging.clone();
+    let move_scope = scope.clone();
+    let drag_up = drag.clone();
+    let up_scale = scale.clone();
+    let up_dismiss = dismiss.clone();
+    let up_dragging = dragging.clone();
+    let up_bounds = bounds.clone();
+    let up_store = store.clone();
+    let up_scope = scope.clone();
+    let cancel_dragging = dragging.clone();
+    let cancel_dismiss = dismiss.clone();
+    let slop = Dp(8.0).to_px().0;
+    let image_box = Box(Modifier::new()
+        .fill_max_size()
+        .scale(anim_scale)
+        .translate(anim_x, anim_y)
+        .transformable(&transforms, true, true))
+    .child(content);
+    let fraction = (anim_dismiss.abs() / bounds.get().y.max(1.0)).clamp(0.0, 1.0);
+    let visual = Box(Modifier::new()
+        .fill_max_size()
+        .scale(1.0 - fraction * 0.2)
+        .translate(0.0, anim_dismiss))
+    .child(image_box);
+    let close_chrome_store = store.clone();
+    let chrome_bar: View = if chrome.get() {
+        Row(Modifier::new()
+            .fill_max_width()
+            .padding(theme::spacing::SM)
+            .align_items(AlignItems::CENTER)
+            .gap(theme::spacing::SM))
+        .child((
+            FilledIconButton(
+                Icon(Symbols::arrow_back).size(Sp(24.0)).color(Color::WHITE),
+                move || close_chrome_store.avatar_viewer.set(None),
+                IconButtonConfig {
+                    colors: IconButtonColors {
+                        container_color: Color::WHITE.with_alpha_f32(0.15),
+                        content_color: Color::WHITE,
+                        disabled_container_color: Color::WHITE.with_alpha_f32(0.15),
+                        disabled_content_color: Color::WHITE,
+                    },
+                    ..Default::default()
+                },
+            ),
+            Text(name.clone())
+                .size(th.typography.title_medium)
+                .font_weight(repose_core::FontWeight::MEDIUM)
+                .color(Color::WHITE)
+                .max_lines(1)
+                .overflow_ellipsize()
+                .modifier(Modifier::new().weight(1.0)),
+        ))
+    } else {
+        Box(Modifier::new())
+    };
+    ZStack(Modifier::new()
+        .fill_max_size()
+        .background(Color::BLACK)
+        .on_size_changed(move |size| bounds_down.set(size))
+        .on_click(move || chrome_toggle.set(!chrome_toggle.get()))
+        .on_double_click(move || {
+            if dbl_scale.get() > 1.01 {
+                dbl_scale.set(1.0);
+                dbl_offset.set(Vec2::ZERO);
+            } else {
+                dbl_scale.set(2.5);
+            }
+            let _ = &dbl_store;
+            repose_core::scope_cache::mark_scope_dirty(&dbl_scope);
+        })
+        .on_pointer_down(move |event| {
+            if matches!(event.event, repose_core::PointerEventKind::Down(repose_core::PointerButton::Primary)) {
+                *drag_down.borrow_mut() = Some((event.id, event.position, event.position));
+            }
+            let _ = &scope_down;
+        })
+        .on_pointer_move(move |event| {
+            let mut state = drag_move.borrow_mut();
+            let Some((id, start, last)) = state.as_mut() else { return };
+            if *id != event.id { return; }
+            let total = event.position - *start;
+            *last = event.position;
+            if move_scale.get() <= 1.01
+                && (total.x.abs() >= slop || total.y.abs() >= slop)
+                && total.y.abs() > total.x.abs()
+            {
+                move_dragging.set(true);
+                move_dismiss.set(total.y - slop.copysign(total.y));
+                repose_core::scope_cache::mark_scope_dirty(&move_scope);
+            }
+        })
+        .on_pointer_up(move |event| {
+            let was_dragging = up_dragging.replace(false);
+            let session = drag_up.borrow_mut().take();
+            if was_dragging && session.is_some() {
+                if up_scale.get() <= 1.01 && up_dismiss.get().abs() > up_bounds.get().y * 0.12 {
+                    up_store.avatar_viewer.set(None);
+                    return;
+                }
+                up_dismiss.set(0.0);
+            }
+            repose_core::scope_cache::mark_scope_dirty(&up_scope);
+        })
+        .on_pointer_cancel(move |event| {
+            let _ = event;
+            cancel_dragging.set(false);
+            cancel_dismiss.set(0.0);
+        }))
+    .child((
+        visual,
+        Column(Modifier::new().fill_max_size()).child(chrome_bar),
+    ))
 }

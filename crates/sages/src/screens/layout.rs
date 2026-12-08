@@ -87,7 +87,13 @@ pub fn screen_progress(visible: bool, key: &str) -> View {
             Box(Modifier::new()
                 .fill_max_width()
                 .padding_values(pad_hv(SCREEN_CONTENT_RADIUS, Dp::ZERO)))
-            .child(WavyProgressIndicator(None, Default::default()))
+            .child(WavyProgressIndicator(
+                None,
+                WavyProgressIndicatorConfig {
+                    modifier: Modifier::new().fill_max_width(),
+                    ..Default::default()
+                },
+            ))
         },
         AnimatedVisibilityConfig::with_key(key),
     )

@@ -1,3 +1,4 @@
+use repose_core::dnd::{DragDropModifierExt, DroppedFiles};
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
@@ -142,7 +143,11 @@ fn thread_toolbar(store: &Rc<Store>, room_name: String) -> View {
 }
 
 pub fn thread_screen(store: Rc<Store>) -> View {
+    crate::components::location_map::pump_timeline_location_maps();
     let messages = store.thread_snapshot();
+    for event in &messages {
+        store.ensure_link_preview(event);
+    }
     let root_id = store.thread_root_id.get();
     let room_id = store.thread_room_id.get();
     let has_more = store.thread_next_batch.get().is_some();
@@ -303,7 +308,26 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     } else {
         (
             thread_toolbar(&store, title),
-            crate::components::composer::composer(store.clone(), room, root_id.clone()),
+            Box(Modifier::new()
+                .fill_max_width()
+                .drop_target::<DroppedFiles>({
+                    let drop_store = store.clone();
+                    move |_event, files| {
+                        for file in &files.files {
+                            if let Some(path) = &file.path
+                                && let Some(att) = crate::store::attachment_from_path(path)
+                            {
+                                drop_store.add_attachment(att);
+                            }
+                        }
+                        true
+                    }
+                }))
+            .child(crate::components::composer::composer(
+                store.clone(),
+                room,
+                root_id.clone(),
+            )),
             Box(Modifier::new()),
         )
     };
@@ -364,6 +388,12 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             room_id.clone().unwrap_or_default(),
             root_id.clone(),
         ),
+        crate::components::location_map::location_viewer(
+            store.clone(),
+            &room_id.clone().unwrap_or_default(),
+        ),
+        crate::components::message_bubble::full_message_overlay(store.clone()),
+        crate::components::avatar::avatar_viewer_overlay(store.clone()),
         crate::components::composer::attachment_sheet(
             store,
             root_id.clone(),

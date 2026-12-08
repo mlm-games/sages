@@ -82,6 +82,7 @@ material_symbols! {
     list : '\u{E896}',
     pin_drop : '\u{E55E}',
     location_searching : '\u{E1B7}',
+    location_on : '\u{E0C8}',
     lock : '\u{E899}',
     lock_open : '\u{E898}',
     login : '\u{EA77}',

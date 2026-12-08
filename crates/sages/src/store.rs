@@ -18,16 +18,16 @@ use sages_core::qr_login::{QrLoginEvent, QrLoginSession, QrMatrix};
 use sages_core::{AttachmentInfo, ImagePackSummary, SeenByEntry, ThreadUnreadCount};
 use sages_core::{ConnectionState, RoomHeroInfo, SpaceParentInfo};
 use sages_core::{CoreClient, TimelineDiffKind};
-use sages_core::{HomeserverLoginDetails, MessageEvent, RoomListEntry};
+use sages_core::{HomeserverLoginDetails, MessageEvent, MessageSendType, RoomListEntry};
 
 use crate::accounts::{self, StoredAccount};
 use crate::settings::Settings;
 
 #[derive(Clone)]
-struct EventSender(Sender<Event>);
+pub(crate) struct EventSender(Sender<Event>);
 
 impl EventSender {
-    fn send(&self, event: Event) -> Result<(), crossbeam_channel::SendError<Event>> {
+    pub(crate) fn send(&self, event: Event) -> Result<(), crossbeam_channel::SendError<Event>> {
         self.0.send(event)?;
         repose_platform::wake_event_loop();
         Ok(())
@@ -122,6 +122,12 @@ pub enum AliasCheckState {
     Invalid,
 }
 
+#[derive(Clone, PartialEq)]
+pub enum LocationViewer {
+    Static { lat: f64, lon: f64 },
+    Live { room_id: String, lat: f64, lon: f64 },
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RoomTypeFilter {
     All,
@@ -150,6 +156,7 @@ pub enum QrPhase {
 }
 
 pub enum Command {
+    #[cfg(feature = "calls")]
     StartCall {
         room_id: String,
         room_name: String,
@@ -321,12 +328,53 @@ pub enum Command {
         body: String,
         formatted_body: Option<String>,
     },
+    ShareLiveLocation {
+        room_id: String,
+        duration_minutes: u32,
+    },
+    StopLiveLocation {
+        room_id: String,
+    },
+    SendPickedLocation {
+        room_id: String,
+        lat: f64,
+        lon: f64,
+    },
+    RequestCurrentLocation,
     SendThreadText {
         room_id: String,
         root_event_id: String,
         body: String,
         formatted_body: Option<String>,
         reply_to: Option<String>,
+    },
+    SendTypedMessage {
+        room_id: String,
+        body: String,
+        formatted_body: Option<String>,
+        send_type: MessageSendType,
+        thread_root: Option<String>,
+        reply_to: Option<String>,
+    },
+    SlashAction {
+        room_id: String,
+        action: crate::components::slash_commands::SlashAction,
+    },
+    AppBackgrounded,
+    AppForegrounded,
+    AppUnlockResult(bool),
+    SetLiveLocationMinDistance(f64),
+    ThemeChanged,
+    NotificationPermissionResult(bool),
+    SetScreenSecurity(bool),
+    PushReceived,
+    PushEndpointReceived(String),
+    RegisterPusher {
+        endpoint: String,
+        app_id: String,
+        device_name: String,
+        lang: String,
+        profile_tag: Option<String>,
     },
     PaginateBack {
         room_id: String,
@@ -365,6 +413,10 @@ pub enum Command {
         event_id: String,
         key: String,
     },
+    FetchLinkPreview {
+        event_id: String,
+        url: String,
+    },
     FetchLastRead {
         room_id: String,
     },
@@ -376,8 +428,13 @@ pub enum Command {
     PlayVoice {
         event_id: String,
         path: String,
+        speed: f32,
     },
     StopVoice,
+    SetVoiceSpeed(f32),
+    SeekVoice {
+        position_ms: u64,
+    },
     SendAttachments {
         room_id: String,
         thread_root: Option<String>,
@@ -542,10 +599,12 @@ pub enum Command {
 }
 
 pub enum Event {
+    #[cfg(feature = "calls")]
     CallStarted {
         attempt: u64,
         result: Result<ActiveCall, String>,
     },
+    #[cfg(feature = "calls")]
     CallEnded(u64),
     #[cfg(target_os = "android")]
     MatrixLinkReady {
@@ -645,6 +704,27 @@ pub enum Event {
         room_id: String,
         shares: Vec<sages_core::LiveLocationShareInfo>,
     },
+    LiveLocationShareState {
+        sharing_rooms: Vec<String>,
+    },
+    LiveLocationShareError(String),
+    LiveLocationStopped,
+    StaticLocationShared,
+    CurrentLocationReady(Option<(f64, f64)>),
+    LinkPreviewReady {
+        event_id: String,
+        preview: Option<sages_core::LinkPreview>,
+    },
+    SlashActionMessage(String),
+    SlashLeftRoom,
+    AppWentToBackground,
+    AppWentToForeground,
+    AppUnlockResult(bool),
+    ThemeChanged,
+    NotificationPermissionReady(bool),
+    ScreenSecurityChanged(bool),
+    PushReceived,
+    PushEndpointReceived(String),
     PinnedReady {
         room_id: String,
         ids: Vec<String>,
@@ -1093,12 +1173,24 @@ impl sages_core::VerificationInboxObserver for VerificationInbox {
     }
 }
 
+#[cfg(not(feature = "calls"))]
+#[derive(Clone)]
+pub struct CallSession {
+    #[allow(dead_code)]
+    attempt: u64,
+}
+
+#[cfg(not(feature = "calls"))]
+pub struct ActiveCall;
+
+#[cfg(feature = "calls")]
 #[derive(Clone)]
 pub struct CallSession {
     pub active: Arc<ActiveCall>,
     attempt: u64,
 }
 
+#[cfg(feature = "calls")]
 pub struct ActiveCall {
     pub handle: sages_call::CallHandle,
     pub room_name: String,
@@ -1110,6 +1202,7 @@ pub struct ActiveCall {
     output: Arc<crate::call_capture::CpalAudioSink>,
 }
 
+#[cfg(feature = "calls")]
 impl ActiveCall {
     pub fn audio_output(&self) -> sages_call_repose::AudioOutputControls {
         let list = self.output.clone();
@@ -1133,6 +1226,7 @@ impl ActiveCall {
     }
 }
 
+#[cfg(feature = "calls")]
 impl Drop for ActiveCall {
     fn drop(&mut self) {
         #[cfg(not(target_os = "android"))]
@@ -1209,6 +1303,25 @@ pub struct Store {
     pub total_unread: Signal<u64>,
     pub typing_users: Signal<Vec<String>>,
     pub live_location: Signal<Vec<sages_core::LiveLocationShareInfo>>,
+    pub live_sharing_rooms: Signal<Vec<String>>,
+    pub live_sharing_error: Signal<Option<String>>,
+    pub live_location_sheet_open: Signal<bool>,
+    pub live_location_busy: Signal<bool>,
+    pub location_picker_open: Signal<bool>,
+    pub location_viewer: Signal<Option<LocationViewer>>,
+    pub link_previews: Signal<std::collections::HashMap<String, Option<sages_core::LinkPreview>>>,
+    pub link_preview_inflight: Signal<std::collections::HashSet<String>>,
+    pub expanded_message_id: Signal<Option<String>>,
+    pub avatar_viewer: Signal<Option<(String, String)>>,
+    pub app_locked: Signal<bool>,
+    pub app_in_background: Signal<bool>,
+    pub app_lock_episode: Signal<u64>,
+    pub app_unlock_inflight: Signal<bool>,
+    pub app_backgrounded_at: std::cell::RefCell<Option<std::time::Instant>>,
+    pub location_picker_sending: Signal<bool>,
+    pub picker_initial: Signal<Option<(f64, f64)>>,
+    pub picker_centering: Signal<bool>,
+    pub picker_center_seq: Signal<u64>,
     pub reply_to: Signal<Option<MessageEvent>>,
     pub editing: Signal<Option<MessageEvent>>,
     pub message_actions: Signal<Option<MessageEvent>>,
@@ -1264,6 +1377,7 @@ pub struct Store {
     pub report_target: Signal<Option<MessageEvent>>,
     pub voice_playing: Signal<Option<String>>,
     pub voice_position: Signal<u64>,
+    pub voice_speed: Signal<f32>,
     pub attachments: Signal<Vec<AttachmentUi>>,
     pub attachment_busy: Signal<Option<String>>,
     pub image_packs: Signal<Vec<ImagePackSummary>>,
@@ -1308,6 +1422,29 @@ impl Store {
             probe_generation.clone(),
             cmd_tx.clone(),
         );
+
+        #[cfg(target_os = "android")]
+        {
+            let theme_tx = cmd_tx.clone();
+            rlobkit_app_events::theme::set_on_theme(move |_| {
+                let _ = theme_tx.send(Command::ThemeChanged);
+            });
+        }
+        #[cfg(target_os = "android")]
+        {
+            let push_tx = cmd_tx.clone();
+            rlobkit_app_events::push::set_on_push_message(move || {
+                let _ = push_tx.send(Command::PushReceived);
+            });
+            let endpoint_tx = cmd_tx.clone();
+            rlobkit_app_events::push::set_on_endpoint(move |endpoint| {
+                let _ = endpoint_tx.send(Command::PushEndpointReceived(endpoint));
+            });
+        }
+        let _ = cmd_tx.send(Command::SetScreenSecurity(settings.screen_security_enabled));
+        let _ = cmd_tx.send(Command::SetLiveLocationMinDistance(
+            settings.live_location_min_distance_meters,
+        ));
         let accounts_file = accounts::load_accounts(&data_dir);
         let seeded_search_history: Vec<String> =
             serde_json::from_str(&settings.search_history_json).unwrap_or_default();
@@ -1375,6 +1512,25 @@ impl Store {
             total_unread: signal(0),
             typing_users: signal(Vec::new()),
             live_location: signal(Vec::new()),
+            live_sharing_rooms: signal(Vec::new()),
+            live_sharing_error: signal(None),
+            live_location_sheet_open: signal(false),
+            live_location_busy: signal(false),
+            location_picker_open: signal(false),
+            location_viewer: signal(None),
+            link_previews: signal(std::collections::HashMap::new()),
+            link_preview_inflight: signal(std::collections::HashSet::new()),
+            expanded_message_id: signal(None),
+            avatar_viewer: signal(None),
+            app_locked: signal(false),
+            app_in_background: signal(false),
+            app_lock_episode: signal(0),
+            app_unlock_inflight: signal(false),
+            app_backgrounded_at: std::cell::RefCell::new(None),
+            location_picker_sending: signal(false),
+            picker_initial: signal(None),
+            picker_centering: signal(false),
+            picker_center_seq: signal(0),
             reply_to: signal(None),
             editing: signal(None),
             message_actions: signal(None),
@@ -1435,6 +1591,7 @@ impl Store {
             report_target: signal(None),
             voice_playing: signal(None),
             voice_position: signal(0),
+            voice_speed: signal(1.0),
             attachments: signal(Vec::new()),
             attachment_busy: signal(None),
             image_packs: signal(Vec::new()),
@@ -1474,6 +1631,11 @@ impl Store {
         let _ = self.render_cx.set(cx);
     }
 
+    pub fn render_context(&self) -> Option<RenderContext> {
+        self.render_cx.get().cloned()
+    }
+
+    #[cfg(feature = "calls")]
     pub fn start_call(&self) {
         if self.call.peek().is_some() || self.call_connecting.peek().is_some() {
             return;
@@ -1497,6 +1659,10 @@ impl Store {
         }
     }
 
+    #[cfg(not(feature = "calls"))]
+    pub fn start_call(&self) {}
+
+    #[cfg(feature = "calls")]
     pub fn call_started(&self, attempt: u64, result: Result<ActiveCall, String>) {
         if attempt != self.call_attempt.get() || self.call_connecting.peek().is_none() {
             return;
@@ -1522,6 +1688,7 @@ impl Store {
         }
     }
 
+    #[cfg(feature = "calls")]
     pub fn call_ended(&self, attempt: u64) {
         if self
             .call
@@ -1563,6 +1730,16 @@ impl Store {
         if self.images.get().contains_key(&key)
             || self.image_pending.borrow().contains(&key)
             || self.image_failed.borrow().contains(&key)
+        {
+            return;
+        }
+        if max_px >= 256
+            && !self
+                .settings
+                .get()
+                .auto_download_photos
+                .iter()
+                .any(|network| network == crate::platform::network_kind())
         {
             return;
         }
@@ -1623,6 +1800,17 @@ impl Store {
         let font_changed = before.app_font != next.app_font;
         self.settings.set(next);
         crate::theme::apply(&self.settings.get());
+        let live_min_distance = self.settings.get().live_location_min_distance_meters;
+        if (before.live_location_min_distance_meters - live_min_distance).abs() > f64::EPSILON {
+            let _ = self
+                .commands
+                .send(Command::SetLiveLocationMinDistance(live_min_distance));
+        }
+        if before.screen_security_enabled != self.settings.get().screen_security_enabled {
+            let _ = self.commands.send(Command::SetScreenSecurity(
+                self.settings.get().screen_security_enabled,
+            ));
+        }
         if font_changed {
             if matches!(
                 self.settings.get().app_font,
@@ -1864,20 +2052,13 @@ impl Store {
 
     fn submit_composer(&self, room_id: &str, thread_root: Option<&str>) {
         let draft = self.message_text.get();
-        if thread_root.is_none()
-            && self.editing.get().is_none()
+        if self.editing.get().is_none()
             && self.attachments.get().is_empty()
-            && self.settings.get().enable_slash_commands
-            && crate::components::scheduled::handle_command(self, room_id, &draft)
+            && crate::components::slash_commands::handle(self, room_id, &draft, thread_root)
         {
             return;
         }
-        let mut draft = draft.trim().to_owned();
-        if self.settings.get().enable_slash_commands
-            && let Some(rest) = draft.strip_prefix("/shrug")
-        {
-            draft = format!("{} ¯\\_(ツ)_/¯", rest.trim());
-        }
+        let draft = draft.trim().to_owned();
         let (body, formatted_body) = crate::components::markdown::parse_composer_markdown(&draft)
             .map(|parsed| (parsed.plain_body, Some(parsed.formatted_body)))
             .unwrap_or_else(|| (draft.to_owned(), None));
@@ -1942,6 +2123,77 @@ impl Store {
         self.reply_to.set(None);
         self.attachments.set(Vec::new());
         self.message_text.set(String::new());
+    }
+
+    pub fn share_live_location(&self, room_id: String, duration_minutes: u32) {
+        self.live_location_busy.set(true);
+        self.live_sharing_error.set(None);
+        let _ = self.commands.send(Command::ShareLiveLocation {
+            room_id,
+            duration_minutes,
+        });
+    }
+
+    pub fn stop_live_location(&self, room_id: String) {
+        self.live_location_busy.set(true);
+        let _ = self.commands.send(Command::StopLiveLocation { room_id });
+    }
+
+    pub fn open_location_picker(&self) {
+        self.picker_initial.set(None);
+        self.picker_centering.set(false);
+        self.location_picker_open.set(true);
+        self.request_current_location();
+    }
+
+    pub fn request_current_location(&self) {
+        let _ = self.commands.send(Command::RequestCurrentLocation);
+    }
+
+    pub fn center_picker_on_me(&self) {
+        self.picker_centering.set(true);
+        self.request_current_location();
+    }
+
+    pub fn ensure_link_preview(&self, event: &sages_core::MessageEvent) {
+        if event.is_redacted || event.event_id.is_empty() {
+            return;
+        }
+        let settings = self.settings.get();
+        let encrypted = self
+            .room_info
+            .get()
+            .map(|snapshot| snapshot.profile.is_encrypted)
+            .unwrap_or(false);
+        let allowed = match settings.link_previews {
+            crate::settings::LinkPreviewsMode::On => true,
+            crate::settings::LinkPreviewsMode::UnencryptedOnly => !encrypted,
+            crate::settings::LinkPreviewsMode::Off => false,
+        };
+        if !allowed
+            || self.link_previews.peek().contains_key(&event.event_id)
+            || self.link_preview_inflight.peek().contains(&event.event_id)
+        {
+            return;
+        }
+        let Some(url) = first_link_in(&event.body, event.formatted_body.as_deref()) else {
+            let mut previews = self.link_previews.get();
+            previews.insert(event.event_id.clone(), None);
+            self.link_previews.set(previews);
+            return;
+        };
+        let mut inflight = self.link_preview_inflight.get();
+        inflight.insert(event.event_id.clone());
+        self.link_preview_inflight.set(inflight);
+        let _ = self.commands.send(Command::FetchLinkPreview {
+            event_id: event.event_id.clone(),
+            url,
+        });
+    }
+
+    pub fn send_picked_location(&self, room_id: String, lat: f64, lon: f64) {
+        self.location_picker_sending.set(true);
+        let _ = self.commands.send(Command::SendPickedLocation { room_id, lat, lon });
     }
 
     pub fn set_search_query(&self, query: String) {
@@ -2439,6 +2691,7 @@ impl Store {
             let _ = self.commands.send(Command::PlayVoice {
                 event_id: event_id.to_string(),
                 path: path.to_string(),
+                speed: self.voice_speed.get(),
             });
             return;
         }
@@ -2451,6 +2704,24 @@ impl Store {
             attachment,
             destination: AttachmentDownload::PlayVoice,
         });
+    }
+
+    pub fn cycle_voice_speed(&self) {
+        let options = [1.0_f32, 1.5, 2.0];
+        let current = self.voice_speed.get();
+        let next = options
+            .iter()
+            .find(|value| **value > current + 0.01)
+            .copied()
+            .unwrap_or(options[0]);
+        self.voice_speed.set(next);
+        let _ = self.commands.send(Command::SetVoiceSpeed(next));
+    }
+
+    pub fn seek_voice(&self, event_id: &str, position_ms: u64) {
+        if self.voice_playing.get().as_deref() == Some(event_id) {
+            let _ = self.commands.send(Command::SeekVoice { position_ms });
+        }
     }
 
     pub fn stop_voice_playback(&self) {
@@ -2874,13 +3145,16 @@ async fn restore_active(
                 sages_core::RestoreOutcome::Restored { user_id } => {
                     let guard = begin_session(generation);
                     sages_core::spawn_session_supervision(core.clone(), store_dir.clone());
-                    core.ensure_sync_active().await;
                     let _ = tx.send(Event::Connected {
                         user_id,
                         restored: true,
                     });
                     start_sync_state(&core, tx, guard.clone());
                     start_room_list(&core, store_dir, tx, guard.clone());
+                    let sync_core = core.clone();
+                    tokio::spawn(async move {
+                        sync_core.ensure_sync_active().await;
+                    });
                     break Some((active, core, guard));
                 }
                 sages_core::RestoreOutcome::NoSession => break None,
@@ -3072,6 +3346,7 @@ async fn search_page(
     }
 }
 
+#[cfg(feature = "calls")]
 async fn open_room_call(
     core: &CoreClient,
     room_id: &str,
@@ -3120,6 +3395,78 @@ async fn open_room_call(
     })
 }
 
+fn ensure_location_coordinator(
+    slot: &mut Option<Arc<crate::location::LocationCoordinator>>,
+    core: &Arc<CoreClient>,
+    tx: &EventSender,
+    base: &std::path::Path,
+    min_distance_m: f64,
+) -> Arc<crate::location::LocationCoordinator> {
+    let stale = slot.as_ref().is_some_and(|current| !current.core_is(core));
+    if slot.is_none() || stale {
+        let coordinator = Arc::new(crate::location::LocationCoordinator::new(
+            core.clone(),
+            tx.clone(),
+            base.join("live_location_shares.json"),
+            min_distance_m,
+        ));
+        *slot = Some(coordinator.clone());
+        let recover = coordinator.clone();
+        tokio::spawn(async move {
+            recover.recover().await;
+        });
+    }
+    slot.as_ref().expect("coordinator just set").clone()
+}
+
+#[derive(Clone)]
+struct VoiceControl {
+    state: Arc<std::sync::Mutex<VoiceControlState>>,
+}
+
+struct VoiceControlState {
+    stop: bool,
+    speed: f32,
+    seek_ms: Option<u64>,
+}
+
+impl VoiceControl {
+    fn new(speed: f32) -> Self {
+        Self {
+            state: Arc::new(std::sync::Mutex::new(VoiceControlState {
+                stop: false,
+                speed,
+                seek_ms: None,
+            })),
+        }
+    }
+
+    fn stop(&self) {
+        if let Ok(mut state) = self.state.lock() {
+            state.stop = true;
+        }
+    }
+
+    fn set_speed(&self, speed: f32) {
+        if let Ok(mut state) = self.state.lock() {
+            state.speed = speed;
+        }
+    }
+
+    fn seek(&self, position_ms: u64) {
+        if let Ok(mut state) = self.state.lock() {
+            state.seek_ms = Some(position_ms);
+        }
+    }
+
+    fn snapshot(&self) -> (bool, f32, Option<u64>) {
+        match self.state.lock() {
+            Ok(mut state) => (state.stop, state.speed, state.seek_ms.take()),
+            Err(_) => (true, 1.0, None),
+        }
+    }
+}
+
 async fn background(
     rx: Receiver<Command>,
     tx: EventSender,
@@ -3139,10 +3486,17 @@ async fn background(
     let mut timeline_tasks: Option<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>)> =
         None;
     let mut qr_session: Option<(String, QrLoginSession)> = None;
-    let mut voice_stop: Option<Arc<std::sync::atomic::AtomicBool>> = None;
+    let mut voice_control: Option<VoiceControl> = None;
+    let mut location_coordinator: Option<Arc<crate::location::LocationCoordinator>> = None;
+    let mut live_min_distance_m = if cfg!(target_os = "android") {
+        10.0
+    } else {
+        0.0
+    };
 
     while let Ok(cmd) = rx.recv() {
         match cmd {
+            #[cfg(feature = "calls")]
             Command::StartCall {
                 room_id,
                 room_name,
@@ -3922,6 +4276,94 @@ async fn background(
                     });
                 }
             }
+            Command::ShareLiveLocation {
+                room_id,
+                duration_minutes,
+            } => {
+                if let Some((_, core)) = &session {
+                    let coordinator =
+                        ensure_location_coordinator(
+                            &mut location_coordinator,
+                            core,
+                            &tx,
+                            &base,
+                            live_min_distance_m,
+                        );
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = coordinator.start_share(&room_id, duration_minutes).await {
+                            let _ = tx2.send(Event::LiveLocationShareError(error));
+                        }
+                    });
+                }
+            }
+            Command::StopLiveLocation { room_id } => {
+                if let Some((_, core)) = &session {
+                    let coordinator =
+                        ensure_location_coordinator(
+                            &mut location_coordinator,
+                            core,
+                            &tx,
+                            &base,
+                            live_min_distance_m,
+                        );
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        coordinator.stop_share(&room_id).await;
+                        let _ = tx2.send(Event::LiveLocationStopped);
+                    });
+                }
+            }
+            Command::SendPickedLocation { room_id, lat, lon } => {
+                if let Some((_, core)) = &session {
+                    let coordinator =
+                        ensure_location_coordinator(
+                            &mut location_coordinator,
+                            core,
+                            &tx,
+                            &base,
+                            live_min_distance_m,
+                        );
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        match coordinator.send_picked_location(&room_id, lat, lon).await {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::StaticLocationShared);
+                            }
+                            Err(error) => {
+                                let _ = tx2.send(Event::LiveLocationShareError(error));
+                            }
+                        }
+                    });
+                } else {
+                    let _ = tx.send(Event::LiveLocationShareError(crate::l10n::text(
+                        "no_connection",
+                    )));
+                }
+            }
+            Command::RequestCurrentLocation => {
+                if let Some((_, core)) = &session {
+                    let coordinator =
+                        ensure_location_coordinator(
+                            &mut location_coordinator,
+                            core,
+                            &tx,
+                            &base,
+                            live_min_distance_m,
+                        );
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let position = coordinator
+                            .current_location()
+                            .await
+                            .ok()
+                            .map(|location| (location.latitude, location.longitude));
+                        let _ = tx2.send(Event::CurrentLocationReady(position));
+                    });
+                } else {
+                    let _ = tx.send(Event::CurrentLocationReady(None));
+                }
+            }
             Command::SendThreadText {
                 room_id,
                 root_event_id,
@@ -3944,6 +4386,159 @@ async fn background(
                             .await
                         {
                             log::error!("thread send failed: {e}");
+                        }
+                    });
+                }
+            }
+            Command::SetScreenSecurity(enabled) => {
+                let _ = tx.send(Event::ScreenSecurityChanged(enabled));
+            }
+            Command::PushReceived => {
+                let _ = tx.send(Event::PushReceived);
+            }
+            Command::PushEndpointReceived(endpoint) => {
+                let _ = tx.send(Event::PushEndpointReceived(endpoint));
+            }
+            Command::RegisterPusher {
+                endpoint,
+                app_id,
+                device_name,
+                lang,
+                profile_tag,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = core
+                            .register_http_pusher(endpoint, app_id, device_name, lang, profile_tag)
+                            .await
+                        {
+                            let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
+                        }
+                    });
+                }
+            }
+            Command::NotificationPermissionResult(ok) => {
+                let _ = tx.send(Event::NotificationPermissionReady(ok));
+            }
+            Command::ThemeChanged => {
+                let _ = tx.send(Event::ThemeChanged);
+            }
+            Command::SetLiveLocationMinDistance(min_distance_m) => {
+                live_min_distance_m = min_distance_m;
+                if let Some(coordinator) = &location_coordinator {
+                    coordinator.set_min_distance(min_distance_m);
+                }
+            }
+            Command::AppBackgrounded => {
+                let _ = tx.send(Event::AppWentToBackground);
+            }
+            Command::AppForegrounded => {
+                let _ = tx.send(Event::AppWentToForeground);
+            }
+            Command::AppUnlockResult(ok) => {
+                let _ = tx.send(Event::AppUnlockResult(ok));
+            }
+            Command::SendTypedMessage {
+                room_id,
+                body,
+                formatted_body,
+                send_type,
+                thread_root,
+                reply_to,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let result = if let Some(root) = thread_root {
+                            core.send_thread_text_typed(
+                                room_id,
+                                root,
+                                body,
+                                reply_to,
+                                None,
+                                formatted_body,
+                                send_type,
+                            )
+                            .await
+                        } else if let Some(reply) = reply_to {
+                            core.reply_typed(room_id, reply, body, formatted_body, send_type)
+                                .await
+                        } else {
+                            core.send_message_typed(room_id, body, formatted_body, send_type)
+                                .await
+                        };
+                        if let Err(error) = result {
+                            let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
+                        }
+                    });
+                }
+            }
+            Command::SlashAction { room_id, action } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        use crate::components::slash_commands::SlashAction;
+                        let result: Result<(), sages_core::FfiError> = match action {
+                            SlashAction::Ban { user_id, reason } => {
+                                core.ban_user(room_id, user_id, reason).await
+                            }
+                            SlashAction::Unban { user_id, reason } => {
+                                core.unban_user(room_id, user_id, reason).await
+                            }
+                            SlashAction::Kick { user_id, reason } => {
+                                core.kick_user(room_id, user_id, reason).await
+                            }
+                            SlashAction::Invite { user_id } => {
+                                core.invite_user(room_id, user_id).await
+                            }
+                            SlashAction::Ignore { user_id } => core.ignore_user(user_id).await,
+                            SlashAction::Unignore { user_id } => {
+                                core.unignore_user(user_id).await
+                            }
+                            SlashAction::SetRoomName(name) => {
+                                core.set_room_name(room_id, name).await
+                            }
+                            SlashAction::SetRoomTopic(topic) => {
+                                core.set_room_topic(room_id, topic).await
+                            }
+                            SlashAction::SetDisplayName(name) => {
+                                core.set_display_name(Some(name)).await
+                            }
+                            SlashAction::SetRoomDisplayName(name) => {
+                                core.set_room_display_name(room_id, name).await
+                            }
+                            SlashAction::SetRoomAvatarFromMxc(mxc) => {
+                                core.set_room_avatar_from_mxc(room_id, mxc).await
+                            }
+                            SlashAction::SetMyAvatarFromMxc(mxc) => {
+                                core.set_avatar_from_mxc(mxc).await
+                            }
+                            SlashAction::UpgradeRoom(version) => {
+                                match core.upgrade_room(room_id, version.clone()).await {
+                                    Ok(new_id) => {
+                                        let _ = tx2.send(Event::SlashActionMessage(format!(
+                                            "Room upgraded to {version}: {new_id}"
+                                        )));
+                                        Ok(())
+                                    }
+                                    Err(error) => Err(error),
+                                }
+                            }
+                            SlashAction::LeaveRoom => match core.leave_room(room_id).await {
+                                Ok(()) => {
+                                    let _ = tx2.send(Event::SlashLeftRoom);
+                                    Ok(())
+                                }
+                                Err(error) => Err(error),
+                            },
+                            _ => Ok(()),
+                        };
+                        if let Err(error) = result {
+                            let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
                         }
                     });
                 }
@@ -4117,6 +4712,16 @@ async fn background(
                     });
                 }
             }
+            Command::FetchLinkPreview { event_id, url } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    tokio::spawn(async move {
+                        let preview = core.get_link_preview(url).await.ok().flatten();
+                        let _ = tx2.send(Event::LinkPreviewReady { event_id, preview });
+                    });
+                }
+            }
             Command::DownloadAttachment {
                 key,
                 attachment,
@@ -4181,13 +4786,13 @@ async fn background(
                     let _ = tx.send(Event::AttachmentDownloadFailed { key });
                 }
             }
-            Command::PlayVoice { event_id, path } => {
-                if let Some(flag) = voice_stop.take() {
-                    flag.store(true, Ordering::SeqCst);
+            Command::PlayVoice { event_id, path, speed } => {
+                if let Some(control) = voice_control.take() {
+                    control.stop();
                 }
                 let tx2 = tx.clone();
-                let flag = Arc::new(AtomicBool::new(false));
-                voice_stop = Some(flag.clone());
+                let control = VoiceControl::new(speed);
+                voice_control = Some(control.clone());
                 std::thread::spawn(move || {
                     let Ok(file) = std::fs::File::open(&path) else {
                         let _ = tx2.send(Event::RoomActionFailed(
@@ -4212,15 +4817,25 @@ async fn background(
                         }
                     };
                     player.append(decoder);
+                    let mut applied_speed = speed;
+                    player.set_speed(applied_speed);
                     let _ = tx2.send(Event::VoiceTick {
                         event_id: event_id.clone(),
                         position_ms: 0,
                     });
                     loop {
                         std::thread::sleep(std::time::Duration::from_millis(100));
-                        if flag.load(Ordering::SeqCst) {
+                        let (stop, current_speed, seek) = control.snapshot();
+                        if stop {
                             player.stop();
                             break;
+                        }
+                        if (current_speed - applied_speed).abs() > f32::EPSILON {
+                            applied_speed = current_speed;
+                            player.set_speed(applied_speed);
+                        }
+                        if let Some(position_ms) = seek {
+                            let _ = player.try_seek(std::time::Duration::from_millis(position_ms));
                         }
                         if player.empty() {
                             break;
@@ -4243,8 +4858,18 @@ async fn background(
                 });
             }
             Command::StopVoice => {
-                if let Some(flag) = voice_stop.take() {
-                    flag.store(true, Ordering::SeqCst);
+                if let Some(control) = voice_control.take() {
+                    control.stop();
+                }
+            }
+            Command::SetVoiceSpeed(speed) => {
+                if let Some(control) = &voice_control {
+                    control.set_speed(speed);
+                }
+            }
+            Command::SeekVoice { position_ms } => {
+                if let Some(control) = &voice_control {
+                    control.seek(position_ms);
                 }
             }
             Command::SendAttachments {
@@ -5419,7 +6044,14 @@ async fn background(
             }
             Command::SessionReady { id, core, guard } => {
                 session_guard = Some(guard);
-                session = Some((id, core));
+                session = Some((id, core.clone()));
+                let _ = ensure_location_coordinator(
+                    &mut location_coordinator,
+                    &core,
+                    &tx,
+                    &base,
+                    live_min_distance_m,
+                );
             }
             Command::SwitchAccount { account_id } => {
                 if session.as_ref().is_some_and(|(id, _)| id == &account_id) {
@@ -5671,4 +6303,122 @@ pub fn attachment_from_path(path: &Path) -> Option<AttachmentUi> {
         ),
         as_sticker: false,
     })
+}
+
+fn is_preview_candidate(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    if !(lower.starts_with("http://") || lower.starts_with("https://")) {
+        return false;
+    }
+    #[cfg(target_os = "android")]
+    if crate::matrix_links::parse(url).is_some() {
+        return false;
+    }
+    !(lower.contains("matrix.to/#/")
+        || lower.contains("/#/room/")
+        || lower.contains("/#/user/"))
+}
+
+fn absolute_preview_url(url: &str) -> String {
+    if url.to_ascii_lowercase().starts_with("www.") {
+        format!("http://{url}")
+    } else {
+        url.to_string()
+    }
+}
+
+fn trim_url_tail(url: &str) -> &str {
+    let mut end = url.len();
+    while end > 0 {
+        let last = url[..end].chars().last().expect("non-empty tail");
+        let closer = match last {
+            '.' | ',' | ';' | ':' | '!' | '?' => {
+                end -= last.len_utf8();
+                continue;
+            }
+            ')' => '(',
+            ']' => '[',
+            '}' => '{',
+            _ => break,
+        };
+        let head = &url[..end];
+        if head.matches(last).count() > head.matches(closer).count() {
+            end -= last.len_utf8();
+        } else {
+            break;
+        }
+    }
+    &url[..end]
+}
+
+fn first_anchor_href(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let mut search = 0;
+    while let Some(rel) = lower[search..].find("href") {
+        let mut i = search + rel + 4;
+        let bytes = html.as_bytes();
+        while i < bytes.len() && (bytes[i] as char).is_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() || bytes[i] != b'=' {
+            search = i.max(search + rel + 4);
+            continue;
+        }
+        i += 1;
+        while i < bytes.len() && (bytes[i] as char).is_whitespace() {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            return None;
+        }
+        let quote = bytes[i];
+        if quote != b'"' && quote != b'\'' {
+            search = i;
+            continue;
+        }
+        let start = i + 1;
+        let end = html[start..].find(quote as char).map(|e| start + e)?;
+        let href = html[start..end]
+            .replace("&amp;", "&")
+            .replace("&quot;", "\"")
+            .replace("&#39;", "'");
+        let href = href.trim().to_string();
+        let absolute = absolute_preview_url(&href);
+        if is_preview_candidate(&absolute) {
+            return Some(absolute);
+        }
+        search = end + 1;
+    }
+    None
+}
+
+pub fn first_link_in(body: &str, formatted_body: Option<&str>) -> Option<String> {
+    if let Some(html) = formatted_body
+        && html.to_ascii_lowercase().contains("href")
+        && let Some(href) = first_anchor_href(html)
+    {
+        return Some(href);
+    }
+    let lower = body.to_ascii_lowercase();
+    let mut search = 0;
+    while search < lower.len() {
+        let mut best: Option<usize> = None;
+        for pat in ["http://", "https://", "www."] {
+            if let Some(rel) = lower[search..].find(pat) {
+                let idx = search + rel;
+                best = Some(best.map_or(idx, |b: usize| b.min(idx)));
+            }
+        }
+        let start = best?;
+        let rest = &body[start..];
+        let end = rest
+            .find(|c: char| c.is_whitespace() || c == '<' || c == '>' || c == '"' || c == '\'')
+            .unwrap_or(rest.len());
+        let absolute = absolute_preview_url(trim_url_tail(&rest[..end]));
+        if is_preview_candidate(&absolute) {
+            return Some(absolute);
+        }
+        search = start + 1;
+    }
+    None
 }

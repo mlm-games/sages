@@ -90,7 +90,13 @@ pub fn login_background() -> Brush {
 
 const GOOGLE_SANS_FLEX: &[u8] = include_bytes!("../assets/fonts/google_sans_flex.ttf");
 
-pub fn install(theme_mode: ThemeMode, oled_black: bool, app_font_google_sans: bool) {
+pub fn install(
+    theme_mode: ThemeMode,
+    oled_black: bool,
+    oled_grey_ramp: bool,
+    dynamic_colors: bool,
+    app_font_google_sans: bool,
+) {
     repose_text::register_font_data(GOOGLE_SANS_FLEX);
     if app_font_google_sans {
         let _ = register_font_as(GOOGLE_SANS_FLEX, "Open Sans");
@@ -98,7 +104,7 @@ pub fn install(theme_mode: ThemeMode, oled_black: bool, app_font_google_sans: bo
     let dark = resolve_dark(theme_mode, system_is_dark());
     #[cfg(target_os = "android")]
     set_android_bar_icons(dark);
-    set_theme_default(theme_for(dark, oled_black));
+    set_theme_default(theme_for(dark, oled_black, oled_grey_ramp, dynamic_colors));
 }
 
 pub fn apply_log_level(settings: &crate::settings::Settings) {
@@ -119,7 +125,12 @@ pub fn apply(settings: &crate::settings::Settings) {
     let dark = resolve_dark(settings.theme_mode, system_is_dark());
     #[cfg(target_os = "android")]
     set_android_bar_icons(dark);
-    set_theme_default(theme_for(dark, settings.oled_black));
+    set_theme_default(theme_for(
+        dark,
+        settings.oled_black,
+        settings.oled_grey_ramp,
+        settings.dynamic_colors,
+    ));
 }
 
 pub fn resolve_dark(mode: ThemeMode, system_dark: bool) -> bool {
@@ -130,8 +141,89 @@ pub fn resolve_dark(mode: ThemeMode, system_dark: bool) -> bool {
     }
 }
 
-pub fn theme_for(dark: bool, oled_black: bool) -> Theme {
-    let mut colors = if dark {
+#[cfg(target_os = "android")]
+fn dynamic_base(dark: bool) -> Option<ColorScheme> {
+    rlobkit_app_events::theme::last_theme().map(|palette| {
+        dynamic_scheme(
+            if dark {
+                mage_dark_scheme()
+            } else {
+                mage_light_scheme()
+            },
+            palette,
+        )
+    })
+}
+
+#[cfg(not(target_os = "android"))]
+fn dynamic_base(_dark: bool) -> Option<ColorScheme> {
+    None
+}
+
+#[cfg(target_os = "android")]
+fn dynamic_scheme(
+    mut scheme: ColorScheme,
+    palette: rlobkit_app_events::theme::ThemeColors,
+) -> ColorScheme {
+    let mut fields: Vec<&mut Color> = vec![
+        &mut scheme.primary,
+        &mut scheme.on_primary,
+        &mut scheme.primary_container,
+        &mut scheme.on_primary_container,
+        &mut scheme.secondary,
+        &mut scheme.on_secondary,
+        &mut scheme.secondary_container,
+        &mut scheme.on_secondary_container,
+        &mut scheme.tertiary,
+        &mut scheme.on_tertiary,
+        &mut scheme.tertiary_container,
+        &mut scheme.on_tertiary_container,
+        &mut scheme.error,
+        &mut scheme.on_error,
+        &mut scheme.error_container,
+        &mut scheme.on_error_container,
+        &mut scheme.background,
+        &mut scheme.on_background,
+        &mut scheme.surface,
+        &mut scheme.on_surface,
+        &mut scheme.surface_variant,
+        &mut scheme.on_surface_variant,
+        &mut scheme.surface_container_lowest,
+        &mut scheme.surface_container_low,
+        &mut scheme.surface_container,
+        &mut scheme.surface_container_high,
+        &mut scheme.surface_container_highest,
+        &mut scheme.surface_bright,
+        &mut scheme.surface_dim,
+        &mut scheme.surface_tint,
+        &mut scheme.inverse_surface,
+        &mut scheme.inverse_on_surface,
+        &mut scheme.inverse_primary,
+        &mut scheme.outline,
+        &mut scheme.outline_variant,
+        &mut scheme.scrim,
+        &mut scheme.shadow,
+        &mut scheme.focus,
+    ];
+    for (field, rgba) in fields.iter_mut().zip(palette.rgba.iter()) {
+        **field = Color(rgba[0], rgba[1], rgba[2], rgba[3]);
+    }
+    scheme
+}
+
+pub fn theme_for(
+    dark: bool,
+    oled_black: bool,
+    oled_grey_ramp: bool,
+    dynamic_colors: bool,
+) -> Theme {
+    let mut colors = if dynamic_colors {
+        match dynamic_base(dark) {
+            Some(scheme) => scheme,
+            None if dark => mage_dark_scheme(),
+            None => mage_light_scheme(),
+        }
+    } else if dark {
         mage_dark_scheme()
     } else {
         mage_light_scheme()
@@ -150,6 +242,13 @@ pub fn theme_for(dark: bool, oled_black: bool) -> Theme {
         colors.outline = Color(0x2E, 0x2E, 0x2E, 0xFF);
         colors.outline_variant = Color(0x1A, 0x1A, 0x1A, 0xFF);
         colors.scrim = Color::BLACK;
+        if oled_grey_ramp {
+            let grey = Color(0x12, 0x12, 0x12, 0xFF);
+            colors.background = grey;
+            colors.surface = grey;
+            colors.surface_dim = grey;
+            colors.surface_container_lowest = grey;
+        }
     }
     themed(colors)
 }
@@ -163,7 +262,7 @@ fn themed(colors: ColorScheme) -> Theme {
         button_bg_hover: colors.primary_container,
         button_bg_pressed: colors.secondary_container,
         shapes: Shapes {
-            extra_large: Dp(24.0),
+            extra_large: Dp(28.0),
             ..Default::default()
         },
         colors,

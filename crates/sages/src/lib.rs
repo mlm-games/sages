@@ -2,10 +2,14 @@
 
 mod accounts;
 mod app;
+#[cfg(target_arch = "aarch64")]
+mod outline_atomics;
+#[cfg(feature = "calls")]
 mod call_capture;
 mod components;
 mod drafts;
 mod l10n;
+mod location;
 mod matrix_links;
 mod platform;
 mod request;
@@ -39,6 +43,8 @@ fn initialize() -> std::rc::Rc<store::Store> {
     theme::install(
         settings.theme_mode,
         settings.oled_black,
+        settings.oled_grey_ramp,
+        settings.dynamic_colors,
         matches!(settings.app_font, settings::AppFontFamily::GoogleSansFlex),
     );
     l10n::set_locale_tag(settings.language);

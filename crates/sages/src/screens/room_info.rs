@@ -186,6 +186,23 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     } else {
         photo
     };
+    let photo = if profile
+        .avatar_url
+        .as_deref()
+        .is_some_and(|url| url.starts_with("mxc://"))
+    {
+        let view_store = store.clone();
+        let view_url = profile.avatar_url.clone().expect("mxc avatar");
+        let view_name = profile.name.clone();
+        Box(Modifier::new().on_click(move || {
+            view_store
+                .avatar_viewer
+                .set(Some((view_url.clone(), view_name.clone())));
+        }))
+        .child(photo)
+    } else {
+        photo
+    };
     let lock = profile
         .is_encrypted
         .then(|| Icon(Symbols::lock).size(Sp(16.0)).color(theme().primary))
@@ -794,7 +811,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         None,
     );
     let Some(panel_type) = panel.get() else {
-        return frame;
+        return stacked(frame, crate::components::avatar::avatar_viewer_overlay(store.clone()));
     };
     let submit = |label: &str, enabled, task: Arc<dyn Fn(Arc<CoreClient>) -> Job + Send + Sync>| {
         let (store, action, dialog) = (store.clone(), action.clone(), dialog.clone());
@@ -934,15 +951,25 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .filter(|count| *count > 0);
             let th = theme();
 
+            let view_store = store.clone();
+            let view_url = member.avatar_url.clone();
+            let view_name = display.clone();
             let mut header = vec![
-                avatar(
+                Box(Modifier::new().on_click(move || {
+                    if let Some(url) = &view_url {
+                        view_store
+                            .avatar_viewer
+                            .set(Some((url.clone(), view_name.clone())));
+                    }
+                }))
+                .child(avatar(
                     &store,
                     &display,
                     member.avatar_url.as_deref(),
                     Dp(56.0),
                     th.primary_container,
                     th.on_primary_container,
-                ),
+                )),
                 Text(display.clone())
                     .size(th.typography.title_medium)
                     .font_weight(FontWeight::MEDIUM),
@@ -1268,7 +1295,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     } else {
         form(dialog, l10n::text(title), body, confirm)
     };
-    stacked(frame, overlay)
+    stacked(
+        stacked(frame, overlay),
+        crate::components::avatar::avatar_viewer_overlay(store.clone()),
+    )
 }
 
 type Job = std::pin::Pin<Box<dyn Future<Output = Result<bool, FfiError>> + Send>>;

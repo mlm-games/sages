@@ -1,0 +1,18 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  ci:
+    uses: mlm-games/ci/.github/workflows/rust-app-ci.yml@main
+    with:
+      include-android: true
+      android-check-rapk: true
+      cargo-rapk-version: "0.26.2"
+      toolchain: "1.98.0"
+      env: |
+        RUSTC_BOOTSTRAP=1
+        CARGO_UNSTABLE_BUILD_STD=std

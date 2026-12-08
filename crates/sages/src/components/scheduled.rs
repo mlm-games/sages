@@ -753,6 +753,28 @@ pub fn handle_command(store: &Store, room: &str, draft: &str) -> bool {
     }
 }
 
+pub fn capability_sheet_result(
+    capability: &Request<bool>,
+    sheet: &SheetState,
+    available: bool,
+) -> Option<bool> {
+    match capability.take()? {
+        Ok(supported) if *supported && available => {
+            sheet.show();
+            Some(true)
+        }
+        Ok(supported) if !*supported => {
+            crate::app::show_snackbar(l10n::text("send_later_unsupported"));
+            Some(false)
+        }
+        Ok(_) => None,
+        Err(error) => {
+            crate::app::show_snackbar(error);
+            Some(false)
+        }
+    }
+}
+
 pub fn composer_controls(
     store: &Rc<Store>,
     room: &str,
@@ -762,16 +784,7 @@ pub fn composer_controls(
         SheetState::new(Dp(460.0))
     });
     let capability = remember_with_key(format!("schedule:capability:{room}"), Request::<bool>::new);
-    if let Some(result) = capability.take() {
-        match result {
-            Ok(supported) if *supported && available => sheet.show(),
-            Ok(supported) if !*supported => {
-                crate::app::show_snackbar(l10n::text("send_later_unsupported"))
-            }
-            Err(error) => crate::app::show_snackbar(error),
-            _ => {}
-        }
-    }
+    let _ = capability_sheet_result(&capability, &sheet, available);
     let open: Rc<dyn Fn()> = Rc::new({
         let store = store.clone();
         move || {
@@ -861,6 +874,38 @@ pub fn poll_schedule_overlay(
                 schedule,
             },
         );
+    })
+}
+
+pub fn location_schedule_overlay(
+    store: &Rc<Store>,
+    room: &str,
+    state: Rc<SheetState>,
+    geo_uri: String,
+    on_chosen: Rc<dyn Fn()>,
+) -> View {
+    let (store, room) = (store.clone(), room.to_owned());
+    schedule_sheet(state, move |schedule| {
+        let content = serde_json::json!({
+            "msgtype": "m.location",
+            "body": "Location",
+            "geo_uri": geo_uri,
+        });
+        start(
+            &store,
+            &room,
+            Action::Create {
+                draft: geo_uri.clone(),
+                body: Some("Location".to_owned()),
+                payload: Payload::Raw {
+                    event_type: "m.room.message".to_owned(),
+                    content_json: content.to_string(),
+                },
+                attachment_path: None,
+                schedule,
+            },
+        );
+        on_chosen();
     })
 }
 

@@ -22,6 +22,7 @@ choices! {
     RoomSwipeAction: [MarkRead, MarkUnread, Nothing, ToggleUnread]; MessageSwipeAction: [Reply, React, Pin, Copy, Nothing];
     MessageDoubleTapAction: [React, Reply, Pin, Copy, Nothing]; MessageRightClickAction: [Menu, Copy, Reply, Pin, Nothing];
     AutoMarkReadTrigger: [OnSend, WhileOpen, OnRoomClose, Never]; LinkPreviewsMode: [On, UnencryptedOnly, Off];
+    AppLockTimeout: [Immediate, OneMinute, FiveMinutes, ThirtyMinutes, OneHour, Never];
     PresenceMode: [Online, Offline, Unavailable]; MediaPreviewsMode: [On, Private, Off];
     ThreadUnreadIndicator: [Off, Dot, Count];
     NavAnimation: [Slide, Fade, Aosp, Instant];
@@ -63,6 +64,7 @@ fn choice<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut dyn Choice> {
         message_right_click_action,
         auto_mark_read_trigger,
         link_previews,
+        app_lock_timeout,
         presence,
         media_previews,
         thread_unread_indicator,

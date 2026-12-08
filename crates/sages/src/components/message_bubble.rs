@@ -1,12 +1,15 @@
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
+use repose_material::material3::{IconButton, IconButtonConfig};
+use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
 use sages_core::{
-    AttachmentInfo, AttachmentKind, MessageEvent, ReplyPreview, ReplyPreviewKind,
+    AttachmentInfo, AttachmentKind, LinkPreview, MessageEvent, ReplyPreview, ReplyPreviewKind,
     SendFailureReason, SendState,
 };
 
@@ -547,13 +550,13 @@ fn media_tile(
         .child((
             media,
             Box(Modifier::new().height(Dp(4.0))),
-            caption_view(event, args),
+            caption_view(&store, event, args),
         )),
         None => media,
     }
 }
 
-fn caption_view(event: &MessageEvent, args: &BubbleArgs) -> View {
+fn caption_view(store: &Rc<Store>, event: &MessageEvent, args: &BubbleArgs) -> View {
     let th = theme();
     let (container, content) = bubble_colors(&th, args.is_mine, event.is_redacted);
     let timestamp = time_and_status(
@@ -564,7 +567,7 @@ fn caption_view(event: &MessageEvent, args: &BubbleArgs) -> View {
         args.use_24_hour,
     );
     content_and_time(
-        body_text(event, container, content),
+        bubble_body(store, event, container, content),
         timestamp,
         inline_timestamp(event),
     )
@@ -674,6 +677,14 @@ fn file_bubble(
     )
 }
 
+fn format_voice_speed(speed: f32) -> String {
+    if (speed - 1.0).abs() < f32::EPSILON {
+        "1×".to_string()
+    } else {
+        format!("{speed}×")
+    }
+}
+
 fn voice_bubble(
     store: &Rc<Store>,
     event: &MessageEvent,
@@ -724,6 +735,33 @@ fn voice_bubble(
             .collect()
     };
 
+    let scrub_origin: Rc<Cell<repose_core::Vec2>> = remember_with_key(
+        format!("voice-scrub-origin:{}", event.event_id),
+        || Cell::new(repose_core::Vec2::ZERO),
+    );
+    let scrub_width: Rc<Cell<f32>> = remember_with_key(
+        format!("voice-scrub-width:{}", event.event_id),
+        || Cell::new(0.0),
+    );
+    let scrub_active: Rc<RefCell<Option<repose_core::input::PointerId>>> = remember_with_key(
+        format!("voice-scrub-active:{}", event.event_id),
+        || RefCell::new(None),
+    );
+    let seek_at: Rc<dyn Fn(repose_core::Vec2)> = {
+        let seek_store = store.clone();
+        let seek_event = event.event_id.clone();
+        let seek_origin = scrub_origin.clone();
+        let seek_width = scrub_width.clone();
+        Rc::new(move |position: repose_core::Vec2| {
+            let width = seek_width.get();
+            if width <= 0.0 || duration == 0 {
+                return;
+            }
+            let fraction = ((position.x - seek_origin.get().x) / width).clamp(0.0, 1.0);
+            seek_store.seek_voice(&seek_event, (fraction * duration as f32) as u64);
+        })
+    };
+
     let toggle_store = store.clone();
     let event_id = event.event_id.clone();
     let attachment = att.clone();
@@ -758,14 +796,98 @@ fn voice_bubble(
             .color(th.on_primary),
         ),
         Column(Modifier::new().gap(Dp(2.0))).child((
-            Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(2.0))).with_children(bars),
-            Text(format::format_duration(if is_playing {
-                duration.saturating_sub(position)
-            } else {
-                duration
-            }))
-            .size(Sp(10.0))
-            .color(content.with_alpha_f32(0.72)),
+            Box(Modifier::new()
+                .height(Dp(36.0))
+                .on_globally_positioned({
+                    let origin = scrub_origin.clone();
+                    move |rect| {
+                        origin.set(repose_core::Vec2 {
+                            x: rect.x,
+                            y: rect.y,
+                        });
+                    }
+                })
+                .on_size_changed({
+                    let width = scrub_width.clone();
+                    move |size| width.set(size.x)
+                })
+                .on_pointer_down({
+                    let seek = seek_at.clone();
+                    let active = scrub_active.clone();
+                    move |event| {
+                        if matches!(
+                            event.event,
+                            repose_core::input::PointerEventKind::Down(
+                                repose_core::input::PointerButton::Primary
+                            )
+                        ) {
+                            *active.borrow_mut() = Some(event.id);
+                            seek(event.position);
+                            event.consume();
+                        }
+                    }
+                })
+                .on_pointer_move({
+                    let seek = seek_at.clone();
+                    let active = scrub_active.clone();
+                    move |event| {
+                        if active.borrow().as_ref() == Some(&event.id) {
+                            seek(event.position);
+                            event.consume();
+                        }
+                    }
+                })
+                .on_pointer_up({
+                    let active = scrub_active.clone();
+                    move |event| {
+                        if active.borrow().as_ref() == Some(&event.id) {
+                            *active.borrow_mut() = None;
+                        }
+                    }
+                })
+                .on_pointer_cancel({
+                    let active = scrub_active.clone();
+                    move |event| {
+                        if active.borrow().as_ref() == Some(&event.id) {
+                            *active.borrow_mut() = None;
+                        }
+                    }
+                }))
+            .child(
+                Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(2.0)))
+                    .with_children(bars),
+            ),
+            Row(Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER))
+            .child((
+                Box(ripple_clickable(content.with_alpha_f32(0.75))
+                    .clip_rounded(Dp(4.0))
+                    .background(content.with_alpha_f32(0.10))
+                    .padding_values(repose_core::PaddingValues {
+                        left: Dp(5.0),
+                        right: Dp(5.0),
+                        top: Dp(1.0),
+                        bottom: Dp(1.0),
+                    })
+                    .on_click({
+                        let store = store.clone();
+                        move || store.cycle_voice_speed()
+                    }))
+                .child(
+                    Text(format_voice_speed(store.voice_speed.get()))
+                        .size(th.typography.label_small)
+                        .color(content.with_alpha_f32(0.75)),
+                ),
+                Box(Modifier::new().weight(1.0)),
+                Text(format::format_duration(if is_playing || position > 0 {
+                    position
+                } else {
+                    duration
+                }))
+                .size(th.typography.label_small)
+                .color(content.with_alpha_f32(0.6)),
+            )),
         )),
     ))
 }
@@ -918,6 +1040,172 @@ fn reactions_row(
     )
 }
 
+const LINK_PREVIEW_IMAGE_PX: u32 = 640;
+
+fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) -> View {
+    let th = theme();
+    let url = preview.url.clone();
+    let mut texts: Vec<View> = Vec::new();
+    if let Some(site) = &preview.site_name {
+        texts.push(
+            Text(site.clone())
+                .size(th.typography.label_small)
+                .color(th.primary)
+                .max_lines(1)
+                .overflow_ellipsize(),
+        );
+    }
+    if let Some(title) = &preview.title {
+        texts.push(
+            Text(title.clone())
+                .size(th.typography.title_small)
+                .font_weight(FontWeight::MEDIUM)
+                .color(th.on_surface)
+                .max_lines(2)
+                .overflow_ellipsize(),
+        );
+    }
+    if let Some(description) = &preview.description {
+        texts.push(Box(Modifier::new().height(theme::spacing::XS)));
+        texts.push(
+            Text(description.clone())
+                .size(th.typography.body_small)
+                .color(th.on_surface.with_alpha_f32(0.7))
+                .max_lines(3)
+                .overflow_ellipsize(),
+        );
+    }
+    let mut children: Vec<View> = vec![Column(Modifier::new().weight(1.0)).with_children(texts)];
+    if !image_blocked
+        && let Some(mxc) = &preview.image_mxc_uri
+    {
+        let key = format!("{mxc}@{LINK_PREVIEW_IMAGE_PX}");
+        let handle = store.image_handle(&key).or_else(|| {
+            store.request_image(mxc, LINK_PREVIEW_IMAGE_PX);
+            None
+        });
+        if let Some(handle) = handle {
+            children.push(Space(Modifier::new().width(theme::spacing::SM)));
+            children.push(
+                Box(Modifier::new()
+                    .size(Dp(56.0), Dp(56.0))
+                    .clip_rounded(theme::spacing::SM))
+                .child(
+                    Image(Modifier::new().fill_max_size(), handle)
+                        .image_fit(repose_core::ImageFit::Cover),
+                ),
+            );
+        }
+    }
+    Row(Modifier::new()
+        .fill_max_width()
+        .clip_rounded(theme::spacing::SM)
+        .background(th.surface.with_alpha_f32(0.7))
+        .padding(theme::spacing::SM)
+        .align_items(AlignItems::CENTER)
+        .on_click(move || {
+            let _ = crate::platform::open_url(&url);
+        }))
+    .with_children(children)
+}
+
+fn collapsible_body(event: &MessageEvent) -> bool {
+    event.body.len() > 1200 || event.body.matches('\n').count() >= 16
+}
+
+fn bubble_body(store: &Rc<Store>, event: &MessageEvent, container: Color, content: Color) -> View {
+    let body = body_text(event, container, content);
+    if !collapsible_body(event) {
+        return body;
+    }
+    let open_store = store.clone();
+    let event_id = event.event_id.clone();
+    Column(Modifier::new()).child((
+        body.max_lines(12).overflow_ellipsize(),
+        Text(l10n::text("show_more"))
+            .size(theme().typography.label_large)
+            .color(content)
+            .modifier(
+                ripple_clickable(content)
+                    .padding_values(repose_core::PaddingValues {
+                        left: Dp(2.0),
+                        right: Dp(2.0),
+                        top: theme::spacing::XS,
+                        bottom: Dp(14.0),
+                    })
+                    .on_click(move || {
+                        open_store.expanded_message_id.set(Some(event_id.clone()));
+                    }),
+            ),
+    ))
+}
+
+pub fn full_message_overlay(store: Rc<Store>) -> View {
+    let th = theme();
+    let Some(event_id) = store.expanded_message_id.get() else {
+        return Box(Modifier::new());
+    };
+    let event = store
+        .messages
+        .get()
+        .iter()
+        .chain(store.thread_messages.get().iter())
+        .find(|event| event.event_id == event_id)
+        .cloned();
+    let Some(event) = event else {
+        return Box(Modifier::new());
+    };
+    let close_store = store.clone();
+    let insets = repose_core::locals::window_insets();
+    Box(Modifier::new()
+        .fill_max_size()
+        .background(th.surface)
+        .padding_values(repose_core::PaddingValues {
+            left: Px(insets.left).to_dp(),
+            right: Px(insets.right).to_dp(),
+            top: Px(insets.top).to_dp(),
+            bottom: Px(insets.bottom).to_dp(),
+        }))
+    .child(
+        Column(Modifier::new().fill_max_size()).child((
+            Row(Modifier::new()
+                .fill_max_width()
+                .padding_values(repose_core::PaddingValues {
+                    left: theme::spacing::SM,
+                    right: theme::spacing::SM,
+                    top: theme::spacing::XS,
+                    bottom: theme::spacing::XS,
+                })
+                .align_items(AlignItems::CENTER))
+            .child((
+                Box(Modifier::new().weight(1.0)).child(
+                    Text(l10n::text("message"))
+                        .size(th.typography.title_medium)
+                        .font_weight(FontWeight::MEDIUM)
+                        .color(th.on_surface),
+                ),
+                IconButton(
+                    Icon(Symbols::close).size(Sp(24.0)),
+                    move || close_store.expanded_message_id.set(None),
+                    IconButtonConfig::default(),
+                ),
+            )),
+            Box(Modifier::new()
+                .fill_max_width()
+                .height(Dp(1.0))
+                .background(th.outline_variant)),
+            ScrollArea(
+                Modifier::new().fill_max_width().weight(1.0),
+                remember_scroll_state(format!("full-message:{event_id}")),
+                Box(Modifier::new()
+                    .fill_max_width()
+                    .padding(theme::spacing::MD))
+                .child(body_text(&event, th.surface, th.on_surface)),
+            ),
+        )),
+    )
+}
+
 pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs) -> View {
     let th = theme();
     let is_mine = args.is_mine;
@@ -935,6 +1223,14 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         .filter(|s| !s.trim().is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| format::format_display_name(&event.sender));
+    if !is_redacted && event.live_location.is_some() {
+        return crate::components::location_map::location_item(
+            store.clone(),
+            event,
+            args,
+            &sender_name,
+        );
+    }
     let show_sender_info = !is_mine
         && (if args.is_dm {
             args.show_username_in_dms && !args.grouped_prev
@@ -996,7 +1292,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             match format::media_caption(event) {
                 Some(_) => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-                    bubble_children.push(caption_view(event, args));
+                    bubble_children.push(caption_view(&store, event, args));
                 }
                 None => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
@@ -1015,7 +1311,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             match format::media_caption(event) {
                 Some(_) => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-                    bubble_children.push(caption_view(event, args));
+                    bubble_children.push(caption_view(&store, event, args));
                 }
                 None => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
@@ -1034,7 +1330,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             match format::media_caption(event) {
                 Some(_) => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-                    bubble_children.push(caption_view(event, args));
+                    bubble_children.push(caption_view(&store, event, args));
                 }
                 None => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
@@ -1069,7 +1365,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         ));
     } else if has_standalone_body {
         bubble_children.push(content_and_time(
-            body_text(event, container, content),
+            bubble_body(&store, event, container, content),
             time_and_status(event, content, is_mine, args.is_pinned, args.use_24_hour),
             inline_timestamp(event),
         ));
@@ -1081,6 +1377,17 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             args.is_pinned,
             args.use_24_hour,
         ));
+    }
+
+    let link_preview = store
+        .link_previews
+        .get()
+        .get(&event.event_id)
+        .cloned()
+        .flatten();
+    if let Some(preview) = link_preview {
+        bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
+        bubble_children.push(link_preview_card(&store, &preview, args.preview_blocked));
     }
 
     if is_mine {

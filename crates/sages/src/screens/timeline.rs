@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use repose_core::TextAlign;
 use repose_core::animation::{AnimationSpec, CubicBezier};
+use repose_core::dnd::{DragDropModifierExt, DroppedFiles};
 use repose_core::prelude::*;
 use repose_material::material3::{
     CircularProgressIndicator, ExtendedFAB, FABConfig, IconButton, IconButtonConfig,
@@ -845,9 +846,13 @@ struct TimelinePosition {
 }
 
 pub fn timeline_screen(store: Rc<Store>) -> View {
+    crate::components::location_map::pump_timeline_location_maps();
     let title = store.active_room_name.get();
     let mut messages = store.messages.get();
     messages.retain(|event| event.thread_root_event_id.is_none());
+    for event in &messages {
+        store.ensure_link_preview(event);
+    }
     let room_profile = store
         .room_info
         .get()
@@ -1143,13 +1148,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         }
     });
     let first_item = list.first_visible_item();
-    let near_bottom = first_item.is_none_or(|(index, offset)| {
-        if index == 0 {
-            offset >= -Dp(8.0).to_px().0.round()
-        } else {
-            index <= 3
-        }
-    });
+    let near_bottom = !list.can_scroll_forward();
     let page = remember_with_key(
         format!("timeline:page:{room_id}"),
         crate::request::Request::<bool>::new,
@@ -1732,20 +1731,23 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         )),
         None,
         Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
-        vec![
-            icon_button(Symbols::videocam, {
+        {
+            let mut actions = Vec::new();
+            #[cfg(feature = "calls")]
+            actions.push(icon_button(Symbols::videocam, {
                 let store = store.clone();
                 move || store.start_call()
-            }),
-            icon_button(Symbols::info, move || {
+            }));
+            actions.push(icon_button(Symbols::info, move || {
                 info.push_route(Route::RoomInfo {
                     room_id: info_id.clone(),
                 })
-            }),
-            icon_button(Symbols::search, move || {
+            }));
+            actions.push(icon_button(Symbols::search, move || {
                 search.open_room_search(search_id.clone())
-            }),
-        ],
+            }));
+            actions
+        },
         TopAppBarConfig {
             colors: super::layout::screen_app_bar_colors(),
             ..Default::default()
@@ -2057,6 +2059,25 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         Default::default(),
     );
 
+    let live_location_state = remember_with_key("room:live-location", || {
+        repose_material::material3::SheetState::new(Dp(280.0))
+    });
+    sync_sheet_request(
+        &live_location_state,
+        store.live_location_sheet_open.get(),
+        || {
+            store.live_location_sheet_open.set(false);
+        },
+    );
+    let live_location_content =
+        crate::components::live_location::live_location_sheet(store.clone(), &room_id, &live_location_state);
+    let live_location_sheet = repose_material::material3::ModalBottomSheet(
+        live_location_state,
+        Modifier::new(),
+        live_location_content,
+        Default::default(),
+    );
+
     offline_banner = Some(AnimatedVisibility(
         store.offline_banner.get().is_some(),
         Box(Modifier::new()
@@ -2082,7 +2103,22 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         (bottom, dialog)
     } else {
         (
-            crate::components::composer::composer(store.clone(), room_id, None),
+            Box(Modifier::new()
+                .fill_max_width()
+                .drop_target::<DroppedFiles>({
+                    let drop_store = store.clone();
+                    move |_event, files| {
+                        for file in &files.files {
+                            if let Some(path) = &file.path
+                                && let Some(att) = crate::store::attachment_from_path(path)
+                            {
+                                drop_store.add_attachment(att);
+                            }
+                        }
+                        true
+                    }
+                }))
+            .child(crate::components::composer::composer(store.clone(), room_id, None)),
             Box(Modifier::new()),
         )
     };
@@ -2119,6 +2155,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         message_info_sheet(store.clone()),
         room_member_sheet(store.clone()),
         pins_sheet,
+        live_location_sheet,
         date_dialog,
         super::search::room_search_sheet(
             store.clone(),
@@ -2145,5 +2182,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 None,
             ),
         ),
+        crate::components::location_picker::location_picker(
+            store.clone(),
+            &store.active_room.get().unwrap_or_default(),
+        ),
+        crate::components::location_map::location_viewer(
+            store.clone(),
+            &store.active_room.get().unwrap_or_default(),
+        ),
+        crate::components::message_bubble::full_message_overlay(store.clone()),
+        crate::components::avatar::avatar_viewer_overlay(store.clone()),
     ])
 }
+

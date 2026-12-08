@@ -1,0 +1,31 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      mark_prerelease:
+        description: "Mark as prerelease"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    uses: mlm-games/ci/.github/workflows/rust-app-release.yml@main
+    with:
+      app-name: "Sages"
+      app-slug: "sages"
+      bin-name: "sages"
+      bump-type: none
+      include-android: true
+      cargo-rapk-version: "0.26.2"
+      toolchain: "1.98.0"
+      env: |
+        RUSTC_BOOTSTRAP=1
+        CARGO_UNSTABLE_BUILD_STD=std
+      prerelease: ${{ inputs.mark_prerelease }}
+    secrets: inherit
