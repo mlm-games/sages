@@ -1,0 +1,4 @@
+# Stock Android std gives every thread_local! a pthread key; bionic caps those at 128 per process, which the app exceeds. Native TLS avoids pthread keys entirely.
+[target.aarch64-linux-android]
+rustflags = ["-Zhas-thread-local=yes", "-Ztls-model=global-dynamic", "-Ctarget-feature=-outline-atomics"]
+
