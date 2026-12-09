@@ -216,6 +216,7 @@ console_error_panic_hook = "0.1"
 console_log = "1"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+uuid = { version = "1.26", features = ["v4", "js"] }
 wgpu = { version = "30", features = ["webgpu", "webgl"] }
 
 [target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
