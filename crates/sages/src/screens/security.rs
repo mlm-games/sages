@@ -356,6 +356,8 @@ fn devices_tab(
         None,
         None,
         ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
             ..Default::default()
         },
     ));
@@ -387,6 +389,8 @@ fn devices_tab(
         None,
         None,
         ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
             ..Default::default()
         },
     ));
@@ -400,6 +404,8 @@ fn devices_tab(
         Some(Rc::new(move || grant.open())),
         None,
         ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
             ..Default::default()
         },
     ));
@@ -900,6 +906,8 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 None,
                 None,
                 ListItemConfig {
+                    supporting_max_lines: Some(2),
+                    supporting_ellipsis: true,
                     ..Default::default()
                 },
             ));
