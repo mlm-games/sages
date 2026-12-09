@@ -8,6 +8,7 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, PaddingValues, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::*;
+use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::anim_ext::{
     AnimatedContent, AnimatedContentConfig, AnimatedVisibility, AnimatedVisibilityConfig,
     EnterTransition, ExitTransition,
@@ -19,7 +20,10 @@ use sages_core::{
 
 use super::layout::*;
 use crate::{
-    components::{avatar::avatar, core::icon_button},
+    components::{
+        avatar::avatar,
+        core::{empty_state, icon_button},
+    },
     l10n,
     request::Request,
     store::{Command, Store},
@@ -106,27 +110,31 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
         } else {
             theme().on_surface_variant
         }),
-        Column(Modifier::new().weight(1.0).gap(Dp(2.0))).child((
-            Text(d.display_name.clone())
-                .size(theme().typography.title_small)
-                .font_weight(FontWeight::MEDIUM),
+        Column(Modifier::new().weight(1.0)).child((
+            Text(if d.display_name.trim().is_empty() {
+                d.device_id.clone()
+            } else {
+                d.display_name.clone()
+            })
+            .size(theme().typography.title_small)
+            .font_weight(FontWeight::MEDIUM),
             Text(detail)
                 .size(theme().typography.body_small)
                 .color(theme().on_surface_variant),
             if d.is_own {
                 Box(Modifier::new()
-                    .background(theme().secondary_container)
+                    .background(theme().primary_container)
                     .clip_rounded(Dp(8.0))
                     .padding_values(PaddingValues {
-                        left: Dp(6.0),
-                        right: Dp(6.0),
+                        left: Dp(4.0),
+                        right: Dp(4.0),
                         top: Dp(2.0),
                         bottom: Dp(2.0),
                     }))
                 .child(
                     Text(l10n::text("this_device"))
                         .size(theme().typography.label_small)
-                        .color(theme().on_secondary_container),
+                        .color(theme().on_primary_container),
                 )
             } else {
                 Box(Modifier::new())
@@ -139,10 +147,10 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
                 .size(Sp(24.0))
                 .color(crate::theme::VERIFIED),
         );
-    } else if !d.is_own {
+    } else {
         let v = verify.clone();
         let id = d.device_id.clone();
-        line.push(Button(
+        line.push(FilledTonalButton(
             Modifier::new(),
             move || v(id.clone()),
             ButtonConfig::default(),
@@ -150,7 +158,15 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
         ));
     }
     let _ = s;
-    Surface(
+    Box(Modifier::new()
+        .fill_max_width()
+        .padding_values(PaddingValues {
+            left: Dp(16.0),
+            right: Dp(16.0),
+            top: Dp(4.0),
+            bottom: Dp(4.0),
+        }))
+    .child(Surface(
         SurfaceConfig {
             modifier: Modifier::new().fill_max_width(),
             color: if d.verified {
@@ -158,18 +174,18 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
             } else {
                 theme().surface_container
             },
-            shape_radius: Dp(16.0),
+            shape_radius: Dp(12.0),
             ..Default::default()
         },
         move || {
             Row(Modifier::new()
                 .fill_max_width()
-                .padding(Dp(14.0))
+                .padding(Dp(16.0))
                 .gap(Dp(12.0))
                 .align_items(AlignItems::CENTER))
             .with_children(line)
         },
-    )
+    ))
 }
 
 fn load_once<T: Send + 'static, F, Fut>(
@@ -252,7 +268,18 @@ fn devices_tab(
     let enter_state = remember_with_key("security:enter-key-dialog", DialogState::new);
     let enter_key = remember_with_key("security:enter-key-field", || signal(String::new()));
 
-    let mut items = vec![section("encryption")];
+    let mut items = vec![
+        Text(l10n::text("encryption"))
+            .size(theme().typography.title_small)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .color(theme().primary)
+            .modifier(Modifier::new().padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(16.0),
+                bottom: Dp(8.0),
+            })),
+    ];
     let rec = recovery.borrow().clone().unwrap_or(RecoveryState::Unknown);
     let current_device_verified = devices
         .borrow()
@@ -329,31 +356,52 @@ fn devices_tab(
             ),
         )),
     );
-    items.push(crate::components::core::list_item_divider());
+    items.push(HorizontalDivider(Default::default()));
 
     let checked = matches!(rec, RecoveryState::Enabled | RecoveryState::Incomplete);
+    let key_unknown = matches!(rec, RecoveryState::Unknown);
     let key_store = s.clone();
+    let toggle_key_storage: Rc<dyn Fn()> = {
+        let key_store = key_store.clone();
+        Rc::new(move || {
+            let _ = key_store
+                .commands
+                .send(Command::SessionJob(Box::new(move |c| {
+                    tokio::spawn(async move {
+                        if let Some(c) = c {
+                            let _ = c.set_key_backup_enabled(!checked).await;
+                        }
+                    });
+                })));
+        })
+    };
     items.push(ListItem(
         l10n::text("key_storage"),
         Some(l10n::text("key_storage_subtitle")),
         None,
         None,
-        Some(Switch(
-            checked,
-            move |v| {
-                let _ = key_store
-                    .commands
-                    .send(Command::SessionJob(Box::new(move |c| {
-                        tokio::spawn(async move {
-                            if let Some(c) = c {
-                                let _ = c.set_key_backup_enabled(v).await;
-                            }
-                        });
-                    })));
-            },
-            SwitchConfig::default(),
-        )),
-        None,
+        Some(if key_unknown {
+            CircularProgressIndicator(
+                None,
+                CircularProgressIndicatorConfig {
+                    size: Dp(20.0),
+                    ..Default::default()
+                },
+            )
+        } else {
+            SwitchIndicator(
+                checked,
+                SwitchConfig {
+                    enabled: true,
+                    ..Default::default()
+                },
+            )
+        }),
+        if key_unknown {
+            None
+        } else {
+            Some(toggle_key_storage)
+        },
         None,
         ListItemConfig {
             supporting_font_size: Some(theme().typography.body_small),
@@ -368,12 +416,15 @@ fn devices_tab(
                 .color(theme().error)
                 .modifier(Modifier::new().padding_values(PaddingValues {
                     left: Dp(16.0),
-                    ..PaddingValues::default()
+                    right: Dp(16.0),
+                    top: Dp(4.0),
+                    bottom: Dp(4.0),
                 })),
         );
     }
     let share_checked = s.share_history_on_invite();
     let share = s.clone();
+    items.push(HorizontalDivider(Default::default()));
     items.push(ListItem(
         l10n::text("share_history_on_invite"),
         Some(l10n::text(
@@ -394,7 +445,7 @@ fn devices_tab(
             ..Default::default()
         },
     ));
-    items.push(crate::components::core::list_item_divider());
+    items.push(HorizontalDivider(Default::default()));
     items.push(ListItem(
         l10n::text("qr_link_device"),
         Some(l10n::text("qr_link_device_subtitle")),
@@ -409,27 +460,50 @@ fn devices_tab(
             ..Default::default()
         },
     ));
-    items.push(crate::components::core::list_item_divider());
+    items.push(HorizontalDivider(Default::default()));
 
     let refresh_loaded = devices_loaded.clone();
     let refresh_failed = devices_failed.clone();
     items.push(
         Row(Modifier::new()
             .fill_max_width()
+            .padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+            })
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::SPACE_BETWEEN))
         .child((
-            section("your_devices"),
-            icon_button(Symbols::refresh, {
-                let r = load.clone();
-                let st = s.clone();
-                move || {
-                    refresh_loaded.set(false);
-                    refresh_failed.set(false);
-                    let (st, r) = (st.clone(), r.clone());
-                    r.start(&st, |c| async move { c.devices().await });
-                }
-            }),
+            Text(l10n::text("your_devices"))
+                .size(theme().typography.title_small)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .color(theme().primary),
+            if load.pending() {
+                Box(Modifier::new()
+                    .size(Dp(48.0), Dp(48.0))
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER))
+                .child(CircularProgressIndicator(
+                    None,
+                    CircularProgressIndicatorConfig {
+                        size: Dp(20.0),
+                        ..Default::default()
+                    },
+                ))
+            } else {
+                icon_button(Symbols::refresh, {
+                    let r = load.clone();
+                    let st = s.clone();
+                    move || {
+                        refresh_loaded.set(false);
+                        refresh_failed.set(false);
+                        let (st, r) = (st.clone(), r.clone());
+                        r.start(&st, |c| async move { c.devices().await });
+                    }
+                })
+            },
         )),
     );
 
@@ -449,26 +523,27 @@ fn devices_tab(
         }
     });
     let devices_list = devices.borrow();
-    if devices_list.is_empty() && !devices_failed.get() {
+    if devices_list.is_empty() && !devices_failed.get() && !load.pending() {
         items.push(
             Column(
                 Modifier::new()
                     .fill_max_width()
-                    .height(Dp(200.0))
-                    .align_items(AlignItems::CENTER)
-                    .justify_content(JustifyContent::CENTER)
-                    .gap(Dp(8.0)),
+                    .padding(Dp(16.0))
+                    .align_items(AlignItems::CENTER),
             )
             .child((
-                Icon(Symbols::devices)
+                Icon(Symbols::devices_other)
                     .size(Sp(64.0))
                     .color(theme().on_surface_variant.with_alpha_f32(0.6)),
+                Box(Modifier::new().height(Dp(16.0))),
                 Text(l10n::text("no_devices_found"))
                     .size(theme().typography.title_medium)
-                    .color(theme().on_surface_variant),
+                    .text_align(TextAlign::Center),
+                Box(Modifier::new().height(Dp(8.0))),
                 Text(l10n::text("try_refreshing"))
                     .size(theme().typography.body_medium)
-                    .color(theme().on_surface_variant),
+                    .color(theme().on_surface_variant)
+                    .text_align(TextAlign::Center),
             )),
         );
     }
@@ -637,7 +712,18 @@ fn devices_tab(
         }),
     );
     stacked(
-        scrolling("security:devices-scroll", rows(items)),
+        scrolling(
+            "security:devices-scroll",
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        bottom: Dp(16.0),
+                        ..PaddingValues::default()
+                    }),
+            )
+            .with_children(items),
+        ),
         ZStack(Modifier::new().fill_max_size()).child((key_dialog, enter_dialog, warning)),
     )
 }
@@ -667,12 +753,24 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     let Some(profile) = profile else {
         if failed.get() {
             let (f, l, r, st) = (failed.clone(), loaded.clone(), req.clone(), s.clone());
-            return error(l10n::text("failed_to_load"), move || {
-                f.set(false);
-                l.set(false);
-                let (st, r) = (st.clone(), r.clone());
-                r.start(&st, |c| async move { c.own_profile().await });
-            });
+            return empty_state(
+                Icon(Symbols::cloud_off)
+                    .size(Sp(64.0))
+                    .color(theme().on_surface_variant.with_alpha_f32(0.6)),
+                l10n::text("profile_load_failed"),
+                None,
+                Some(TextButton(
+                    Modifier::new(),
+                    move || {
+                        f.set(false);
+                        l.set(false);
+                        let (st, r) = (st.clone(), r.clone());
+                        r.start(&st, |c| async move { c.own_profile().await });
+                    },
+                    ButtonConfig::default(),
+                    || Text(l10n::text("retry")),
+                )),
+            );
         }
         return loading();
     };
@@ -707,6 +805,49 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     let status_dialog = remember_with_key("security:status-dialog", DialogState::new);
     let status_emoji = remember_with_key("security:status-emoji", || signal(String::new()));
     let status_text = remember_with_key("security:status-text", || signal(String::new()));
+    let avatar_replace = remember_with_key(format!("security:avatar-replace:{user}"), || {
+        signal(None::<Rc<(std::path::PathBuf, String)>>)
+    });
+    let avatar_remove =
+        remember_with_key(format!("security:avatar-remove:{user}"), || signal(false));
+    let can_fields = remember_with_key(format!("security:can-fields:{user}"), || signal(false));
+    let can_fields_req = remember_with_key(
+        format!("security:can-fields-req:{user}"),
+        Request::<bool>::new,
+    );
+    let can_fields_loaded = remember_with_key(format!("security:can-fields-loaded:{user}"), || {
+        Cell::new(false)
+    });
+    load_once(
+        &can_fields_loaded,
+        &failed,
+        &can_fields_req,
+        s,
+        |c| async move { c.can_set_profile_fields().await },
+    );
+    if let Some(Ok(value)) = can_fields_req.take() {
+        can_fields.set(*value);
+        can_fields_loaded.set(true);
+    }
+    let account_url_req = remember_with_key(
+        format!("security:account-url:{user}"),
+        Request::<Option<String>>::new,
+    );
+    let account_url_loaded =
+        remember_with_key(format!("security:account-url-loaded:{user}"), || {
+            Cell::new(false)
+        });
+    load_once(
+        &account_url_loaded,
+        &failed,
+        &account_url_req,
+        s,
+        |c| async move { c.account_management_url().await },
+    );
+    let account_url = match account_url_req.value() {
+        Some(Ok(url)) => url.clone(),
+        _ => None,
+    };
 
     let ignored = remember_with_key(
         format!("security:ignored:{user}"),
@@ -729,24 +870,101 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 .padding_values(PaddingValues {
                     left: Dp::ZERO,
                     right: Dp::ZERO,
-                    top: Dp(16.0),
+                    top: Dp(24.0),
                     bottom: Dp::ZERO,
                 })
                 .align_items(AlignItems::CENTER)
                 .gap(Dp(8.0)),
         )
         .child((
-            avatar(
-                s,
-                &name_text,
-                profile.avatar_url.as_deref(),
-                Dp(128.0),
-                theme().primary_container,
-                theme().on_primary_container,
-            ),
+            {
+                let avatar_name = if name_text.trim().is_empty() {
+                    user.clone()
+                } else {
+                    name_text.clone()
+                };
+                let preview_url = if avatar_remove.get() || avatar_replace.get().is_some() {
+                    None
+                } else {
+                    profile.avatar_url.as_deref()
+                };
+                let avatar_view = avatar(
+                    s,
+                    &avatar_name,
+                    preview_url,
+                    Dp(128.0),
+                    theme().primary_container,
+                    theme().on_primary_container,
+                );
+                let avatar_view = if let Some(url) = preview_url {
+                    let view_store = s.clone();
+                    let view_url = url.to_string();
+                    let view_name = avatar_name.clone();
+                    Box(Modifier::new().on_click(move || {
+                        view_store
+                            .avatar_viewer
+                            .set(Some((view_url.clone(), view_name.clone())));
+                    }))
+                    .child(avatar_view)
+                } else {
+                    avatar_view
+                };
+                if profile.can_change_avatar {
+                    let replace = avatar_replace.clone();
+                    let remove = avatar_remove.clone();
+                    Box(Modifier::new().size(Dp(128.0), Dp(128.0))).child((
+                        avatar_view,
+                        Box(Modifier::new()
+                            .fill_max_size()
+                            .align_items(AlignItems::END)
+                            .justify_content(JustifyContent::FLEX_END))
+                        .child(Box(Modifier::new()
+                            .size(Dp(40.0), Dp(40.0))
+                            .clip_rounded(Dp(20.0))
+                            .background(theme().primary)
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER)
+                            .indication(ripple(RippleConfig::default()))
+                            .clickable()
+                            .on_click(move || {
+                                let replace = replace.clone();
+                                let remove = remove.clone();
+                                crate::platform::pick_file(
+                                    "Images".into(),
+                                    &["png", "jpg", "jpeg", "webp", "gif"],
+                                    move |path| {
+                                        let mime = match path
+                                            .extension()
+                                            .and_then(|ext| ext.to_str())
+                                            .unwrap_or_default()
+                                            .to_ascii_lowercase()
+                                            .as_str()
+                                        {
+                                            "jpg" | "jpeg" => "image/jpeg",
+                                            "webp" => "image/webp",
+                                            "gif" => "image/gif",
+                                            _ => "image/png",
+                                        };
+                                        replace.set(Some(Rc::new((path, mime.to_owned()))));
+                                        remove.set(false);
+                                    },
+                                );
+                            })))
+                        .child(
+                            Icon(Symbols::photo_camera)
+                                .size(Sp(24.0))
+                                .color(theme().on_primary),
+                        ),
+                    ))
+                } else {
+                    avatar_view
+                }
+            },
             Text(user.clone())
                 .size(theme().typography.body_small)
-                .color(theme().on_surface_variant),
+                .color(theme().on_surface_variant)
+                .max_lines(1)
+                .overflow_ellipsize(),
         )),
         Box(Modifier::new()
             .fill_max_width()
@@ -765,12 +983,37 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             },
             OutlinedTextFieldConfig {
                 label: Some(l10n::text("profile_display_name")),
+                placeholder: Some(l10n::text("profile_display_name_placeholder")),
+                single_line: true,
                 enabled: profile.can_change_display_name,
                 ..Default::default()
             },
         )),
     ];
-    let save_enabled = name_text.trim() != profile.display_name.clone().unwrap_or_default().trim();
+    if profile.can_change_avatar && profile.avatar_url.is_some() {
+        let remove = avatar_remove.clone();
+        let replace = avatar_replace.clone();
+        items.push(ListItem(
+            l10n::text("profile_remove_photo"),
+            None,
+            None,
+            Some(
+                Icon(Symbols::delete)
+                    .size(Sp(24.0))
+                    .color(theme().on_surface_variant),
+            ),
+            None,
+            Some(Rc::new(move || {
+                remove.set(true);
+                replace.set(None);
+            })),
+            None,
+            Default::default(),
+        ));
+    }
+    let save_enabled = name_text.trim() != profile.display_name.clone().unwrap_or_default().trim()
+        || avatar_replace.get().is_some()
+        || avatar_remove.get();
     items.push(
         Box(Modifier::new()
             .fill_max_width()
@@ -780,25 +1023,51 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 top: Dp::ZERO,
                 bottom: Dp::ZERO,
             }))
-        .child(button(l10n::text("save"), save_enabled, {
-            let st = s.clone();
-            let (u, n) = (user.clone(), name.clone());
-            move || {
-                let value = if n.get().trim().is_empty() {
-                    None
-                } else {
-                    Some(n.get())
-                };
-                let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                    tokio::spawn(async move {
-                        if let Some(c) = c {
-                            let _ = c.set_display_name(value).await;
-                        }
-                    });
-                })));
-                let _ = u;
-            }
-        })),
+        .child(Button(
+            Modifier::new().fill_max_width(),
+            {
+                let st = s.clone();
+                let n = name.clone();
+                let replace = avatar_replace.clone();
+                let remove = avatar_remove.clone();
+                let loaded = loaded.clone();
+                move || {
+                    let value = if n.get().trim().is_empty() {
+                        None
+                    } else {
+                        Some(n.get())
+                    };
+                    let replace = replace.get();
+                    let remove = remove.get();
+                    let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
+                        tokio::spawn(async move {
+                            if let Some(c) = c {
+                                let _ = c.set_display_name(value).await;
+                                if remove {
+                                    let _ = c.remove_avatar().await;
+                                } else if let Some((path, mime)) = replace.as_deref() {
+                                    let path = path.clone();
+                                    let bytes =
+                                        tokio::task::spawn_blocking(move || std::fs::read(path))
+                                            .await;
+                                    if let Ok(Ok(bytes)) = bytes {
+                                        let _ = c.set_avatar(bytes, mime.clone()).await;
+                                    }
+                                }
+                            }
+                        });
+                    })));
+                    replace.set(None);
+                    remove.set(false);
+                    loaded.set(false);
+                }
+            },
+            ButtonConfig {
+                enabled: save_enabled,
+                ..Default::default()
+            },
+            || Text(l10n::text("save")),
+        )),
     );
     let status_snapshot = status.borrow().clone();
     let status_line = {
@@ -838,103 +1107,258 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         ));
     }
     status_trailing.push(IconButton(
-        Icon(Symbols::edit).size(Sp(20.0)),
+        Icon(Symbols::edit).size(Sp(24.0)),
         {
             let open = open_status.clone();
             move || open()
         },
         IconButtonConfig::default(),
     ));
-    items.push(ListItem(
-        status_line,
-        Some(l10n::text("profile_status")),
-        None,
-        Some(
-            Icon(Symbols::tag)
-                .size(Sp(24.0))
-                .color(theme().on_surface_variant),
-        ),
-        Some(Row(Modifier::new().gap(Dp(4.0))).with_children(status_trailing)),
-        Some(open_status),
-        None,
-        Default::default(),
-    ));
+    if can_fields.get() {
+        let status_set = !status_line.is_empty() && status_line != l10n::text("status_not_set");
+        let open_status = open_status.clone();
+        let mut headline_children = vec![
+            Text(status_line.clone())
+                .size(theme().typography.body_large)
+                .color(if status_set {
+                    theme().on_surface
+                } else {
+                    theme().on_surface_variant
+                })
+                .max_lines(1)
+                .overflow_ellipsize(),
+        ];
+        if profile.call_joined_ts_ms.is_some() {
+            headline_children.push(
+                Box(Modifier::new()
+                    .background(theme().primary.with_alpha_f32(0.12))
+                    .clip_rounded(Dp(8.0))
+                    .padding_values(PaddingValues {
+                        left: Dp(6.0),
+                        right: Dp(6.0),
+                        top: Dp(2.0),
+                        bottom: Dp(2.0),
+                    }))
+                .child(
+                    Text(l10n::text("in_call_chip"))
+                        .size(theme().typography.label_small)
+                        .color(theme().primary),
+                ),
+            );
+        }
+        let trailing_row = status_trailing;
+        items.push(
+            Row(Modifier::new()
+                .fill_max_width()
+                .min_height(Dp(72.0))
+                .padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    right: Dp(16.0),
+                    top: Dp(8.0),
+                    bottom: Dp(8.0),
+                })
+                .align_items(AlignItems::CENTER)
+                .indication(ripple(RippleConfig::default()))
+                .clickable()
+                .on_click(move || open_status()))
+            .child((
+                Box(Modifier::new().padding_values(PaddingValues {
+                    right: Dp(12.0),
+                    ..PaddingValues::default()
+                }))
+                .child(
+                    Icon(Symbols::tag)
+                        .size(Sp(24.0))
+                        .color(theme().on_surface_variant),
+                ),
+                Column(
+                    Modifier::new()
+                        .weight(1.0)
+                        .justify_content(JustifyContent::CENTER),
+                )
+                .child((
+                    Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0)))
+                        .with_children(headline_children),
+                    Text(l10n::text("profile_status"))
+                        .size(theme().typography.body_medium)
+                        .color(theme().on_surface_variant),
+                )),
+                Box(Modifier::new().padding_values(PaddingValues {
+                    left: Dp(12.0),
+                    ..PaddingValues::default()
+                }))
+                .child(
+                    Row(Modifier::new().align_items(AlignItems::CENTER))
+                        .with_children(trailing_row),
+                ),
+            )),
+        );
+    }
     let open_field_dialog = field_dialog.clone();
+    if can_fields.get() {
+        items.push(
+            Row(Modifier::new()
+                .fill_max_width()
+                .padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    right: Dp(16.0),
+                    ..PaddingValues::default()
+                })
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::SPACE_BETWEEN))
+            .child((
+                Text(l10n::text("profile_fields"))
+                    .size(theme().typography.title_small)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .color(theme().primary),
+                TextButton(
+                    Modifier::new(),
+                    move || open_field_dialog.show(),
+                    ButtonConfig::default(),
+                    || {
+                        Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER))
+                            .child((Icon(Symbols::add).size(Sp(18.0)), Text(l10n::text("add"))))
+                    },
+                ),
+            )),
+        );
+        if let Some(Ok(list)) = fields.value() {
+            for f in list.iter() {
+                let (n, v) = (f.name.clone(), f.value.clone());
+                let (name, value, dialog, editing) = (
+                    field_name.clone(),
+                    field_value.clone(),
+                    field_dialog.clone(),
+                    editing_field.clone(),
+                );
+                items.push(ListItem(
+                    if f.name == "m.tz" {
+                        l10n::text("time_zone")
+                    } else {
+                        f.name.clone()
+                    },
+                    Some(f.value.clone()),
+                    None,
+                    None,
+                    Some(
+                        Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(vec![
+                            IconButton(
+                                Icon(Symbols::edit).size(Sp(24.0)),
+                                move || {
+                                    name.set(n.clone());
+                                    value.set(v.clone());
+                                    editing.set(true);
+                                    dialog.show();
+                                },
+                                IconButtonConfig::default(),
+                            ),
+                            IconButton(
+                                Icon(Symbols::delete).size(Sp(24.0)),
+                                {
+                                    let st = s.clone();
+                                    let loaded = fields_loaded.clone();
+                                    let field_name = n.clone();
+                                    move || {
+                                        let _ = st.commands.send(Command::SessionJob(Box::new(
+                                            move |c| {
+                                                tokio::spawn(async move {
+                                                    if let Some(c) = c {
+                                                        let _ = c
+                                                            .delete_profile_field(field_name)
+                                                            .await;
+                                                    }
+                                                });
+                                            },
+                                        )));
+                                        loaded.set(false);
+                                    }
+                                },
+                                IconButtonConfig::default(),
+                            ),
+                        ]),
+                    ),
+                    None,
+                    None,
+                    ListItemConfig {
+                        supporting_max_lines: Some(2),
+                        supporting_ellipsis: true,
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+    }
     items.push(
-        Row(Modifier::new()
-            .fill_max_width()
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::SPACE_BETWEEN))
-        .child((
-            section("profile_fields"),
-            TextButton(
-                Modifier::new(),
-                move || open_field_dialog.show(),
-                ButtonConfig::default(),
-                || Text(format!("+ {}", l10n::text("add"))),
+        Column(Modifier::new().fill_max_width()).child((
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(PaddingValues {
+                    top: Dp(8.0),
+                    bottom: Dp(8.0),
+                    ..PaddingValues::default()
+                }))
+            .child(HorizontalDivider(Default::default())),
+            ListItem(
+                l10n::text("change_password"),
+                Some(l10n::text("change_password_description")),
+                None,
+                Some(Icon(Symbols::lock).size(Sp(24.0))),
+                None,
+                Some(Rc::new(move || password_dialog.show())),
+                None,
+                Default::default(),
             ),
         )),
     );
-    if let Some(Ok(list)) = fields.value() {
-        for f in list.iter() {
-            let (n, v) = (f.name.clone(), f.value.clone());
-            let (name, value, dialog, editing) = (
-                field_name.clone(),
-                field_value.clone(),
-                field_dialog.clone(),
-                editing_field.clone(),
-            );
-            items.push(ListItem(
-                if f.name == "m.tz" {
-                    l10n::text("time_zone")
-                } else {
-                    f.name.clone()
-                },
-                Some(f.value.clone()),
-                None,
-                None,
-                Some(IconButton(
-                    Icon(Symbols::edit).size(Sp(20.0)),
-                    move || {
-                        name.set(n.clone());
-                        value.set(v.clone());
-                        editing.set(true);
-                        dialog.show();
-                    },
-                    IconButtonConfig::default(),
-                )),
-                None,
-                None,
-                ListItemConfig {
-                    supporting_max_lines: Some(2),
-                    supporting_ellipsis: true,
-                    ..Default::default()
-                },
-            ));
-        }
+    if let Some(url) = account_url.filter(|url| !url.is_empty()) {
+        items.push(ListItem(
+            l10n::text("manage_account"),
+            None,
+            None,
+            Some(
+                Icon(Symbols::open_in_new)
+                    .size(Sp(24.0))
+                    .color(theme().on_surface_variant),
+            ),
+            None,
+            Some(Rc::new(move || {
+                let _ = crate::platform::open_url(&url);
+            })),
+            None,
+            Default::default(),
+        ));
     }
-    items.push(ListItem(
-        l10n::text("change_password"),
-        Some(l10n::text("change_password_description")),
-        None,
-        Some(Icon(Symbols::lock).size(Sp(24.0))),
-        None,
-        Some(Rc::new(move || password_dialog.show())),
-        None,
-        Default::default(),
-    ));
-    items.push(section("ignored_users"));
+    items.push(
+        Text(l10n::text("ignored_users"))
+            .size(theme().typography.title_small)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .color(theme().primary)
+            .modifier(Modifier::new().padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(16.0),
+                ..PaddingValues::default()
+            })),
+    );
     if let Some(Ok(list)) = ignored.value() {
         if list.is_empty() {
             items.push(
-                Text(l10n::text("no_ignored_users"))
-                    .size(theme().typography.body_medium)
-                    .modifier(Modifier::new().padding_values(PaddingValues {
-                        left: Dp(16.0),
-                        right: Dp(16.0),
-                        top: Dp::ZERO,
-                        bottom: Dp::ZERO,
-                    })),
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding_values(PaddingValues {
+                            left: Dp(16.0),
+                            right: Dp(16.0),
+                            ..PaddingValues::default()
+                        })
+                        .gap(Dp(4.0)),
+                )
+                .child((
+                    Text(l10n::text("no_ignored_users")).size(theme().typography.body_medium),
+                    Text(l10n::text("ignored_users_subtitle"))
+                        .size(theme().typography.body_small)
+                        .color(theme().on_surface_variant),
+                )),
             );
         }
         for id in list.iter() {
@@ -1184,8 +1608,11 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             Column(
                 Modifier::new()
                     .fill_max_width()
-                    .padding(Dp(12.0))
-                    .gap(Dp(8.0)),
+                    .padding_values(PaddingValues {
+                        bottom: Dp(16.0),
+                        ..PaddingValues::default()
+                    })
+                    .gap(Dp(12.0)),
             )
             .with_children(items),
         ),
@@ -1464,6 +1891,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
         },
     );
     let mut overlays = vec![
+        crate::components::avatar::avatar_viewer_overlay(store.clone()),
         verify_dialog,
         crate::components::password_change::dialog(store.clone(), password_dialog),
         crate::components::account_switcher::account_switcher_sheet(

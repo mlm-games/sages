@@ -186,10 +186,17 @@ fn preference(
                         .and_then(|index| labels(row).get(index).cloned())
                         .unwrap_or_else(|| "Unknown".to_string()),
                 ),
-                SettingControl::MultiDropdown => Some(if networks.is_empty() {
-                    "(not set)".to_string()
-                } else {
-                    networks.join(", ")
+                SettingControl::MultiDropdown => Some({
+                    let ordered: Vec<&str> = NETWORKS
+                        .iter()
+                        .copied()
+                        .filter(|network| networks.iter().any(|value| value == network))
+                        .collect();
+                    if ordered.is_empty() {
+                        "(not set)".to_string()
+                    } else {
+                        ordered.join(", ")
+                    }
                 }),
                 _ => Some(if text.trim().is_empty() {
                     "(empty)".to_string()
