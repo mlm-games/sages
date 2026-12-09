@@ -15,13 +15,11 @@ impl RoomLink {
     }
 }
 
-#[cfg(target_os = "android")]
 pub enum MatrixLink {
     Room(RoomLink),
     User(String),
 }
 
-#[cfg(target_os = "android")]
 pub fn parse(raw: &str) -> Option<MatrixLink> {
     use ruma_common::matrix_uri::MatrixId;
     use ruma_common::{MatrixToUri, MatrixUri, OwnedEventId, OwnedRoomOrAliasId};

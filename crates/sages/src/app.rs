@@ -182,7 +182,6 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::CallStarted { attempt, result } => store.call_started(attempt, result),
             #[cfg(feature = "calls")]
             Event::CallEnded(attempt) => store.call_ended(attempt),
-            #[cfg(target_os = "android")]
             Event::MatrixLinkReady { link, joined } => {
                 if let Some(room_id) = joined {
                     store.open_room(&room_id, link.event_id);

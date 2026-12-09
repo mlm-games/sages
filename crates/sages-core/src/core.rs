@@ -4775,7 +4775,6 @@ impl CoreClient {
         Ok(None)
     }
 
-    #[cfg(target_os = "android")]
     pub fn has_joined_room(&self, id: &str) -> bool {
         OwnedRoomId::try_from(id)
             .ok()

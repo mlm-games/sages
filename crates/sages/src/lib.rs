@@ -25,8 +25,25 @@ mod theme;
 pub fn desktop_main() {
     sages_core::init_tracing();
     let store = initialize();
+    let pending_link = std::rc::Rc::new(std::cell::RefCell::new(
+        std::env::args()
+            .skip(1)
+            .find_map(|arg| matrix_links::parse(&arg)),
+    ));
+    let pending_link2 = pending_link.clone();
+    let store2 = store.clone();
     repose_platform::run_desktop_app_with_config(
-        move |_sched, _rc| app::root_view(store.clone(), _rc),
+        move |_sched, _rc| {
+            let link_can_open = matches!(store2.nav.get().first(), Some(store::Route::Rooms))
+                && !store2.adding_account.get();
+            if link_can_open
+                && let Some(link) = pending_link2.borrow_mut().take()
+            {
+                log::info!("received desktop Matrix link");
+                let _ = store2.commands.send(store::Command::OpenMatrixLink(link));
+            }
+            app::root_view(store.clone(), _rc)
+        },
         repose_platform::AppConfig {
             window_title: "Sages".into(),
             window_size: (800, 600),

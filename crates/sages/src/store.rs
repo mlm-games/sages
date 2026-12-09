@@ -190,7 +190,6 @@ pub enum Command {
         room_id: String,
         event_id: String,
     },
-    #[cfg(target_os = "android")]
     OpenMatrixLink(crate::matrix_links::MatrixLink),
     Verify {
         user: String,
@@ -635,7 +634,6 @@ pub enum Event {
     },
     #[cfg(feature = "calls")]
     CallEnded(u64),
-    #[cfg(target_os = "android")]
     MatrixLinkReady {
         link: crate::matrix_links::RoomLink,
         joined: Option<String>,
@@ -3800,7 +3798,6 @@ async fn background(
                     });
                 }
             }
-            #[cfg(target_os = "android")]
             Command::OpenMatrixLink(link) => {
                 use crate::matrix_links::{MatrixLink, RoomLink};
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
