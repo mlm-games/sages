@@ -538,12 +538,16 @@ pub fn room_list_item(
             }
         }
     }
-    let name_row =
-        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).with_children(name_row);
+    let name_row = Row(Modifier::new()
+        .fill_max_width()
+        .align_items(AlignItems::CENTER)
+        .gap(Dp(4.0)))
+    .with_children(name_row);
 
     let preview = latest_preview(entry);
     let preview_line: View = if let Some(draft) = draft {
         Row(Modifier::new()
+            .fill_max_width()
             .align_items(AlignItems::CENTER)
             .gap(Dp(4.0))
             .min_width(Dp(0.0)))
@@ -593,6 +597,7 @@ pub fn room_list_item(
                 .modifier(Modifier::new().weight(1.0)),
         );
         Row(Modifier::new()
+            .fill_max_width()
             .align_items(AlignItems::CENTER)
             .gap(Dp(4.0))
             .min_width(Dp(0.0)))
