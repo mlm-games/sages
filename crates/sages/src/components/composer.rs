@@ -993,6 +993,8 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     } else {
         settings.composer_max_lines_unfocused
     };
+    let draftable = thread_root.is_none();
+    let draft_room = room_id.clone();
     let field = OutlinedTextFieldState(
         Modifier::new()
             .max_height(Dp((32.0 + lines.max(1) as f32 * 24.0).max(56.0)))
@@ -1003,6 +1005,12 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         input,
         move |value| {
             send_typing(!value.trim().is_empty());
+            if draftable
+                && text_store.editing.get().is_none()
+                && text_store.scheduled_edit.get().is_none()
+            {
+                text_store.save_room_draft(&draft_room, &value);
+            }
             text_store.message_text.set(value);
         },
         OutlinedTextFieldConfig {

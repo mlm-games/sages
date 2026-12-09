@@ -735,6 +735,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::SlashLeftRoom => store.pop_route(),
             Event::AppWentToBackground(at) => {
                 store.app_in_background.set(true);
+                store.persist_room_drafts();
                 let settings = store.settings.get();
                 log::info!(
                     "app backgrounded (lock enabled={}, available={})",

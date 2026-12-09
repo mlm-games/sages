@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1329,6 +1331,7 @@ pub struct Store {
     pub active_room: Signal<Option<String>>,
     pub active_room_name: Signal<String>,
     pub message_text: Signal<String>,
+    room_drafts: RefCell<HashMap<String, String>>,
     pub scheduled_edit: Signal<Option<crate::components::scheduled::Entry>>,
     pub scheduled_pending: Signal<std::collections::HashSet<String>>,
     pub total_unread: Signal<u64>,
@@ -1491,7 +1494,7 @@ impl Store {
             events: evt_rx,
             nav: signal(Vec::new()),
             booting: signal(booting),
-            settings: signal(settings),
+            settings: signal(settings.clone()),
             homeserver: signal(restore_default_homeserver(&accounts_file)),
             username: signal(String::new()),
             password: signal(String::new()),
@@ -1542,6 +1545,7 @@ impl Store {
             active_room: signal(None),
             active_room_name: signal(String::new()),
             message_text: signal(String::new()),
+            room_drafts: RefCell::new(serde_json::from_str(&settings.room_drafts_json).unwrap_or_default()),
             scheduled_edit: signal(None),
             scheduled_pending: signal(std::collections::HashSet::new()),
             total_unread: signal(0),
@@ -2172,6 +2176,34 @@ impl Store {
         self.submit_composer(room_id, None);
     }
 
+    pub fn save_room_draft(&self, room_id: &str, text: &str) {
+        if room_id.is_empty() {
+            return;
+        }
+        let mut drafts = self.room_drafts.borrow_mut();
+        let trimmed = text.trim_end();
+        if trimmed.trim().is_empty() {
+            drafts.remove(room_id);
+        } else {
+            drafts.insert(room_id.to_string(), trimmed.to_string());
+        }
+    }
+
+    fn room_draft(&self, room_id: &str) -> String {
+        self.room_drafts
+            .borrow()
+            .get(room_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn persist_room_drafts(&self) {
+        let encoded = crate::drafts::encode_room_drafts(&self.room_drafts.borrow());
+        if self.settings.get().room_drafts_json != encoded {
+            self.update_settings(|settings| settings.room_drafts_json = encoded);
+        }
+    }
+
     fn submit_composer(&self, room_id: &str, thread_root: Option<&str>) {
         let draft = self.message_text.get();
         if self.editing.get().is_none()
@@ -2245,6 +2277,10 @@ impl Store {
         self.reply_to.set(None);
         self.attachments.set(Vec::new());
         self.message_text.set(String::new());
+        if thread_root.is_none() {
+            self.save_room_draft(room_id, "");
+            self.persist_room_drafts();
+        }
     }
 
     pub fn share_live_location(&self, room_id: String, duration_minutes: u32) {
@@ -2638,6 +2674,7 @@ impl Store {
         self.thread_live_messages.set(Vec::new());
         self.thread_loading.set(true);
         self.thread_next_batch.set(None);
+        self.persist_room_drafts();
         self.message_text.set(String::new());
         self.scheduled_edit.set(None);
         self.reply_to.set(None);
@@ -2699,7 +2736,8 @@ impl Store {
             self.mark_room_read(&previous);
         }
         self.active_room_name.set(name.to_owned());
-        self.message_text.set(String::new());
+        self.persist_room_drafts();
+        self.message_text.set(self.room_draft(room_id));
         self.scheduled_edit.set(None);
         self.viewer_event_id.set(None);
         self.sticker_picker_open.set(false);
