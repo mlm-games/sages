@@ -384,10 +384,11 @@ pub fn search_screen(store: Rc<Store>) -> View {
             items.push(
                 Row(Modifier::new()
                     .fill_max_width()
+                    .padding_values(crate::components::core::pad_hv(Dp(16.0), Dp(8.0)))
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::SPACE_BETWEEN))
                 .child((
-                    super::layout::section("recent_searches"),
+                    Text(l10n::text("recent_searches")).size(theme().typography.title_small),
                     repose_material::material3::TextButton(
                         Modifier::new(),
                         move || clear.clear_search_history(),

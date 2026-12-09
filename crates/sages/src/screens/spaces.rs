@@ -66,7 +66,11 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
         .collect();
     let invited_count = invited.len();
     if invited_count > 0 {
-        items.push(section("invites"));
+        items.push(crate::components::core::section_header(
+            l10n::text("invites"),
+            Some(invited_count),
+            Some(Icon(Symbols::mail).size(Sp(16.0)).color(theme().primary)),
+        ));
         for space in invited {
             let id = space.room_id.clone();
             let name = space.name.clone();

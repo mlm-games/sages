@@ -2,8 +2,8 @@ use repose_core::dnd::{DragDropModifierExt, DroppedFiles};
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
-    DialogState, ExtendedFAB, FABConfig, Scaffold, ScaffoldConfig, SheetState, TextButton,
-    TopAppBar, TopAppBarConfig,
+    DialogState, ExtendedFAB, FABConfig, LoadingIndicator, Scaffold, ScaffoldConfig, SheetState,
+    TextButton, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
@@ -276,7 +276,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                 .gap(Dp(16.0)),
         )
         .child((
-            super::layout::loading(),
+            LoadingIndicator(None, Default::default()),
             Text(l10n::text("loading_thread"))
                 .size(theme().typography.body_medium)
                 .color(theme().on_surface_variant),

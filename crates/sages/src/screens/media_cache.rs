@@ -259,21 +259,26 @@ fn share_bar(bytes: u64, total: u64) -> View {
     let fraction = if total == 0 {
         0.0
     } else {
-        bytes as f32 / total as f32
+        (bytes as f32 / total as f32).clamp(0.0, 1.0)
     };
     Box(Modifier::new()
         .fill_max_width()
-        .height(Dp(6.0))
-        .clip_rounded(Dp(3.0))
-        .background(theme().surface_container_highest))
+        .height(Dp(4.0))
+        .clip_rounded(Dp(2.0))
+        .background(theme().surface_variant))
     .child(Box(Modifier::new()
+        .fill_max_width_frac(fraction)
         .fill_max_height()
-        .width(Dp((fraction * 100.0).max(0.5).min(100.0)))
-        .clip_rounded(Dp(3.0))
+        .clip_rounded(Dp(2.0))
         .background(theme().primary)))
 }
 
-fn summary_card(total: u64, limit: u64, overview: Option<sages_core::MediaCacheOverview>) -> View {
+fn summary_card(
+    total: u64,
+    limit: u64,
+    overview: Option<sages_core::MediaCacheOverview>,
+    loading: bool,
+) -> View {
     let used = format::format_bytes(total);
     let known = overview
         .as_ref()
@@ -306,7 +311,12 @@ fn summary_card(total: u64, limit: u64, overview: Option<sages_core::MediaCacheO
             ..Default::default()
         },
         move || {
-            let mut children: Vec<View> = vec![
+            let mut children: Vec<View> = vec![if loading {
+                ZStack(Modifier::new().size(Dp(180.0), Dp(180.0))).child(
+                    Center(Modifier::new().fill_max_size())
+                        .child(CircularWavyProgressIndicator(None, Default::default())),
+                )
+            } else {
                 ZStack(Modifier::new().size(Dp(180.0), Dp(180.0))).child((
                     Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
                         Some(ratio),
@@ -331,8 +341,8 @@ fn summary_card(total: u64, limit: u64, overview: Option<sages_core::MediaCacheO
                             ),
                         ),
                     ),
-                )),
-            ];
+                ))
+            }];
             if let Some(overview) = &overview {
                 let mut stats: Vec<(String, String)> = Vec::new();
                 if let Some(bytes) = overview.store_bytes {
@@ -488,6 +498,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
         total,
         cache_limit.get() * 1024 * 1024,
         overview,
+        is_loading,
     )];
 
     let mut types: Vec<(String, u64, usize)> = Vec::new();
