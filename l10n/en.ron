@@ -946,6 +946,7 @@
         "recent": "Recent",
         "recent_searches": "Recent searches",
         "reconnecting": "Reconnecting...",
+        "record_audio_permission_denied": "Microphone permission denied",
         "record_voice": "Record voice",
         "recover": "Recover",
         "recovery": "Recovery",

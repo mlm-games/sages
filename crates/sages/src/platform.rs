@@ -112,6 +112,16 @@ pub fn request_notification_permission() -> bool {
     true
 }
 
+#[cfg(not(target_os = "android"))]
+pub fn record_audio_granted() -> bool {
+    true
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn request_record_audio_permission() -> bool {
+    true
+}
+
 #[cfg(target_arch = "wasm32")]
 pub fn request_notification_permission() -> bool {
     false

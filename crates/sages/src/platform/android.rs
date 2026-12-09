@@ -206,10 +206,18 @@ pub fn network_kind() -> &'static str {
         }
         let caps_class = env.find_class(jni_str!("android/net/NetworkCapabilities"))?;
         let not_metered = env
-            .get_static_field(&caps_class, jni_str!("NET_CAPABILITY_NOT_METERED"), jni_sig!("I"))?
+            .get_static_field(
+                &caps_class,
+                jni_str!("NET_CAPABILITY_NOT_METERED"),
+                jni_sig!("I"),
+            )?
             .i()?;
         let not_roaming = env
-            .get_static_field(&caps_class, jni_str!("NET_CAPABILITY_NOT_ROAMING"), jni_sig!("I"))?
+            .get_static_field(
+                &caps_class,
+                jni_str!("NET_CAPABILITY_NOT_ROAMING"),
+                jni_sig!("I"),
+            )?
             .i()?;
         let mut has = |capability: i32| -> jni::errors::Result<bool> {
             Ok(env
@@ -260,7 +268,11 @@ pub fn unified_push_endpoint() -> Option<String> {
 pub fn device_model() -> String {
     with_context(|env, _application| {
         let build_class = env.find_class(jni_str!("android/os/Build"))?;
-        let model = env.get_static_field(&build_class, jni_str!("MODEL"), jni_sig!("Ljava/lang/String;"))?;
+        let model = env.get_static_field(
+            &build_class,
+            jni_str!("MODEL"),
+            jni_sig!("Ljava/lang/String;"),
+        )?;
         let model = unsafe { jni::objects::JString::from_raw(env, model.l()?.as_raw()) };
         Ok(String::from(env.get_string(&model)?))
     })
@@ -299,6 +311,14 @@ pub fn notifications_granted() -> bool {
 
 pub fn request_notification_permission() -> bool {
     rlobkit_dialogs::request_notification_permission_blocking().unwrap_or(false)
+}
+
+pub fn record_audio_granted() -> bool {
+    rlobkit_dialogs::has_record_audio_permission()
+}
+
+pub fn request_record_audio_permission() -> bool {
+    rlobkit_dialogs::request_record_audio_permission_blocking().unwrap_or(false)
 }
 
 pub fn open_url(url: &str) -> std::io::Result<()> {

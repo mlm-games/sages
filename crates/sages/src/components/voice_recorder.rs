@@ -1,20 +1,26 @@
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     num::{NonZeroU16, NonZeroU32},
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant},
 };
 
-use cpal::{
-    FromSample, Sample, SampleFormat, SizedSample,
-    traits::{DeviceTrait, HostTrait, StreamTrait},
-};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use repose_core::{FontWeight, Role, Semantics, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
 use repose_ui::*;
 
-use crate::{app::show_snackbar, l10n, request::Request, store::Store, symbols::Symbols};
+use crate::{
+    app::show_snackbar,
+    l10n,
+    request::Request,
+    store::{Command, Store},
+    symbols::Symbols,
+};
 
 const MAX_SECONDS: usize = 5 * 60;
 
@@ -26,9 +32,19 @@ struct Samples {
 }
 
 struct Capture {
-    stream: cpal::Stream,
     data: Arc<Mutex<Samples>>,
     rate: u32,
+    stop: Arc<AtomicBool>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Capture {
+    fn shutdown(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
 }
 
 struct Recording {
@@ -70,6 +86,8 @@ pub(super) struct Recorder {
     finished: RefCell<Option<Rc<Recording>>>,
     playback: RefCell<Option<(rodio::Player, rodio::MixerDeviceSink)>>,
     upload: Request<()>,
+    commands: RefCell<Option<crossbeam_channel::Sender<Command>>>,
+    permission_retry_seq: Cell<u64>,
 }
 
 pub(super) fn remember_recorder(room: &str, thread: Option<&str>) -> Rc<Recorder> {
@@ -80,7 +98,27 @@ pub(super) fn remember_recorder(room: &str, thread: Option<&str>) -> Rc<Recorder
 }
 
 impl Recorder {
+    pub(super) fn set_commands(&self, commands: crossbeam_channel::Sender<Command>) {
+        *self.commands.borrow_mut() = Some(commands);
+    }
+
+    pub(super) fn maybe_retry_after_permission(&self, seq: u64) {
+        if seq > self.permission_retry_seq.get() {
+            self.permission_retry_seq.set(seq);
+            if self.capture.borrow().is_none() && self.finished.borrow().is_none() {
+                self.start();
+            }
+        }
+    }
+
     fn start(&self) {
+        #[cfg(target_os = "android")]
+        if !crate::platform::record_audio_granted() {
+            if let Some(tx) = self.commands.borrow().clone() {
+                let _ = tx.send(Command::RequestRecordAudioPermission);
+            }
+            return;
+        }
         match Capture::start() {
             Ok(capture) => {
                 self.playback.borrow_mut().take();
@@ -94,8 +132,9 @@ impl Recorder {
 
     fn stop(&self) {
         let capture = self.capture.borrow_mut().take();
-        if let Some(Capture { stream, data, rate }) = capture {
-            drop(stream);
+        if let Some(mut capture) = capture {
+            capture.shutdown();
+            let Capture { data, rate, .. } = capture;
             let mut data = data.lock().unwrap_or_else(|error| error.into_inner());
             if data.pcm.is_empty() {
                 show_snackbar(l10n::text("voice_message_upload_failed"));
@@ -152,7 +191,9 @@ impl Recorder {
             )
         };
         if let Some(error) = error {
-            self.capture.borrow_mut().take();
+            if let Some(mut capture) = self.capture.borrow_mut().take() {
+                capture.shutdown();
+            }
             show_snackbar(error);
             return None;
         }
@@ -179,7 +220,9 @@ impl Recorder {
                     theme().error,
                     true,
                     move || {
-                        cancel.capture.borrow_mut().take();
+                        if let Some(mut capture) = cancel.capture.borrow_mut().take() {
+                            capture.shutdown();
+                        }
                         repose_core::request_frame();
                     },
                 ),
@@ -365,77 +408,78 @@ impl Capture {
         let supported = device
             .default_input_config()
             .map_err(|error| error.to_string())?;
-        let format = supported.sample_format();
         let config = supported.config();
         let data = Arc::new(Mutex::new(Samples::default()));
-        let stream = match format {
-            SampleFormat::F32 => input::<f32>(&device, &config, &data),
-            SampleFormat::I16 => input::<i16>(&device, &config, &data),
-            SampleFormat::U16 => input::<u16>(&device, &config, &data),
-            SampleFormat::I32 => input::<i32>(&device, &config, &data),
-            _ => return Err(format!("Unsupported audio input format: {format}")),
-        }
-        .map_err(|error| error.to_string())?;
-        stream.play().map_err(|error| error.to_string())?;
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread_data = data.clone();
+        let thread_stop = stop.clone();
+        let rate = config.sample_rate;
+        let channels = usize::from(config.channels).max(1);
+        let handle = std::thread::spawn(move || {
+            let samples = thread_data.clone();
+            let errors = thread_data.clone();
+            let mut last_frame = Instant::now();
+            let stream = device.build_input_stream(
+                config,
+                move |values: &[f32], _| {
+                    let mut samples = samples.lock().unwrap_or_else(|error| error.into_inner());
+                    let cap = rate as usize * MAX_SECONDS;
+                    let count = cap.saturating_sub(samples.pcm.len());
+                    if count == 0 {
+                        return;
+                    }
+                    let mut power = 0.0;
+                    let mut length = 0;
+                    for frame in values.chunks_exact(channels).take(count) {
+                        let mono: f32 = frame.iter().sum::<f32>() / channels as f32;
+                        samples.pcm.push((mono.clamp(-1.0, 1.0) * 32767.0) as i16);
+                        power += mono * mono;
+                        length += 1;
+                    }
+                    if length != 0 {
+                        samples.peaks.push((power / length as f32).sqrt().min(1.0));
+                    }
+                    if last_frame.elapsed() >= Duration::from_millis(75)
+                        || samples.pcm.len() == cap
+                    {
+                        last_frame = Instant::now();
+                        repose_platform::wake_event_loop();
+                    }
+                },
+                move |error| {
+                    errors
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .error = Some(error.to_string());
+                    repose_platform::wake_event_loop();
+                },
+                None,
+            );
+            match stream {
+                Ok(stream) => {
+                    if let Err(error) = stream.play() {
+                        if let Ok(mut guard) = thread_data.lock() {
+                            guard.error = Some(error.to_string());
+                        }
+                    }
+                    while !thread_stop.load(Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+                Err(error) => {
+                    if let Ok(mut guard) = thread_data.lock() {
+                        guard.error = Some(error.to_string());
+                    }
+                }
+            }
+        });
         Ok(Self {
-            stream,
             data,
-            rate: config.sample_rate,
+            rate,
+            stop,
+            handle: Some(handle),
         })
     }
-}
-
-fn input<T: SizedSample>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    data: &Arc<Mutex<Samples>>,
-) -> Result<cpal::Stream, cpal::BuildStreamError>
-where
-    f32: FromSample<T>,
-{
-    let (samples, errors) = (data.clone(), data.clone());
-    let rate = config.sample_rate as usize;
-    let channels = usize::from(config.channels);
-    let mut last_frame = Instant::now();
-    device.build_input_stream(
-        config,
-        move |values: &[T], _| {
-            let mut samples = samples.lock().unwrap_or_else(|error| error.into_inner());
-            let cap = rate * MAX_SECONDS;
-            let count = cap.saturating_sub(samples.pcm.len());
-            if count == 0 {
-                return;
-            }
-            let mut power = 0.0;
-            let mut length = 0;
-            for frame in values.chunks_exact(channels).take(count) {
-                let mono = frame
-                    .iter()
-                    .copied()
-                    .map(Sample::to_sample::<f32>)
-                    .sum::<f32>()
-                    / channels as f32;
-                samples.pcm.push((mono.clamp(-1.0, 1.0) * 32767.0) as i16);
-                power += mono * mono;
-                length += 1;
-            }
-            if length != 0 {
-                samples.peaks.push((power / length as f32).sqrt().min(1.0));
-            }
-            if last_frame.elapsed() >= Duration::from_millis(75) || samples.pcm.len() == cap {
-                last_frame = Instant::now();
-                repose_platform::wake_event_loop();
-            }
-        },
-        move |error| {
-            errors
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .error = Some(error.to_string());
-            repose_platform::wake_event_loop();
-        },
-        None,
-    )
 }
 
 fn voice_button(

@@ -713,7 +713,9 @@ pub fn attachment_sheet(
             "picker_poll_sub",
             move || {
                 poll_sheet.dismiss();
-                poll_store.poll_editor.set(Some(super::poll::PollEditor::Create));
+                poll_store
+                    .poll_editor
+                    .set(Some(super::poll::PollEditor::Create));
             },
         ));
         attachment_actions.push(picker_option(
@@ -781,6 +783,8 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let scheduling = thread_root.is_none() && scheduled::pending(&store, &room_id);
     let upload_busy = store.attachment_busy.get();
     let recorder = super::voice_recorder::remember_recorder(&room_id, thread_root.as_deref());
+    recorder.set_commands(store.commands.clone());
+    recorder.maybe_retry_after_permission(store.record_audio_permission_seq.get());
     if let Some(view) = recorder.bar(&store) {
         return view;
     }
@@ -809,8 +813,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         format!("composer:focused:{room_id}:{thread_root:?}"),
         || Cell::new(false),
     );
-    let suggestions =
-        composer_suggestions(&store, &room_id, &input, &focus, thread_root.is_some());
+    let suggestions = composer_suggestions(&store, &room_id, &input, &focus, thread_root.is_some());
 
     let text_store = store.clone();
     let attachments = store.attachments.get();
