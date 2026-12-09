@@ -13,6 +13,9 @@ jobs:
       android-check-rapk: true
       cargo-rapk-version: "0.26.2"
       toolchain: "1.98.0"
+      sibling-checkouts: |
+        ../repame=mlm-games/repame@master
+        ../sages-call=mlm-games/sages-call@master
       env: |
         RUSTC_BOOTSTRAP=1
         CARGO_UNSTABLE_BUILD_STD=std
