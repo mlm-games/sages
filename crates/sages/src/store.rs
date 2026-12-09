@@ -1332,6 +1332,8 @@ pub struct Store {
     pub active_room_name: Signal<String>,
     pub message_text: Signal<String>,
     room_drafts: RefCell<HashMap<String, String>>,
+    room_drafts_saved_at: std::cell::Cell<Option<std::time::Instant>>,
+    composer_backup: RefCell<String>,
     pub scheduled_edit: Signal<Option<crate::components::scheduled::Entry>>,
     pub scheduled_pending: Signal<std::collections::HashSet<String>>,
     pub total_unread: Signal<u64>,
@@ -1441,6 +1443,10 @@ pub struct Store {
     probe_generation: Arc<AtomicU64>,
 }
 
+pub fn thread_draft_key(room_id: &str, root_event_id: &str) -> String {
+    format!("thread:{room_id}\u{1f}{root_event_id}")
+}
+
 pub fn base_store_dir() -> PathBuf {
     crate::platform::data_dir()
 }
@@ -1546,6 +1552,8 @@ impl Store {
             active_room_name: signal(String::new()),
             message_text: signal(String::new()),
             room_drafts: RefCell::new(serde_json::from_str(&settings.room_drafts_json).unwrap_or_default()),
+            room_drafts_saved_at: std::cell::Cell::new(None),
+            composer_backup: RefCell::new(String::new()),
             scheduled_edit: signal(None),
             scheduled_pending: signal(std::collections::HashSet::new()),
             total_unread: signal(0),
@@ -2153,6 +2161,9 @@ impl Store {
     }
 
     pub fn begin_message_edit(&self, event: sages_core::MessageEvent) {
+        if self.editing.get().is_none() && self.scheduled_edit.get().is_none() {
+            *self.composer_backup.borrow_mut() = self.message_text.get();
+        }
         self.scheduled_edit.set(None);
         self.reply_to.set(None);
         self.message_text
@@ -2160,7 +2171,26 @@ impl Store {
         self.editing.set(Some(event));
     }
 
+    pub fn cancel_message_edit(&self) {
+        if self.editing.get().is_some() {
+            self.editing.set(None);
+            let backup = std::mem::take(&mut *self.composer_backup.borrow_mut());
+            self.message_text.set(backup);
+        }
+    }
+
+    pub fn cancel_scheduled_edit(&self) {
+        if self.scheduled_edit.get().is_some() {
+            self.scheduled_edit.set(None);
+            let backup = std::mem::take(&mut *self.composer_backup.borrow_mut());
+            self.message_text.set(backup);
+        }
+    }
+
     pub fn begin_scheduled_edit(&self, entry: crate::components::scheduled::Entry) {
+        if self.editing.get().is_none() && self.scheduled_edit.get().is_none() {
+            *self.composer_backup.borrow_mut() = self.message_text.get();
+        }
         self.editing.set(None);
         self.reply_to.set(None);
         self.message_text.set(entry.draft().to_owned());
@@ -2169,6 +2199,7 @@ impl Store {
 
     pub fn clear_scheduled_edit(&self) {
         self.scheduled_edit.set(None);
+        let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
         self.message_text.set(String::new());
     }
 
@@ -2176,17 +2207,46 @@ impl Store {
         self.submit_composer(room_id, None);
     }
 
+    pub fn message_too_long(&self, room_id: &str, body: &str, formatted: Option<&str>) -> bool {
+        let bytes = body.len() + formatted.map(str::len).unwrap_or(0);
+        let encrypted = self
+            .rooms
+            .get()
+            .iter()
+            .find(|room| room.room_id == room_id)
+            .map(|room| room.is_encrypted)
+            .unwrap_or(false);
+        bytes > if encrypted { 46 * 1024 } else { 60 * 1024 }
+    }
+
     pub fn save_room_draft(&self, room_id: &str, text: &str) {
         if room_id.is_empty() {
             return;
         }
         let mut drafts = self.room_drafts.borrow_mut();
-        let trimmed = text.trim_end();
-        if trimmed.trim().is_empty() {
+        if text.trim().is_empty() {
             drafts.remove(room_id);
         } else {
-            drafts.insert(room_id.to_string(), trimmed.to_string());
+            drafts.insert(room_id.to_string(), text.to_string());
         }
+        drop(drafts);
+        let now = std::time::Instant::now();
+        let due = self
+            .room_drafts_saved_at
+            .get()
+            .is_none_or(|at| now.duration_since(at) >= std::time::Duration::from_secs(1));
+        if due {
+            self.room_drafts_saved_at.set(Some(now));
+            self.persist_room_drafts();
+        }
+    }
+
+    pub fn room_drafts_snapshot(&self) -> HashMap<String, String> {
+        self.room_drafts.borrow().clone()
+    }
+
+    pub(crate) fn stash_composer_backup(&self) {
+        *self.composer_backup.borrow_mut() = self.message_text.get();
     }
 
     fn room_draft(&self, room_id: &str) -> String {
@@ -2217,6 +2277,10 @@ impl Store {
             .map(|parsed| (parsed.plain_body, Some(parsed.formatted_body)))
             .unwrap_or_else(|| (draft.to_owned(), None));
         let has_attachments = !self.attachments.get().is_empty();
+        if self.message_too_long(room_id, &body, formatted_body.as_deref()) {
+            crate::app::show_snackbar(crate::l10n::text("message_too_long"));
+            return;
+        }
         if let Some(editing) = self.editing.get() {
             let is_caption = editing.attachment.is_some();
             if !body.is_empty() || is_caption {
@@ -2228,7 +2292,8 @@ impl Store {
                     is_caption,
                 });
                 self.editing.set(None);
-                self.message_text.set(String::new());
+                let backup = std::mem::take(&mut *self.composer_backup.borrow_mut());
+                self.message_text.set(backup);
             }
             return;
         }
@@ -2277,10 +2342,12 @@ impl Store {
         self.reply_to.set(None);
         self.attachments.set(Vec::new());
         self.message_text.set(String::new());
-        if thread_root.is_none() {
-            self.save_room_draft(room_id, "");
-            self.persist_room_drafts();
-        }
+        let draft_key = match thread_root {
+            Some(root) => thread_draft_key(room_id, root),
+            None => room_id.to_string(),
+        };
+        self.save_room_draft(&draft_key, "");
+        self.persist_room_drafts();
     }
 
     pub fn share_live_location(&self, room_id: String, duration_minutes: u32) {
@@ -2583,6 +2650,11 @@ impl Store {
                 {
                     self.mark_room_read(&room_id);
                 }
+                Some(Route::Thread { room_id, .. }) => {
+                    self.persist_room_drafts();
+                    let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
+                    self.message_text.set(self.room_draft(&room_id));
+                }
                 Some(Route::Connect) => {
                     if self.browser_login_cancel.borrow().is_some() {
                         self.cancel_browser_login();
@@ -2675,7 +2747,14 @@ impl Store {
         self.thread_loading.set(true);
         self.thread_next_batch.set(None);
         self.persist_room_drafts();
-        self.message_text.set(String::new());
+        let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
+        self.message_text.set(
+            self.room_drafts
+                .borrow()
+                .get(&thread_draft_key(&room_id, &root_event_id))
+                .cloned()
+                .unwrap_or_default(),
+        );
         self.scheduled_edit.set(None);
         self.reply_to.set(None);
         self.editing.set(None);
@@ -2737,6 +2816,7 @@ impl Store {
         }
         self.active_room_name.set(name.to_owned());
         self.persist_room_drafts();
+        let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
         self.message_text.set(self.room_draft(room_id));
         self.scheduled_edit.set(None);
         self.viewer_event_id.set(None);

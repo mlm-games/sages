@@ -104,7 +104,7 @@ fn action_banner(store: Rc<Store>) -> View {
                     Icon(Symbols::close).size(Sp(18.0)).color(content),
                     move || {
                         if is_editing {
-                            cancel_store.editing.set(None);
+                            cancel_store.cancel_message_edit();
                         } else {
                             cancel_store.reply_to.set(None);
                         }
@@ -389,6 +389,7 @@ fn composer_suggestions(
         let store = store.clone();
         let input = input.clone();
         let focus = focus.clone();
+        let room = room.to_owned();
         move |suggestion| {
             let mut state = input.borrow_mut();
             if range.end > state.text.len()
@@ -399,7 +400,20 @@ fn composer_suggestions(
             }
             state.selection = range.clone();
             state.insert_text_atomic(&format!("{suggestion} "));
-            store.message_text.set(state.text.clone());
+            let text = state.text.clone();
+            store.message_text.set(text.clone());
+            if store.editing.get().is_none() && store.scheduled_edit.get().is_none() {
+                if in_thread {
+                    if let Some(root) = store.thread_root_id.get() {
+                        store.save_room_draft(
+                            &crate::store::thread_draft_key(&room, &root),
+                            &text,
+                        );
+                    }
+                } else {
+                    store.save_room_draft(&room, &text);
+                }
+            }
             focus.request_focus();
         }
     });
@@ -993,8 +1007,10 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     } else {
         settings.composer_max_lines_unfocused
     };
-    let draftable = thread_root.is_none();
-    let draft_room = room_id.clone();
+    let draft_room = match &thread_root {
+        Some(root) => crate::store::thread_draft_key(&room_id, root),
+        None => room_id.clone(),
+    };
     let field = OutlinedTextFieldState(
         Modifier::new()
             .max_height(Dp((32.0 + lines.max(1) as f32 * 24.0).max(56.0)))
@@ -1005,8 +1021,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         input,
         move |value| {
             send_typing(!value.trim().is_empty());
-            if draftable
-                && text_store.editing.get().is_none()
+            if text_store.editing.get().is_none()
                 && text_store.scheduled_edit.get().is_none()
             {
                 text_store.save_room_draft(&draft_room, &value);
@@ -1045,7 +1060,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                 Text(l10n::text("editing")).modifier(Modifier::new().weight(1.0)),
                 IconButton(
                     Icon(Symbols::close),
-                    move || store.clear_scheduled_edit(),
+                    move || store.cancel_scheduled_edit(),
                     IconButtonConfig {
                         enabled: !scheduling,
                         ..Default::default()

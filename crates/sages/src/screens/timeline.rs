@@ -316,7 +316,7 @@ pub(super) fn message_row(
         let event = m.clone();
         Rc::new(move || {
             if !event.is_redacted && !event.event_id.is_empty() {
-                store.editing.set(None);
+                store.cancel_message_edit();
                 store.reply_to.set(Some(event.clone()));
             }
         })
@@ -550,7 +550,10 @@ pub(super) fn message_row(
         move |is_right: bool| {
             let action = if is_right { right } else { left };
             match action {
-                MessageSwipeAction::Reply => store.reply_to.set(Some(event.clone())),
+                MessageSwipeAction::Reply => {
+                    store.cancel_message_edit();
+                    store.reply_to.set(Some(event.clone()));
+                }
                 MessageSwipeAction::React => store.message_actions.set(Some(event.clone())),
                 MessageSwipeAction::Pin => {
                     let pinned = store.pinned_ids.get().contains(&id);

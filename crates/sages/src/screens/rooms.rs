@@ -30,7 +30,7 @@ use crate::components::sheets::{
     confirmation_dialog, decline_invite_dialog, open_decline_invite, room_actions_sheet,
     sync_sheet_request,
 };
-use crate::drafts::decode_room_drafts;
+use crate::drafts::preview_room_drafts;
 use crate::l10n;
 use crate::store::{Command, RoomTypeFilter, Route, Store};
 use crate::symbols::Symbols;
@@ -336,7 +336,7 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
     let selected = Rc::new(store.selected_rooms.get());
     let offline = store.offline_banner.get();
     let parent_spaces = store.parent_spaces.get();
-    let drafts = decode_room_drafts(&settings.room_drafts_json);
+    let drafts = preview_room_drafts(&store.room_drafts_snapshot());
 
     let (
         unread_chat_count,

@@ -714,6 +714,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                             Symbols::reply,
                             l10n::text("reply_action"),
                             Rc::new(move || {
+                                r_store.cancel_message_edit();
                                 r_store.reply_to.set(Some(ev.clone()));
                             }),
                         );
@@ -793,6 +794,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                     th.error,
                                     Rc::new(move || {
                                         dismiss();
+                                        rm_store.stash_composer_backup();
                                         rm_store.reply_to.set(None);
                                         rm_store.message_text.set(String::new());
                                         rm_store.editing.set(Some(rm_ev.clone()));

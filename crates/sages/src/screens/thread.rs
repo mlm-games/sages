@@ -90,7 +90,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
             TextButton(
                 Modifier::new().align_self(AlignSelf::END),
                 move || {
-                    store.editing.set(None);
+                    store.cancel_message_edit();
                     store.reply_to.set(Some(reply.clone()));
                 },
                 Default::default(),
