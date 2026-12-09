@@ -648,6 +648,13 @@ pub enum MediaClearScope {
 }
 
 #[derive(Clone, Serialize, Deserialize)]
+pub struct FfiMediaRetentionPolicy {
+    pub keep_days: Option<u64>,
+    pub max_cache_bytes: Option<u64>,
+    pub max_file_bytes: Option<u64>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
 pub struct MediaCacheOverview {
     pub store_bytes: Option<u64>,
     pub thumbnail_bytes: u64,

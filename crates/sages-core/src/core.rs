@@ -6608,6 +6608,47 @@ impl CoreClient {
             .unwrap_or_default()
     }
 
+    pub async fn media_retention_policy(
+        &self,
+    ) -> Result<crate::types::FfiMediaRetentionPolicy, FfiError> {
+        let policy = self
+            .sdk
+            .media()
+            .media_retention_policy()
+            .await
+            .map_err(FfiError::from)?;
+        Ok(crate::types::FfiMediaRetentionPolicy {
+            keep_days: policy
+                .last_access_expiry
+                .map(|duration| duration.as_secs() / 86_400),
+            max_cache_bytes: policy.max_cache_size,
+            max_file_bytes: policy.max_file_size,
+        })
+    }
+
+    pub async fn set_media_retention_policy(
+        &self,
+        keep_days: Option<u64>,
+        max_cache_bytes: Option<u64>,
+        max_file_bytes: Option<u64>,
+    ) -> Result<(), FfiError> {
+        let mut policy = self
+            .sdk
+            .media()
+            .media_retention_policy()
+            .await
+            .map_err(FfiError::from)?;
+        policy.last_access_expiry =
+            keep_days.map(|days| std::time::Duration::from_secs(days * 86_400));
+        policy.max_cache_size = max_cache_bytes;
+        policy.max_file_bytes = max_file_bytes;
+        self.sdk
+            .media()
+            .set_media_retention_policy(policy)
+            .await
+            .map_err(FfiError::from)
+    }
+
     pub async fn clear_media_uris_public(&self, uris: Vec<String>) -> Result<(), FfiError> {
         crate::clear_media_uris(&self.sdk, &uris).await
     }
