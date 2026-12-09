@@ -87,10 +87,10 @@ fn slider_row(
     } else {
         value
     };
-    let drag = dragging;
-    let drag_state = is_dragging;
-    let finish_drag = drag;
-    let finish_state = drag_state;
+    let drag = dragging.clone();
+    let drag_state = is_dragging.clone();
+    let finish_drag = dragging;
+    let finish_state = is_dragging;
     Row(Modifier::new()
         .fill_max_width()
         .min_height(Dp(72.0))

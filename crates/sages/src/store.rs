@@ -836,6 +836,7 @@ pub enum Event {
         rooms: std::collections::HashMap<String, WallpaperConfig>,
     },
     WallpaperFailed(String),
+    WallpaperUploadStarted,
     WallpaperUploaded {
         mxc: String,
         room_id: Option<String>,
@@ -5757,7 +5758,7 @@ async fn background(
                 room_id,
             } => {
                 if let Some((_, core)) = &session {
-                    self.wallpaper_uploading.set(true);
+                    let _ = tx.send(Event::WallpaperUploadStarted);
                     let core = core.clone();
                     let tx2 = tx.clone();
                     tokio::spawn(async move {

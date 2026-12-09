@@ -47,7 +47,7 @@ fn action_row(store: Rc<Store>, action: &'static str, index: usize) -> View {
         .height(Dp(56.0))
         .padding_values(repose_core::PaddingValues {
             left: theme::spacing::LG,
-            right: theme::spacing::SM,
+            right: theme::spacing::LG,
             top: Dp::ZERO,
             bottom: Dp::ZERO,
         })

@@ -1128,6 +1128,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     show_snackbar(message);
                 }
             }
+            Event::WallpaperUploadStarted => {
+                store.wallpaper_uploading.set(true);
+            }
             Event::WallpaperUploaded { mxc, room_id } => {
                 store.wallpaper_uploading.set(false);
                 let _ = store.commands.send(Command::SetWallpaperImage {

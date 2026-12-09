@@ -1232,6 +1232,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     field_dialog.clone(),
                     editing_field.clone(),
                 );
+                let edit_name = n.clone();
                 items.push(ListItem(
                     if f.name == "m.tz" {
                         l10n::text("time_zone")
@@ -1246,7 +1247,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                             IconButton(
                                 Icon(Symbols::edit).size(Sp(24.0)),
                                 move || {
-                                    name.set(n.clone());
+                                    name.set(edit_name.clone());
                                     value.set(v.clone());
                                     editing.set(true);
                                     dialog.show();
@@ -1260,13 +1261,12 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                                     let loaded = fields_loaded.clone();
                                     let field_name = n.clone();
                                     move || {
+                                        let value = field_name.clone();
                                         let _ = st.commands.send(Command::SessionJob(Box::new(
                                             move |c| {
                                                 tokio::spawn(async move {
                                                     if let Some(c) = c {
-                                                        let _ = c
-                                                            .delete_profile_field(field_name)
-                                                            .await;
+                                                        let _ = c.delete_profile_field(value).await;
                                                     }
                                                 });
                                             },
