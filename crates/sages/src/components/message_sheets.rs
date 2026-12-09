@@ -926,6 +926,9 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         Symbols::done,
                         l10n::text("mark_as_read_here"),
                         Rc::new(move || {
+                            m_store
+                                .unread_retention_epoch
+                                .set(m_store.unread_retention_epoch.get() + 1);
                             let _ = m_store.commands.send(Command::MarkReadAt {
                                 room_id: rid.clone(),
                                 event_id: eid.clone(),

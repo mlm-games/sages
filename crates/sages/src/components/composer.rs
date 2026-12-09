@@ -1040,6 +1040,10 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         }
         let modified =
             event.is_shift_pressed() || event.is_ctrl_pressed() || event.is_meta_pressed();
+        if event.is_alt_pressed() {
+            submit();
+            return true;
+        }
         if enter_sends {
             if modified {
                 return false;

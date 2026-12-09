@@ -1107,6 +1107,31 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             (is_from_me, grouped_prev && !day, grouped_next, day, unread)
         })
         .collect();
+    let retained_unread = remember_with_key(
+        format!(
+            "timeline:retained-unread:{room_id}:{}",
+            store.unread_retention_epoch.get()
+        ),
+        || RefCell::new(None::<(String, u64)>),
+    );
+    {
+        let mut retained = retained_unread.borrow_mut();
+        if let Some((_, retained_ts)) = &*retained
+            && last_read.is_some_and(|t| t < *retained_ts)
+        {
+            *retained = None;
+        }
+        if retained.is_none()
+            && let Some(pos) = grouping.iter().position(|g| g.4)
+        {
+            *retained = Some((messages[pos].item_id.clone(), messages[pos].timestamp_ms));
+        }
+        if let Some((retained_id, _)) = &*retained {
+            for (index, group) in grouping.iter_mut().enumerate() {
+                group.4 = &messages[index].item_id == retained_id;
+            }
+        }
+    }
     grouping.reverse();
     messages.reverse();
     let message_count = messages.len();
