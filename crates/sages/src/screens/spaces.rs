@@ -398,7 +398,10 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
     sheet_children.push(Box(Modifier::new().weight(1.0)));
     sheet_children.push(Button(
         Modifier::new().fill_max_width().height(Dp(56.0)),
-        confirm_create,
+        {
+            let confirm = confirm_create.clone();
+            move || confirm()
+        },
         ButtonConfig {
             enabled: !name.trim().is_empty() && !creating_now,
             shape_radius: Dp(16.0),

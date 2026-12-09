@@ -721,6 +721,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
             let open_kind = kind.clone();
             let pending = pending_type.clone();
             let dialog = clear_type_state.clone();
+            let clear_kind = kind.clone();
             rows.push(breakdown_row(
                 label.clone(),
                 if *count > 0 {
@@ -737,7 +738,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                 IconButton(
                     Icon(Symbols::delete).size(Sp(24.0)),
                     move || {
-                        pending.set(Some(kind.clone()));
+                        pending.set(Some(clear_kind.clone()));
                         dialog.show();
                     },
                     IconButtonConfig::default(),
@@ -768,7 +769,9 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
             let open_room = id.clone();
             let pending = pending_chat.clone();
             let dialog = clear_chat_state.clone();
+            let clear_id = id.clone();
             let name = room_name(id);
+            let clear_name = name.clone();
             rows.push(breakdown_row(
                 name.clone(),
                 Some(format!("{count} {}", l10n::text("files"))),
@@ -781,7 +784,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                 IconButton(
                     Icon(Symbols::delete).size(Sp(24.0)),
                     move || {
-                        pending.set(Some((id.clone(), name.clone())));
+                        pending.set(Some((clear_id.clone(), clear_name.clone())));
                         dialog.show();
                     },
                     IconButtonConfig::default(),
