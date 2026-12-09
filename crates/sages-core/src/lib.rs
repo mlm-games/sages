@@ -3452,7 +3452,10 @@ pub async fn post_login_setup(core: &CoreClient, store_dir: &std::path::Path) {
     platform::build_and_persist_session(&core.sdk, store_dir).await;
 }
 
-pub use platform::{StoredSession, has_session_file, init_tracing, read_stored_session};
+pub use platform::{
+    LogLevel, StoredSession, TraceLogPacks, TracingConfiguration, has_session_file, init_logging,
+    init_tracing, read_stored_session,
+};
 
 /// Outcome of a session restore attempt at startup.
 #[derive(Clone)]

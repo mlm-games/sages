@@ -116,6 +116,26 @@ pub fn apply_log_level(settings: &crate::settings::Settings) {
         _ => log::LevelFilter::Info,
     };
     log::set_max_level(level);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let tracing_level = match settings.developer_log_level.as_str() {
+            "Verbose" => sages_core::LogLevel::Trace,
+            "Debug" => sages_core::LogLevel::Debug,
+            "Warn" => sages_core::LogLevel::Warn,
+            "Error" | "Assert" => sages_core::LogLevel::Error,
+            _ => sages_core::LogLevel::Info,
+        };
+        let packs = settings
+            .developer_trace_log_packs
+            .split(',')
+            .filter_map(sages_core::TraceLogPacks::from_key)
+            .collect();
+        sages_core::init_logging(sages_core::TracingConfiguration {
+            log_level: tracing_level,
+            trace_log_packs: packs,
+            extra_targets: vec!["sages".to_owned()],
+        });
+    }
 }
 
 pub fn apply(settings: &crate::settings::Settings) {

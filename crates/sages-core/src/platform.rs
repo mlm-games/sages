@@ -57,6 +57,27 @@ pub enum TraceLogPacks {
     SendQueue,
     SlidingSync,
     SsoLogin,
+    NotificationClient,
+    SyncProfiling,
+    LatestEvents,
+}
+
+impl TraceLogPacks {
+    pub fn from_key(key: &str) -> Option<Self> {
+        match key.trim().to_lowercase().as_str() {
+            "sync" => Some(Self::Sync),
+            "timeline" => Some(Self::Timeline),
+            "crypto" => Some(Self::Crypto),
+            "event_cache" => Some(Self::EventCache),
+            "send_queue" => Some(Self::SendQueue),
+            "sliding_sync" => Some(Self::SlidingSync),
+            "sso_login" => Some(Self::SsoLogin),
+            "notification_client" => Some(Self::NotificationClient),
+            "sync_profiling" => Some(Self::SyncProfiling),
+            "latest_events" => Some(Self::LatestEvents),
+            _ => None,
+        }
+    }
 }
 
 impl TraceLogPacks {
@@ -75,6 +96,22 @@ impl TraceLogPacks {
             TraceLogPacks::SendQueue => &[("matrix_sdk::send_queue", LogLevel::Trace)],
             TraceLogPacks::SlidingSync => &[("matrix_sdk::sliding_sync", LogLevel::Trace)],
             TraceLogPacks::SsoLogin => &[("matrix_sdk::authentication::oauth", LogLevel::Trace)],
+            TraceLogPacks::NotificationClient => {
+                &[("matrix_sdk_ui::notification_client", LogLevel::Trace)]
+            }
+            TraceLogPacks::SyncProfiling => &[
+                ("matrix_sdk::sliding_sync", LogLevel::Trace),
+                ("matrix_sdk_base::sliding_sync", LogLevel::Trace),
+                ("matrix_sdk_base::response_processors", LogLevel::Trace),
+                ("matrix_sdk_crypto", LogLevel::Trace),
+                ("matrix_sdk_common::cross_process_lock", LogLevel::Trace),
+                ("matrix_sdk_common::deserialized_responses", LogLevel::Trace),
+            ],
+            TraceLogPacks::LatestEvents => &[
+                ("matrix_sdk::latest_events", LogLevel::Trace),
+                ("matrix_sdk::send_queue", LogLevel::Trace),
+                ("matrix_sdk::event_cache", LogLevel::Trace),
+            ],
         }
     }
 }

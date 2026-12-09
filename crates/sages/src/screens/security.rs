@@ -807,7 +807,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     let status_emoji = remember_with_key("security:status-emoji", || signal(String::new()));
     let status_text = remember_with_key("security:status-text", || signal(String::new()));
     let avatar_replace = remember_with_key(format!("security:avatar-replace:{user}"), || {
-        signal(None::<Rc<(std::path::PathBuf, String)>>)
+        signal(None::<Rc<(Vec<u8>, String, String)>>)
     });
     let avatar_remove =
         remember_with_key(format!("security:avatar-remove:{user}"), || signal(false));
@@ -889,14 +889,39 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 } else {
                     profile.avatar_url.as_deref()
                 };
-                let avatar_view = avatar(
-                    s,
-                    &avatar_name,
-                    preview_url,
-                    Dp(128.0),
-                    theme().primary_container,
-                    theme().on_primary_container,
-                );
+                let replace_now = avatar_replace.get();
+                let preview_handle = replace_now.as_ref().and_then(|(bytes, _mime, path)| {
+                    remember_with_key(format!("security:avatar-preview:{user}:{path}"), || {
+                        s.create_image_preview(bytes)
+                    })
+                });
+                let avatar_view = if avatar_remove.get() {
+                    avatar(
+                        s,
+                        &avatar_name,
+                        None,
+                        Dp(128.0),
+                        theme().primary_container,
+                        theme().on_primary_container,
+                    )
+                } else if let Some(guard) = preview_handle.as_ref().and_then(|rc| rc.as_ref()) {
+                    Image(
+                        Modifier::new()
+                            .size(Dp(128.0), Dp(128.0))
+                            .clip_rounded(Dp(64.0)),
+                        guard.handle,
+                    )
+                    .image_fit(repose_core::ImageFit::Cover)
+                } else {
+                    avatar(
+                        s,
+                        &avatar_name,
+                        preview_url,
+                        Dp(128.0),
+                        theme().primary_container,
+                        theme().on_primary_container,
+                    )
+                };
                 let avatar_view = if let Some(url) = preview_url {
                     let view_store = s.clone();
                     let view_url = url.to_string();
@@ -946,8 +971,19 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                                             "gif" => "image/gif",
                                             _ => "image/png",
                                         };
-                                        replace.set(Some(Rc::new((path, mime.to_owned()))));
-                                        remove.set(false);
+                                        match std::fs::read(&path) {
+                                            Ok(bytes) => {
+                                                replace.set(Some(Rc::new((
+                                                    bytes,
+                                                    mime.to_owned(),
+                                                    path.to_string_lossy().into_owned(),
+                                                ))));
+                                                remove.set(false);
+                                            }
+                                            Err(error) => {
+                                                crate::app::show_snackbar(error.to_string())
+                                            }
+                                        }
                                     },
                                 );
                             })))
@@ -1046,14 +1082,8 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                                 let _ = c.set_display_name(value).await;
                                 if remove_flag {
                                     let _ = c.remove_avatar().await;
-                                } else if let Some((path, mime)) = replace_value.as_ref() {
-                                    let path = path.clone();
-                                    let bytes =
-                                        tokio::task::spawn_blocking(move || std::fs::read(path))
-                                            .await;
-                                    if let Ok(Ok(bytes)) = bytes {
-                                        let _ = c.set_avatar(bytes, mime.clone()).await;
-                                    }
+                                } else if let Some((bytes, mime, _path)) = replace_value {
+                                    let _ = c.set_avatar(bytes, mime).await;
                                 }
                             }
                         });
