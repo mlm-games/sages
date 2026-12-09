@@ -1159,6 +1159,8 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 file_name,
                 sent,
                 total_bytes,
+                room_id,
+                txn_id,
             } => {
                 let bytes = total_bytes.unwrap_or(0);
                 let progress = if bytes > 0 {
@@ -1170,6 +1172,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .attachment_busy
                     .set(Some(format!("{file_name} ({}/{})", index + 1, total)));
                 store.attachment_progress.set(progress);
+                store.attachment_txn.set(
+                    (!txn_id.is_empty()).then_some((room_id.clone(), txn_id.clone())),
+                );
                 store.attachment_stage.set(if progress >= 1.0 {
                     crate::store::AttachmentStage::Sending
                 } else if sent == 0 {
@@ -1180,6 +1185,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::AttachmentUploadFailed { message } => {
                 store.attachment_busy.set(None);
+                store.attachment_txn.set(None);
                 store.attachment_progress.set(0.0);
                 store
                     .attachment_stage
@@ -1188,6 +1194,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::AttachmentUploadFinished => {
                 store.attachment_busy.set(None);
+                store.attachment_txn.set(None);
                 store.attachment_progress.set(0.0);
                 store
                     .attachment_stage

@@ -147,6 +147,27 @@ fn attachment_progress(store: Rc<Store>) -> View {
             Text(l10n::text(stage))
                 .size(th.typography.label_small)
                 .color(th.on_surface_variant),
+            match store.attachment_txn.get() {
+                Some((room_id, txn_id)) => {
+                    let cancel_store = store.clone();
+                    IconButton(
+                        Icon(Symbols::close).size(Sp(18.0)),
+                        move || {
+                            cancel_store.attachment_busy.set(None);
+                            cancel_store.attachment_txn.set(None);
+                            cancel_store.attachment_progress.set(0.0);
+                            let _ = cancel_store
+                                .commands
+                                .send(crate::store::Command::CancelSend {
+                                    room_id: room_id.clone(),
+                                    txn_id: txn_id.clone(),
+                                });
+                        },
+                        IconButtonConfig::default(),
+                    )
+                }
+                None => Space(Modifier::new()),
+            },
         )),
         repose_material::material3::LinearProgressIndicator(Some(progress), Default::default()),
     ))

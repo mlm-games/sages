@@ -41,6 +41,8 @@ struct UploadProgress {
     index: usize,
     total: usize,
     file_name: String,
+    room_id: String,
+    txn_id: String,
 }
 
 impl sages_core::ProgressObserver for UploadProgress {
@@ -51,6 +53,8 @@ impl sages_core::ProgressObserver for UploadProgress {
             file_name: self.file_name.clone(),
             sent,
             total_bytes: total,
+            room_id: self.room_id.clone(),
+            txn_id: self.txn_id.clone(),
         });
     }
 }
@@ -879,6 +883,8 @@ pub enum Event {
         file_name: String,
         sent: u64,
         total_bytes: Option<u64>,
+        room_id: String,
+        txn_id: String,
     },
     AttachmentUploadFailed {
         message: String,
@@ -1417,6 +1423,7 @@ pub struct Store {
     pub voice_speed: Signal<f32>,
     pub attachments: Signal<Vec<AttachmentUi>>,
     pub attachment_busy: Signal<Option<String>>,
+    pub attachment_txn: Signal<Option<(String, String)>>,
     pub image_packs: Signal<Vec<ImagePackSummary>>,
     pub image_packs_loading: Signal<bool>,
     pub bookmarks: Signal<Vec<Bookmark>>,
@@ -1643,6 +1650,7 @@ impl Store {
             voice_speed: signal(1.0),
             attachments: signal(Vec::new()),
             attachment_busy: signal(None),
+            attachment_txn: signal(None),
             image_packs: signal(Vec::new()),
             image_packs_loading: signal(false),
             bookmarks: signal(Vec::new()),
@@ -5157,6 +5165,7 @@ async fn background(
                     tokio::spawn(async move {
                         for (index, item) in items.into_iter().enumerate() {
                             let is_last = index + 1 == total;
+                            let item_txn = uuid::Uuid::new_v4().to_string();
                             let cap = if is_last { caption.clone() } else { None };
                             let fcap = if is_last {
                                 formatted_caption.clone()
@@ -5175,6 +5184,8 @@ async fn background(
                                     file_name: item.file_name.clone(),
                                     sent: 0,
                                     total_bytes: Some(item.size_bytes),
+                                    room_id: room_id.clone(),
+                                    txn_id: String::new(),
                                 });
                                 let result = async {
                                     let bytes =
@@ -5206,6 +5217,8 @@ async fn background(
                                     index,
                                     total,
                                     file_name: item.file_name.clone(),
+                                    room_id: room_id.clone(),
+                                    txn_id: item_txn.clone(),
                                 });
                             let request = sages_core::SendAttachmentRequest {
                                 room_id: room_id.clone(),
@@ -5218,7 +5231,7 @@ async fn background(
                                 voice_duration_ms: None,
                                 voice_waveform: None,
                                 is_voice: None,
-                                txn_id: None,
+                                txn_id: Some(item_txn.clone()),
                             };
                             if let Err(e) = core
                                 .send_attachment_from_path_with_thread(
