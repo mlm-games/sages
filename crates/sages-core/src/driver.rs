@@ -43,21 +43,58 @@ impl SessionGuard {
     }
 }
 
+fn restart_backoff(attempt: u32) -> std::time::Duration {
+    let shift = attempt.min(5);
+    std::time::Duration::from_millis(200u64 << shift).min(std::time::Duration::from_secs(5))
+}
+
 /// Subscribe to the sliding-sync room list and forward full snapshots.
 ///
 /// Mirrors the old FFI `observe_room_list` loop, with the Kotlin observer
-/// replaced by a channel. Ends when the subscription stream closes.
+/// replaced by a channel. Restarts the subscription when its stream ends
+/// (e.g. after the sync service drops offline) until the session is replaced
+/// or the receiver goes away.
 pub async fn run_room_list(
     core: Arc<CoreClient>,
     store_dir: std::path::PathBuf,
     tx: Sender<RoomListUpdate>,
     guard: SessionGuard,
 ) {
-    let cached = platform::load_room_list_cache(&store_dir).await;
-    if !guard.is_current()
-        || (!cached.is_empty() && tx.send(RoomListUpdate::Cached(cached)).is_err())
-    {
-        return;
+    let mut attempt = 0u32;
+    loop {
+        if !guard.is_current() {
+            return;
+        }
+        run_room_list_once(
+            core.clone(),
+            store_dir.clone(),
+            tx.clone(),
+            guard.clone(),
+            attempt == 0,
+        )
+        .await;
+        if !guard.is_current() {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+    }
+}
+
+async fn run_room_list_once(
+    core: Arc<CoreClient>,
+    store_dir: std::path::PathBuf,
+    tx: Sender<RoomListUpdate>,
+    guard: SessionGuard,
+    send_cached: bool,
+) {
+    if send_cached {
+        let cached = platform::load_room_list_cache(&store_dir).await;
+        if !guard.is_current()
+            || (!cached.is_empty() && tx.send(RoomListUpdate::Cached(cached)).is_err())
+        {
+            return;
+        }
     }
     core.ensure_sync_service().await;
     let svc = loop {
@@ -194,7 +231,27 @@ pub async fn run_room_policy(
 
 /// Subscribe to the sync service state and forward changes for the
 /// connection banner. Mirrors the old `observeConnection` observer.
+/// Restarts when its streams end until the session is replaced.
 pub async fn run_sync_state(
+    core: Arc<CoreClient>,
+    tx: Sender<SyncStateUpdate>,
+    guard: SessionGuard,
+) {
+    let mut attempt = 0u32;
+    loop {
+        if !guard.is_current() {
+            return;
+        }
+        run_sync_state_once(core.clone(), tx.clone(), guard.clone()).await;
+        if !guard.is_current() {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+    }
+}
+
+async fn run_sync_state_once(
     core: Arc<CoreClient>,
     tx: Sender<SyncStateUpdate>,
     guard: SessionGuard,
@@ -294,7 +351,22 @@ pub async fn run_timeline(
 
     info!(room_id = %room_id, "timeline subscription starting");
     let rid = room_id.as_str().to_owned();
-    drive_timeline(tl, &room_id, &me, Arc::new(ChannelObserver(tx, rid, guard))).await;
+    let mut attempt = 0u32;
+    loop {
+        drive_timeline(
+            tl.clone(),
+            &room_id,
+            &me,
+            Arc::new(ChannelObserver(tx.clone(), rid.clone(), guard.clone())),
+        )
+        .await;
+        if !guard.is_current() {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
+        warn!(room_id = %room_id, "timeline stream ended; resubscribing");
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+    }
 }
 pub async fn run_thread_timeline(
     core: Arc<CoreClient>,
@@ -332,13 +404,22 @@ pub async fn run_thread_timeline(
         .map(ToString::to_string)
         .unwrap_or_default();
     let key = room_id.to_string();
-    drive_timeline(
-        Arc::new(timeline),
-        &room_id,
-        &me,
-        Arc::new(ChannelObserver(tx, key, guard)),
-    )
-    .await;
+    let timeline = Arc::new(timeline);
+    let mut attempt = 0u32;
+    loop {
+        drive_timeline(
+            timeline.clone(),
+            &room_id,
+            &me,
+            Arc::new(ChannelObserver(tx.clone(), key.clone(), guard.clone())),
+        )
+        .await;
+        if !guard.is_current() {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+    }
 }
 
 pub enum TypingUpdate {
@@ -346,9 +427,29 @@ pub enum TypingUpdate {
 }
 
 /// Subscribe to the room's typing notifications and forward display names.
-/// Mirrors the old `observeTypingUsers` observer; ends when the subscription
-/// stream closes or the session is replaced.
+/// Mirrors the old `observeTypingUsers` observer; restarts when the
+/// subscription stream closes, until the session is replaced.
 pub async fn run_typing(
+    core: Arc<CoreClient>,
+    room_id: String,
+    tx: Sender<TypingUpdate>,
+    guard: SessionGuard,
+) {
+    let mut attempt = 0u32;
+    loop {
+        if !guard.is_current() {
+            return;
+        }
+        run_typing_once(core.clone(), room_id.clone(), tx.clone(), guard.clone()).await;
+        if !guard.is_current() {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+    }
+}
+
+async fn run_typing_once(
     core: Arc<CoreClient>,
     room_id: String,
     tx: Sender<TypingUpdate>,
