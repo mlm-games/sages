@@ -8954,7 +8954,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "repame-l10n"
-version = "0.3.47"
+version = "0.3.48"
 dependencies = [
  "ron",
  "serde",
@@ -8962,9 +8962,9 @@ dependencies = [
 
 [[package]]
 name = "repose-app"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9b9303d01b043affd3211883cababcf83594cfda72c15e476a488190e43c5c27"
+checksum = "0180c556d0d310282c1e9624cfcf1994311c02e4a9a3e0fc5ec2ae87a2d66571"
 dependencies = [
  "log",
  "repose-core",
@@ -8975,9 +8975,9 @@ dependencies = [
 
 [[package]]
 name = "repose-canvas"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8422ff59e7e9a22dffd9454b842da1921913cbc14c12789b23870fc866be2180"
+checksum = "16a25edc6ed099001474702e8019f4d2010670bdd24a70bec39659d46b22081c"
 dependencies = [
  "lyon_path",
  "lyon_tessellation",
@@ -8987,9 +8987,9 @@ dependencies = [
 
 [[package]]
 name = "repose-core"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ed266e9d5fcb3519c6e2c304193ed23a04a3b84e04f284e65d7cc520a698ab4e"
+checksum = "14f481171ea428b8f5e16d5bb7d43c192ba0b35b56317e2230052c9053e39b99"
 dependencies = [
  "accesskit",
  "log",
@@ -9024,9 +9024,9 @@ dependencies = [
 
 [[package]]
 name = "repose-material"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a402ac22bf807614ddac51dd2e36ed1222b6983805d101d0ca7f4bb9757df588"
+checksum = "95093b4de6ca53327e2e120300bb789096397661105741dba69b8285c84a0a6e"
 dependencies = [
  "repose-canvas",
  "repose-core",
@@ -9038,9 +9038,9 @@ dependencies = [
 
 [[package]]
 name = "repose-navigation"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "62723362538b8863a6bd04137b9297213436b744764dd769ac229d43f7ecb869"
+checksum = "1537932a1baa42e17f6bec164ed4521654ea709b6b71e01bc4198819c6c6bf59"
 dependencies = [
  "log",
  "repose-core",
@@ -9051,9 +9051,9 @@ dependencies = [
 
 [[package]]
 name = "repose-platform"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9bdf9f78c9bbbf07fcc5889c0ef15877c4b92c7a155e98089c8e6777afa9269"
+checksum = "d9b3c2b66a35bece66a3791d83bb46e012d7e6f843faec76c1d27c3116dfc7a9"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -9085,9 +9085,9 @@ dependencies = [
 
 [[package]]
 name = "repose-render-wgpu"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d16938fec36ff60f528a2561ae0ff6111070998d0b7723605d1250208dd7822"
+checksum = "5082901351dd48098a912a42ddb438ec93df874f3b53c4dd9b60f72533111b5b"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -9107,9 +9107,9 @@ dependencies = [
 
 [[package]]
 name = "repose-text"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f2d98f379059587fc3d4ba343907bb686c161c1f237b81e5aa3b38738e95c36"
+checksum = "57743ca3b2e9c5d783d41b19fa38af3f05e0ca6f5e39a643ee29eec1c9114dd7"
 dependencies = [
  "font-awl",
  "js-sys",
@@ -9142,9 +9142,9 @@ dependencies = [
 
 [[package]]
 name = "repose-ui"
-version = "0.39.9"
+version = "0.39.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6b32c4778f4de718ef8dfddb4b2f2e6494ebf1846c3302a0ed7fc3c479c76b26"
+checksum = "5c4c9f11846f1eb37e97e169d0f8287c102a4f4c86aabb25af92416fa48c0be3"
 dependencies = [
  "log",
  "repose-core",
@@ -9342,9 +9342,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-location"
-version = "0.8.19"
+version = "0.8.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f15cf06d04152d5e531fd1177ab409db95c7740755b190bddf71f62e437bad0"
+checksum = "aca20d59758c4abfe8fca12283acba03460ac4eac829bc1952fbd9b3f0468675"
 dependencies = [
  "futures-lite",
  "jni 0.22.4",

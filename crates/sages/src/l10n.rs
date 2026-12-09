@@ -99,6 +99,9 @@ pub fn set_locale_tag(language: crate::settings::AppLanguage) {
             let _ = guard.set_locale_from(if tags.is_empty() { &["en"] } else { &tags });
         }
     }
+    let resolved = guard.locale().to_string();
+    drop(guard);
+    repose_core::locals::set_locale_default(resolved);
 }
 
 pub fn tag_for(language: crate::settings::AppLanguage) -> String {
