@@ -1050,6 +1050,9 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         {
             return true;
         }
+        if shortcut_input.borrow().composition.is_some() {
+            return false;
+        }
         if edit_latest && event.key == Key::ArrowUp {
             let messages = if edit_in_thread {
                 edit_store.thread_snapshot()

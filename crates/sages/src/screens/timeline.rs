@@ -1228,6 +1228,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let mark_candidate = remember_with_key(format!("timeline:mark-candidate:{room_id}"), || {
         RefCell::new(None::<(String, Instant)>)
     });
+    let mark_seen_epoch = remember_with_key(format!("timeline:mark-seen-epoch:{room_id}"), || {
+        Cell::new(store.unread_retention_epoch.get())
+    });
+    if mark_seen_epoch.get() != store.unread_retention_epoch.get() {
+        mark_seen_epoch.set(store.unread_retention_epoch.get());
+        mark_candidate.borrow_mut().take();
+        if let Some(event_id) = newest_event_id.clone() {
+            *last_marked.borrow_mut() = Some(event_id);
+        }
+    }
     let mark_conditions = !has_context
         && target.is_none()
         && first_item.is_some()
