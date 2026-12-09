@@ -845,7 +845,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         |c| async move { c.account_management_url().await },
     );
     let account_url = match account_url_req.value() {
-        Some(Ok(url)) => url.clone(),
+        Some(Ok(url)) => (**url).clone(),
         _ => None,
     };
 
@@ -1037,15 +1037,15 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     } else {
                         Some(n.get())
                     };
-                    let replace = replace.get();
-                    let remove = remove.get();
+                    let replace_value = replace.get();
+                    let remove_flag = remove.get();
                     let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
                         tokio::spawn(async move {
                             if let Some(c) = c {
                                 let _ = c.set_display_name(value).await;
-                                if remove {
+                                if remove_flag {
                                     let _ = c.remove_avatar().await;
-                                } else if let Some((path, mime)) = replace.as_deref() {
+                                } else if let Some((path, mime)) = replace_value.as_deref() {
                                     let path = path.clone();
                                     let bytes =
                                         tokio::task::spawn_blocking(move || std::fs::read(path))
