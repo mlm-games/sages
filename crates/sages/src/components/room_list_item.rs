@@ -538,11 +538,8 @@ pub fn room_list_item(
             }
         }
     }
-    let name_row = Row(Modifier::new()
-        .fill_max_width()
-        .align_items(AlignItems::CENTER)
-        .gap(Dp(4.0)))
-    .with_children(name_row);
+    let name_row =
+        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).with_children(name_row);
 
     let preview = latest_preview(entry);
     let preview_line: View = if let Some(draft) = draft {
@@ -728,8 +725,7 @@ pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn
                             .size(th.typography.body_large)
                             .font_weight(FontWeight::SEMI_BOLD)
                             .max_lines(1)
-                            .overflow_ellipsize()
-                            .modifier(Modifier::new().flex_shrink(1.0).min_width(Dp(0.0))),
+                            .overflow_ellipsize(),
                         Box(Modifier::new().height(Dp(2.0))),
                         Text(l10n::text("invited_you_to_join"))
                             .size(th.typography.body_medium)
@@ -741,8 +737,7 @@ pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn
                                 .size(th.typography.body_small)
                                 .color(th.on_surface_variant)
                                 .max_lines(1)
-                                .overflow_ellipsize()
-                                .modifier(Modifier::new().flex_shrink(1.0).min_width(Dp(0.0))),
+                                .overflow_ellipsize(),
                         );
                     }
                     col
