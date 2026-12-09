@@ -1202,6 +1202,24 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let opened_unread = remember_with_key(format!("timeline:opened-unread:{room_id}"), || {
         Cell::new(false)
     });
+    let seek_page = remember_with_key(
+        format!("timeline:unread-seek:{room_id}"),
+        crate::request::Request::<bool>::new,
+    );
+    let seek_attempts = remember_with_key(
+        format!("timeline:unread-seek-attempts:{room_id}"),
+        || Cell::new(0u32),
+    );
+    if let Some(result) = seek_page.take() {
+        match result {
+            Ok(reached_start) if *reached_start => opened_unread.set(true),
+            Ok(_) => {}
+            Err(error) => {
+                opened_unread.set(true);
+                crate::app::show_snackbar(error);
+            }
+        }
+    }
     let waiting_to_open_unread =
         settings_snapshot.open_at_unread && !opened_unread.get() && unread.is_some();
     let last_marked = remember_with_key(format!("timeline:last-marked:{room_id}"), || {
@@ -1566,9 +1584,29 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         && waiting_to_open_unread
         && !restoring_position
     {
-        opened_unread.set(true);
-        if first_item.is_some_and(|(index, offset)| index == 0 && offset >= 0.0) {
-            list.scroll_to_item(index, 0.0);
+        let boundary_loaded = last_read.is_some_and(|read_ts| {
+            messages.iter().enumerate().any(|(i, m)| {
+                me.as_deref() != Some(m.sender.as_str())
+                    && m.timestamp_ms > read_ts
+                    && messages.get(i + 1).is_some_and(|older| {
+                        me.as_deref() == Some(older.sender.as_str())
+                            || older.timestamp_ms <= read_ts
+                    })
+            })
+        });
+        if boundary_loaded {
+            opened_unread.set(true);
+            if first_item.is_some_and(|(first_index, offset)| first_index == 0 && offset >= 0.0) {
+                list.scroll_to_item(index, 0.0);
+            }
+        } else if history_end.get() || seek_attempts.get() >= 30 {
+            opened_unread.set(true);
+        } else if !seek_page.pending() {
+            seek_attempts.set(seek_attempts.get() + 1);
+            let seek_room = room_id.clone();
+            seek_page.start(&store, move |client| async move {
+                client.paginate_backwards(seek_room, 50).await
+            });
         }
     }
     let mut layers = Vec::new();
