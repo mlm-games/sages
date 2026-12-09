@@ -1393,6 +1393,7 @@ pub struct Store {
     pub wallpaper: Signal<Option<WallpaperConfig>>,
     pub room_wallpapers: Signal<std::collections::HashMap<String, WallpaperConfig>>,
     pub wallpaper_loading: Signal<bool>,
+    pub wallpaper_uploading: Signal<bool>,
     pub spaces: Signal<Vec<sages_core::SpaceInfo>>,
     pub spaces_loading: Signal<bool>,
     pub space_children: Signal<Vec<sages_core::SpaceChildInfo>>,
@@ -1620,6 +1621,7 @@ impl Store {
             wallpaper: signal(None),
             room_wallpapers: signal(std::collections::HashMap::new()),
             wallpaper_loading: signal(false),
+            wallpaper_uploading: signal(false),
             spaces: signal(Vec::new()),
             spaces_loading: signal(false),
             space_children: signal(Vec::new()),
@@ -5751,6 +5753,7 @@ async fn background(
                 room_id,
             } => {
                 if let Some((_, core)) = &session {
+                    self.wallpaper_uploading.set(true);
                     let core = core.clone();
                     let tx2 = tx.clone();
                     tokio::spawn(async move {

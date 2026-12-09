@@ -5,8 +5,8 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    Button, ButtonConfig, IconButton, IconButtonConfig, OutlinedButton, Scaffold, ScaffoldConfig,
-    Slider, SliderConfig, Surface, SurfaceConfig, TopAppBar, TopAppBarConfig,
+    Button, ButtonConfig, IconButton, IconButtonConfig, LoadingIndicator, OutlinedButton, Scaffold,
+    ScaffoldConfig, Slider, SliderConfig, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::*;
 
@@ -18,53 +18,115 @@ use crate::store::{
 use crate::symbols::Symbols;
 use crate::theme;
 
-fn wallpaper_preview(store: &Store, config: &WallpaperConfig) -> View {
+fn wallpaper_preview(store: &Store, config: Option<&WallpaperConfig>, uploading: bool) -> View {
     let th = theme();
     let image = config
-        .url
-        .as_deref()
+        .and_then(|config| config.url.as_deref())
         .and_then(|url| store.image_handle(&format!("{url}@1280")));
-    let box_view = Box(Modifier::new()
-        .fill_max_width()
-        .max_width(Dp(340.0))
-        .aspect_ratio(0.75)
-        .align_self(AlignSelf::CENTER)
-        .clip_rounded(Dp(16.0))
-        .background(th.surface_container));
-    let box_view = match image {
-        Some(handle) => box_view.child(
-            Image(
-                Modifier::new()
-                    .fill_max_size()
-                    .alpha(config.opacity)
-                    .blur(Dp(config.blur)),
-                handle,
-            )
-            .image_fit(repose_core::ImageFit::Cover),
-        ),
-        None => box_view.child(
+    if let Some(url) = config.and_then(|config| config.url.as_deref()) {
+        store.request_image(url, 1280);
+    }
+    let content: View = match (config, image) {
+        (Some(config), Some(handle)) => Image(
+            Modifier::new()
+                .fill_max_size()
+                .alpha(config.opacity)
+                .blur(Dp(config.blur)),
+            handle,
+        )
+        .image_fit(repose_core::ImageFit::Cover),
+        (Some(_), None) => Box(Modifier::new().fill_max_size()),
+        (None, _) => Box(Modifier::new()
+            .fill_max_size()
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER))
+        .child(
             Text(l10n::text("wallpaper_none_title"))
-                .size(Sp(14.0))
+                .size(th.typography.body_medium)
                 .color(th.on_surface_variant),
         ),
     };
-    if let Some(url) = config.url.as_deref() {
-        store.request_image(url, 1280);
+    let mut layers = vec![content];
+    if uploading {
+        layers.push(
+            Box(Modifier::new()
+                .fill_max_size()
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(LoadingIndicator(None, Default::default())),
+        );
     }
-    box_view
+    ZStack(
+        Modifier::new()
+            .fill_max_width()
+            .max_width(Dp(340.0))
+            .aspect_ratio(0.75)
+            .align_self(AlignSelf::CENTER)
+            .clip_rounded(Dp(16.0))
+            .background(th.surface_container),
+    )
+    .with_children(layers)
 }
 
-fn slider_row(label: String, value: f32, range: (f32, f32), on_change: Rc<dyn Fn(f32)>) -> View {
-    Column(Modifier::new().fill_max_width().gap(theme::spacing::XS)).child((
-        Text(label).size(Sp(14.0)),
-        Slider(
-            value,
-            range,
-            None,
-            move |v| on_change(v),
-            SliderConfig::default(),
-        ),
-    ))
+fn slider_row(
+    label: String,
+    value: f32,
+    range: (f32, f32),
+    key_prefix: &str,
+    on_change: Rc<dyn Fn(f32)>,
+) -> View {
+    let dragging = remember_with_key(format!("wallpaper-slider:{key_prefix}:{label}"), || {
+        signal(value)
+    });
+    let is_dragging = remember_with_key(
+        format!("wallpaper-slider-drag:{key_prefix}:{label}"),
+        || signal(false),
+    );
+    let shown = if is_dragging.get() {
+        dragging.get()
+    } else {
+        value
+    };
+    let drag = dragging;
+    let drag_state = is_dragging;
+    let finish_drag = drag;
+    let finish_state = drag_state;
+    Row(Modifier::new()
+        .fill_max_width()
+        .min_height(Dp(72.0))
+        .padding_values(PaddingValues {
+            left: Dp(16.0),
+            right: Dp(16.0),
+            top: Dp(8.0),
+            bottom: Dp(8.0),
+        })
+        .align_items(AlignItems::CENTER))
+    .child(
+        Column(
+            Modifier::new()
+                .weight(1.0)
+                .justify_content(JustifyContent::CENTER),
+        )
+        .child((
+            Text(label).size(theme().typography.body_large),
+            Slider(
+                shown,
+                range,
+                None,
+                move |v| {
+                    drag.set(v);
+                    drag_state.set(true);
+                },
+                SliderConfig {
+                    on_value_change_finished: Some(Rc::new(move || {
+                        finish_state.set(false);
+                        on_change(finish_drag.get());
+                    })),
+                    ..Default::default()
+                },
+            ),
+        )),
+    )
 }
 
 pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
@@ -95,39 +157,20 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
 
     let mut children: Vec<View> = Vec::new();
 
-    match config.clone() {
-        Some(config) => children.push(wallpaper_preview(&store, &config)),
-        None => children.push(Surface(
-            SurfaceConfig {
-                modifier: Modifier::new()
-                    .fill_max_width()
-                    .max_width(Dp(340.0))
-                    .aspect_ratio(0.75)
-                    .align_self(AlignSelf::CENTER),
-                shape_radius: Dp(16.0),
-                color: th.surface_container,
-                ..Default::default()
-            },
-            || {
-                Box(Modifier::new()
-                    .fill_max_size()
-                    .align_items(AlignItems::CENTER))
-                .child(Text(l10n::text("wallpaper_none_title")).size(Sp(14.0)))
-            },
-        )),
-    }
+    let uploading = store.wallpaper_uploading.get();
+    children.push(wallpaper_preview(&store, config.as_ref(), uploading));
 
     if config.is_none() {
         children.push(
             Text(l10n::text("wallpaper_none_subtitle"))
-                .size(Sp(12.0))
+                .size(th.typography.body_small)
                 .color(th.on_surface_variant),
         );
     }
     if inherits_global && config.is_some() {
         children.push(
             Text(l10n::text("wallpaper_using_global"))
-                .size(Sp(12.0))
+                .size(th.typography.body_small)
                 .color(th.on_surface_variant),
         );
     }
@@ -167,7 +210,10 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
                 },
             );
         },
-        ButtonConfig::default(),
+        ButtonConfig {
+            enabled: !uploading,
+            ..Default::default()
+        },
         move || Text(choose_label.clone()),
     ));
 
@@ -178,6 +224,7 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
             l10n::text("wallpaper_opacity"),
             config.opacity,
             (WALLPAPER_MIN_OPACITY, WALLPAPER_MAX_OPACITY),
+            &room_id.clone().unwrap_or_default(),
             Rc::new(move |opacity| {
                 let _ = opacity_store.commands.send(Command::SetWallpaperOpacity {
                     opacity,
@@ -191,6 +238,7 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
             l10n::text("wallpaper_blur"),
             config.blur,
             (WALLPAPER_MIN_BLUR, WALLPAPER_MAX_BLUR),
+            &room_id.clone().unwrap_or_default(),
             Rc::new(move |blur| {
                 let _ = blur_store.commands.send(Command::SetWallpaperBlur {
                     blur,
@@ -246,7 +294,7 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
                     .gap(theme::spacing::SM)
                     .align_items(AlignItems::CENTER))
                 .child((
-                    Icon(Symbols::delete).size(Sp(18.0)),
+                    Icon(Symbols::delete).size(Sp(24.0)),
                     Text(l10n::text("wallpaper_remove")),
                 ))
             },
