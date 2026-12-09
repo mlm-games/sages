@@ -4832,7 +4832,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     tokio::spawn(async move {
-                        let _ = core.paginate_backwards(room_id, 20).await;
+                        let _ = core.paginate_backwards(room_id, 50).await;
                     });
                 }
             }
@@ -6490,6 +6490,7 @@ fn mime_from_extension(path: &Path) -> String {
         "gif" => "image/gif",
         "webp" => "image/webp",
         "apng" => "image/apng",
+        "tgs" => "application/x-tgsticker",
         "avif" => "image/avif",
         "bmp" => "image/bmp",
         "svg" => "image/svg+xml",

@@ -1209,7 +1209,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         *previous_page.borrow_mut() = Some(oldest.item_id.clone());
         let room_id = room_id.clone();
         page.start(&store, move |client| async move {
-            client.paginate_backwards(room_id, 20).await
+            client.paginate_backwards(room_id, 50).await
         });
     }
     let info = store.clone();
@@ -1302,7 +1302,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         *p_prev.borrow_mut() = Some(oldest.clone());
                         let room = p_room.clone();
                         p_page.start(&p_store, move |client| async move {
-                            client.paginate_backwards(room, 20).await
+                            client.paginate_backwards(room, 50).await
                         });
                     };
                     if pending {

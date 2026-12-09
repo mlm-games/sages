@@ -644,11 +644,40 @@ pub fn attachment_sheet(
             })
         };
     const IMAGES: &[&str] = &["png", "jpeg", "jpg", "gif", "webp", "avif"];
+    const STICKERS: &[&str] = &["tgs", "png", "apng", "jpg", "jpeg", "gif", "webp", "avif"];
     attachment_actions.push(attachment_option(
         Symbols::image,
         "picker_photo",
         "picker_photo_sub",
         IMAGES,
+        false,
+    ));
+    if thread_root.is_none() {
+        attachment_actions.push(picker_option(
+            Symbols::collections_bookmark,
+            "picker_stickers",
+            "picker_stickers_sub",
+            {
+                let (store, sheet) = (store.clone(), attach_state.clone());
+                move || {
+                    sheet.dismiss();
+                    store.sticker_picker_open.set(true);
+                }
+            },
+        ));
+        attachment_actions.push(attachment_option(
+            Symbols::sentiment_satisfied,
+            "picker_image_sticker",
+            "picker_image_sticker_sub",
+            STICKERS,
+            true,
+        ));
+    }
+    attachment_actions.push(attachment_option(
+        Symbols::video_library,
+        "picker_video",
+        "picker_video_sub",
+        &["mp4", "webm", "mov", "mkv"],
         false,
     ));
     attachment_actions.push(picker_option(
@@ -669,32 +698,6 @@ pub fn attachment_sheet(
                 });
             }
         },
-    ));
-    attachment_actions.push(picker_option(
-        Symbols::collections_bookmark,
-        "picker_stickers",
-        "picker_stickers_sub",
-        {
-            let (store, sheet) = (store.clone(), attach_state.clone());
-            move || {
-                sheet.dismiss();
-                store.sticker_picker_open.set(true);
-            }
-        },
-    ));
-    attachment_actions.push(attachment_option(
-        Symbols::sentiment_satisfied,
-        "picker_image_sticker",
-        "picker_image_sticker_sub",
-        IMAGES,
-        true,
-    ));
-    attachment_actions.push(attachment_option(
-        Symbols::video_library,
-        "picker_video",
-        "picker_video_sub",
-        &["mp4", "webm", "mov", "mkv"],
-        false,
     ));
     attachment_actions.push(attachment_option(
         Symbols::description,
