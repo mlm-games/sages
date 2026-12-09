@@ -313,12 +313,11 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                 .drop_target::<DroppedFiles>({
                     let drop_store = store.clone();
                     move |_event, files| {
-                        for file in &files.files {
-                            if let Some(path) = &file.path
-                                && let Some(att) = crate::store::attachment_from_path(path)
-                            {
-                                drop_store.add_attachment(att);
-                            }
+                        if let Some(file) = files.files.first()
+                            && let Some(path) = &file.path
+                            && let Some(att) = crate::store::attachment_from_path(path)
+                        {
+                            drop_store.add_attachment(att);
                         }
                         true
                     }
