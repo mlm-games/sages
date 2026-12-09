@@ -17,7 +17,10 @@ apk_name = "sages"
 build_targets = ["aarch64-linux-android"]
 java_sources = "android"
 resources = "android/res"
-android_libs = ["org.jetbrains.kotlin:kotlin-bom:2.2.10!platform"]
+android_libs = [
+    "org.jetbrains.kotlin:kotlin-bom:2.2.10!platform",
+    "androidx.core:core-splashscreen:1.0.1",
+]
 
 [package.metadata.android.sdk]
 min_sdk_version = 26
@@ -31,7 +34,7 @@ name = "android.permission.VIBRATE"
 
 [package.metadata.android.application]
 label = "Sages"
-theme = "@android:style/Theme.DeviceDefault.NoActionBar"
+theme = "@style/Theme.Splash"
 icon = "@mipmap/ic_launcher"
 enable_on_back_invoked_callback = true
 
