@@ -1,13 +1,14 @@
 use std::rc::Rc;
 
-use repose_core::prelude::*;
+use repose_core::{FontWeight, PaddingValues, prelude::*};
 use repose_material::Icon;
-use repose_material::material3::ListItem;
+use repose_material::material3::{IconButton, IconButtonConfig};
+use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::*;
 
 use super::layout::*;
 use crate::{
-    components::{core::icon_button, format},
+    components::format,
     l10n,
     store::{Bookmark, Command, Store},
     symbols::Symbols,
@@ -16,64 +17,111 @@ use crate::{
 pub fn bookmarks_screen(store: Rc<Store>) -> View {
     let list = store.bookmarks.get();
     let use_24_hour = store.settings.get().use_24_hour_time;
+    let th = theme();
     let mut items: Vec<View> = Vec::new();
-    if store.bookmarks_loading.get() && list.is_empty() {
-        items.push(loading());
-    } else if list.is_empty() {
+    if list.is_empty() {
         items.push(crate::components::core::empty_state(
             Icon(Symbols::bookmark)
                 .size(Sp(64.0))
-                .color(theme().on_surface_variant),
+                .color(th.on_surface_variant.with_alpha_f32(0.6)),
             l10n::text("bookmarks_empty_title"),
             Some(l10n::text("bookmarks_empty_subtitle")),
             None,
         ));
     }
     for bookmark in list {
-        let sender = bookmark
-            .sender
-            .as_deref()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| {
-                s.strip_prefix('@')
-                    .unwrap_or(s)
-                    .split(':')
-                    .next()
-                    .unwrap_or(s)
-                    .to_string()
-            });
-        let timestamp = format::format_pinned_timestamp(bookmark.timestamp_ms, use_24_hour);
-        let supporting = format!("{timestamp} · {}", bookmark.room_name);
-        let open = store.clone();
-        let room = bookmark.room_id.clone();
-        let event = bookmark.event_id.clone();
-        let remove = store.clone();
-        let (remove_room, remove_event) = (bookmark.room_id.clone(), bookmark.event_id.clone());
-        items.push(ListItem(
-            bookmark.preview.clone(),
-            Some(supporting),
-            sender,
-            Some(
-                Icon(Symbols::bookmark)
-                    .size(Sp(24.0))
-                    .color(theme().primary),
-            ),
-            Some(icon_button(Symbols::delete, move || {
-                let _ = remove.commands.send(Command::RemoveBookmark {
-                    room_id: remove_room.clone(),
-                    event_id: remove_event.clone(),
-                });
-            })),
-            Some(Rc::new(move || {
-                open.focus_room_event(&room, Some(event.clone()))
-            })),
-            None,
-            Default::default(),
-        ));
+        items.push(bookmark_row(&store, &bookmark, use_24_hour));
     }
     page(
         toolbar(&store, l10n::text("bookmarks"), vec![]),
         scrolling("bookmarks:list", super::layout::rows(items)),
         None,
     )
+}
+
+fn bookmark_row(store: &Store, bookmark: &Bookmark, use_24_hour: bool) -> View {
+    let th = theme();
+    let sender = bookmark
+        .sender
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            s.strip_prefix('@')
+                .unwrap_or(s)
+                .split(':')
+                .next()
+                .unwrap_or(s)
+                .to_string()
+        });
+    let timestamp = format::format_pinned_timestamp(bookmark.timestamp_ms, use_24_hour);
+    let open = store.clone();
+    let room = bookmark.room_id.clone();
+    let event = bookmark.event_id.clone();
+    let remove = store.clone();
+    let (remove_room, remove_event) = (bookmark.room_id.clone(), bookmark.event_id.clone());
+
+    let mut lines: Vec<View> = Vec::new();
+    if let Some(sender) = sender {
+        lines.push(
+            Text(sender)
+                .size(th.typography.label_medium)
+                .font_weight(FontWeight::MEDIUM)
+                .color(th.primary)
+                .max_lines(1)
+                .overflow_ellipsize(),
+        );
+    }
+    lines.push(
+        Text(bookmark.preview.clone())
+            .size(th.typography.body_medium)
+            .max_lines(2)
+            .overflow_ellipsize(),
+    );
+    lines.push(
+        Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+            Text(timestamp)
+                .size(th.typography.label_small)
+                .color(th.on_surface_variant),
+            Text(bookmark.room_name.clone())
+                .size(th.typography.label_small)
+                .color(th.on_surface_variant)
+                .max_lines(1)
+                .overflow_ellipsize(),
+        )),
+    );
+
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding_values(PaddingValues {
+            left: Dp(16.0),
+            right: Dp(16.0),
+            top: Dp(8.0),
+            bottom: Dp(8.0),
+        })
+        .align_items(AlignItems::CENTER)
+        .indication(ripple(RippleConfig::default()))
+        .clickable()
+        .on_click(move || open.focus_room_event(&room, Some(event.clone()))))
+    .child((
+        Icon(Symbols::bookmark).size(Sp(24.0)).color(th.primary),
+        Box(Modifier::new().width(Dp(12.0))),
+        Column(
+            Modifier::new()
+                .weight(1.0)
+                .justify_content(JustifyContent::CENTER),
+        )
+        .with_children(lines),
+        IconButton(
+            Icon(Symbols::delete)
+                .size(Sp(24.0))
+                .color(th.on_surface_variant),
+            move || {
+                let _ = remove.commands.send(Command::RemoveBookmark {
+                    room_id: remove_room.clone(),
+                    event_id: remove_event.clone(),
+                });
+            },
+            IconButtonConfig::default(),
+        ),
+    ))
 }

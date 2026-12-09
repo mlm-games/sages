@@ -307,10 +307,7 @@ fn tab_row(
 }
 
 pub fn loading() -> View {
-    Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
-        None,
-        CircularProgressIndicatorConfig::default(),
-    ))
+    Center(Modifier::new().fill_max_size()).child(LoadingIndicator(None, Default::default()))
 }
 
 pub fn error(message: String, retry: impl Fn() + 'static) -> View {

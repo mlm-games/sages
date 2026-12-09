@@ -167,7 +167,7 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
         TopAppBarConfig::default(),
     );
     let grid = match loaded.get() {
-        Some(_) => pack_grid(&store, &room_id, &packs, &work, &drafts, editable),
+        Some(_) => pack_grid(&store, &room_id, &packs, &work, &drafts, editable, saving),
         None => match load.value() {
             Some(Err(message)) => {
                 let store = store.clone();
@@ -180,12 +180,6 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
     let mut body = vec![notice("sticker_pack_unencrypted_notice")];
     if loaded.get() == Some(false) {
         body.push(notice("sticker_pack_editing_disabled"));
-    }
-    if saving {
-        body.push(LinearProgressIndicator(
-            None,
-            LinearProgressIndicatorConfig::default(),
-        ));
     }
     body.push(Box(Modifier::new().fill_max_width().weight(1.0)).child(grid));
     body.push(
@@ -330,6 +324,7 @@ fn pack_grid(
     work: &Rc<Request<(Mutation, Vec<String>)>>,
     drafts: &[Pack],
     editable: bool,
+    saving: bool,
 ) -> View {
     let mut sections = Vec::new();
     if drafts.is_empty() {
@@ -522,12 +517,32 @@ fn pack_grid(
                 });
             }));
         }
+        let mut header_children: Vec<View> = vec![name];
+        if saving {
+            header_children.push(
+                Box(Modifier::new().padding_values(PaddingValues {
+                    left: theme::spacing::SM,
+                    ..PaddingValues::default()
+                }))
+                .child(CircularWavyProgressIndicator(
+                    None,
+                    CircularWavyProgressIndicatorConfig {
+                        size: Dp(20.0),
+                        ..Default::default()
+                    },
+                )),
+            );
+        } else {
+            header_children.push(add);
+        }
+        header_children.push(zip);
+        header_children.push(remove);
         sections.push(
             Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
                 Row(Modifier::new()
                     .fill_max_width()
                     .align_items(AlignItems::CENTER))
-                .child((name, add, zip, remove)),
+                .with_children(header_children),
                 usage,
                 global,
                 FlowRow(Modifier::new().fill_max_width(), Default::default()).with_children(tiles),
