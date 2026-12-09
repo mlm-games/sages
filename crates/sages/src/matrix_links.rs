@@ -33,17 +33,19 @@ pub fn parse(raw: &str) -> Option<MatrixLink> {
         }
         let mut target = None;
         let mut event_id = None;
+        let mut via = Vec::new();
         for (key, value) in url.query_pairs() {
             match key.as_ref() {
                 "id" => target = OwnedRoomOrAliasId::try_from(value.as_ref()).ok(),
                 "event" => event_id = OwnedEventId::try_from(value.as_ref()).ok(),
+                "via" => via.push(value.into_owned()),
                 _ => {}
             }
         }
         return Some(MatrixLink::Room(RoomLink {
             target: target?.to_string(),
             event_id: event_id.map(|id| id.to_string()),
-            via: Vec::new(),
+            via,
         }));
     }
 

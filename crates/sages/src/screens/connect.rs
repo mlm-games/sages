@@ -88,9 +88,9 @@ fn login_section(key: u64, content: Option<View>, spring: bool, spacing: bool) -
     Some(Column(outer).child(Column(inner).child(content)))
 }
 
-fn login_title(busy: bool, waiting_for_browser: bool, adding_account: bool) -> View {
-    let state = if waiting_for_browser {
-        ("waiting_for_sso", "complete_login_in_browser")
+fn login_title(busy: bool, waiting: Option<&'static str>, adding_account: bool) -> View {
+    let state = if let Some(key) = waiting {
+        (key, "complete_login_in_browser")
     } else if busy {
         ("connecting", "please_wait")
     } else if adding_account {
@@ -282,7 +282,14 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         },
     );
 
-    let title_block = login_title(busy, sso_in_progress || oauth_in_progress, adding_account);
+    let waiting = if oauth_in_progress {
+        Some("waiting_for_oauth")
+    } else if sso_in_progress {
+        Some("waiting_for_sso")
+    } else {
+        None
+    };
+    let title_block = login_title(busy, waiting, adding_account);
 
     let homeserver_field = OutlinedTextField(
         Modifier::new().fill_max_width().key(1),
