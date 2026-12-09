@@ -46,7 +46,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
 
       - name: Install Trunk
-        run: cargo install --locked trunk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk
 
       - name: Build (Trunk)
         run: |
