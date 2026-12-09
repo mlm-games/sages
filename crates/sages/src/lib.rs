@@ -21,7 +21,7 @@ mod store;
 mod symbols;
 mod theme;
 
-#[cfg(not(target_os = "android"))]
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 pub fn desktop_main() {
     sages_core::init_tracing();
     let store = initialize();
@@ -51,6 +51,16 @@ pub fn desktop_main() {
         },
     )
     .expect("could not run Sages");
+}
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(start)]
+pub fn wasm_start() -> Result<(), wasm_bindgen::JsValue> {
+    let store = initialize();
+    repose_platform::web::run_web_app(
+        move |_sched, rc| app::root_view(store.clone(), rc),
+        repose_platform::web::WebOptions::new(None),
+    )
 }
 
 fn initialize() -> std::rc::Rc<store::Store> {
