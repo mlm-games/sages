@@ -983,9 +983,14 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.notification_defaults.set(defaults);
                 store.notification_keywords.set(keywords);
             }
-            Event::NotificationRulesFailed(message) => {
+            Event::NotificationRulesFailed(_message) => {
                 store.notification_rules_loading.set(false);
-                show_snackbar(message);
+            }
+            Event::PushRuleToggleFailed(_) => {
+                let _ = store.commands.send(Command::LoadNotificationSettings);
+            }
+            Event::NotificationKeywordAddFailed(_) => {
+                store.notification_keyword_add_failed.set(true);
             }
             Event::KeywordChanged { keywords } => {
                 store.notification_keywords.set(keywords);

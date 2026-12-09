@@ -5,26 +5,19 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    ButtonConfig, CircularProgressIndicator, CircularProgressIndicatorConfig, IconButton,
-    IconButtonConfig, ListItem, ListItemConfig, Scaffold, ScaffoldConfig, Switch, SwitchConfig,
-    TextButton, TopAppBar, TopAppBarConfig,
+    AlertDialog, AlertDialogConfig, ButtonConfig, CircularProgressIndicator,
+    CircularProgressIndicatorConfig, DialogState, DropdownMenu, DropdownMenuEntry,
+    DropdownMenuItem, IconButton, IconButtonConfig, MenuState, Scaffold, ScaffoldConfig, Switch,
+    SwitchConfig, TextButton, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::*;
 
 use sages_core::FfiRoomNotificationMode;
 
-use crate::components::core::pad_hv;
 use crate::l10n;
 use crate::store::{Command, NOTIFICATION_TOGGLES, Store};
 use crate::symbols::Symbols;
 use crate::theme;
-
-fn stable_u64(s: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    s.hash(&mut hasher);
-    hasher.finish()
-}
 
 fn mode_label(mode: FfiRoomNotificationMode) -> String {
     match mode {
@@ -36,44 +29,98 @@ fn mode_label(mode: FfiRoomNotificationMode) -> String {
     }
 }
 
-fn cycle_mode(mode: FfiRoomNotificationMode) -> FfiRoomNotificationMode {
-    match mode {
-        FfiRoomNotificationMode::AllMessages => FfiRoomNotificationMode::MentionsAndKeywordsOnly,
-        FfiRoomNotificationMode::MentionsAndKeywordsOnly => FfiRoomNotificationMode::Mute,
-        FfiRoomNotificationMode::Mute => FfiRoomNotificationMode::AllMessages,
-    }
-}
-
-fn section_title(text: String) -> View {
+fn section_header(text: String, spacer: bool) -> View {
     let th = theme();
-    Text(text)
-        .size(th.typography.title_medium)
-        .font_weight(FontWeight::MEDIUM)
-        .modifier(Modifier::new().padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM)))
-}
-
-fn divider() -> View {
-    Box(Modifier::new().fill_max_width().height(Dp(16.0)))
-}
-
-fn mode_row(title: String, mode: FfiRoomNotificationMode, on_cycle: Rc<dyn Fn()>) -> View {
-    let label = mode_label(mode.clone());
-    let trailing = TextButton(
-        Modifier::new(),
-        move || on_cycle(),
-        ButtonConfig::default(),
-        move || Text(label.clone()),
+    let mut children: Vec<View> = Vec::new();
+    if spacer {
+        children.push(Box(Modifier::new().height(Dp(16.0))));
+    }
+    children.push(
+        Text(text)
+            .size(th.typography.title_medium)
+            .font_weight(FontWeight::MEDIUM)
+            .modifier(Modifier::new().padding_values(PaddingValues {
+                top: Dp(8.0),
+                bottom: Dp(8.0),
+                ..PaddingValues::default()
+            })),
     );
-    ListItem(
-        title,
-        None,
-        None,
-        None,
-        Some(trailing),
-        None,
-        None,
-        ListItemConfig::default(),
-    )
+    Column(Modifier::new().fill_max_width()).with_children(children)
+}
+
+fn switch_row(
+    title: String,
+    subtitle: String,
+    checked: bool,
+    on_change: impl Fn(bool) + 'static,
+) -> View {
+    let th = theme();
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding_values(PaddingValues {
+            top: Dp(4.0),
+            bottom: Dp(4.0),
+            ..PaddingValues::default()
+        })
+        .justify_content(JustifyContent::SPACE_BETWEEN)
+        .align_items(AlignItems::CENTER))
+    .child((
+        Column(Modifier::new().weight(1.0)).child((
+            Text(title).size(th.typography.body_large),
+            Text(subtitle)
+                .size(th.typography.body_small)
+                .color(th.on_surface_variant),
+        )),
+        Switch(checked, on_change, SwitchConfig::default()),
+    ))
+}
+
+fn mode_dropdown(
+    title: String,
+    current: FfiRoomNotificationMode,
+    menu_key: String,
+    on_select: Rc<dyn Fn(FfiRoomNotificationMode)>,
+) -> View {
+    let th = theme();
+    let menu = remember_with_key(menu_key, MenuState::new);
+    let mut entries = Vec::new();
+    for mode in [
+        FfiRoomNotificationMode::AllMessages,
+        FfiRoomNotificationMode::MentionsAndKeywordsOnly,
+        FfiRoomNotificationMode::Mute,
+    ] {
+        let select = on_select.clone();
+        entries.push(DropdownMenuEntry::Item(DropdownMenuItem::new(
+            mode_label(mode.clone()),
+            move || select(mode.clone()),
+        )));
+    }
+    let open_menu = menu.clone();
+    let label = mode_label(current);
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding_values(PaddingValues {
+            top: Dp(8.0),
+            bottom: Dp(8.0),
+            ..PaddingValues::default()
+        })
+        .justify_content(JustifyContent::SPACE_BETWEEN)
+        .align_items(AlignItems::CENTER))
+    .child((
+        Column(Modifier::new()).child(Text(title).size(th.typography.body_large)),
+        DropdownMenu(
+            menu,
+            Modifier::new(),
+            TextButton(
+                Modifier::new(),
+                move || open_menu.open(),
+                ButtonConfig::default(),
+                move || Text(label.clone()),
+            ),
+            entries,
+            Default::default(),
+        ),
+    ))
 }
 
 pub fn notification_rules_screen(store: Rc<Store>) -> View {
@@ -99,8 +146,22 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
         },
     );
 
+    let keyword = remember_with_key("notification:keyword", || Rc::new(signal(String::new())));
+    let keyword_dialog = remember_with_key("notification:keyword-dialog", DialogState::new);
+    let pending_keyword =
+        remember_with_key("notification:keyword-pending", || signal(None::<String>));
+    if keyword_dialog.is_visible()
+        && let Some(pending) = pending_keyword.get()
+        && keywords.contains(&pending)
+    {
+        pending_keyword.set(None);
+        store.notification_keyword_add_failed.set(false);
+        keyword_dialog.dismiss();
+    }
+    let keyword_failed = store.notification_keyword_add_failed.get();
+
     let mut rows: Vec<View> = Vec::new();
-    rows.push(section_title(l10n::text("server_backed_rules")));
+    rows.push(section_header(l10n::text("server_backed_rules"), false));
 
     for toggle in NOTIFICATION_TOGGLES {
         let enabled = rules
@@ -116,7 +177,9 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
         let on_extra = toggle.rules.iter().skip(1).cloned().collect::<Vec<_>>();
         let toggle_id = toggle.id;
         let inverted = toggle.inverted_semantics;
-        let switch = Switch(
+        rows.push(switch_row(
+            l10n::text(toggle.label_key),
+            l10n::text(toggle.description_key),
             enabled,
             move |value| {
                 let Some((kind, rule_id)) = primary.clone() else {
@@ -136,44 +199,23 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
                 }
                 switch_store.set_push_rule_ui(&toggle_id, value);
             },
-            SwitchConfig::default(),
-        );
-        rows.push(ListItem(
-            l10n::text(toggle.label_key),
-            Some(l10n::text(toggle.description_key)),
-            None,
-            None,
-            Some(switch),
-            None,
-            None,
-            ListItemConfig::default(),
         ));
         if toggle.id == "room_mentions" {
             let reaction_store = store.clone();
-            let reaction_switch = Switch(
+            rows.push(switch_row(
+                l10n::text("reactions"),
+                l10n::text("emoji_reactions_to_messages"),
                 store.reaction_notifications.get(),
                 move |value| {
                     let _ = reaction_store
                         .commands
                         .send(Command::SetReactionNotifications { enabled: value });
                 },
-                SwitchConfig::default(),
-            );
-            rows.push(ListItem(
-                l10n::text("reactions"),
-                Some(l10n::text("emoji_reactions_to_messages")),
-                None,
-                None,
-                Some(reaction_switch),
-                None,
-                None,
-                ListItemConfig::default(),
             ));
         }
     }
 
-    rows.push(divider());
-    rows.push(section_title(l10n::text("default_room_behavior")));
+    rows.push(section_header(l10n::text("default_room_behavior"), true));
 
     let dm_labels = [
         ("default_for_dms_unencrypted", 0usize),
@@ -181,53 +223,33 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
         ("default_for_group_rooms_unencrypted", 2usize),
         ("default_for_group_rooms_encrypted", 3usize),
     ];
-
     for (index, (key, slot)) in dm_labels.iter().enumerate() {
         let is_dm = index < 2;
         let is_encrypted = (index % 2) == 1;
         let mode_store = store.clone();
-        let current = defaults[*slot].clone();
-        let slot_for_cycle = *slot;
-        let on_cycle: Rc<dyn Fn()> = Rc::new(move || {
-            let mode_now = mode_store.notification_defaults.get()[slot_for_cycle].clone();
-            let next = cycle_mode(mode_now);
-            let _ = mode_store
-                .commands
-                .send(Command::SetDefaultNotificationMode {
-                    is_encrypted,
-                    is_one_to_one: is_dm,
-                    mode: next,
-                });
-        });
-        rows.push(mode_row(l10n::text(key), current, on_cycle));
+        rows.push(mode_dropdown(
+            l10n::text(key),
+            defaults[*slot].clone(),
+            format!("notification-mode-menu:{slot}"),
+            Rc::new(move |mode| {
+                let _ = mode_store
+                    .commands
+                    .send(Command::SetDefaultNotificationMode {
+                        is_encrypted,
+                        is_one_to_one: is_dm,
+                        mode,
+                    });
+            }),
+        ));
     }
 
-    rows.push(divider());
-    rows.push(section_title(l10n::text("notification_keywords")));
     rows.push(
-        Text(l10n::text("notification_keywords_description"))
-            .size(th.typography.body_medium)
-            .color(th.on_surface_variant)
-            .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp::ZERO))),
-    );
-    let keyword = remember_with_key("notification:keyword", || signal(String::new()));
-    let input = super::layout::field("keyword", &keyword);
-    let add = store.clone();
-    let enabled = !keyword.get().trim().is_empty();
-    rows.push(
-        Row(Modifier::new()
-            .fill_max_width()
-            .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
-            .gap(Dp(8.0))
-            .align_items(AlignItems::CENTER))
-        .child((
-            Box(Modifier::new().weight(1.0)).child(input),
-            super::layout::button(l10n::text("add"), enabled, move || {
-                let _ = add.commands.send(Command::AddNotificationKeyword {
-                    keyword: keyword.get().trim().to_owned(),
-                });
-                keyword.set(String::new());
-            }),
+        Column(Modifier::new().fill_max_width()).child((
+            Box(Modifier::new().height(Dp(16.0))),
+            section_header(l10n::text("notification_keywords"), false),
+            Text(l10n::text("notification_keywords_description"))
+                .size(th.typography.body_small)
+                .color(th.on_surface_variant),
         )),
     );
     if keywords.is_empty() {
@@ -235,37 +257,61 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
             Text(l10n::text("notification_keywords_empty"))
                 .size(th.typography.body_medium)
                 .color(th.on_surface_variant)
-                .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(4.0)))),
+                .modifier(Modifier::new().padding_values(PaddingValues {
+                    top: Dp(4.0),
+                    bottom: Dp(4.0),
+                    ..PaddingValues::default()
+                })),
         );
     } else {
         for keyword in keywords.iter() {
             let remove_store = store.clone();
             let key = keyword.clone();
-            let on_remove: Rc<dyn Fn()> = Rc::new(move || {
-                let _ = remove_store
-                    .commands
-                    .send(Command::RemoveNotificationKeyword {
-                        keyword: key.clone(),
-                    });
-            });
-            rows.push(ListItem(
-                keyword.clone(),
-                None,
-                None,
-                None,
-                Some(IconButton(
-                    Icon(Symbols::delete)
-                        .size(Sp(20.0))
-                        .color(th.on_surface_variant),
-                    move || on_remove(),
-                    IconButtonConfig::default(),
+            rows.push(
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        top: Dp(4.0),
+                        bottom: Dp(4.0),
+                        ..PaddingValues::default()
+                    })
+                    .justify_content(JustifyContent::SPACE_BETWEEN)
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Text(keyword.clone())
+                        .size(th.typography.body_large)
+                        .modifier(Modifier::new().weight(1.0)),
+                    IconButton(
+                        Icon(Symbols::delete).size(Sp(24.0)),
+                        move || {
+                            let _ =
+                                remove_store
+                                    .commands
+                                    .send(Command::RemoveNotificationKeyword {
+                                        keyword: key.clone(),
+                                    });
+                        },
+                        IconButtonConfig::default(),
+                    ),
                 )),
-                None,
-                None,
-                ListItemConfig::default(),
-            ));
+            );
         }
     }
+
+    let open_dialog = keyword_dialog.clone();
+    let open_keyword = keyword.clone();
+    let open_store = store.clone();
+    rows.push(TextButton(
+        Modifier::new(),
+        move || {
+            open_keyword.set(String::new());
+            pending_keyword.set(None);
+            open_store.notification_keyword_add_failed.set(false);
+            open_dialog.show();
+        },
+        ButtonConfig::default(),
+        || Text(l10n::text("notification_keywords_add")),
+    ));
 
     let body: View = if loading {
         Box(Modifier::new()
@@ -277,10 +323,73 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
             CircularProgressIndicatorConfig::default(),
         ))
     } else {
-        super::layout::scrolling("notifications:rules", super::layout::rows(rows))
+        super::layout::scrolling(
+            "notifications:rules",
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding(Dp(16.0))
+                    .gap(Dp(8.0)),
+            )
+            .with_children(rows),
+        )
     };
 
-    Scaffold(
+    let confirm_store = store.clone();
+    let confirm_keyword = keyword.clone();
+    let confirm_pending = pending_keyword.clone();
+    let confirm_dialog = keyword_dialog.clone();
+    let dialog_body = Column(Modifier::new().fill_max_width()).child((
+        super::layout::field("notification_keywords_hint", &keyword),
+        if keyword_failed {
+            Text(l10n::text("error"))
+                .size(th.typography.body_small)
+                .color(th.error)
+                .modifier(Modifier::new().padding_values(PaddingValues {
+                    top: Dp(4.0),
+                    ..PaddingValues::default()
+                }))
+        } else {
+            Box(Modifier::new())
+        },
+    ));
+    let dialog = AlertDialog(
+        keyword_dialog.clone(),
+        Text(l10n::text("notification_keywords_add")).size(th.typography.headline_small),
+        dialog_body,
+        TextButton(
+            Modifier::new(),
+            move || {
+                let value = confirm_keyword.get().trim().to_owned();
+                if value.is_empty() {
+                    return;
+                }
+                confirm_pending.set(Some(value.clone()));
+                let _ = confirm_store
+                    .commands
+                    .send(Command::AddNotificationKeyword { keyword: value });
+                let _ = &confirm_dialog;
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("add")),
+        ),
+        Some(TextButton(
+            Modifier::new(),
+            {
+                let dismiss = keyword_dialog.clone();
+                move || dismiss.dismiss()
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("cancel")),
+        )),
+        AlertDialogConfig {
+            modifier: Modifier::new().fill_max_width(),
+            container_color: theme().surface,
+            ..Default::default()
+        },
+    );
+
+    let frame = Scaffold(
         move |padding: PaddingValues| {
             Box(Modifier::new().fill_max_size().padding_values(padding)).child(body.clone())
         },
@@ -289,5 +398,10 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
             top_bar: Some(bar),
             ..Default::default()
         },
-    )
+    );
+    stacked(frame, dialog)
+}
+
+fn stacked(body: View, overlay: View) -> View {
+    ZStack(Modifier::new().fill_max_size()).child((body, overlay))
 }

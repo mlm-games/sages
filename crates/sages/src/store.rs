@@ -816,6 +816,8 @@ pub enum Event {
         keywords: Vec<String>,
     },
     NotificationRulesFailed(String),
+    PushRuleToggleFailed(String),
+    NotificationKeywordAddFailed(String),
     ReactionNotificationsReady(bool),
     KeywordChanged {
         keywords: Vec<String>,
@@ -1041,7 +1043,7 @@ pub const NOTIFICATION_TOGGLES: &[PushRuleToggle] = &[
             "org.mlm.mages.sticker",
         )],
         inverted_semantics: false,
-        default_ui_value: true,
+        default_ui_value: false,
     },
     PushRuleToggle {
         id: "live_location",
@@ -1052,7 +1054,7 @@ pub const NOTIFICATION_TOGGLES: &[PushRuleToggle] = &[
             "org.mlm.mages.live_location",
         )],
         inverted_semantics: false,
-        default_ui_value: true,
+        default_ui_value: false,
     },
     PushRuleToggle {
         id: "invites",
@@ -1390,6 +1392,7 @@ pub struct Store {
     pub notification_defaults: Signal<[sages_core::FfiRoomNotificationMode; 4]>,
     pub notification_keywords: Signal<Vec<String>>,
     pub notification_rules_loading: Signal<bool>,
+    pub notification_keyword_add_failed: Signal<bool>,
     pub wallpaper: Signal<Option<WallpaperConfig>>,
     pub room_wallpapers: Signal<std::collections::HashMap<String, WallpaperConfig>>,
     pub wallpaper_loading: Signal<bool>,
@@ -1618,6 +1621,7 @@ impl Store {
             ]),
             notification_keywords: signal(Vec::new()),
             notification_rules_loading: signal(false),
+            notification_keyword_add_failed: signal(false),
             wallpaper: signal(None),
             room_wallpapers: signal(std::collections::HashMap::new()),
             wallpaper_loading: signal(false),
@@ -5577,7 +5581,7 @@ async fn background(
                                 let _ = tx2.send(Event::ReactionNotificationsReady(enabled));
                             }
                             Err(e) => {
-                                let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                                let _ = tx2.send(Event::PushRuleToggleFailed(format!("{e}")));
                             }
                         }
                     });
@@ -5601,7 +5605,7 @@ async fn background(
                                 });
                             }
                             Err(e) => {
-                                let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                                let _ = tx2.send(Event::PushRuleToggleFailed(format!("{e}")));
                             }
                         }
                     });
@@ -5632,7 +5636,7 @@ async fn background(
                                 });
                             }
                             Err(e) => {
-                                let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                                let _ = tx2.send(Event::PushRuleToggleFailed(format!("{e}")));
                             }
                         }
                     });
@@ -5644,7 +5648,7 @@ async fn background(
                     let tx2 = tx.clone();
                     tokio::spawn(async move {
                         if let Err(e) = core.add_notification_keyword(keyword).await {
-                            let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                            let _ = tx2.send(Event::NotificationKeywordAddFailed(format!("{e}")));
                             return;
                         }
                         let keywords = core.get_notification_keywords().await.unwrap_or_default();
@@ -5658,7 +5662,7 @@ async fn background(
                     let tx2 = tx.clone();
                     tokio::spawn(async move {
                         if let Err(e) = core.remove_notification_keyword(keyword).await {
-                            let _ = tx2.send(Event::NotificationRulesFailed(format!("{e}")));
+                            let _ = tx2.send(Event::PushRuleToggleFailed(format!("{e}")));
                             return;
                         }
                         let keywords = core.get_notification_keywords().await.unwrap_or_default();
