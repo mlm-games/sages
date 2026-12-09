@@ -350,6 +350,16 @@ fn paste_clipboard_image(store: &Store) -> bool {
     }
 }
 
+fn first_suggestion_cell(
+    room: &str,
+    in_thread: bool,
+) -> Rc<RefCell<Option<(usize, usize, String)>>> {
+    remember_with_key(
+        format!("composer:first-suggestion:{room}:{}", in_thread as u8),
+        || RefCell::new(None),
+    )
+}
+
 fn composer_suggestions(
     store: &Rc<Store>,
     room: &str,
@@ -357,6 +367,8 @@ fn composer_suggestions(
     focus: &repose_core::runtime::FocusRequester,
     in_thread: bool,
 ) -> View {
+    let first_cell = first_suggestion_cell(room, in_thread);
+    *first_cell.borrow_mut() = None;
     let value = input.borrow();
     let selection = value.selection_range();
     if !selection.is_empty() {
@@ -384,6 +396,9 @@ fn composer_suggestions(
     }
     let normalized = query.to_lowercase();
     let range = start..selection.start;
+    let range_start = range.start;
+    let range_end = range.end;
+    let mut first_insert: Option<String> = None;
     drop(value);
     let insert: Rc<dyn Fn(String)> = Rc::new({
         let store = store.clone();
@@ -426,6 +441,9 @@ fn composer_suggestions(
         {
             let insert = insert.clone();
             let command = suggestion.command.to_string();
+            if first_insert.is_none() {
+                first_insert = Some(format!("{command} "));
+            }
             rows.push(repose_material::material3::ListItem(
                 suggestion.usage.to_string(),
                 Some(suggestion.description.to_string()),
@@ -454,6 +472,9 @@ fn composer_suggestions(
                 .find(|entry| entry.room_id == room)
                 .and_then(|entry| entry.avatar_url);
             let insert = insert.clone();
+            if first_insert.is_none() {
+                first_insert = Some(sages_core::ROOM_MENTION_LINK.into());
+            }
             rows.push(repose_material::material3::ListItem(
                 l10n::text("everyone"),
                 Some("@room".into()),
@@ -510,6 +531,9 @@ fn composer_suggestions(
                     .replace(']', "\\]");
                 let user = member.user_id.clone();
                 let markdown = format!("[{label}](https://matrix.to/#/{user})");
+                if first_insert.is_none() {
+                    first_insert = Some(markdown.clone());
+                }
                 rows.push(repose_material::material3::ListItem(
                     name.clone(),
                     Some(user),
@@ -562,6 +586,9 @@ fn composer_suggestions(
                 let insert = insert.clone();
                 let label = format!(":{}:", image.shortcode);
                 let markdown = format!("![{label}]({})", image.mxc_url);
+                if first_insert.is_none() {
+                    first_insert = Some(markdown.clone());
+                }
                 rows.push(repose_material::material3::ListItem(
                     label,
                     None,
@@ -576,6 +603,9 @@ fn composer_suggestions(
         }
         for emoji in super::emoji_picker::search(&normalized, 12) {
             let insert = insert.clone();
+            if first_insert.is_none() {
+                first_insert = Some(emoji.glyph.to_owned());
+            }
             rows.push(repose_material::material3::ListItem(
                 emoji.name.to_owned(),
                 None,
@@ -588,6 +618,7 @@ fn composer_suggestions(
             ));
         }
     }
+    *first_cell.borrow_mut() = first_insert.map(|text| (range_start, range_end, text));
     if rows.is_empty() {
         Box(Modifier::new())
     } else {
@@ -1004,6 +1035,11 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             },
         )
     };
+    let shortcut_input = input.clone();
+    let shortcut_focus = focus.clone();
+    let shortcut_first = first_suggestion_cell(&room_id, thread_root.is_some());
+    let shortcut_room = room_id.clone();
+    let shortcut_thread_root = thread_root.clone();
     let shortcut = move |event: repose_core::input::KeyEvent| {
         if event.event_type != KeyEventType::Down {
             return false;
@@ -1042,6 +1078,32 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             event.is_shift_pressed() || event.is_ctrl_pressed() || event.is_meta_pressed();
         if event.is_alt_pressed() {
             submit();
+            return true;
+        }
+        if !modified
+            && let Some((start, end, suggestion)) = shortcut_first.borrow_mut().take()
+        {
+            let mut state = shortcut_input.borrow_mut();
+            if end <= state.text.len()
+                && state.text.is_char_boundary(start)
+                && state.text.is_char_boundary(end)
+            {
+                state.selection = start..end;
+                state.insert_text_atomic(&format!("{suggestion} "));
+                let text = state.text.clone();
+                drop(state);
+                edit_store.message_text.set(text.clone());
+                if edit_store.editing.get().is_none()
+                    && edit_store.scheduled_edit.get().is_none()
+                {
+                    let draft_key = match &shortcut_thread_root {
+                        Some(root) => crate::store::thread_draft_key(&shortcut_room, root),
+                        None => shortcut_room.clone(),
+                    };
+                    edit_store.save_room_draft(&draft_key, &text);
+                }
+                shortcut_focus.request_focus();
+            }
             return true;
         }
         if enter_sends {

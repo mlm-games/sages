@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use repose_core::TextAlign;
 use repose_core::animation::{AnimationSpec, CubicBezier};
@@ -1207,19 +1207,40 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let last_marked = remember_with_key(format!("timeline:last-marked:{room_id}"), || {
         RefCell::new(None)
     });
-    if !has_context
+    let mark_candidate = remember_with_key(format!("timeline:mark-candidate:{room_id}"), || {
+        RefCell::new(None::<(String, Instant)>)
+    });
+    let mark_conditions = !has_context
         && target.is_none()
         && first_item.is_some()
         && near_bottom
         && !waiting_to_open_unread
         && pending_return.peek().is_none()
         && store.settings.get().auto_mark_read_trigger
-            == crate::settings::AutoMarkReadTrigger::WhileOpen
-        && let Some(event_id) = newest_event_id
-        && last_marked.borrow().as_ref() != Some(&event_id)
-    {
-        *last_marked.borrow_mut() = Some(event_id);
-        store.mark_room_read(&room_id);
+            == crate::settings::AutoMarkReadTrigger::WhileOpen;
+    if mark_conditions && let Some(event_id) = newest_event_id.clone() {
+        let mut candidate = mark_candidate.borrow_mut();
+        let ready = matches!(&*candidate, Some((id, at)) if id == &event_id && at.elapsed() >= Duration::from_millis(150));
+        if ready {
+            drop(candidate);
+            if last_marked.borrow().as_ref() != Some(&event_id) {
+                *last_marked.borrow_mut() = Some(event_id);
+                store.mark_room_read(&room_id);
+            }
+            mark_candidate.borrow_mut().take();
+        } else {
+            if !matches!(&*candidate, Some((id, _)) if id == &event_id) {
+                *candidate = Some((event_id.clone(), Instant::now()));
+            }
+            drop(candidate);
+            repose_core::timer::scoped_delay_with_key(
+                format!("timeline:mark-delay:{room_id}:{event_id}"),
+                Duration::from_millis(160),
+                || repose_core::request_frame(),
+            );
+        }
+    } else {
+        mark_candidate.borrow_mut().take();
     }
     if store.settings.get().auto_back_pagination
         && !has_context
