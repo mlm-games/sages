@@ -385,6 +385,7 @@ fn devices_tab(
             SwitchConfig::default(),
         )),
         None,
+        None,
         ListItemConfig {
             ..Default::default()
         },
@@ -899,8 +900,6 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 None,
                 None,
                 ListItemConfig {
-                    supporting_max_lines: Some(2),
-                    supporting_ellipsis: true,
                     ..Default::default()
                 },
             ));

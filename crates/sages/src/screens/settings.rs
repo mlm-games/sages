@@ -1,13 +1,13 @@
 use super::{layout::*, preferences};
 use crate::components::core::{empty_state, pad_hv};
 use crate::symbols::Symbols;
-use repose_material::Icon;
 use crate::{
     l10n,
     settings::{CATEGORIES, ROWS, SettingControl, SettingRow, Settings},
     store::{Route, Store},
 };
 use repose_core::prelude::*;
+use repose_material::Icon;
 use repose_material::material3::*;
 use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::*;
