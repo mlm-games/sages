@@ -34,8 +34,8 @@ jobs:
 
       - name: Link sibling checkouts expected by path dependencies
         run: |
-          ln -s "$GITHUB_WORKSPACE/.siblings/sages-call" ../sages-call
-          ln -s "$GITHUB_WORKSPACE/.siblings/repame" ../repame
+          ln -s "$GITHUB_WORKSPACE/.siblings/sages-call" "$GITHUB_WORKSPACE/../sages-call"
+          ln -s "$GITHUB_WORKSPACE/.siblings/repame" "$GITHUB_WORKSPACE/../repame"
 
       - id: pages
         uses: actions/configure-pages@v6
