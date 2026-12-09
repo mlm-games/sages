@@ -53,6 +53,7 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 futures-util = "0.3"
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1", features = [
     "rt-multi-thread",
     "macros",
@@ -61,6 +62,10 @@ tokio = { version = "1", features = [
     "sync",
 ] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
+reqwest = { version = "0.13", default-features = false, features = ["json"] }
 
 tracing = { version = "0.1", default-features = false, features = ["std"] }
 tracing-subscriber = { version = "0.3", default-features = false, features = [
