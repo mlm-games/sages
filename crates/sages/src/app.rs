@@ -198,6 +198,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::Connected { user_id, restored } => {
                 store.booting.set(false);
+                clear_splash_gate();
                 store.end_call();
                 log::info!("connected as {user_id} (restored={restored})");
                 clear_login_flow(&store);
@@ -240,6 +241,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::SignInRequired => {
                 store.booting.set(false);
+                clear_splash_gate();
                 store.end_call();
                 if store.is_current_probe(0) && !store.busy.get() {
                     store.begin_probe();
@@ -247,6 +249,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::LoginFailed(msg) => {
                 store.booting.set(false);
+                clear_splash_gate();
                 clear_login_flow(&store);
                 store.reload_accounts();
                 store.status.set(Some(msg));
@@ -1742,6 +1745,14 @@ fn split_pane_route(store: &Store, route: &Route) -> bool {
         && window_size_class().is_expanded_width()
         && matches!(route, Route::Rooms | Route::Room { .. })
 }
+
+#[cfg(target_os = "android")]
+fn clear_splash_gate() {
+    repose_platform::android::dismiss_splash();
+}
+
+#[cfg(not(target_os = "android"))]
+fn clear_splash_gate() {}
 
 fn splash_screen() -> View {
     let th = theme();
