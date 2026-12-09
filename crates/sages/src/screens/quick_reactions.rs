@@ -578,6 +578,7 @@ fn pack_picker_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 .iter()
                 .map(|mxc| {
                     let click_store = store.clone();
+                    let preview_store = click_store.clone();
                     let sheet = state.clone();
                     let value = mxc.clone();
                     Box(Modifier::new().size(Dp(64.0), Dp(64.0)).on_click(move || {
@@ -591,7 +592,7 @@ fn pack_picker_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         });
                         sheet.dismiss();
                     }))
-                    .child(reaction_preview(&click_store, mxc, 64.0))
+                    .child(reaction_preview(&preview_store, mxc, 64.0))
                 })
                 .collect();
             sections.push(

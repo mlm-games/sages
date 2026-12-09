@@ -301,11 +301,12 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
     let open_dialog = keyword_dialog.clone();
     let open_keyword = keyword.clone();
     let open_store = store.clone();
+    let open_pending = pending_keyword.clone();
     rows.push(TextButton(
         Modifier::new(),
         move || {
             open_keyword.set(String::new());
-            pending_keyword.set(None);
+            open_pending.set(None);
             open_store.notification_keyword_add_failed.set(false);
             open_dialog.show();
         },
