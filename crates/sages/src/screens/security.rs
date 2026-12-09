@@ -845,7 +845,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         |c| async move { c.account_management_url().await },
     );
     let account_url = match account_url_req.value() {
-        Some(Ok(url)) => (**url).clone(),
+        Some(Ok(url)) => (*url).clone(),
         _ => None,
     };
 
