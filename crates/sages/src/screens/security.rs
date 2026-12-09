@@ -906,7 +906,9 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                         theme().primary_container,
                         theme().on_primary_container,
                     )
-                } else if let Some(guard) = preview_handle.as_ref().and_then(|rc| rc.as_ref()) {
+                } else if let Some(guard) =
+                    preview_handle.as_ref().and_then(|rc| rc.as_ref().as_ref())
+                {
                     Image(
                         Modifier::new()
                             .size(Dp(128.0), Dp(128.0))
