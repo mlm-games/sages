@@ -9,8 +9,8 @@ use repose_material::{
         CheckboxConfig, CircularProgressIndicator, CircularProgressIndicatorConfig,
         CircularWavyProgressIndicator, Dialog, DialogProperties, DialogState, DividerConfig,
         DropdownMenu, DropdownMenuConfig, DropdownMenuEntry, DropdownMenuItem, ElevatedCard,
-        HorizontalDivider, IconButton, IconButtonConfig, ListItem, MenuState, OutlinedButton,
-        Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
+        HorizontalDivider, IconButton, IconButtonConfig, ListItem, ListItemConfig, MenuState,
+        OutlinedButton, Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
     },
 };
 use repose_ui::*;
@@ -22,6 +22,7 @@ use crate::{
         format,
     },
     l10n,
+    request::Request,
     store::{Command, Store},
     symbols::Symbols,
 };

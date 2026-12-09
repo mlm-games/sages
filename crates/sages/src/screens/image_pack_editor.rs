@@ -6,7 +6,7 @@ use std::{
     sync::Arc,
 };
 
-use repose_core::{FontWeight, prelude::*};
+use repose_core::{FontWeight, PaddingValues, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
 use repose_ui::*;
 use sages_core::{
@@ -521,7 +521,7 @@ fn pack_grid(
         if saving {
             header_children.push(
                 Box(Modifier::new().padding_values(PaddingValues {
-                    left: theme::spacing::SM,
+                    left: Dp(8.0),
                     ..PaddingValues::default()
                 }))
                 .child(CircularWavyProgressIndicator(

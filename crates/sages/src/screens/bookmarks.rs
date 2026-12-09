@@ -30,7 +30,7 @@ pub fn bookmarks_screen(store: Rc<Store>) -> View {
         ));
     }
     for bookmark in list {
-        items.push(bookmark_row(&store, &bookmark, use_24_hour));
+        items.push(bookmark_row(store.clone(), &bookmark, use_24_hour));
     }
     page(
         toolbar(&store, l10n::text("bookmarks"), vec![]),
@@ -39,7 +39,7 @@ pub fn bookmarks_screen(store: Rc<Store>) -> View {
     )
 }
 
-fn bookmark_row(store: &Store, bookmark: &Bookmark, use_24_hour: bool) -> View {
+fn bookmark_row(store: Rc<Store>, bookmark: &Bookmark, use_24_hour: bool) -> View {
     let th = theme();
     let sender = bookmark
         .sender
