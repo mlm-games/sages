@@ -45,7 +45,6 @@ fn action_card(
                 Modifier::new()
                     .fill_max_width()
                     .padding(Dp(16.0))
-                    .gap(Dp(8.0))
                     .align_items(AlignItems::CENTER),
             )
             .child((
@@ -54,14 +53,18 @@ fn action_card(
                 } else {
                     theme().on_surface_variant
                 }),
+                Box(Modifier::new().height(Dp(8.0))),
                 Text(title)
                     .size(theme().typography.title_small)
                     .font_weight(FontWeight::SEMI_BOLD)
-                    .text_align(TextAlign::Center),
+                    .text_align(TextAlign::Center)
+                    .modifier(Modifier::new().fill_max_width()),
                 Text(subtitle)
                     .size(theme().typography.body_small)
                     .color(theme().on_surface_variant)
-                    .text_align(TextAlign::Center),
+                    .text_align(TextAlign::Center)
+                    .max_lines(2)
+                    .overflow_ellipsize(),
             ))
         },
     )
