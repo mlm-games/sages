@@ -15,7 +15,7 @@ use repose_navigation::{
     scene::{SceneMotion, SceneTransitionHostWithMotion},
 };
 use repose_ui::overlay::SnackbarController;
-use repose_ui::{Box as UiBox, Center, Column, Text, TextStyle as _, ViewExt, ZStack};
+use repose_ui::{Box as UiBox, Center, Column, Row, Text, TextStyle as _, ViewExt, ZStack};
 
 use crate::screens::{
     about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
@@ -167,6 +167,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     #[cfg(target_os = "android")]
     crate::platform::complete_picker();
     while let Ok(evt) = store.events.try_recv() {
+        store.prune_incoming_calls();
         match evt {
             #[cfg(feature = "calls")]
             Event::CallStarted { attempt, result } => store.call_started(attempt, result),
@@ -265,6 +266,60 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 }
                 let previous_rooms = store.rooms.get();
                 let ids: Vec<String> = items.iter().map(|r| r.room_id.clone()).collect();
+                {
+                    let me = store.active_user_id();
+                    for entry in &items {
+                        let Some(latest) = &entry.latest_event else {
+                            continue;
+                        };
+                        if latest.event_type != "m.rtc.notification"
+                            && latest.event_type != "m.call.invite"
+                        {
+                            continue;
+                        }
+                        if latest.is_redacted
+                            || me.as_deref() == Some(latest.sender.as_str())
+                        {
+                            continue;
+                        }
+                        let changed = previous_rooms
+                            .iter()
+                            .find(|r| r.room_id == entry.room_id)
+                            .is_none_or(|previous| match &previous.latest_event {
+                                None => true,
+                                Some(prev) => {
+                                    prev.event_id != latest.event_id
+                                        || prev.timestamp != latest.timestamp
+                                }
+                            });
+                        if !changed {
+                            continue;
+                        }
+                        let ts_ms = latest.timestamp.max(0) as u64;
+                        let event_id = if latest.event_id.is_empty() {
+                            format!("{}:{}", entry.room_id, latest.timestamp)
+                        } else {
+                            latest.event_id.clone()
+                        };
+                        report_ringing(
+                            &store,
+                            crate::store::IncomingCall {
+                                room_id: entry.room_id.clone(),
+                                event_id,
+                                caller_id: latest.sender.clone(),
+                                caller_name: crate::components::format::format_display_name(
+                                    &latest.sender,
+                                ),
+                                caller_avatar_url: None,
+                                room_name: entry.name.clone(),
+                                expires_at_ms: ts_ms
+                                    + crate::store::INCOMING_CALL_TIMEOUT_MS,
+                                ts_ms,
+                                is_voice_only: latest.call_type.as_deref() == Some("audio"),
+                            },
+                        );
+                    }
+                }
                 if !previous_rooms.is_empty() {
                     let me = store.active_user_id();
                     let active_room = store.active_room.get();
@@ -342,6 +397,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     };
                     crate::components::scheduled::forget_fired(&store, &fired);
                     crate::components::scheduled::cancel_on_new_message(&store, &room_id, arrivals);
+                    for event in arrivals {
+                        detect_timeline_ringing(&store, event);
+                    }
                     let previous = store
                         .messages
                         .get()
@@ -1346,6 +1404,17 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     };
     let locked = store.app_locked.get();
     let lock_store = store.clone();
+    let settings_now = store.settings.get();
+    let ringing = if settings_now.call_notifications_enabled
+        && settings_now.show_incoming_call_screen
+        && store.call.peek().is_none()
+        && store.call_connecting.peek().is_none()
+    {
+        store.incoming_calls.get().into_iter().next()
+    } else {
+        None
+    };
+    let ringing_above_lock = locked && settings_now.answer_calls_when_locked;
     #[cfg(feature = "calls")]
     let content = match store.call.get() {
         Some(session) => {
@@ -1365,18 +1434,168 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
         }
         None => match store.call_connecting.get() {
             Some(title) => {
-                sages_call_repose::connecting_call_screen(title, move || store.end_call())
+                let end_store = store.clone();
+                sages_call_repose::connecting_call_screen(title, move || end_store.end_call())
             }
             None => base,
         },
     };
     #[cfg(not(feature = "calls"))]
     let content = base;
-    if locked {
-        ZStack(Modifier::new().fill_max_size()).child((content, app_lock_screen(&lock_store)))
-    } else {
-        content
+    let mut layers: Vec<View> = vec![content];
+    if let Some(call) = &ringing {
+        if !ringing_above_lock {
+            layers.push(incoming_call_screen(&store, call.clone()));
+        }
     }
+    if locked {
+        layers.push(app_lock_screen(&lock_store));
+    }
+    if let Some(call) = &ringing {
+        if ringing_above_lock {
+            layers.push(incoming_call_screen(&store, call.clone()));
+        }
+    }
+    if layers.len() == 1 {
+        layers.pop().expect("content layer")
+    } else {
+        ZStack(Modifier::new().fill_max_size()).with_children(layers)
+    }
+}
+
+fn report_ringing(store: &Store, call: crate::store::IncomingCall) {
+    let settings = store.settings.get();
+    let show_screen = settings.show_incoming_call_screen;
+    let caller = call.caller_name.clone();
+    let room_name = call.room_name.clone();
+    let room_id = call.room_id.clone();
+    store.report_incoming_call(call);
+    if store.app_in_background.get() || !show_screen {
+        let target = if room_name.trim().is_empty() {
+            caller.clone()
+        } else {
+            room_name.clone()
+        };
+        let body = crate::l10n::text_with("notif_incoming_call_for", &[&target]);
+        maybe_notify(store, &caller, &body, &room_id);
+    }
+}
+
+fn detect_timeline_ringing(store: &Store, event: &MessageEvent) {
+    let ringing = event.event_type == sages_core::EventType::CallInvite
+        || (event.event_type == sages_core::EventType::CallNotification && event.call_is_ring);
+    if !ringing || event.is_redacted || event.call_declined {
+        return;
+    }
+    if store.active_user_id().as_deref() == Some(event.sender.as_str()) {
+        return;
+    }
+    let caller_name = event
+        .sender_display_name
+        .clone()
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or_else(|| crate::components::format::format_display_name(&event.sender));
+    report_ringing(
+        store,
+        crate::store::IncomingCall {
+            room_id: event.room_id.clone(),
+            event_id: event.event_id.clone(),
+            caller_id: event.sender.clone(),
+            caller_name,
+            caller_avatar_url: event.sender_avatar_url.clone(),
+            room_name: store.active_room_name.get(),
+            expires_at_ms: event
+                .call_expires_at_ms
+                .unwrap_or_else(|| event.timestamp_ms + crate::store::INCOMING_CALL_TIMEOUT_MS),
+            ts_ms: event.timestamp_ms,
+            is_voice_only: event.call_type.as_deref() == Some("audio"),
+        },
+    );
+}
+
+fn incoming_call_screen(store: &Rc<Store>, call: crate::store::IncomingCall) -> View {
+    let th = theme();
+    let answer_store = store.clone();
+    let answer_call = call.clone();
+    let decline_store = store.clone();
+    let decline_room = call.room_id.clone();
+    let decline_event = call.event_id.clone();
+    let subtitle = if call.room_name.trim().is_empty() || call.room_name == call.caller_name {
+        crate::l10n::text("incoming_call")
+    } else {
+        crate::l10n::text_with("notif_incoming_call_for", &[&call.room_name])
+    };
+    UiBox(Modifier::new()
+        .fill_max_size()
+        .background(th.background))
+    .child(
+        Center(Modifier::new().fill_max_size()).child(
+            Column(Modifier::new()
+                .padding(Dp(32.0))
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(8.0)))
+            .child((
+                crate::components::avatar::avatar(
+                    store,
+                    &call.caller_name,
+                    call.caller_avatar_url.as_deref(),
+                    Dp(96.0),
+                    th.primary_container,
+                    th.on_primary_container,
+                ),
+                Text(call.caller_name.clone())
+                    .size(th.typography.headline_small)
+                    .color(th.on_background),
+                Text(subtitle)
+                    .size(th.typography.body_medium)
+                    .color(th.on_surface_variant),
+                UiBox(Modifier::new().height(Dp(24.0))),
+                Row(Modifier::new().gap(Dp(16.0))).child((
+                    repose_material::material3::Button(
+                        Modifier::new(),
+                        move || {
+                            decline_store
+                                .decline_incoming_call(decline_room.clone(), decline_event.clone())
+                        },
+                        repose_material::material3::ButtonConfig {
+                            colors: Some(repose_material::material3::ButtonColors {
+                                container_color: th.error,
+                                content_color: th.on_error,
+                                disabled_container_color: th.error,
+                                disabled_content_color: th.on_error,
+                            }),
+                            ..Default::default()
+                        },
+                        || {
+                            Row(Modifier::new().gap(Dp(8.0))).child((
+                                repose_material::Icon(crate::symbols::Symbols::call_end)
+                                    .size(Sp(20.0)),
+                                Text(crate::l10n::text("decline")),
+                            ))
+                        },
+                    ),
+                    repose_material::material3::Button(
+                        Modifier::new(),
+                        move || answer_store.answer_incoming_call(answer_call.clone()),
+                        repose_material::material3::ButtonConfig::default(),
+                        || {
+                            Row(Modifier::new().gap(Dp(8.0))).child((
+                                repose_material::Icon(
+                                    if call.is_voice_only {
+                                        crate::symbols::Symbols::call
+                                    } else {
+                                        crate::symbols::Symbols::videocam
+                                    },
+                                )
+                                .size(Sp(20.0)),
+                                Text(crate::l10n::text("answer")),
+                            ))
+                        },
+                    ),
+                )),
+            )),
+        ),
+    )
 }
 
 fn mode_allows(mode: &sages_core::FfiRoomNotificationMode, is_mention: bool) -> bool {

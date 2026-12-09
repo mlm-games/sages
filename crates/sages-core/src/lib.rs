@@ -856,6 +856,8 @@ fn map_timeline_event(
     let mut state_event_type: Option<String> = None;
     let mut call_type: Option<String> = None;
     let mut call_declined = false;
+    let mut call_expires_at_ms: Option<u64> = None;
+    let mut call_is_ring = false;
     let mut live_location: Option<LiveLocationEvent> = None;
     let mut mentioned_user_ids: Vec<String> = Vec::new();
     let mut mentions_room = false;
@@ -992,6 +994,7 @@ fn map_timeline_event(
         TimelineItemContent::CallInvite => {
             body = String::new();
             event_type = EventType::CallInvite;
+            call_is_ring = true;
         }
         TimelineItemContent::RtcNotification {
             call_intent,
@@ -1004,6 +1007,9 @@ fn map_timeline_event(
                 Some(_) | None => None,
             };
             call_declined = !declined_by.is_empty();
+            let (ring, expires) = rtc_ring_and_expiry(&raw_json, ts);
+            call_is_ring = ring;
+            call_expires_at_ms = expires;
             body = match call_intent {
                 Some(CallIntent::Video) => "Video Call started".to_string(),
                 Some(CallIntent::Audio) => "Audio Call started".to_string(),
@@ -1076,6 +1082,8 @@ fn map_timeline_event(
         state_event_type,
         call_type,
         call_declined,
+        call_expires_at_ms,
+        call_is_ring,
         delay_id: raw_json.as_deref().and_then(delay_id_of),
         live_location,
         raw_json,
@@ -1083,6 +1091,26 @@ fn map_timeline_event(
         send_failure,
         utd,
     })
+}
+
+fn rtc_ring_and_expiry(raw_json: &Option<String>, ts: u64) -> (bool, Option<u64>) {
+    let Some(raw) = raw_json else {
+        return (false, None);
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return (false, None);
+    };
+    let Some(content) = value.pointer("/content") else {
+        return (false, None);
+    };
+    let ring = content.get("notification_type").and_then(|t| t.as_str()) == Some("ring");
+    let expires_at_ms = (|| {
+        let lifetime = content.get("lifetime")?.as_u64()?;
+        let sender_ts = content.get("sender_ts").and_then(|v| v.as_u64()).unwrap_or(ts);
+        let start = if sender_ts.abs_diff(ts) > 20_000 { ts } else { sender_ts };
+        Some(start.saturating_add(lifetime))
+    })();
+    (ring, expires_at_ms)
 }
 
 fn delay_id_of(raw: &str) -> Option<String> {
@@ -1958,6 +1986,7 @@ pub(crate) async fn latest_room_event_for(
             is_encrypted: false,
             sticker: None,
             attachment: None,
+            call_type: None,
         }),
         LatestEventValue::Local {
             timestamp,
@@ -1983,6 +2012,7 @@ fn map_latest_event_from_content(
     let is_encrypted: bool;
     let mut sticker: Option<StickerInfo> = None;
     let mut attachment: Option<AttachmentInfo> = None;
+    let mut call_type: Option<String> = None;
 
     match content {
         TimelineItemContent::MsgLike(ml) => {
@@ -2089,6 +2119,11 @@ fn map_latest_event_from_content(
         }
         TimelineItemContent::RtcNotification { call_intent, .. } => {
             msgtype = None;
+            call_type = match call_intent {
+                Some(CallIntent::Video) => Some("video".to_owned()),
+                Some(CallIntent::Audio) => Some("audio".to_owned()),
+                Some(_) | None => None,
+            };
             body = match call_intent {
                 Some(CallIntent::Video) => Some("Video Call started".to_string()),
                 Some(CallIntent::Audio) => Some("Audio Call started".to_string()),
@@ -2152,6 +2187,7 @@ fn map_latest_event_from_content(
         is_encrypted,
         sticker,
         attachment,
+        call_type,
     })
 }
 
@@ -2193,6 +2229,7 @@ fn try_map_timeline_event(
     let mut is_encrypted = false;
     let mut sticker: Option<StickerInfo> = None;
     let mut attachment: Option<AttachmentInfo> = None;
+    let mut call_type: Option<String> = None;
     let body: Option<String>;
 
     match ev.content() {
@@ -2253,6 +2290,11 @@ fn try_map_timeline_event(
         }
         TimelineItemContent::RtcNotification { call_intent, .. } => {
             event_type = "m.rtc.notification".to_owned();
+            call_type = match call_intent {
+                Some(CallIntent::Video) => Some("video".to_owned()),
+                Some(CallIntent::Audio) => Some("audio".to_owned()),
+                Some(_) | None => None,
+            };
             body = match call_intent {
                 Some(CallIntent::Video) => Some("Video Call started".to_string()),
                 Some(CallIntent::Audio) => Some("Audio Call started".to_string()),
@@ -2309,6 +2351,7 @@ fn try_map_timeline_event(
         is_encrypted,
         sticker,
         attachment,
+        call_type,
     })
 }
 

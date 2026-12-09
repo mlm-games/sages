@@ -128,6 +128,28 @@ pub enum LocationViewer {
     Live { room_id: String, lat: f64, lon: f64 },
 }
 
+#[derive(Clone, Debug)]
+pub struct IncomingCall {
+    pub room_id: String,
+    pub event_id: String,
+    pub caller_id: String,
+    pub caller_name: String,
+    pub caller_avatar_url: Option<String>,
+    pub room_name: String,
+    pub expires_at_ms: u64,
+    pub ts_ms: u64,
+    pub is_voice_only: bool,
+}
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+pub const INCOMING_CALL_TIMEOUT_MS: u64 = 60_000;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum RoomTypeFilter {
     All,
@@ -161,6 +183,10 @@ pub enum Command {
         room_id: String,
         room_name: String,
         attempt: u64,
+    },
+    DeclineCall {
+        room_id: String,
+        event_id: String,
     },
     #[cfg(target_os = "android")]
     OpenMatrixLink(crate::matrix_links::MatrixLink),
@@ -1317,6 +1343,7 @@ pub struct Store {
     pub app_in_background: Signal<bool>,
     pub app_lock_episode: Signal<u64>,
     pub app_unlock_inflight: Signal<bool>,
+    pub incoming_calls: Signal<Vec<IncomingCall>>,
     pub app_backgrounded_at: std::cell::RefCell<Option<std::time::Instant>>,
     pub location_picker_sending: Signal<bool>,
     pub picker_initial: Signal<Option<(f64, f64)>>,
@@ -1526,6 +1553,7 @@ impl Store {
             app_in_background: signal(false),
             app_lock_episode: signal(0),
             app_unlock_inflight: signal(false),
+            incoming_calls: signal(Vec::new()),
             app_backgrounded_at: std::cell::RefCell::new(None),
             location_picker_sending: signal(false),
             picker_initial: signal(None),
@@ -1702,6 +1730,89 @@ impl Store {
     pub fn end_call(&self) {
         self.call_connecting.set(None);
         self.call.set(None);
+    }
+
+    pub fn report_incoming_call(&self, call: IncomingCall) {
+        if !self.settings.get().call_notifications_enabled {
+            return;
+        }
+        if self.call.peek().is_some() || self.call_connecting.peek().is_some() {
+            return;
+        }
+        let now = now_ms();
+        if call.expires_at_ms <= now {
+            return;
+        }
+        let mut calls = self.incoming_calls.get();
+        calls.retain(|c| c.expires_at_ms > now);
+        if calls
+            .iter()
+            .any(|c| c.room_id == call.room_id && c.event_id == call.event_id)
+        {
+            self.incoming_calls.set(calls);
+            return;
+        }
+        calls.push(call);
+        calls.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms));
+        calls.truncate(5);
+        self.incoming_calls.set(calls);
+    }
+
+    pub fn prune_incoming_calls(&self) {
+        if self.incoming_calls.peek().is_empty() {
+            return;
+        }
+        let now = now_ms();
+        let calls = self.incoming_calls.get();
+        if calls.iter().all(|c| c.expires_at_ms > now) {
+            return;
+        }
+        let (kept, expired): (Vec<IncomingCall>, Vec<IncomingCall>) =
+            calls.into_iter().partition(|c| c.expires_at_ms > now);
+        for call in &expired {
+            crate::platform::cancel_room_notifications(&call.room_id);
+        }
+        self.incoming_calls.set(kept);
+    }
+
+    pub fn dismiss_incoming_call(&self, room_id: &str, event_id: &str) {
+        let calls = self.incoming_calls.get();
+        let kept: Vec<IncomingCall> = calls
+            .into_iter()
+            .filter(|c| !(c.room_id == room_id && c.event_id == event_id))
+            .collect();
+        self.incoming_calls.set(kept);
+        crate::platform::cancel_room_notifications(room_id);
+    }
+
+    pub fn decline_incoming_call(&self, room_id: String, event_id: String) {
+        self.dismiss_incoming_call(&room_id, &event_id);
+        if event_id.starts_with('$') {
+            let _ = self.commands.send(Command::DeclineCall { room_id, event_id });
+        }
+    }
+
+    pub fn answer_incoming_call(&self, call: IncomingCall) {
+        self.dismiss_incoming_call(&call.room_id, &call.event_id);
+        self.open_room_named(&call.room_id, &call.room_name, None);
+        #[cfg(feature = "calls")]
+        {
+            if self.call.peek().is_none() && self.call_connecting.peek().is_none() {
+                let attempt = self.call_attempt.get().wrapping_add(1);
+                self.call_attempt.set(attempt);
+                if self
+                    .commands
+                    .send(Command::StartCall {
+                        room_id: call.room_id.clone(),
+                        room_name: call.room_name.clone(),
+                        attempt,
+                    })
+                    .is_ok()
+                {
+                    self.call_connecting.set(Some(call.room_name.clone()));
+                }
+            }
+        }
     }
 
     pub fn image_handle(&self, key: &str) -> Option<ImageHandle> {
@@ -3532,6 +3643,16 @@ async fn background(
                         let _ = tx.send(Event::CallEnded(attempt));
                     }
                 });
+            }
+            Command::DeclineCall { room_id, event_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    tokio::spawn(async move {
+                        if let Err(error) = core.decline_call(room_id, event_id).await {
+                            log::error!("decline call failed: {error}");
+                        }
+                    });
+                }
             }
             #[cfg(target_os = "android")]
             Command::OpenMatrixLink(link) => {

@@ -112,6 +112,10 @@ pub struct MessageEvent {
     pub call_type: Option<String>,
     /// At least one member declined the call this notification refers to.
     pub call_declined: bool,
+    #[serde(default)]
+    pub call_expires_at_ms: Option<u64>,
+    #[serde(default)]
+    pub call_is_ring: bool,
     pub live_location: Option<LiveLocationEvent>,
     pub raw_json: Option<String>,
     /// MSC4140 delay ID carried in `unsigned` when a delayed event fires.
@@ -724,6 +728,8 @@ pub struct LatestRoomEvent {
     pub is_encrypted: bool,
     pub sticker: Option<StickerInfo>,
     pub attachment: Option<AttachmentInfo>,
+    #[serde(default)]
+    pub call_type: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
