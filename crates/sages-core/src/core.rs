@@ -3013,16 +3013,67 @@ impl CoreClient {
         profile_tag: Option<String>,
     ) -> Result<(), FfiError> {
         use matrix_sdk::ruma::api::client::push::{PusherInit, PusherIds, PusherKind};
-        use matrix_sdk::ruma::push::HttpPusherData;
+        use matrix_sdk::ruma::push::{HttpPusherData, PushFormat};
+        async fn resolve_push_gateway(endpoint: &str) -> String {
+            const DEFAULT_GATEWAY: &str =
+                "https://matrix.gateway.unifiedpush.org/_matrix/push/v1/notify";
+            let Some((scheme, rest)) = endpoint.split_once("://") else {
+                return DEFAULT_GATEWAY.to_owned();
+            };
+            let host_port = rest.split('/').next().unwrap_or_default();
+            if host_port.is_empty() || (scheme != "http" && scheme != "https") {
+                return DEFAULT_GATEWAY.to_owned();
+            }
+            let custom_url = format!("{scheme}://{host_port}/_matrix/push/v1/notify");
+            let response = reqwest::Client::new()
+                .get(&custom_url)
+                .timeout(std::time::Duration::from_secs(5))
+                .send()
+                .await;
+            let Ok(response) = response else {
+                return DEFAULT_GATEWAY.to_owned();
+            };
+            let Ok(value) = response.json::<serde_json::Value>().await else {
+                return DEFAULT_GATEWAY.to_owned();
+            };
+            let is_matrix_gateway = value
+                .get("unifiedpush")
+                .and_then(|u| u.get("gateway"))
+                .and_then(|g| g.as_str())
+                == Some("matrix");
+            if is_matrix_gateway {
+                custom_url
+            } else {
+                DEFAULT_GATEWAY.to_owned()
+            }
+        }
+        let gateway_url = resolve_push_gateway(&endpoint).await;
+        let client_secret = self
+            .sdk
+            .user_id()
+            .map(|user_id| {
+                use std::collections::hash_map::DefaultHasher;
+                use std::hash::{Hash, Hasher};
+                let mut hasher = DefaultHasher::new();
+                user_id.as_str().hash(&mut hasher);
+                format!("{:x}", hasher.finish())
+            })
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let mut http_data = HttpPusherData::new(gateway_url);
+        http_data.format = Some(PushFormat::EventIdOnly);
+        http_data.data.insert(
+            "default_payload".to_owned(),
+            serde_json::json!({ "cs": client_secret }).into(),
+        );
         let pusher = PusherInit {
             ids: PusherIds::new(endpoint.clone(), app_id),
             app_display_name: "Sages".to_owned(),
-            kind: PusherKind::Http(HttpPusherData::new(endpoint)),
+            kind: PusherKind::Http(http_data),
             lang,
             device_display_name: device_name,
             profile_tag,
         };
-        self.sdk.pusher().set(pusher.into(), false).await.ffi()
+        self.sdk.pusher().set(pusher.into(), true).await.ffi()
     }
 
     pub async fn set_room_name(&self, room_id: String, name: String) -> Result<(), FfiError> {
