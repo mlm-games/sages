@@ -4,11 +4,11 @@ use repose_core::{FontWeight, PaddingValues, prelude::*};
 use repose_material::{
     Icon,
     material3::{
-        ButtonConfig, Checkbox, CheckboxConfig, CircularProgressIndicator,
-        CircularProgressIndicatorConfig, Dialog, DialogProperties, DialogState, DropdownMenu,
-        DropdownMenuConfig, DropdownMenuEntry, DropdownMenuItem, IconButton, IconButtonConfig,
-        ListItem, MenuState, OutlinedButton, Surface, SurfaceConfig, TextButton, TopAppBar,
-        TopAppBarConfig,
+        Button, ButtonColors, ButtonConfig, Checkbox, CheckboxConfig, CircularProgressIndicator,
+        CircularProgressIndicatorConfig, CircularWavyProgressIndicator, Dialog, DialogProperties,
+        DialogState, DropdownMenu, DropdownMenuConfig, DropdownMenuEntry, DropdownMenuItem,
+        IconButton, IconButtonConfig, ListItem, MenuState, OutlinedButton, Surface, SurfaceConfig,
+        TextButton, TopAppBar, TopAppBarConfig,
     },
 };
 use repose_ui::*;
@@ -800,7 +800,10 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     );
 
     if is_loading && media.is_empty() {
-        body.push(loading());
+        body.push(
+            Center(Modifier::new().fill_max_size())
+                .child(CircularWavyProgressIndicator(None, Default::default())),
+        );
     }
     if media.is_empty() && !is_loading {
         body.push(crate::components::core::empty_state(
@@ -840,14 +843,23 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                 Column(Modifier::new().fill_max_width().gap(Dp(12.0))).with_children(body),
             ),
             Some(
-                Box(Modifier::new().fill_max_width().padding(Dp(12.0))).child(button(
-                    l10n::text("media_cache_clear_all"),
-                    true,
+                Box(Modifier::new().fill_max_width().padding(Dp(12.0))).child(Button(
+                    Modifier::new().fill_max_width(),
                     move || {
                         let _ = clear_all
                             .commands
                             .send(Command::ClearMediaCache { room_id: None });
                     },
+                    ButtonConfig {
+                        colors: Some(ButtonColors {
+                            container_color: theme().error,
+                            content_color: theme().on_error,
+                            disabled_container_color: theme().error,
+                            disabled_content_color: theme().on_error,
+                        }),
+                        ..Default::default()
+                    },
+                    || Text(l10n::text("media_cache_clear_all")),
                 )),
             ),
         ),

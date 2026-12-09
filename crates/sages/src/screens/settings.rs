@@ -597,7 +597,7 @@ fn settings_editor(
         _ => {
             options.push(field(row.title_key, &editor.text));
             valid = preferences::set_text(prefs, id, editor.text.get());
-            "save"
+            "ok"
         }
     };
     let scroll = repose_ui::scroll::remember_scroll_state(format!("settings:dialog-scroll:{id}"));

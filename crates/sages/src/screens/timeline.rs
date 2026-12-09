@@ -7,8 +7,9 @@ use repose_core::animation::{AnimationSpec, CubicBezier};
 use repose_core::dnd::{DragDropModifierExt, DroppedFiles};
 use repose_core::prelude::*;
 use repose_material::material3::{
-    CircularProgressIndicator, ExtendedFAB, FABConfig, IconButton, IconButtonConfig,
-    OutlinedButton, SmallFAB, TopAppBar, TopAppBarConfig,
+    CircularProgressIndicator, CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig,
+    ExtendedFAB, FABConfig, IconButton, IconButtonConfig, OutlinedButton, SmallFAB, TopAppBar,
+    TopAppBarConfig,
 };
 use repose_ui::anim::animate_f32;
 use repose_ui::anim_ext::{
@@ -1206,10 +1207,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         format!("timeline:unread-seek:{room_id}"),
         crate::request::Request::<bool>::new,
     );
-    let seek_attempts = remember_with_key(
-        format!("timeline:unread-seek-attempts:{room_id}"),
-        || Cell::new(0u32),
-    );
+    let seek_attempts =
+        remember_with_key(format!("timeline:unread-seek-attempts:{room_id}"), || {
+            Cell::new(0u32)
+        });
     if let Some(result) = seek_page.take() {
         match result {
             Ok(reached_start) if *reached_start => opened_unread.set(true),
@@ -1380,7 +1381,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         });
                     };
                     if pending {
-                        CircularProgressIndicator(None, Default::default())
+                        CircularWavyProgressIndicator(
+                            None,
+                            CircularWavyProgressIndicatorConfig {
+                                size: Dp(24.0),
+                                ..Default::default()
+                            },
+                        )
                     } else {
                         OutlinedButton(Modifier::new(), click, Default::default(), move || {
                             Text(l10n::text("load_earlier_messages"))
@@ -1740,15 +1747,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 ),
             ))
         } else if context_loading || store.timeline_loading.get() {
-            Column(
-                Modifier::new()
-                    .gap(Dp(12.0))
-                    .align_items(AlignItems::CENTER),
-            )
-            .child((
-                repose_material::material3::CircularProgressIndicator(None, Default::default()),
-                Text(l10n::text("loading")).color(th.on_surface_variant),
-            ))
+            CircularWavyProgressIndicator(None, Default::default())
         } else {
             Text(l10n::text("no_messages_yet")).color(th.on_surface_variant)
         };

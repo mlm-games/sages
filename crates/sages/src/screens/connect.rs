@@ -6,8 +6,9 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::{
-    Button, ButtonConfig, Card, CardConfig, CircularProgressIndicator,
-    CircularProgressIndicatorConfig, DialogState, DividerConfig, HorizontalDivider, IconButton,
+    Button, ButtonColors, ButtonConfig, Card, CardConfig, CircularProgressIndicator,
+    CircularProgressIndicatorConfig, CircularWavyProgressIndicator,
+    CircularWavyProgressIndicatorConfig, DialogState, DividerConfig, HorizontalDivider, IconButton,
     IconButtonConfig, OutlinedButton, OutlinedSecureTextField, OutlinedTextField,
     OutlinedTextFieldConfig, SegmentConfig, SegmentedButton, SegmentedButtonConfig, Surface,
     SurfaceConfig, TextButton, TextFieldColors, TextFieldDefaults,
@@ -685,10 +686,10 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                 },
                 || {
                     if busy && !sso_in_progress && !oauth_in_progress {
-                        CircularProgressIndicator(
+                        CircularWavyProgressIndicator(
                             None,
-                            CircularProgressIndicatorConfig {
-                                modifier: Modifier::new().size(Dp(24.0), Dp(24.0)),
+                            CircularWavyProgressIndicatorConfig {
+                                size: Dp(24.0),
                                 ..Default::default()
                             },
                         )
