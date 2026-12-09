@@ -140,10 +140,16 @@ impl Recorder {
                 show_snackbar(l10n::text("voice_message_upload_failed"));
             } else {
                 let chunks = data.peaks.len().div_ceil(64).max(1);
-                let waveform = data
+                let raw: Vec<f32> = data
                     .peaks
                     .chunks(chunks)
                     .map(|peaks| peaks.iter().copied().fold(0.0, f32::max))
+                    .collect();
+                let peak_max = raw.iter().copied().fold(0.0, f32::max);
+                let scale = 1.0 / peak_max.max(0.02);
+                let waveform = raw
+                    .into_iter()
+                    .map(|value| (value * scale).min(1.0))
                     .collect();
                 *self.finished.borrow_mut() = Some(Rc::new(Recording {
                     pcm: std::mem::take(&mut data.pcm),
@@ -183,9 +189,11 @@ impl Recorder {
                 .data
                 .lock()
                 .unwrap_or_else(|error| error.into_inner());
+            let peak_max = samples.peaks.iter().copied().fold(0.0, f32::max);
+            let amplitude = samples.peaks.last().copied().unwrap_or_default();
             (
                 samples.pcm.len() as u64 * 1000 / u64::from(capture.rate),
-                samples.peaks.last().copied().unwrap_or_default(),
+                (amplitude / peak_max.max(0.02)).min(1.0),
                 samples.pcm.len() >= capture.rate as usize * MAX_SECONDS,
                 samples.error.clone(),
             )
