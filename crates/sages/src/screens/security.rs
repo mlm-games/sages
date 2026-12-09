@@ -890,10 +890,12 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     profile.avatar_url.as_deref()
                 };
                 let replace_now = avatar_replace.get();
-                let preview_handle = replace_now.as_ref().and_then(|(bytes, _mime, path)| {
-                    remember_with_key(format!("security:avatar-preview:{user}:{path}"), || {
-                        s.create_image_preview(bytes)
-                    })
+                let preview_handle = replace_now.as_ref().and_then(|rc| {
+                    let (bytes, _mime, path) = &**rc;
+                    Some(remember_with_key(
+                        format!("security:avatar-preview:{user}:{path}"),
+                        || s.create_image_preview(bytes),
+                    ))
                 });
                 let avatar_view = if avatar_remove.get() {
                     avatar(
