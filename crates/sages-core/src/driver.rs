@@ -151,6 +151,25 @@ pub async fn run_account_data(
     tx: Sender<SyncStateUpdate>,
     guard: SessionGuard,
 ) {
+    let mut attempt = 0u32;
+    loop {
+        if !guard.is_current() {
+            return;
+        }
+        run_account_data_once(core.clone(), tx.clone(), guard.clone()).await;
+        if !guard.is_current() {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+    }
+}
+
+async fn run_account_data_once(
+    core: Arc<CoreClient>,
+    tx: Sender<SyncStateUpdate>,
+    guard: SessionGuard,
+) {
     use matrix_sdk::ruma::events::{
         GlobalAccountDataEvent, image_pack::rooms::ImagePackRoomsEventContent,
         invite_permission_config::InvitePermissionAction,
@@ -197,6 +216,26 @@ pub enum RoomPolicyUpdate {
 }
 
 pub async fn run_room_policy(
+    core: Arc<CoreClient>,
+    room_id: &str,
+    tx: Sender<RoomPolicyUpdate>,
+    guard: SessionGuard,
+) {
+    let mut attempt = 0u32;
+    loop {
+        if !guard.is_current() {
+            return;
+        }
+        run_room_policy_once(core.clone(), room_id, tx.clone(), guard.clone()).await;
+        if !guard.is_current() {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+    }
+}
+
+async fn run_room_policy_once(
     core: Arc<CoreClient>,
     room_id: &str,
     tx: Sender<RoomPolicyUpdate>,
@@ -513,6 +552,21 @@ pub async fn run_live_location(
     let Ok(parsed) = OwnedRoomId::try_from(room_id.as_str()) else {
         return;
     };
-    let forwarder = Arc::new(LiveLocationForwarder { room_id, tx, guard });
-    core.drive_live_location(&parsed, forwarder).await;
+    let mut attempt = 0u32;
+    loop {
+        if !guard.is_current() {
+            return;
+        }
+        let forwarder = Arc::new(LiveLocationForwarder {
+            room_id: room_id.clone(),
+            tx: tx.clone(),
+            guard: guard.clone(),
+        });
+        core.drive_live_location(&parsed, forwarder).await;
+        if !guard.is_current() {
+            return;
+        }
+        attempt = attempt.saturating_add(1);
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+    }
 }
