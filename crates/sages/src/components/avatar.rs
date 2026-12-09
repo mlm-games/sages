@@ -5,8 +5,8 @@ use repose_core::gesture::TransformableState;
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
-    CircularProgressIndicator, CircularProgressIndicatorConfig, FilledIconButton,
-    IconButtonColors, IconButtonConfig, Surface,
+    CircularProgressIndicator, CircularProgressIndicatorConfig, FilledIconButton, IconButtonColors,
+    IconButtonConfig, Surface,
 };
 use repose_ui::anim::animate_f32_snapping;
 use repose_ui::{Box, Center, Column, Image, ImageExt, Row, Text, TextStyle as _, ViewExt, ZStack};
@@ -114,8 +114,7 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     let dismiss: Rc<Cell<f32>> = remember_with_key("avatar-viewer:dismiss", || Cell::new(0.0));
     let dragging: Rc<Cell<bool>> = remember_with_key("avatar-viewer:dragging", || Cell::new(false));
     let chrome: Rc<Signal<bool>> = remember_with_key("avatar-viewer:chrome", || signal(true));
-    let was_open: Rc<Cell<bool>> =
-        remember_with_key("avatar-viewer:was-open", || Cell::new(false));
+    let was_open: Rc<Cell<bool>> = remember_with_key("avatar-viewer:was-open", || Cell::new(false));
     if !was_open.replace(true) {
         scale.set(1.0);
         offset.set(Vec2::ZERO);
@@ -154,18 +153,26 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
         })
     };
     let spec = AnimationSpec::spring(SpringSpec::new(1.0, 1500.0));
-    let anim_scale =
-        animate_f32_snapping("avatar-viewer:scale", scale.get(), dragging.get(), spec.clone());
-    let anim_x =
-        animate_f32_snapping("avatar-viewer:offx", offset.get().x, dragging.get(), spec.clone());
-    let anim_y =
-        animate_f32_snapping("avatar-viewer:offy", offset.get().y, dragging.get(), spec.clone());
-    let anim_dismiss = animate_f32_snapping(
-        "avatar-viewer:dismiss",
-        dismiss.get(),
+    let anim_scale = animate_f32_snapping(
+        "avatar-viewer:scale",
+        scale.get(),
         dragging.get(),
-        spec,
+        spec.clone(),
     );
+    let anim_x = animate_f32_snapping(
+        "avatar-viewer:offx",
+        offset.get().x,
+        dragging.get(),
+        spec.clone(),
+    );
+    let anim_y = animate_f32_snapping(
+        "avatar-viewer:offy",
+        offset.get().y,
+        dragging.get(),
+        spec.clone(),
+    );
+    let anim_dismiss =
+        animate_f32_snapping("avatar-viewer:dismiss", dismiss.get(), dragging.get(), spec);
     let handle = store.image_handle(&format!("{url}@512")).or_else(|| {
         store.request_image(&url, 512);
         None
@@ -252,59 +259,68 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     } else {
         Box(Modifier::new())
     };
-    ZStack(Modifier::new()
-        .fill_max_size()
-        .background(Color::BLACK)
-        .on_size_changed(move |size| bounds_down.set(size))
-        .on_click(move || chrome_toggle.set(!chrome_toggle.get()))
-        .on_double_click(move || {
-            if dbl_scale.get() > 1.01 {
-                dbl_scale.set(1.0);
-                dbl_offset.set(Vec2::ZERO);
-            } else {
-                dbl_scale.set(2.5);
-            }
-            let _ = &dbl_store;
-            repose_core::scope_cache::mark_scope_dirty(&dbl_scope);
-        })
-        .on_pointer_down(move |event| {
-            if matches!(event.event, repose_core::PointerEventKind::Down(repose_core::PointerButton::Primary)) {
-                *drag_down.borrow_mut() = Some((event.id, event.position, event.position));
-            }
-            let _ = &scope_down;
-        })
-        .on_pointer_move(move |event| {
-            let mut state = drag_move.borrow_mut();
-            let Some((id, start, last)) = state.as_mut() else { return };
-            if *id != event.id { return; }
-            let total = event.position - *start;
-            *last = event.position;
-            if move_scale.get() <= 1.01
-                && (total.x.abs() >= slop || total.y.abs() >= slop)
-                && total.y.abs() > total.x.abs()
-            {
-                move_dragging.set(true);
-                move_dismiss.set(total.y - slop.copysign(total.y));
-                repose_core::scope_cache::mark_scope_dirty(&move_scope);
-            }
-        })
-        .on_pointer_up(move |event| {
-            let was_dragging = up_dragging.replace(false);
-            let session = drag_up.borrow_mut().take();
-            if was_dragging && session.is_some() {
-                if up_scale.get() <= 1.01 && up_dismiss.get().abs() > up_bounds.get().y * 0.12 {
-                    up_store.avatar_viewer.set(None);
+    ZStack(
+        Modifier::new()
+            .fill_max_size()
+            .background(Color::BLACK)
+            .on_size_changed(move |size| bounds_down.set(size))
+            .on_click(move || chrome_toggle.set(!chrome_toggle.get()))
+            .on_double_click(move || {
+                if dbl_scale.get() > 1.01 {
+                    dbl_scale.set(1.0);
+                    dbl_offset.set(Vec2::ZERO);
+                } else {
+                    dbl_scale.set(2.5);
+                }
+                let _ = &dbl_store;
+                repose_core::scope_cache::mark_scope_dirty(&dbl_scope);
+            })
+            .on_pointer_down(move |event| {
+                if matches!(
+                    event.event,
+                    repose_core::PointerEventKind::Down(repose_core::PointerButton::Primary)
+                ) {
+                    *drag_down.borrow_mut() = Some((event.id, event.position, event.position));
+                }
+                let _ = &scope_down;
+            })
+            .on_pointer_move(move |event| {
+                let mut state = drag_move.borrow_mut();
+                let Some((id, start, last)) = state.as_mut() else {
+                    return;
+                };
+                if *id != event.id {
                     return;
                 }
-                up_dismiss.set(0.0);
-            }
-            repose_core::scope_cache::mark_scope_dirty(&up_scope);
-        })
-        .on_pointer_cancel(move |event| {
-            let _ = event;
-            cancel_dragging.set(false);
-            cancel_dismiss.set(0.0);
-        }))
+                let total = event.position - *start;
+                *last = event.position;
+                if move_scale.get() <= 1.01
+                    && (total.x.abs() >= slop || total.y.abs() >= slop)
+                    && total.y.abs() > total.x.abs()
+                {
+                    move_dragging.set(true);
+                    move_dismiss.set(total.y - slop.copysign(total.y));
+                    repose_core::scope_cache::mark_scope_dirty(&move_scope);
+                }
+            })
+            .on_pointer_up(move |event| {
+                let was_dragging = up_dragging.replace(false);
+                let session = drag_up.borrow_mut().take();
+                if was_dragging && session.is_some() {
+                    if up_scale.get() <= 1.01 && up_dismiss.get().abs() > up_bounds.get().y * 0.12 {
+                        up_store.avatar_viewer.set(None);
+                        return;
+                    }
+                    up_dismiss.set(0.0);
+                }
+                repose_core::scope_cache::mark_scope_dirty(&up_scope);
+            })
+            .on_pointer_cancel(move |event| {
+                let _ = event;
+                cancel_dragging.set(false);
+                cancel_dismiss.set(0.0);
+            }),
+    )
     .child((
         visual,
         Column(Modifier::new().fill_max_size()).child(chrome_bar),

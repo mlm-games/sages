@@ -1347,10 +1347,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         remember_with_key(format!("timeline:hide-scroll-date:{room_id}"), || {
             repose_core::timer::Debouncer::new(std::time::Duration::from_millis(750))
         });
-    let was_scrolling =
-        remember_with_key(format!("timeline:date-was-scrolling:{room_id}"), || {
-            Cell::new(false)
-        });
+    let was_scrolling = remember_with_key(format!("timeline:date-was-scrolling:{room_id}"), || {
+        Cell::new(false)
+    });
     let floating_date_enabled = store.settings.get().floating_date;
     let scrolling = list.is_scroll_in_progress();
     let label_epoch = scroll_date_label.get();
@@ -2069,8 +2068,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             store.live_location_sheet_open.set(false);
         },
     );
-    let live_location_content =
-        crate::components::live_location::live_location_sheet(store.clone(), &room_id, &live_location_state);
+    let live_location_content = crate::components::live_location::live_location_sheet(
+        store.clone(),
+        &room_id,
+        &live_location_state,
+    );
     let live_location_sheet = repose_material::material3::ModalBottomSheet(
         live_location_state,
         Modifier::new(),
@@ -2118,7 +2120,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         true
                     }
                 }))
-            .child(crate::components::composer::composer(store.clone(), room_id, None)),
+            .child(crate::components::composer::composer(
+                store.clone(),
+                room_id,
+                None,
+            )),
             Box(Modifier::new()),
         )
     };
@@ -2194,4 +2200,3 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         crate::components::avatar::avatar_viewer_overlay(store.clone()),
     ])
 }
-

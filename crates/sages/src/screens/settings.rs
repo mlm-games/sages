@@ -143,19 +143,19 @@ fn preference(
                     crate::app::show_snackbar(crate::l10n::text("unified_push_reregistering"));
                 }));
             } else if row.action == Some("CopyUnifiedPushEndpointAction") {
-                click = Some(Rc::new(move || {
-                    match crate::platform::unified_push_endpoint() {
+                click = Some(Rc::new(
+                    move || match crate::platform::unified_push_endpoint() {
                         Some(endpoint) => {
                             let _ = clipawl::blocking::write(&endpoint);
                             crate::app::show_snackbar(crate::l10n::text(
                                 "unified_push_endpoint_copied",
                             ));
                         }
-                        None => crate::app::show_snackbar(crate::l10n::text(
-                            "unified_push_no_endpoint",
-                        )),
-                    }
-                }));
+                        None => {
+                            crate::app::show_snackbar(crate::l10n::text("unified_push_no_endpoint"))
+                        }
+                    },
+                ));
             } else if let Some(route) = action(row.action) {
                 let s = s.clone();
                 click = Some(Rc::new(move || s.push_route(route.clone())));
@@ -253,8 +253,7 @@ fn preference(
 pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
     let mut prefs = store.settings.get();
     let state = remember_with_key("settings:editor:dialog", DialogState::new);
-    let distributor_state =
-        remember_with_key("settings:distributor-dialog", DialogState::new);
+    let distributor_state = remember_with_key("settings:distributor-dialog", DialogState::new);
     let editor = remember_with_key("settings:editor", || Editor {
         state,
         row: signal(None),
@@ -342,7 +341,10 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
         .with_children(groups),
     );
     let base = if let Some(row) = editor.row.get() {
-        stacked(list, settings_editor(store.clone(), &mut prefs, row, &editor))
+        stacked(
+            list,
+            settings_editor(store.clone(), &mut prefs, row, &editor),
+        )
     } else {
         list
     };

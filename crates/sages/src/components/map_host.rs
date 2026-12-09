@@ -11,8 +11,8 @@ use mln_rs::mln_engine::geo::EdgeInsets;
 use mln_rs::mln_style::geo::LatLng;
 use mln_rs::{
     AcquiredFrame, AttachOptions, BorrowedRing, ConsumerSync, DemandMode, Device, FrameDemand,
-    FrameTextureKind, GpuSync, Map, RenderSession, RenderTarget, Runtime, RuntimeOptions,
-    SyncKind, SyncKinds,
+    FrameTextureKind, GpuSync, Map, RenderSession, RenderTarget, Runtime, RuntimeOptions, SyncKind,
+    SyncKinds,
 };
 use repose_core::gesture::TransformableState;
 use repose_core::input::{PointerButton, PointerEvent, PointerEventKind, PointerId};
@@ -29,9 +29,7 @@ fn discard(_: mln_rs::Error) {}
 pub fn shared_runtime() -> Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME
-        .get_or_init(|| {
-            Runtime::new(&RuntimeOptions::default()).expect("mln runtime must start")
-        })
+        .get_or_init(|| Runtime::new(&RuntimeOptions::default()).expect("mln runtime must start"))
         .clone()
 }
 
@@ -277,11 +275,10 @@ impl MapHost {
         let Some(session) = self.session.clone() else {
             return;
         };
-        let resize_result = self.resize_cell.as_ref().and_then(|cell| {
-            cell.lock()
-                .ok()
-                .and_then(|mut guard| guard.take())
-        });
+        let resize_result = self
+            .resize_cell
+            .as_ref()
+            .and_then(|cell| cell.lock().ok().and_then(|mut guard| guard.take()));
         if let Some(applied) = resize_result {
             if applied {
                 if let Some(textures) = self.pending_textures.take() {
@@ -419,11 +416,14 @@ impl MapHost {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        let _ = self.map.discarding_results(discard).apply_camera_delta(CameraDelta {
-            offset: Some(point(dx, dy)),
-            phase,
-            ..Default::default()
-        });
+        let _ = self
+            .map
+            .discarding_results(discard)
+            .apply_camera_delta(CameraDelta {
+                offset: Some(point(dx, dy)),
+                phase,
+                ..Default::default()
+            });
         repose_core::request_frame();
     }
 
@@ -431,13 +431,16 @@ impl MapHost {
         if !scale.is_finite() || scale <= 0.0 || scale == 1.0 && dx == 0.0 && dy == 0.0 {
             return;
         }
-        let _ = self.map.discarding_results(discard).apply_camera_delta(CameraDelta {
-            offset: (dx != 0.0 || dy != 0.0).then(|| point(dx, dy)),
-            scale: (scale != 1.0).then_some(scale),
-            anchor: Some(point(cx, cy)),
-            phase: GesturePhase::Update,
-            ..Default::default()
-        });
+        let _ = self
+            .map
+            .discarding_results(discard)
+            .apply_camera_delta(CameraDelta {
+                offset: (dx != 0.0 || dy != 0.0).then(|| point(dx, dy)),
+                scale: (scale != 1.0).then_some(scale),
+                anchor: Some(point(cx, cy)),
+                phase: GesturePhase::Update,
+                ..Default::default()
+            });
         repose_core::request_frame();
     }
 }
@@ -500,10 +503,7 @@ pub fn map_gesture_handlers(
 ) -> MapGestureHandlers {
     let down_gesture = gesture.clone();
     let down: Rc<dyn Fn(PointerEvent)> = Rc::new(move |event| {
-        if !matches!(
-            event.event,
-            PointerEventKind::Down(PointerButton::Primary)
-        ) {
+        if !matches!(event.event, PointerEventKind::Down(PointerButton::Primary)) {
             return;
         }
         let mut state = down_gesture.borrow_mut();

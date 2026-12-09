@@ -5,16 +5,16 @@ use mln_rs::mln_engine::camera::GesturePhase;
 use repose_core::gesture::TransformableState;
 use repose_core::input::{PointerButton, PointerEventKind, PointerId};
 use repose_core::prelude::*;
-use repose_material::material3::*;
 use repose_material::Icon;
+use repose_material::material3::*;
 use repose_ui::*;
 
 use super::map_host::{MapHost, is_dark_surface};
 use crate::components::scheduled;
+use crate::l10n;
 use crate::request::Request;
 use crate::store::Store;
 use crate::symbols::Symbols;
-use crate::l10n;
 
 const DEFAULT_ZOOM: f64 = 14.0;
 const FOCUS_ZOOM: f64 = 14.0;
@@ -34,8 +34,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
         remember_with_key("location-picker:size", || Cell::new((0.0, 0.0)));
     let origin_cell: Rc<Cell<Vec2>> =
         remember_with_key("location-picker:origin", || Cell::new(Vec2::ZERO));
-    let scale_cell: Rc<Cell<f32>> =
-        remember_with_key("location-picker:scale", || Cell::new(1.0));
+    let scale_cell: Rc<Cell<f32>> = remember_with_key("location-picker:scale", || Cell::new(1.0));
     let scale = repose_core::locals::density().scale;
     if scale > 0.0 {
         scale_cell.set(scale);
@@ -51,7 +50,9 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
     let pending_schedule: Rc<Signal<Option<String>>> =
         remember_with_key("location-picker:pending", || signal(None::<String>));
     let schedule_state: Rc<SheetState> =
-        remember_with_key("location-picker:schedule-sheet", || SheetState::new(Dp(460.0)));
+        remember_with_key("location-picker:schedule-sheet", || {
+            SheetState::new(Dp(460.0))
+        });
     let capability: Rc<Request<bool>> =
         remember_with_key("location-picker:capability", Request::<bool>::new);
     if scheduled::capability_sheet_result(&capability, &schedule_state, true) == Some(false) {
@@ -174,8 +175,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
                 .text_align(repose_core::TextAlign::Center),
         )
     } else if let Some(handle) = handle {
-        Image(Modifier::new().fill_max_size(), handle)
-            .image_fit(repose_core::ImageFit::Contain)
+        Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
     } else {
         Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
             None,
@@ -198,22 +198,16 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
         Box(Modifier::new()
             .size(Dp(48.0), Dp(48.0))
             .translate(0.0, pin_offset))
-        .child(
-            Icon(Symbols::location_on)
-                .size(Sp(48.0))
-                .color(th.primary),
-        ),
+        .child(Icon(Symbols::location_on).size(Sp(48.0)).color(th.primary)),
     );
 
     let close_store = store.clone();
     let center_store = store.clone();
-    let top_buttons = Row(
-        Modifier::new()
-            .fill_max_width()
-            .padding(Dp(16.0))
-            .justify_content(JustifyContent::END)
-            .gap(Dp(8.0)),
-    )
+    let top_buttons = Row(Modifier::new()
+        .fill_max_width()
+        .padding(Dp(16.0))
+        .justify_content(JustifyContent::END)
+        .gap(Dp(8.0)))
     .child((
         FilledIconButton(
             if centering {
@@ -233,7 +227,10 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
                     center_store.center_picker_on_me();
                 }
             },
-            IconButtonConfig { enabled: !centering, ..Default::default() },
+            IconButtonConfig {
+                enabled: !centering,
+                ..Default::default()
+            },
         ),
         FilledIconButton(
             Icon(Symbols::close).size(Sp(24.0)),
@@ -253,8 +250,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
             if store.location_picker_sending.get() {
                 return;
             }
-            let Some((lat, lon)) = host.borrow().as_ref().map(|created| created.center())
-            else {
+            let Some((lat, lon)) = host.borrow().as_ref().map(|created| created.center()) else {
                 return;
             };
             store.send_picked_location(room.clone(), lat, lon);
@@ -269,8 +265,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
             if store.location_picker_sending.get() {
                 return;
             }
-            let Some((lat, lon)) = host.borrow().as_ref().map(|created| created.center())
-            else {
+            let Some((lat, lon)) = host.borrow().as_ref().map(|created| created.center()) else {
                 return;
             };
             pending.set(Some(format!("geo:{lat},{lon}")));
@@ -306,7 +301,9 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
             .justify_content(JustifyContent::CENTER)
             .gap(Dp(8.0)))
         .child((
-            Icon(Symbols::location_on).size(Sp(24.0)).color(th.on_primary),
+            Icon(Symbols::location_on)
+                .size(Sp(24.0))
+                .color(th.on_primary),
             Text(l10n::text("map_send_location"))
                 .size(th.typography.body_large)
                 .color(th.on_primary),
@@ -327,13 +324,8 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
             .clickable()
             .on_click(send_center)
             .on_long_click(pick_for_schedule)
-            .semantics(
-                Semantics::new(Role::Button)
-                    .with_label(l10n::text("map_send_location")),
-            ))
-        .child(
-            Center(Modifier::new().fill_max_size()).child(send_content),
-        ),
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("map_send_location"))))
+        .child(Center(Modifier::new().fill_max_size()).child(send_content)),
     );
 
     let down_gesture = gesture.clone();
@@ -366,10 +358,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
             }
         })
         .on_pointer_down(move |event| {
-            if !matches!(
-                event.event,
-                PointerEventKind::Down(PointerButton::Primary)
-            ) {
+            if !matches!(event.event, PointerEventKind::Down(PointerButton::Primary)) {
                 return;
             }
             let mut state = down_gesture.borrow_mut();
@@ -380,11 +369,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
         .on_pointer_move(move |event| {
             let scale = move_scale.get().max(0.01) as f64;
             let mut state = move_gesture.borrow_mut();
-            let Some(entry) = state
-                .pointers
-                .iter_mut()
-                .find(|(id, _)| *id == event.id)
-            else {
+            let Some(entry) = state.pointers.iter_mut().find(|(id, _)| *id == event.id) else {
                 return;
             };
             let previous = entry.1;

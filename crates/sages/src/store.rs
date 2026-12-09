@@ -386,12 +386,13 @@ pub enum Command {
         room_id: String,
         action: crate::components::slash_commands::SlashAction,
     },
-    AppBackgrounded,
-    AppForegrounded,
+    AppBackgrounded(std::time::Instant),
+    AppForegrounded(std::time::Instant),
     AppUnlockResult(bool),
     SetLiveLocationMinDistance(f64),
     ThemeChanged,
     NotificationPermissionResult(bool),
+    RequestRecordAudioPermission,
     SetScreenSecurity(bool),
     PushReceived,
     PushEndpointReceived(String),
@@ -743,11 +744,12 @@ pub enum Event {
     },
     SlashActionMessage(String),
     SlashLeftRoom,
-    AppWentToBackground,
-    AppWentToForeground,
+    AppWentToBackground(std::time::Instant),
+    AppWentToForeground(std::time::Instant),
     AppUnlockResult(bool),
     ThemeChanged,
     NotificationPermissionReady(bool),
+    RecordAudioPermissionReady(bool),
     ScreenSecurityChanged(bool),
     PushReceived,
     PushEndpointReceived(String),
@@ -1346,6 +1348,7 @@ pub struct Store {
     pub app_in_background: Signal<bool>,
     pub app_lock_episode: Signal<u64>,
     pub app_unlock_inflight: Signal<bool>,
+    pub record_audio_permission_seq: Signal<u64>,
     pub incoming_calls: Signal<Vec<IncomingCall>>,
     pub app_backgrounded_at: std::cell::RefCell<Option<std::time::Instant>>,
     pub location_picker_sending: Signal<bool>,
@@ -1558,6 +1561,7 @@ impl Store {
             app_in_background: signal(false),
             app_lock_episode: signal(0),
             app_unlock_inflight: signal(false),
+            record_audio_permission_seq: signal(0),
             incoming_calls: signal(Vec::new()),
             app_backgrounded_at: std::cell::RefCell::new(None),
             location_picker_sending: signal(false),
@@ -1793,7 +1797,9 @@ impl Store {
     pub fn decline_incoming_call(&self, room_id: String, event_id: String) {
         self.dismiss_incoming_call(&room_id, &event_id);
         if event_id.starts_with('$') {
-            let _ = self.commands.send(Command::DeclineCall { room_id, event_id });
+            let _ = self
+                .commands
+                .send(Command::DeclineCall { room_id, event_id });
         }
     }
 
@@ -2309,7 +2315,9 @@ impl Store {
 
     pub fn send_picked_location(&self, room_id: String, lat: f64, lon: f64) {
         self.location_picker_sending.set(true);
-        let _ = self.commands.send(Command::SendPickedLocation { room_id, lat, lon });
+        let _ = self
+            .commands
+            .send(Command::SendPickedLocation { room_id, lat, lon });
     }
 
     pub fn set_search_query(&self, query: String) {
@@ -3305,7 +3313,9 @@ async fn restore_active(
                 }
                 attempt += 1;
                 let delay_ms = (1000u64 << attempt.min(5)).min(30_000);
-                log::warn!("session restore attempt {attempt} failed ({e}); retrying in {delay_ms}ms");
+                log::warn!(
+                    "session restore attempt {attempt} failed ({e}); retrying in {delay_ms}ms"
+                );
                 tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
             }
         }
@@ -4420,17 +4430,18 @@ async fn background(
                 duration_minutes,
             } => {
                 if let Some((_, core)) = &session {
-                    let coordinator =
-                        ensure_location_coordinator(
-                            &mut location_coordinator,
-                            core,
-                            &tx,
-                            &base,
-                            live_min_distance_m,
-                        );
+                    let coordinator = ensure_location_coordinator(
+                        &mut location_coordinator,
+                        core,
+                        &tx,
+                        &base,
+                        live_min_distance_m,
+                    );
                     let tx2 = tx.clone();
                     tokio::spawn(async move {
-                        if let Err(error) = coordinator.start_share(&room_id, duration_minutes).await {
+                        if let Err(error) =
+                            coordinator.start_share(&room_id, duration_minutes).await
+                        {
                             let _ = tx2.send(Event::LiveLocationShareError(error));
                         }
                     });
@@ -4438,14 +4449,13 @@ async fn background(
             }
             Command::StopLiveLocation { room_id } => {
                 if let Some((_, core)) = &session {
-                    let coordinator =
-                        ensure_location_coordinator(
-                            &mut location_coordinator,
-                            core,
-                            &tx,
-                            &base,
-                            live_min_distance_m,
-                        );
+                    let coordinator = ensure_location_coordinator(
+                        &mut location_coordinator,
+                        core,
+                        &tx,
+                        &base,
+                        live_min_distance_m,
+                    );
                     let tx2 = tx.clone();
                     tokio::spawn(async move {
                         coordinator.stop_share(&room_id).await;
@@ -4455,14 +4465,13 @@ async fn background(
             }
             Command::SendPickedLocation { room_id, lat, lon } => {
                 if let Some((_, core)) = &session {
-                    let coordinator =
-                        ensure_location_coordinator(
-                            &mut location_coordinator,
-                            core,
-                            &tx,
-                            &base,
-                            live_min_distance_m,
-                        );
+                    let coordinator = ensure_location_coordinator(
+                        &mut location_coordinator,
+                        core,
+                        &tx,
+                        &base,
+                        live_min_distance_m,
+                    );
                     let tx2 = tx.clone();
                     tokio::spawn(async move {
                         match coordinator.send_picked_location(&room_id, lat, lon).await {
@@ -4482,14 +4491,13 @@ async fn background(
             }
             Command::RequestCurrentLocation => {
                 if let Some((_, core)) = &session {
-                    let coordinator =
-                        ensure_location_coordinator(
-                            &mut location_coordinator,
-                            core,
-                            &tx,
-                            &base,
-                            live_min_distance_m,
-                        );
+                    let coordinator = ensure_location_coordinator(
+                        &mut location_coordinator,
+                        core,
+                        &tx,
+                        &base,
+                        live_min_distance_m,
+                    );
                     let tx2 = tx.clone();
                     tokio::spawn(async move {
                         let position = coordinator
@@ -4561,6 +4569,10 @@ async fn background(
             Command::NotificationPermissionResult(ok) => {
                 let _ = tx.send(Event::NotificationPermissionReady(ok));
             }
+            Command::RequestRecordAudioPermission => {
+                let ok = crate::platform::request_record_audio_permission();
+                let _ = tx.send(Event::RecordAudioPermissionReady(ok));
+            }
             Command::ThemeChanged => {
                 let _ = tx.send(Event::ThemeChanged);
             }
@@ -4570,11 +4582,11 @@ async fn background(
                     coordinator.set_min_distance(min_distance_m);
                 }
             }
-            Command::AppBackgrounded => {
-                let _ = tx.send(Event::AppWentToBackground);
+            Command::AppBackgrounded(at) => {
+                let _ = tx.send(Event::AppWentToBackground(at));
             }
-            Command::AppForegrounded => {
-                let _ = tx.send(Event::AppWentToForeground);
+            Command::AppForegrounded(at) => {
+                let _ = tx.send(Event::AppWentToForeground(at));
             }
             Command::AppUnlockResult(ok) => {
                 let _ = tx.send(Event::AppUnlockResult(ok));
@@ -4635,9 +4647,7 @@ async fn background(
                                 core.invite_user(room_id, user_id).await
                             }
                             SlashAction::Ignore { user_id } => core.ignore_user(user_id).await,
-                            SlashAction::Unignore { user_id } => {
-                                core.unignore_user(user_id).await
-                            }
+                            SlashAction::Unignore { user_id } => core.unignore_user(user_id).await,
                             SlashAction::SetRoomName(name) => {
                                 core.set_room_name(room_id, name).await
                             }
@@ -4925,7 +4935,11 @@ async fn background(
                     let _ = tx.send(Event::AttachmentDownloadFailed { key });
                 }
             }
-            Command::PlayVoice { event_id, path, speed } => {
+            Command::PlayVoice {
+                event_id,
+                path,
+                speed,
+            } => {
                 if let Some(control) = voice_control.take() {
                     control.stop();
                 }
@@ -6453,9 +6467,7 @@ fn is_preview_candidate(url: &str) -> bool {
     if crate::matrix_links::parse(url).is_some() {
         return false;
     }
-    !(lower.contains("matrix.to/#/")
-        || lower.contains("/#/room/")
-        || lower.contains("/#/user/"))
+    !(lower.contains("matrix.to/#/") || lower.contains("/#/room/") || lower.contains("/#/user/"))
 }
 
 fn absolute_preview_url(url: &str) -> String {

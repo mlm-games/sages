@@ -71,7 +71,13 @@ fn tgs_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     for i in 0..8 {
         let frame_no = animation.in_point + span * (i as f32 / 8.0);
         if let Ok(frame) = renderer.render_frame(&animation, frame_no, config) {
-            let coverage = frame.pixels.iter().skip(3).step_by(4).filter(|a| **a > 0).count() as u64;
+            let coverage = frame
+                .pixels
+                .iter()
+                .skip(3)
+                .step_by(4)
+                .filter(|a| **a > 0)
+                .count() as u64;
             if best.as_ref().is_none_or(|(c, _)| coverage > *c) {
                 best = Some((coverage, frame));
             }
@@ -283,9 +289,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         {
                             continue;
                         }
-                        if latest.is_redacted
-                            || me.as_deref() == Some(latest.sender.as_str())
-                        {
+                        if latest.is_redacted || me.as_deref() == Some(latest.sender.as_str()) {
                             continue;
                         }
                         let changed = previous_rooms
@@ -318,8 +322,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                                 ),
                                 caller_avatar_url: None,
                                 room_name: entry.name.clone(),
-                                expires_at_ms: ts_ms
-                                    + crate::store::INCOMING_CALL_TIMEOUT_MS,
+                                expires_at_ms: ts_ms + crate::store::INCOMING_CALL_TIMEOUT_MS,
                                 ts_ms,
                                 is_voice_only: latest.call_type.as_deref() == Some("audio"),
                             },
@@ -330,13 +333,14 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     let me = store.active_user_id();
                     let active_room = store.active_room.get();
                     for entry in &items {
-                        let increased = previous_rooms.iter().find(|r| r.room_id == entry.room_id).is_some_and(|previous| {
-                            entry.notifications > previous.notifications
-                                || entry.mentions > previous.mentions
-                        });
-                        if !increased
-                            || active_room.as_deref() == Some(entry.room_id.as_str())
-                        {
+                        let increased = previous_rooms
+                            .iter()
+                            .find(|r| r.room_id == entry.room_id)
+                            .is_some_and(|previous| {
+                                entry.notifications > previous.notifications
+                                    || entry.mentions > previous.mentions
+                            });
+                        if !increased || active_room.as_deref() == Some(entry.room_id.as_str()) {
                             continue;
                         }
                         let Some(latest) = &entry.latest_event else {
@@ -353,7 +357,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         let latest_body = latest.body.as_deref().unwrap_or("");
                         let is_mention = entry.mentions > previous_mentions
                             || latest_body.contains("@room")
-                            || me.as_ref().is_some_and(|me| latest_body.contains(me.as_str()));
+                            || me
+                                .as_ref()
+                                .is_some_and(|me| latest_body.contains(me.as_str()));
                         if !mode_allows(&entry.notification_mode, is_mention) {
                             continue;
                         }
@@ -707,7 +713,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 let centering = store.picker_centering.get();
                 store.picker_centering.set(false);
                 store.picker_initial.set(position);
-                store.picker_center_seq.set(store.picker_center_seq.get() + 1);
+                store
+                    .picker_center_seq
+                    .set(store.picker_center_seq.get() + 1);
                 if centering && position.is_none() {
                     show_snackbar(crate::l10n::text("could_not_get_location"));
                 }
@@ -722,7 +730,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::SlashActionMessage(message) => show_snackbar(message),
             Event::SlashLeftRoom => store.pop_route(),
-            Event::AppWentToBackground => {
+            Event::AppWentToBackground(at) => {
                 store.app_in_background.set(true);
                 let settings = store.settings.get();
                 log::info!(
@@ -731,23 +739,23 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     crate::platform::app_lock_available()
                 );
                 if settings.app_lock_enabled && crate::platform::app_lock_available() {
-                    *store.app_backgrounded_at.borrow_mut() =
-                        Some(std::time::Instant::now());
+                    *store.app_backgrounded_at.borrow_mut() = Some(at);
                     if settings.app_lock_timeout.seconds() == 0 {
                         lock_app(&store);
                     }
                 }
             }
-            Event::AppWentToForeground => {
+            Event::AppWentToForeground(at) => {
                 store.app_in_background.set(false);
                 log::info!("app foregrounded");
                 let settings = store.settings.get();
                 if !settings.app_lock_enabled {
                     store.app_locked.set(false);
                     *store.app_backgrounded_at.borrow_mut() = None;
-                } else if let Some(at) = store.app_backgrounded_at.borrow_mut().take() {
+                } else if let Some(bg_at) = store.app_backgrounded_at.borrow_mut().take() {
                     let timeout = settings.app_lock_timeout.seconds();
-                    if timeout >= 0 && at.elapsed().as_secs() as i64 >= timeout {
+                    let elapsed = at.duration_since(bg_at).as_secs() as i64;
+                    if timeout >= 0 && elapsed >= timeout {
                         lock_app(&store);
                     }
                 }
@@ -770,6 +778,14 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::PushEndpointReceived(endpoint) => {
                 dispatch_register_pusher(&store, &endpoint);
+            }
+            Event::RecordAudioPermissionReady(ok) => {
+                if ok {
+                    let seq = store.record_audio_permission_seq.get();
+                    store.record_audio_permission_seq.set(seq.wrapping_add(1));
+                } else {
+                    show_snackbar(crate::l10n::text("record_audio_permission_denied"));
+                }
             }
             Event::NotificationPermissionReady(ok) => {
                 show_snackbar(crate::l10n::text(if ok {
@@ -1220,19 +1236,26 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 || back_check_store.location_viewer.peek().is_some()
         })),
     );
-    let last_lifecycle =
-        remember_state_with_key("app-lifecycle", || None::<repose_platform::AppLifecycle>);
-    let lifecycle_now = repose_platform::current_lifecycle();
-    if let Some(previous) = *last_lifecycle.borrow()
-        && Some(previous) != lifecycle_now
-        && let Some(state) = lifecycle_now
-    {
-        let _ = store.commands.send(match state {
-            repose_platform::AppLifecycle::Foreground => Command::AppForegrounded,
-            repose_platform::AppLifecycle::Background => Command::AppBackgrounded,
-        });
+    let splash_cleared = remember_state_with_key("android-splash-clear", || false);
+    if !*splash_cleared.borrow() {
+        *splash_cleared.borrow_mut() = true;
+        #[cfg(target_os = "android")]
+        rlobkit_app_events::splash::set_keep_on_screen(false);
     }
-    *last_lifecycle.borrow_mut() = lifecycle_now;
+    let lifecycle_registered = remember_state_with_key("app-lifecycle-listener", || false);
+    if !*lifecycle_registered.borrow() {
+        *lifecycle_registered.borrow_mut() = true;
+        let tx = store.commands.clone();
+        repose_platform::add_lifecycle_listener(Box::new(move |state| {
+            let at = repose_platform::lifecycle_transition()
+                .map(|(_, instant)| instant)
+                .unwrap_or_else(std::time::Instant::now);
+            let _ = tx.send(match state {
+                repose_platform::AppLifecycle::Foreground => Command::AppForegrounded(at),
+                repose_platform::AppLifecycle::Background => Command::AppBackgrounded(at),
+            });
+        }));
+    }
     let active_room_now = store.active_room.get().unwrap_or_default();
     let last_clear_room = remember_state_with_key("notif-clear-room", String::new);
     if last_clear_room.replace(active_room_now.clone()) != active_room_now
@@ -1329,7 +1352,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             let scale = 1.0 - 0.15 * eased;
             let slide_x = match gesture.edge {
                 repose_core::back::SwipeEdge::Right => 0.0,
-                repose_core::back::SwipeEdge::Left => (width * 0.15 / 2.0 - margin).max(0.0) * eased,
+                repose_core::back::SwipeEdge::Left => {
+                    (width * 0.15 / 2.0 - margin).max(0.0) * eased
+                }
             };
             let shift_y = predictive_vertical_offset(touch_delta_y, scale, height, margin) / scale;
             let commit_phase = repose_core::back::commit_phase();
@@ -1360,10 +1385,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     UiBox(
                         Modifier::new()
                             .fill_max_size()
-                            .background(
-                                Color::BLACK
-                                    .with_alpha_f32(scrim_alpha * (1.0 - settle)),
-                            ),
+                            .background(Color::BLACK.with_alpha_f32(scrim_alpha * (1.0 - settle))),
                     )
                     .child(UiBox(Modifier::new())),
                 )),
@@ -1377,9 +1399,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
         } else {
             let progress = gesture.progress.clamp(0.0, 1.0);
             let (dx, background_dx) = match gesture.edge {
-                repose_core::back::SwipeEdge::Left => {
-                    (progress * width, -(1.0 - progress) * width)
-                }
+                repose_core::back::SwipeEdge::Left => (progress * width, -(1.0 - progress) * width),
                 repose_core::back::SwipeEdge::Right => {
                     (-progress * width, (1.0 - progress) * width)
                 }
@@ -1538,15 +1558,14 @@ fn incoming_call_screen(store: &Rc<Store>, call: crate::store::IncomingCall) -> 
     } else {
         crate::l10n::text_with("notif_incoming_call_for", &[&call.room_name])
     };
-    UiBox(Modifier::new()
-        .fill_max_size()
-        .background(th.background))
-    .child(
+    UiBox(Modifier::new().fill_max_size().background(th.background)).child(
         Center(Modifier::new().fill_max_size()).child(
-            Column(Modifier::new()
-                .padding(Dp(32.0))
-                .align_items(AlignItems::CENTER)
-                .gap(Dp(8.0)))
+            Column(
+                Modifier::new()
+                    .padding(Dp(32.0))
+                    .align_items(AlignItems::CENTER)
+                    .gap(Dp(8.0)),
+            )
             .child((
                 crate::components::avatar::avatar(
                     store,
@@ -1593,13 +1612,11 @@ fn incoming_call_screen(store: &Rc<Store>, call: crate::store::IncomingCall) -> 
                         repose_material::material3::ButtonConfig::default(),
                         || {
                             Row(Modifier::new().gap(Dp(8.0))).child((
-                                repose_material::Icon(
-                                    if call.is_voice_only {
-                                        crate::symbols::Symbols::call
-                                    } else {
-                                        crate::symbols::Symbols::videocam
-                                    },
-                                )
+                                repose_material::Icon(if call.is_voice_only {
+                                    crate::symbols::Symbols::call
+                                } else {
+                                    crate::symbols::Symbols::videocam
+                                })
                                 .size(Sp(20.0)),
                                 Text(crate::l10n::text("answer")),
                             ))
@@ -1656,9 +1673,7 @@ fn dispatch_register_pusher(store: &Store, endpoint: &str) {
 fn lock_app(store: &Store) {
     log::info!("app locked");
     if !store.app_locked.get() {
-        store
-            .app_lock_episode
-            .set(store.app_lock_episode.get() + 1);
+        store.app_lock_episode.set(store.app_lock_episode.get() + 1);
     }
     store.app_locked.set(true);
 }
@@ -1681,23 +1696,22 @@ fn app_lock_screen(store: &Rc<Store>) -> View {
     let th = theme();
     let episode = store.app_lock_episode.get();
     let inflight = store.app_unlock_inflight.get();
-    let prompted: Rc<std::cell::Cell<bool>> = remember_with_key(
-        format!("app-lock:prompted:{episode}"),
-        || std::cell::Cell::new(false),
-    );
+    let prompted: Rc<std::cell::Cell<bool>> =
+        remember_with_key(format!("app-lock:prompted:{episode}"), || {
+            std::cell::Cell::new(false)
+        });
     if !prompted.replace(true) && !inflight {
         request_unlock(store);
     }
     let button_store = store.clone();
-    UiBox(Modifier::new()
-        .fill_max_size()
-        .background(th.background))
-    .child(
+    UiBox(Modifier::new().fill_max_size().background(th.background)).child(
         Center(Modifier::new().fill_max_size()).child(
-            Column(Modifier::new()
-                .padding(Dp(32.0))
-                .align_items(AlignItems::CENTER)
-                .gap(Dp(8.0)))
+            Column(
+                Modifier::new()
+                    .padding(Dp(32.0))
+                    .align_items(AlignItems::CENTER)
+                    .gap(Dp(8.0)),
+            )
             .child((
                 repose_material::Icon(crate::symbols::Symbols::lock)
                     .size(Sp(80.0))

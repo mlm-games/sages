@@ -4,8 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rlobkit_location::{
-    LocationData, LocationError, LocationObserver, LocationSource, completion_of,
-    location_source,
+    LocationData, LocationError, LocationObserver, LocationSource, completion_of, location_source,
 };
 use sages_core::CoreClient;
 
@@ -131,18 +130,25 @@ impl LocationCoordinator {
 
     pub async fn current_location(&self) -> Result<LocationData, LocationError> {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.source.clone().current_location(completion_of(move |result| {
-            let _ = tx.send(result);
-        }));
-        rx.await
-            .unwrap_or_else(|_| Err(LocationError::Unavailable("location request dropped".into())))
+        self.source
+            .clone()
+            .current_location(completion_of(move |result| {
+                let _ = tx.send(result);
+            }));
+        rx.await.unwrap_or_else(|_| {
+            Err(LocationError::Unavailable(
+                "location request dropped".into(),
+            ))
+        })
     }
 
     pub async fn request_permission(&self) -> bool {
         let (tx, rx) = tokio::sync::oneshot::channel();
-        self.source.clone().request_permission(completion_of(move |granted| {
-            let _ = tx.send(granted);
-        }));
+        self.source
+            .clone()
+            .request_permission(completion_of(move |granted| {
+                let _ = tx.send(granted);
+            }));
         rx.await.unwrap_or(false)
     }
 
@@ -332,9 +338,10 @@ impl LocationCoordinator {
     }
 
     async fn dispatch_now(self: &Arc<Self>, location: LocationData) {
-        let min_distance_m = f64::from(
-            f32::from_bits(self.min_distance_m.load(std::sync::atomic::Ordering::Relaxed)),
-        );
+        let min_distance_m = f64::from(f32::from_bits(
+            self.min_distance_m
+                .load(std::sync::atomic::Ordering::Relaxed),
+        ));
         let rooms: Vec<String> = {
             let mut state = self.lock_state();
             if state.active.is_empty() {
@@ -347,8 +354,12 @@ impl LocationCoordinator {
             }
             if min_distance_m > 0.0
                 && state.has_last
-                && haversine_meters(state.last_lat, state.last_lon, location.latitude, location.longitude)
-                    < min_distance_m
+                && haversine_meters(
+                    state.last_lat,
+                    state.last_lon,
+                    location.latitude,
+                    location.longitude,
+                ) < min_distance_m
             {
                 return;
             }

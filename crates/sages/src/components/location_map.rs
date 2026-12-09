@@ -4,8 +4,8 @@ use std::rc::Rc;
 use repose_core::gesture::TransformableState;
 use repose_core::prelude::*;
 use repose_core::{FontWeight, PaddingValues};
-use repose_material::material3::*;
 use repose_material::Icon;
+use repose_material::material3::*;
 use repose_ui::*;
 use sages_core::{EventType, MessageEvent};
 
@@ -17,8 +17,8 @@ use super::map_host::{
     new_map_transformable, pins_feature_collection,
 };
 use super::message_bubble::BubbleArgs;
-use super::sheets::{scroll_sheet_content, sync_sheet_request};
 use super::reactions::reaction_chips_row;
+use super::sheets::{scroll_sheet_content, sync_sheet_request};
 use crate::l10n;
 use crate::store::{LocationViewer, Store};
 use crate::symbols::Symbols;
@@ -57,11 +57,8 @@ fn placeholder_map(th: &Theme) -> View {
         .fill_max_size()
         .background(th.primary_container.with_alpha_f32(0.3)))
     .child(
-        Center(Modifier::new().fill_max_size()).child(
-            Icon(Symbols::location_on)
-                .size(Sp(40.0))
-                .color(th.primary),
-        ),
+        Center(Modifier::new().fill_max_size())
+            .child(Icon(Symbols::location_on).size(Sp(40.0)).color(th.primary)),
     )
 }
 
@@ -102,12 +99,7 @@ pub fn pump_timeline_location_maps() {
     }
 }
 
-pub fn timeline_location_map(
-    store: Rc<Store>,
-    event_id: &str,
-    lat: f64,
-    lon: f64,
-) -> View {
+pub fn timeline_location_map(store: Rc<Store>, event_id: &str, lat: f64, lon: f64) -> View {
     let th = theme();
     let host = location_map_host(event_id);
     let failed_before = LOCATION_MAP_FAILED.with(|failed| failed.borrow().contains(event_id));
@@ -171,13 +163,11 @@ pub fn timeline_location_map(
                 ZStack(Modifier::new().fill_max_size().clip_to_bounds()).child((
                     Image(Modifier::new().fill_max_size(), handle)
                         .image_fit(repose_core::ImageFit::Cover),
-                    Center(Modifier::new().fill_max_size()).child(
-                        Box(Modifier::new()
-                            .size(Dp(16.0), Dp(16.0))
-                            .clip_rounded(Dp(8.0))
-                            .background(th.primary)
-                            .border(Dp(2.0), Color::WHITE, Dp(8.0))),
-                    ),
+                    Center(Modifier::new().fill_max_size()).child(Box(Modifier::new()
+                        .size(Dp(16.0), Dp(16.0))
+                        .clip_rounded(Dp(8.0))
+                        .background(th.primary)
+                        .border(Dp(2.0), Color::WHITE, Dp(8.0)))),
                 )),
             )
         } else {
@@ -269,14 +259,20 @@ pub fn location_item(
 
     let map_area = match coords {
         Some((lat, lon)) => {
-            let mut stack_children: Vec<View> =
-                vec![timeline_location_map(store.clone(), &event.event_id, lat, lon)];
+            let mut stack_children: Vec<View> = vec![timeline_location_map(
+                store.clone(),
+                &event.event_id,
+                lat,
+                lon,
+            )];
             if is_live {
                 stack_children.push(
-                    Column(Modifier::new()
-                        .fill_max_size()
-                        .padding(Dp(8.0))
-                        .align_items(AlignItems::END))
+                    Column(
+                        Modifier::new()
+                            .fill_max_size()
+                            .padding(Dp(8.0))
+                            .align_items(AlignItems::END),
+                    )
                     .child(
                         Box(Modifier::new()
                             .clip_rounded(Dp(4.0))
@@ -321,7 +317,8 @@ pub fn location_item(
             bottom: theme::spacing::XS,
         }))
     .child(
-        Box(ripple_clickable(th.on_surface).fill_max_width()
+        Box(ripple_clickable(th.on_surface)
+            .fill_max_width()
             .on_click({
                 let store = store.clone();
                 let event_id = event.event_id.clone();
@@ -358,8 +355,7 @@ pub fn location_item(
                 move || cb()
             })
             .semantics(
-                Semantics::new(Role::Button)
-                    .with_label(l10n::text("timeline_shared_location")),
+                Semantics::new(Role::Button).with_label(l10n::text("timeline_shared_location")),
             ))
         .child(
             Column(
@@ -393,7 +389,9 @@ pub fn location_item(
 
 fn parse_hex_color(text: &str) -> Color {
     let hex = text.strip_prefix('#').unwrap_or(text);
-    let channel = |start: usize| u8::from_str_radix(hex.get(start..start + 2).unwrap_or("00"), 16).unwrap_or(0);
+    let channel = |start: usize| {
+        u8::from_str_radix(hex.get(start..start + 2).unwrap_or("00"), 16).unwrap_or(0)
+    };
     Color(channel(0), channel(2), channel(4), 255)
 }
 
@@ -451,16 +449,15 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         remember_with_key("location-viewer:size", || Cell::new((0.0, 0.0)));
     let origin_cell: Rc<Cell<Vec2>> =
         remember_with_key("location-viewer:origin", || Cell::new(Vec2::ZERO));
-    let scale_cell: Rc<Cell<f32>> =
-        remember_with_key("location-viewer:scale", || Cell::new(1.0));
+    let scale_cell: Rc<Cell<f32>> = remember_with_key("location-viewer:scale", || Cell::new(1.0));
     let scale = repose_core::locals::density().scale;
     if scale > 0.0 {
         scale_cell.set(scale);
     }
-    let gesture: Rc<RefCell<MapGestureState>> = remember_with_key(
-        "location-viewer:gesture",
-        || RefCell::new(MapGestureState::new()),
-    );
+    let gesture: Rc<RefCell<MapGestureState>> =
+        remember_with_key("location-viewer:gesture", || {
+            RefCell::new(MapGestureState::new())
+        });
     let applied_pins: Rc<RefCell<String>> =
         remember_with_key("location-viewer:pins", || RefCell::new(String::new()));
     let was_open: Rc<Cell<bool>> =
@@ -511,7 +508,8 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 .iter()
                 .filter(|share| share.is_live)
                 .filter_map(|share| {
-                    parse_geo_uri(&share.geo_uri).map(|(lat, lon)| (share.user_id.clone(), lat, lon))
+                    parse_geo_uri(&share.geo_uri)
+                        .map(|(lat, lon)| (share.user_id.clone(), lat, lon))
                 })
                 .enumerate()
                 .map(|(index, (user_id, lat, lon))| {
@@ -535,21 +533,23 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         }
     };
 
-    let sheet_state =
-        remember_with_key("location-viewer:sheet", || SheetState::new(Dp(340.0)));
+    let sheet_state = remember_with_key("location-viewer:sheet", || SheetState::new(Dp(340.0)));
     let sheet_open: Rc<Cell<bool>> =
         remember_with_key("location-viewer:sheet-open", || Cell::new(false));
     sync_sheet_request(&sheet_state, sheet_open.get(), || sheet_open.set(false));
-    let sheet_own_active =
-        is_live_view && store.live_sharing_rooms.get().iter().any(|room| room == room_id);
+    let sheet_own_active = is_live_view
+        && store
+            .live_sharing_rooms
+            .get()
+            .iter()
+            .any(|room| room == room_id);
 
     let dark = is_dark_surface(&th);
     let (size_w, size_h) = size_cell.get();
     let logical_w = size_w.round().max(0.0) as u32;
     let logical_h = size_h.round().max(0.0) as u32;
     let (initial_center, initial_zoom) = if is_live_view {
-        fit_live_camera(&pins, logical_w.max(1), logical_h.max(1))
-            .unwrap_or((initial, VIEWER_ZOOM))
+        fit_live_camera(&pins, logical_w.max(1), logical_h.max(1)).unwrap_or((initial, VIEWER_ZOOM))
     } else {
         (initial, VIEWER_ZOOM)
     };
@@ -634,8 +634,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 .text_align(repose_core::TextAlign::Center),
         )
     } else if let Some(handle) = handle {
-        Image(Modifier::new().fill_max_size(), handle)
-            .image_fit(repose_core::ImageFit::Contain)
+        Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
     } else {
         Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
             None,
@@ -650,13 +649,11 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
     let close_store = store.clone();
     let center_store = store.clone();
     let viewer_centering = store.picker_centering.get();
-    let top_buttons = Row(
-        Modifier::new()
-            .fill_max_width()
-            .padding(Dp(16.0))
-            .justify_content(JustifyContent::END)
-            .gap(Dp(8.0)),
-    )
+    let top_buttons = Row(Modifier::new()
+        .fill_max_width()
+        .padding(Dp(16.0))
+        .justify_content(JustifyContent::END)
+        .gap(Dp(8.0)))
     .child((
         FilledIconButton(
             if viewer_centering {
@@ -695,41 +692,37 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         (handlers.down, handlers.move_, handlers.up, handlers.cancel);
     let down_tap = tap_down.clone();
     let down_follow = follow_bounds.clone();
-    let down_handler: Rc<dyn Fn(repose_core::input::PointerEvent)> =
-        Rc::new(move |event| {
-            if matches!(
-                event.event,
-                repose_core::input::PointerEventKind::Down(
-                    repose_core::input::PointerButton::Primary
-                )
-            ) {
-                let mut tap = down_tap.borrow_mut();
-                if tap.is_some() {
-                    *tap = None;
-                    down_follow.set(false);
-                } else {
-                    *tap = Some((event.id, event.position));
-                }
+    let down_handler: Rc<dyn Fn(repose_core::input::PointerEvent)> = Rc::new(move |event| {
+        if matches!(
+            event.event,
+            repose_core::input::PointerEventKind::Down(repose_core::input::PointerButton::Primary)
+        ) {
+            let mut tap = down_tap.borrow_mut();
+            if tap.is_some() {
+                *tap = None;
+                down_follow.set(false);
+            } else {
+                *tap = Some((event.id, event.position));
             }
-            inner_down(event);
-        });
+        }
+        inner_down(event);
+    });
     let move_tap = tap_down.clone();
     let move_follow = follow_bounds.clone();
     let move_scale = scale_cell.clone();
-    let move_handler: Rc<dyn Fn(repose_core::input::PointerEvent)> =
-        Rc::new(move |event| {
-            if let Some((id, start)) = *move_tap.borrow() {
-                if id == event.id {
-                    let dx = event.position.x - start.x;
-                    let dy = event.position.y - start.y;
-                    let slop = 12.0 * move_scale.get().max(0.01);
-                    if dx * dx + dy * dy > slop * slop {
-                        move_follow.set(false);
-                    }
+    let move_handler: Rc<dyn Fn(repose_core::input::PointerEvent)> = Rc::new(move |event| {
+        if let Some((id, start)) = *move_tap.borrow() {
+            if id == event.id {
+                let dx = event.position.x - start.x;
+                let dy = event.position.y - start.y;
+                let slop = 12.0 * move_scale.get().max(0.01);
+                if dx * dx + dy * dy > slop * slop {
+                    move_follow.set(false);
                 }
             }
-            inner_move(event);
-        });
+        }
+        inner_move(event);
+    });
     let up_tap = tap_down.clone();
     let up_host = host.clone();
     let up_origin = origin_cell.clone();
@@ -784,17 +777,16 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         }
     });
     let cancel_tap = tap_down.clone();
-    let cancel_handler: Rc<dyn Fn(repose_core::input::PointerEvent)> =
-        Rc::new(move |event| {
-            if cancel_tap
-                .borrow()
-                .as_ref()
-                .is_some_and(|(id, _)| *id == event.id)
-            {
-                *cancel_tap.borrow_mut() = None;
-            }
-            inner_cancel(event);
-        });
+    let cancel_handler: Rc<dyn Fn(repose_core::input::PointerEvent)> = Rc::new(move |event| {
+        if cancel_tap
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, _)| *id == event.id)
+        {
+            *cancel_tap.borrow_mut() = None;
+        }
+        inner_cancel(event);
+    });
     let map_box = Box(Modifier::new()
         .fill_max_size()
         .background(th.surface_container)
@@ -829,10 +821,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         })
         .transformable(&transforms, true, true))
     .child(
-        ZStack(Modifier::new().fill_max_size().clip_to_bounds()).child((
-            map_content,
-            top_buttons,
-        )),
+        ZStack(Modifier::new().fill_max_size().clip_to_bounds()).child((map_content, top_buttons)),
     );
 
     let insets = repose_core::locals::window_insets();
@@ -869,8 +858,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                         let _ = &copy_store;
                     })
                     .semantics(
-                        Semantics::new(Role::Button)
-                            .with_label(l10n::text("map_copy_coordinates")),
+                        Semantics::new(Role::Button).with_label(l10n::text("map_copy_coordinates")),
                     ))
                 .child(
                     Center(Modifier::new().fill_max_size()).child(
@@ -893,6 +881,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
             if !follow_bounds.get() {
                 if let Some((fit_center, fit_zoom)) =
                     fit_live_camera(&pins, logical_w.max(1), logical_h.max(1))
+                        .or_else(|| pins.first().map(|pin| ((pin.0, pin.1), VIEWER_ZOOM)))
                 {
                     let fit_host = host.clone();
                     let fit_follow = follow_bounds.clone();
@@ -910,8 +899,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                                 fit_fitted.set(true);
                             })
                             .semantics(
-                                Semantics::new(Role::Button)
-                                    .with_label(l10n::text("map_fit_all")),
+                                Semantics::new(Role::Button).with_label(l10n::text("map_fit_all")),
                             ))
                         .child(
                             Center(Modifier::new().fill_max_size()).child(
@@ -941,17 +929,19 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 ),
             );
             overlay_children.push(
-                Column(Modifier::new()
-                    .fill_max_size()
-                    .padding_values(PaddingValues {
-                        left: Dp(16.0),
-                        right: Dp(16.0),
-                        top: Dp(16.0),
-                        bottom: Dp(96.0),
-                    })
-                    .gap(Dp(8.0))
-                    .align_items(AlignItems::END)
-                    .justify_content(JustifyContent::CENTER))
+                Column(
+                    Modifier::new()
+                        .fill_max_size()
+                        .padding_values(PaddingValues {
+                            left: Dp(16.0),
+                            right: Dp(16.0),
+                            top: Dp(16.0),
+                            bottom: Dp(96.0),
+                        })
+                        .gap(Dp(8.0))
+                        .align_items(AlignItems::END)
+                        .justify_content(JustifyContent::CENTER),
+                )
                 .with_children(fab_children),
             );
         }
@@ -966,30 +956,28 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                         .justify_content(JustifyContent::END)
                         .align_items(AlignItems::CENTER),
                 )
-                .child(
-                    Button(
-                        Modifier::new(),
-                        move || stop_store.stop_live_location(stop_room.clone()),
-                        ButtonConfig {
-                            colors: Some(ButtonColors {
-                                container_color: th.error,
-                                content_color: th.on_error,
-                                disabled_container_color: th.error,
-                                disabled_content_color: th.on_error,
-                            }),
-                            ..Default::default()
-                        },
-                        || {
-                            Row(Modifier::new()
-                                .align_items(AlignItems::CENTER)
-                                .gap(theme::spacing::SM))
-                            .child((
-                                Icon(Symbols::close).size(Sp(24.0)),
-                                Text(l10n::text("live_location_stop_sharing")),
-                            ))
-                        },
-                    ),
-                ),
+                .child(Button(
+                    Modifier::new(),
+                    move || stop_store.stop_live_location(stop_room.clone()),
+                    ButtonConfig {
+                        colors: Some(ButtonColors {
+                            container_color: th.error,
+                            content_color: th.on_error,
+                            disabled_container_color: th.error,
+                            disabled_content_color: th.on_error,
+                        }),
+                        ..Default::default()
+                    },
+                    || {
+                        Row(Modifier::new()
+                            .align_items(AlignItems::CENTER)
+                            .gap(theme::spacing::SM))
+                        .child((
+                            Icon(Symbols::close).size(Sp(24.0)),
+                            Text(l10n::text("live_location_stop_sharing")),
+                        ))
+                    },
+                )),
             );
         }
     }
@@ -1016,13 +1004,11 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 Row(Modifier::new()
                     .fill_max_width()
                     .clip_rounded(theme::spacing::SM)
-                    .background(
-                        if is_selected {
-                            th.primary_container.with_alpha_f32(0.5)
-                        } else {
-                            th.surface_variant.with_alpha_f32(0.5)
-                        },
-                    )
+                    .background(if is_selected {
+                        th.primary_container.with_alpha_f32(0.5)
+                    } else {
+                        th.surface_variant.with_alpha_f32(0.5)
+                    })
                     .padding(theme::spacing::MD)
                     .align_items(AlignItems::CENTER)
                     .gap(theme::spacing::MD)
@@ -1072,10 +1058,12 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         }
         scroll_sheet_content(
             &sheet_state,
-            Column(Modifier::new()
-                .fill_max_width()
-                .padding(theme::spacing::LG)
-                .gap(theme::spacing::MD))
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding(theme::spacing::LG)
+                    .gap(theme::spacing::MD),
+            )
             .with_children(rows),
         )
     };

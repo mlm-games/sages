@@ -811,7 +811,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         None,
     );
     let Some(panel_type) = panel.get() else {
-        return stacked(frame, crate::components::avatar::avatar_viewer_overlay(store.clone()));
+        return stacked(
+            frame,
+            crate::components::avatar::avatar_viewer_overlay(store.clone()),
+        );
     };
     let submit = |label: &str, enabled, task: Arc<dyn Fn(Arc<CoreClient>) -> Job + Send + Sync>| {
         let (store, action, dialog) = (store.clone(), action.clone(), dialog.clone());

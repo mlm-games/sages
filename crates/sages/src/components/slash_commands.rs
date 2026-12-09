@@ -19,36 +19,216 @@ struct Spec {
 }
 
 const SPECS: &[Spec] = &[
-    Spec { aliases: &["/me"], usage: "/me <message>", description: "Send an emote message", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/plain"], usage: "/plain <message>", description: "Send plain text", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/shrug"], usage: "/shrug [message]", description: "Prefix with shrug", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/lenny"], usage: "/lenny [message]", description: "Prefix with lenny face", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/tableflip"], usage: "/tableflip [message]", description: "Prefix with table flip", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/unflip"], usage: "/unflip [message]", description: "Prefix with table unflip", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/ban"], usage: "/ban <@user:server> [reason]", description: "Ban a user", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/unban"], usage: "/unban <@user:server> [reason]", description: "Unban a user", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/kick", "/remove"], usage: "/kick <@user:server> [reason]", description: "Kick a user", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/invite"], usage: "/invite <@user:server>", description: "Invite a user", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/ignore"], usage: "/ignore <@user:server>", description: "Ignore a user", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/unignore"], usage: "/unignore <@user:server>", description: "Unignore a user", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/roomname"], usage: "/roomname <name>", description: "Set room name", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/topic"], usage: "/topic <topic>", description: "Set room topic", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/nick"], usage: "/nick <display-name>", description: "Set your display name", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/myroomnick", "/roomnick"], usage: "/myroomnick <display-name>", description: "Set your display name in this room", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/whois"], usage: "/whois <@user:server>", description: "Show user information", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/rainbow"], usage: "/rainbow <message>", description: "Send a rainbow message", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/rainbowme"], usage: "/rainbowme <message>", description: "Send a rainbow emote", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/spoiler"], usage: "/spoiler <message>", description: "Send a spoiler message", thread_supported: true, dev_only: false },
-    Spec { aliases: &["/later"], usage: "/later <minutes> <message>", description: "Schedule a message to send later", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/latercancel"], usage: "/latercancel <delay-id>", description: "Cancel a scheduled message", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/join", "/j", "/goto"], usage: "/join <#alias:server|!id:server>", description: "Join a room", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/leave", "/part"], usage: "/leave", description: "Leave current room", thread_supported: false, dev_only: false },
-    Spec { aliases: &["/devtools"], usage: "/devtools", description: "Open developer settings", thread_supported: true, dev_only: true },
-    Spec { aliases: &["/crash"], usage: "/crash", description: "Crash the application", thread_supported: true, dev_only: true },
-    Spec { aliases: &["/roomavatar"], usage: "/roomavatar <mxc-url>", description: "Set the room avatar", thread_supported: false, dev_only: true },
-    Spec { aliases: &["/myavatar"], usage: "/myavatar <mxc-url>", description: "Set your avatar", thread_supported: true, dev_only: true },
-    Spec { aliases: &["/myroomavatar"], usage: "/myroomavatar <mxc-url>", description: "Set your avatar in this room", thread_supported: false, dev_only: true },
-    Spec { aliases: &["/upgraderoom"], usage: "/upgraderoom <version>", description: "Upgrade this room", thread_supported: false, dev_only: true },
+    Spec {
+        aliases: &["/me"],
+        usage: "/me <message>",
+        description: "Send an emote message",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/plain"],
+        usage: "/plain <message>",
+        description: "Send plain text",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/shrug"],
+        usage: "/shrug [message]",
+        description: "Prefix with shrug",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/lenny"],
+        usage: "/lenny [message]",
+        description: "Prefix with lenny face",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/tableflip"],
+        usage: "/tableflip [message]",
+        description: "Prefix with table flip",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/unflip"],
+        usage: "/unflip [message]",
+        description: "Prefix with table unflip",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/ban"],
+        usage: "/ban <@user:server> [reason]",
+        description: "Ban a user",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/unban"],
+        usage: "/unban <@user:server> [reason]",
+        description: "Unban a user",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/kick", "/remove"],
+        usage: "/kick <@user:server> [reason]",
+        description: "Kick a user",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/invite"],
+        usage: "/invite <@user:server>",
+        description: "Invite a user",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/ignore"],
+        usage: "/ignore <@user:server>",
+        description: "Ignore a user",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/unignore"],
+        usage: "/unignore <@user:server>",
+        description: "Unignore a user",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/roomname"],
+        usage: "/roomname <name>",
+        description: "Set room name",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/topic"],
+        usage: "/topic <topic>",
+        description: "Set room topic",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/nick"],
+        usage: "/nick <display-name>",
+        description: "Set your display name",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/myroomnick", "/roomnick"],
+        usage: "/myroomnick <display-name>",
+        description: "Set your display name in this room",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/whois"],
+        usage: "/whois <@user:server>",
+        description: "Show user information",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/rainbow"],
+        usage: "/rainbow <message>",
+        description: "Send a rainbow message",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/rainbowme"],
+        usage: "/rainbowme <message>",
+        description: "Send a rainbow emote",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/spoiler"],
+        usage: "/spoiler <message>",
+        description: "Send a spoiler message",
+        thread_supported: true,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/later"],
+        usage: "/later <minutes> <message>",
+        description: "Schedule a message to send later",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/latercancel"],
+        usage: "/latercancel <delay-id>",
+        description: "Cancel a scheduled message",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/join", "/j", "/goto"],
+        usage: "/join <#alias:server|!id:server>",
+        description: "Join a room",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/leave", "/part"],
+        usage: "/leave",
+        description: "Leave current room",
+        thread_supported: false,
+        dev_only: false,
+    },
+    Spec {
+        aliases: &["/devtools"],
+        usage: "/devtools",
+        description: "Open developer settings",
+        thread_supported: true,
+        dev_only: true,
+    },
+    Spec {
+        aliases: &["/crash"],
+        usage: "/crash",
+        description: "Crash the application",
+        thread_supported: true,
+        dev_only: true,
+    },
+    Spec {
+        aliases: &["/roomavatar"],
+        usage: "/roomavatar <mxc-url>",
+        description: "Set the room avatar",
+        thread_supported: false,
+        dev_only: true,
+    },
+    Spec {
+        aliases: &["/myavatar"],
+        usage: "/myavatar <mxc-url>",
+        description: "Set your avatar",
+        thread_supported: true,
+        dev_only: true,
+    },
+    Spec {
+        aliases: &["/myroomavatar"],
+        usage: "/myroomavatar <mxc-url>",
+        description: "Set your avatar in this room",
+        thread_supported: false,
+        dev_only: true,
+    },
+    Spec {
+        aliases: &["/upgraderoom"],
+        usage: "/upgraderoom <version>",
+        description: "Upgrade this room",
+        thread_supported: false,
+        dev_only: true,
+    },
 ];
 
 pub fn suggestions_for(query: &str, in_thread: bool, developer_mode: bool) -> Vec<SlashSuggestion> {
@@ -159,9 +339,7 @@ fn required_message(token: &str, args: &str) -> Result<String, ParsedSlash> {
 fn required_user(token: &str, args: &str) -> Result<String, ParsedSlash> {
     let user_id = args.split_whitespace().next().unwrap_or_default();
     if user_id.is_empty() {
-        Err(ParsedSlash::Error(format!(
-            "Usage: {token} <@user:server>"
-        )))
+        Err(ParsedSlash::Error(format!("Usage: {token} <@user:server>")))
     } else if !looks_like_user_id(user_id) {
         Err(ParsedSlash::Error(format!("Invalid user id: {user_id}")))
     } else {
@@ -203,7 +381,10 @@ pub fn parse(raw: &str, enabled: bool, in_thread: bool, developer_mode: bool) ->
     if matches!(token.as_str(), "/later" | "/latercancel") {
         return ParsedSlash::NotCommand;
     }
-    let Some(spec) = SPECS.iter().find(|spec| spec.aliases.contains(&token.as_str())) else {
+    let Some(spec) = SPECS
+        .iter()
+        .find(|spec| spec.aliases.contains(&token.as_str()))
+    else {
         return ParsedSlash::Error(format!("Unknown slash command: {token}"));
     };
     if spec.dev_only && !developer_mode {
@@ -457,7 +638,15 @@ fn execute_send(
             .unwrap_or_else(|| (message.clone(), None))
     };
     let reply_to = store.reply_to.get().map(|event| event.event_id);
-    send_typed(store, room, body, formatted_body, send_type, thread_root, reply_to);
+    send_typed(
+        store,
+        room,
+        body,
+        formatted_body,
+        send_type,
+        thread_root,
+        reply_to,
+    );
 }
 
 pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>) -> bool {
@@ -489,15 +678,7 @@ pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>)
                 } => execute_send(store, room, message, send_type, as_plain, thread_root),
                 SlashAction::Rainbow { message, send_type } => {
                     let formatted = rainbow_html(&message);
-                    send_typed(
-                        store,
-                        room,
-                        message,
-                        Some(formatted),
-                        send_type,
-                        None,
-                        None,
-                    );
+                    send_typed(store, room, message, Some(formatted), send_type, None, None);
                 }
                 SlashAction::Spoiler(message) => execute_send(
                     store,

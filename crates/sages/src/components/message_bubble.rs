@@ -735,18 +735,18 @@ fn voice_bubble(
             .collect()
     };
 
-    let scrub_origin: Rc<Cell<repose_core::Vec2>> = remember_with_key(
-        format!("voice-scrub-origin:{}", event.event_id),
-        || Cell::new(repose_core::Vec2::ZERO),
-    );
-    let scrub_width: Rc<Cell<f32>> = remember_with_key(
-        format!("voice-scrub-width:{}", event.event_id),
-        || Cell::new(0.0),
-    );
-    let scrub_active: Rc<RefCell<Option<repose_core::input::PointerId>>> = remember_with_key(
-        format!("voice-scrub-active:{}", event.event_id),
-        || RefCell::new(None),
-    );
+    let scrub_origin: Rc<Cell<repose_core::Vec2>> =
+        remember_with_key(format!("voice-scrub-origin:{}", event.event_id), || {
+            Cell::new(repose_core::Vec2::ZERO)
+        });
+    let scrub_width: Rc<Cell<f32>> =
+        remember_with_key(format!("voice-scrub-width:{}", event.event_id), || {
+            Cell::new(0.0)
+        });
+    let scrub_active: Rc<RefCell<Option<repose_core::input::PointerId>>> =
+        remember_with_key(format!("voice-scrub-active:{}", event.event_id), || {
+            RefCell::new(None)
+        });
     let seek_at: Rc<dyn Fn(repose_core::Vec2)> = {
         let seek_store = store.clone();
         let seek_event = event.event_id.clone();
@@ -1076,9 +1076,7 @@ fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) 
         );
     }
     let mut children: Vec<View> = vec![Column(Modifier::new().weight(1.0)).with_children(texts)];
-    if !image_blocked
-        && let Some(mxc) = &preview.image_mxc_uri
-    {
+    if !image_blocked && let Some(mxc) = &preview.image_mxc_uri {
         let key = format!("{mxc}@{LINK_PREVIEW_IMAGE_PX}");
         let handle = store.image_handle(&key).or_else(|| {
             store.request_image(mxc, LINK_PREVIEW_IMAGE_PX);
@@ -1197,10 +1195,11 @@ pub fn full_message_overlay(store: Rc<Store>) -> View {
             ScrollArea(
                 Modifier::new().fill_max_width().weight(1.0),
                 remember_scroll_state(format!("full-message:{event_id}")),
-                Box(Modifier::new()
-                    .fill_max_width()
-                    .padding(theme::spacing::MD))
-                .child(body_text(&event, th.surface, th.on_surface)),
+                Box(Modifier::new().fill_max_width().padding(theme::spacing::MD)).child(body_text(
+                    &event,
+                    th.surface,
+                    th.on_surface,
+                )),
             ),
         )),
     )

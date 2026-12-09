@@ -2,8 +2,6 @@
 
 mod accounts;
 mod app;
-#[cfg(target_arch = "aarch64")]
-mod outline_atomics;
 #[cfg(feature = "calls")]
 mod call_capture;
 mod components;
@@ -11,6 +9,8 @@ mod drafts;
 mod l10n;
 mod location;
 mod matrix_links;
+#[cfg(target_arch = "aarch64")]
+mod outline_atomics;
 mod platform;
 mod request;
 mod screens;
