@@ -8,11 +8,29 @@ repository.workspace = true
 description = "Sages Matrix client core (rewrite of mages_ffi)"
 
 [dependencies]
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
 matrix-sdk = { version = "0.20.0", default-features = false, features = [
     "e2e-encryption",
     "sqlite",
     "bundled-sqlite",
     "sso-login",
+    "socks",
+    "qrcode",
+    "automatic-room-key-forwarding",
+    "experimental-search",
+    "experimental-widgets",
+    "unstable-msc4354",
+    "unstable-msc4388",
+    "unstable-msc4426",
+    "unstable-msc4536",
+    "rustls-aws-lc-rs",
+] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+matrix-sdk = { version = "0.20.0", default-features = false, features = [
+    "e2e-encryption",
+    "sqlite",
+    "bundled-sqlite",
     "socks",
     "qrcode",
     "automatic-room-key-forwarding",
