@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use repose_core::{FontWeight, ImageFit, prelude::*};
+use repose_core::{FontWeight, ImageFit, PaddingValues, prelude::*};
 use repose_material::{Icon, material3::*};
 use repose_ui::*;
 
@@ -16,7 +16,10 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
     let spaces = store.spaces.get();
     let query = remember_with_key("spaces:query", || signal(String::new()));
     let search = query.get();
-    let create_open = remember_with_key("spaces:create-open", DialogState::new);
+    let create_sheet = remember_with_key("spaces:create-sheet", || SheetState::new(Dp(640.0)));
+    let invitees = remember_with_key("spaces:create-invitees", || signal(Vec::<String>::new()));
+    let invitee_input = remember_with_key("spaces:create-invitee-input", || signal(String::new()));
+    let creating = remember_with_key("spaces:create-creating", || signal(false));
     let create_name = remember_with_key("spaces:create-name", || signal(String::new()));
     let create_topic = remember_with_key("spaces:create-topic", || signal(String::new()));
     let create_public = remember_with_key("spaces:create-public", || signal(false));
@@ -123,11 +126,15 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
         }));
     }
 
-    let open = create_open.clone();
+    let open = create_sheet.clone();
+    let creating_open = creating.clone();
     let floating = ExtendedFAB(
         Some(Icon(Symbols::add)),
         l10n::text("create_space"),
-        move || open.show(),
+        move || {
+            creating_open.set(false);
+            open.show();
+        },
         FABConfig::default(),
     );
     let results = Column(
@@ -155,78 +162,290 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
     let name = create_name.get();
     let topic = create_topic.get();
     let public = create_public.get();
-    let confirm = {
+    let creating_now = creating.get();
+    if creating_now && !create_sheet.is_visible() {
+        creating.set(false);
+    }
+    let invitee_text = invitee_input.get();
+    let invitee_valid = invitee_text.starts_with('@') && invitee_text.contains(':');
+    let add_invitee: Rc<dyn Fn(String)> = {
+        let list = invitees.clone();
+        let input = invitee_input.clone();
+        Rc::new(move |raw: String| {
+            let value = raw.trim().to_owned();
+            if value.starts_with('@') && value.contains(':') {
+                let mut current = list.get();
+                if !current.contains(&value) {
+                    current.push(value);
+                    list.set(current);
+                }
+                input.set(String::new());
+            }
+        })
+    };
+    let confirm_create: Rc<dyn Fn()> = {
         let st = store.clone();
-        let n = name.clone();
-        let t = topic.clone();
-        let p = public;
-        let state = create_open.clone();
-        super::layout::button_with_icon(
-            l10n::text("create_space"),
-            Symbols::add,
-            !n.trim().is_empty(),
-            move || {
-                let _ = st.commands.send(Command::CreateSpace {
-                    name: n.clone(),
-                    topic: if t.trim().is_empty() {
+        let name = create_name.clone();
+        let topic = create_topic.clone();
+        let public = create_public.clone();
+        let list = invitees.clone();
+        let sheet = create_sheet.clone();
+        let creating = creating.clone();
+        Rc::new(move || {
+            let name = name.get();
+            if name.trim().is_empty() {
+                return;
+            }
+            creating.set(true);
+            let _ = st.commands.send(Command::CreateSpace {
+                name,
+                topic: {
+                    let topic = topic.get();
+                    if topic.trim().is_empty() {
                         None
                     } else {
-                        Some(t.clone())
-                    },
-                    is_public: p,
-                    invitees: Vec::new(),
-                });
-                state.dismiss();
-            },
-        )
+                        Some(topic)
+                    }
+                },
+                is_public: public.get(),
+                invitees: list.get(),
+            });
+            sheet.dismiss();
+        })
     };
-    let body = Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
+    let invitee_chips: Vec<View> = invitees
+        .get()
+        .iter()
+        .map(|invitee| {
+            let list = invitees.clone();
+            let value = invitee.clone();
+            InputChip(
+                false,
+                || {},
+                Text(invitee.clone()),
+                None,
+                None,
+                Some(IconButton(
+                    Icon(Symbols::close).size(Sp(14.0)),
+                    move || {
+                        let mut current = list.get();
+                        current.retain(|x| x != &value);
+                        list.set(current);
+                    },
+                    IconButtonConfig {
+                        modifier: Modifier::new().size(Dp(18.0), Dp(18.0)),
+                        enabled: !creating_now,
+                        ..Default::default()
+                    },
+                )),
+                Default::default(),
+            )
+        })
+        .collect();
+    let th = theme();
+    let mut sheet_children: Vec<View> = vec![
+        Text(l10n::text("create_space"))
+            .size(th.typography.title_large)
+            .font_weight(FontWeight::BOLD),
+        Surface(
+            SurfaceConfig {
+                modifier: Modifier::new()
+                    .size(Dp(80.0), Dp(80.0))
+                    .align_self(AlignSelf::CENTER),
+                shape_radius: Dp(16.0),
+                color: th.primary_container,
+                ..Default::default()
+            },
+            || {
+                Box(Modifier::new()
+                    .fill_max_size()
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER))
+                .child(
+                    Icon(Symbols::workspaces)
+                        .size(Sp(40.0))
+                        .color(th.on_primary_container),
+                )
+            },
+        ),
         OutlinedTextField(
             Modifier::new().fill_max_width(),
-            name,
+            name.clone(),
             {
                 let f = create_name.clone();
                 move |v| f.set(v)
             },
             OutlinedTextFieldConfig {
-                label: Some(l10n::text("name")),
+                label: Some(l10n::text("space_name")),
+                placeholder: Some(l10n::text("space_name_placeholder")),
                 single_line: true,
+                enabled: !creating_now,
                 ..Default::default()
             },
         ),
         OutlinedTextField(
             Modifier::new().fill_max_width(),
-            topic,
+            topic.clone(),
             {
                 let f = create_topic.clone();
                 move |v| f.set(v)
             },
             OutlinedTextFieldConfig {
-                label: Some(l10n::text("topic")),
-                single_line: true,
+                label: Some(l10n::text("topic_optional")),
+                placeholder: Some(l10n::text("topic_placeholder")),
+                single_line: false,
+                enabled: !creating_now,
                 ..Default::default()
             },
         ),
+        Surface(
+            SurfaceConfig {
+                modifier: Modifier::new().fill_max_width(),
+                shape_radius: Dp(12.0),
+                color: th.surface_container_low,
+                ..Default::default()
+            },
+            || {
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .padding(Dp(16.0))
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Icon(if public {
+                        Symbols::public
+                    } else {
+                        Symbols::lock
+                    })
+                    .size(Sp(24.0))
+                    .color(th.on_surface_variant),
+                    Box(Modifier::new().width(Dp(12.0))),
+                    Column(Modifier::new().weight(1.0)).child((
+                        Text(l10n::text(if public {
+                            "public_space"
+                        } else {
+                            "private_space"
+                        }))
+                        .size(th.typography.title_small)
+                        .font_weight(FontWeight::MEDIUM),
+                        Text(l10n::text(if public {
+                            "anyone_can_find_and_join"
+                        } else {
+                            "only_invited_users_can_join"
+                        }))
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant),
+                    )),
+                    Switch(
+                        public,
+                        {
+                            let f = create_public.clone();
+                            move |v| f.set(v)
+                        },
+                        SwitchConfig {
+                            enabled: !creating_now,
+                            ..Default::default()
+                        },
+                    ),
+                ))
+            },
+        ),
+        Text(l10n::text("invite_users_optional"))
+            .size(th.typography.title_small)
+            .font_weight(FontWeight::MEDIUM),
         Row(Modifier::new()
             .fill_max_width()
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::SPACE_BETWEEN))
+            .gap(Dp(8.0))
+            .align_items(AlignItems::CENTER))
         .child((
-            Text(l10n::text("public")),
-            Switch(
-                public,
+            Box(Modifier::new().weight(1.0).min_width(Dp(0.0))).child(OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                invitee_text.clone(),
                 {
-                    let f = create_public.clone();
+                    let f = invitee_input.clone();
                     move |v| f.set(v)
                 },
-                SwitchConfig::default(),
+                OutlinedTextFieldConfig {
+                    label: Some(l10n::text("user_placeholder")),
+                    single_line: true,
+                    enabled: !creating_now,
+                    on_submit: Some(add_invitee.clone()),
+                    ..Default::default()
+                },
+            )),
+            IconButton(
+                Icon(Symbols::add).size(Sp(24.0)),
+                {
+                    let add = add_invitee.clone();
+                    let input = invitee_input.clone();
+                    move || add(input.get())
+                },
+                IconButtonConfig {
+                    enabled: invitee_valid && !creating_now,
+                    ..Default::default()
+                },
             ),
         )),
+    ];
+    if !invitee_chips.is_empty() {
+        sheet_children.push(
+            FlowRow(
+                Modifier::new().fill_max_width().gap(Dp(8.0)),
+                Default::default(),
+            )
+            .with_children(invitee_chips),
+        );
+    }
+    sheet_children.push(Box(Modifier::new().weight(1.0)));
+    sheet_children.push(Button(
+        Modifier::new().fill_max_width().height(Dp(56.0)),
+        confirm_create,
+        ButtonConfig {
+            enabled: !name.trim().is_empty() && !creating_now,
+            shape_radius: Dp(16.0),
+            height: Dp(56.0),
+            ..Default::default()
+        },
+        move || {
+            if creating_now {
+                CircularWavyProgressIndicator(
+                    None,
+                    CircularWavyProgressIndicatorConfig {
+                        size: Dp(24.0),
+                        color: th.on_primary,
+                        ..Default::default()
+                    },
+                )
+            } else {
+                Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+                    Icon(Symbols::add).size(Sp(24.0)),
+                    Text(l10n::text("create_space")).font_weight(FontWeight::MEDIUM),
+                ))
+            }
+        },
     ));
-    stacked(
-        frame,
-        form(create_open, l10n::text("create_space"), body, confirm),
+    let sheet_content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(16.0),
+                bottom: Dp(32.0),
+            })
+            .gap(Dp(16.0)),
     )
+    .with_children(sheet_children);
+    let sheet_view = ModalBottomSheet(
+        create_sheet.clone(),
+        Modifier::new(),
+        if create_sheet.is_visible() {
+            sheet_content
+        } else {
+            Box(Modifier::new())
+        },
+        Default::default(),
+    );
+    stacked(frame, sheet_view)
 }
 
 fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 'static) -> View {
