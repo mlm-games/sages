@@ -1,5 +1,7 @@
 use super::{layout::*, preferences};
-use crate::components::core::pad_hv;
+use crate::components::core::{empty_state, pad_hv};
+use crate::symbols::Symbols;
+use repose_material::Icon;
 use crate::{
     l10n,
     settings::{CATEGORIES, ROWS, SettingControl, SettingRow, Settings},
@@ -179,11 +181,21 @@ fn preference(
                 .unwrap_or_default();
             let text = preferences::text_value(prefs, id);
             value = match control {
-                SettingControl::Dropdown => {
-                    selected.and_then(|index| labels(row).get(index).cloned())
-                }
-                SettingControl::MultiDropdown => Some(networks.join(", ")),
-                _ => Some(text.clone()),
+                SettingControl::Dropdown => Some(
+                    selected
+                        .and_then(|index| labels(row).get(index).cloned())
+                        .unwrap_or_else(|| "Unknown".to_string()),
+                ),
+                SettingControl::MultiDropdown => Some(if networks.is_empty() {
+                    "(not set)".to_string()
+                } else {
+                    networks.join(", ")
+                }),
+                _ => Some(if text.trim().is_empty() {
+                    "(empty)".to_string()
+                } else {
+                    text.clone()
+                }),
             };
             let edit = editor.clone();
             click = Some(Rc::new(move || {
@@ -324,22 +336,30 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
             );
         }
     }
-    if groups.is_empty() {
-        groups.push(Text(l10n::text("no_settings_found")));
-    }
     let scroll = repose_ui::scroll::remember_scroll_state(format!("settings:scroll:{search}"));
     scroll.set_show_scrollbar(false);
-    let list = repose_ui::scroll::ScrollArea(
-        Modifier::new().fill_max_size(),
-        scroll,
-        Column(
-            Modifier::new()
-                .fill_max_width()
-                .padding(Dp(16.0))
-                .gap(Dp(12.0)),
+    let list = if groups.is_empty() {
+        empty_state(
+            Icon(Symbols::search_off)
+                .size(Sp(64.0))
+                .color(theme().on_surface_variant.with_alpha_f32(0.6)),
+            l10n::text("no_settings_found"),
+            Some(l10n::text("try_different_search")),
+            None,
         )
-        .with_children(groups),
-    );
+    } else {
+        repose_ui::scroll::ScrollArea(
+            Modifier::new().fill_max_size(),
+            scroll,
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding(Dp(16.0))
+                    .gap(Dp(12.0)),
+            )
+            .with_children(groups),
+        )
+    };
     let base = if let Some(row) = editor.row.get() {
         stacked(
             list,

@@ -30,6 +30,7 @@ fn action_card(
     title: String,
     subtitle: String,
     icon: repose_material::Symbol,
+    badge: Option<String>,
     enabled: bool,
     click: impl Fn() + 'static,
 ) -> View {
@@ -47,25 +48,46 @@ fn action_card(
                     .padding(Dp(16.0))
                     .align_items(AlignItems::CENTER),
             )
-            .child((
-                Icon(icon).size(Sp(32.0)).color(if enabled {
-                    theme().primary
-                } else {
-                    theme().on_surface_variant
-                }),
-                Box(Modifier::new().height(Dp(8.0))),
-                Text(title)
-                    .size(theme().typography.title_small)
-                    .font_weight(FontWeight::SEMI_BOLD)
-                    .text_align(TextAlign::Center)
-                    .modifier(Modifier::new().fill_max_width()),
-                Text(subtitle)
-                    .size(theme().typography.body_small)
-                    .color(theme().on_surface_variant)
-                    .text_align(TextAlign::Center)
-                    .max_lines(2)
-                    .overflow_ellipsize(),
-            ))
+            .with_children({
+                let mut children = vec![
+                    Icon(icon).size(Sp(32.0)).color(if enabled {
+                        theme().primary
+                    } else {
+                        theme().on_surface_variant
+                    }),
+                    Box(Modifier::new().height(Dp(8.0))),
+                    Text(title)
+                        .size(theme().typography.title_small)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .text_align(TextAlign::Center)
+                        .modifier(Modifier::new().fill_max_width()),
+                    Text(subtitle)
+                        .size(theme().typography.body_small)
+                        .color(theme().on_surface_variant)
+                        .text_align(TextAlign::Center)
+                        .max_lines(2),
+                ];
+                if let Some(badge) = badge {
+                    children.push(Box(Modifier::new().height(Dp(4.0))));
+                    children.push(
+                        Box(Modifier::new()
+                            .background(theme().error_container)
+                            .clip_rounded(Dp(8.0))
+                            .padding_values(PaddingValues {
+                                left: Dp(8.0),
+                                right: Dp(8.0),
+                                top: Dp(2.0),
+                                bottom: Dp(2.0),
+                            }))
+                        .child(
+                            Text(badge)
+                                .size(theme().typography.label_small)
+                                .color(theme().on_error_container),
+                        ),
+                    );
+                }
+                children
+            })
         },
     )
 }
@@ -232,6 +254,16 @@ fn devices_tab(
 
     let mut items = vec![section("encryption")];
     let rec = recovery.borrow().clone().unwrap_or(RecoveryState::Unknown);
+    let current_device_verified = devices
+        .borrow()
+        .iter()
+        .find(|device| device.is_own)
+        .is_some_and(|device| device.verified);
+    let badge = if matches!(rec, RecoveryState::Incomplete) && !current_device_verified {
+        Some(l10n::text("incomplete_badge"))
+    } else {
+        None
+    };
     let (title, subtitle, icon) = match rec {
         RecoveryState::Enabled => (
             l10n::text("change_recovery_key"),
@@ -266,7 +298,7 @@ fn devices_tab(
             .gap(Dp(12.0))
             .align_items(AlignItems::START))
         .child((
-            action_card(title, subtitle, icon, true, move || {
+            action_card(title, subtitle, icon, badge, true, move || {
                 if incomplete {
                     enter_show.show();
                     return;
@@ -291,6 +323,7 @@ fn devices_tab(
                 l10n::text("verify_user"),
                 l10n::text("verify_another_user"),
                 Symbols::verified_user,
+                None,
                 true,
                 { move || on_verify_user() },
             ),
@@ -322,7 +355,11 @@ fn devices_tab(
         )),
         None,
         None,
-        Default::default(),
+        ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
+            ..Default::default()
+        },
     ));
     if !checked {
         items.push(
@@ -350,8 +387,11 @@ fn devices_tab(
             SwitchConfig::default(),
         )),
         None,
-        None,
-        Default::default(),
+        ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
+            ..Default::default()
+        },
     ));
     items.push(crate::components::core::list_item_divider());
     items.push(ListItem(
@@ -362,7 +402,11 @@ fn devices_tab(
         None,
         Some(Rc::new(move || grant.open())),
         None,
-        Default::default(),
+        ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
+            ..Default::default()
+        },
     ));
     items.push(crate::components::core::list_item_divider());
 
@@ -840,7 +884,11 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 editing_field.clone(),
             );
             items.push(ListItem(
-                f.name.clone(),
+                if f.name == "m.tz" {
+                    l10n::text("time_zone")
+                } else {
+                    f.name.clone()
+                },
                 Some(f.value.clone()),
                 None,
                 None,
@@ -856,7 +904,11 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 )),
                 None,
                 None,
-                Default::default(),
+                ListItemConfig {
+                    supporting_max_lines: Some(2),
+                    supporting_ellipsis: true,
+                    ..Default::default()
+                },
             ));
         }
     }
