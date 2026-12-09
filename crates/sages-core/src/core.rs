@@ -6641,7 +6641,7 @@ impl CoreClient {
         policy.last_access_expiry =
             keep_days.map(|days| std::time::Duration::from_secs(days * 86_400));
         policy.max_cache_size = max_cache_bytes;
-        policy.max_file_bytes = max_file_bytes;
+        policy.max_file_size = max_file_bytes;
         self.sdk
             .media()
             .set_media_retention_policy(policy)
