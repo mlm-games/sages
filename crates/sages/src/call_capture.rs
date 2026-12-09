@@ -218,7 +218,7 @@ pub(crate) fn start_microphone(
     let channels = config.channels() as usize;
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream(
-            &config.into(),
+            config.into(),
             move |data: &[f32], _| {
                 let mono = mono_i16(data, channels);
                 push_audio(&handle, mono, rate, &stop);
@@ -227,7 +227,7 @@ pub(crate) fn start_microphone(
             None,
         ),
         cpal::SampleFormat::I16 => device.build_input_stream(
-            &config.into(),
+            config.into(),
             move |data: &[i16], _| {
                 let samples: Vec<f32> = data.iter().map(|s| f32::from(*s) / 32768.0).collect();
                 let mono = mono_i16(&samples, channels);
@@ -310,7 +310,7 @@ impl CpalAudioSink {
         }];
         if let Ok(devices) = host.output_devices() {
             outputs.extend(devices.filter_map(|device| {
-                let id = device.id().ok()?.1;
+                let id = device.id().ok().map(|device_id| device_id.to_string())?;
                 let name = device.description().ok()?.name().to_owned();
                 Some(sages_call_repose::AudioOutput {
                     name,
@@ -334,7 +334,9 @@ impl CpalAudioSink {
         let device = if id.is_empty() {
             host.default_output_device()
         } else {
-            host.device_by_id(&cpal::DeviceId(host.id(), id.clone()))
+            id.parse::<cpal::DeviceId>()
+                .ok()
+                .and_then(|device_id| host.device_by_id(&device_id))
         }
         .ok_or_else(|| "This audio output is no longer available".to_owned())?;
         let default = device
@@ -405,7 +407,7 @@ fn playback_stream<T: SizedSample + FromSample<f32>>(
     config: &cpal::StreamConfig,
     queue: Arc<Mutex<Receiver<i16>>>,
     healthy: Arc<AtomicBool>,
-) -> Result<cpal::Stream, cpal::BuildStreamError> {
+) -> Result<cpal::Stream, cpal::Error> {
     let channels = usize::from(config.channels);
     let source = std::iter::repeat_with(move || {
         let sample = queue
@@ -422,7 +424,7 @@ fn playback_stream<T: SizedSample + FromSample<f32>>(
         NonZeroU16::MIN,
     );
     device.build_output_stream(
-        config,
+        config.clone(),
         move |data: &mut [T], _| {
             for frame in data.chunks_mut(channels) {
                 frame.fill(T::from_sample(resampled.next().unwrap_or(0.0)));

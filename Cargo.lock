@@ -9292,9 +9292,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-app-events"
-version = "0.8.22"
+version = "0.8.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e88f401652f6e7b3a5ac914362999f2be50fbfde6fe55658d50739dad7da53e"
+checksum = "e2766a2297b1d82488d806c1fb9e747383b709ffd2bc219a9af38e604b6ed451"
 dependencies = [
  "jni 0.22.4",
  "jni-min-helper",
@@ -9321,9 +9321,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-dialogs"
-version = "0.8.19"
+version = "0.8.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "08215b72240dd0ab46e28043037de40dad2059ffc732214df9797191fc62f021"
+checksum = "813ae35c477a7935734c187b01f2a0649ee0806b12aad0ece403c45f5a8a1e2d"
 dependencies = [
  "bytes",
  "futures-lite",
@@ -9908,7 +9908,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "clipawl",
- "cpal 0.17.3",
+ "cpal 0.18.2",
  "crossbeam-channel",
  "dirs",
  "ego-tree",
