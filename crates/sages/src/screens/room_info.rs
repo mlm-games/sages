@@ -17,7 +17,7 @@ use crate::{
     app::show_snackbar,
     components::{
         avatar::{avatar, shaped_avatar},
-        core::{icon_button, list_item_divider, pad_hv},
+        core::{icon_button, pad_hv},
     },
     l10n,
     request::Request,
@@ -488,7 +488,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 data.as_ref()
                     .map(|data| data.knocks.len())
                     .filter(|count| *count != 0)
-                    .map(|count| count.to_string())
+                    .map(|count| format!("{count} pending"))
                     .unwrap_or_else(|| l10n::text("no_pending_requests")),
             ),
             Symbols::how_to_reg,
@@ -527,13 +527,21 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     ));
     if privacy.typing.is_some() || privacy.read_receipts.is_some() {
         let (store, room) = (store.clone(), room_id.clone());
-        room_options.push(nav_row(
-            "room_privacy_reset",
+        room_options.push(ListItem(
+            l10n::text("room_privacy_reset"),
             None,
-            Symbols::refresh,
-            move || {
+            None,
+            Some(Icon(Symbols::refresh).size(Sp(24.0))),
+            Some(
+                Text(l10n::text("reset"))
+                    .size(theme().typography.label_large)
+                    .color(theme().primary),
+            ),
+            Some(Rc::new(move || {
                 store.update_room_privacy(&room, |privacy| *privacy = Default::default());
-            },
+            })),
+            None,
+            ListItemConfig::default(),
         ));
     }
     for (key, icon, route) in [
@@ -752,7 +760,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 ..Default::default()
             },
         )];
-        permissions.push(list_item_divider());
         let select_permissions = select.clone();
         permissions.push(nav_row(
             "room_permissions_section",
@@ -760,7 +767,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             Symbols::admin_panel_settings,
             move || select_permissions(Panel::Permissions, String::new()),
         ));
-        permissions.push(list_item_divider());
         let select_members = select.clone();
         permissions.push(nav_row(
             "manage_roles",
@@ -768,7 +774,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             Symbols::shield,
             move || select_members(Panel::Members, String::new()),
         ));
-        permissions.push(list_item_divider());
         let alias = profile.canonical_alias.clone().unwrap_or_default();
         let select_alias = select.clone();
         let alias_detail = profile
@@ -1345,7 +1350,15 @@ fn group(items: Vec<View>) -> View {
     let mut separated = Vec::new();
     for (index, item) in items.into_iter().enumerate() {
         if index > 0 {
-            separated.push(list_item_divider());
+            separated.push(HorizontalDivider(DividerConfig {
+                color: theme().outline_variant,
+                thickness: Dp(1.0),
+                modifier: Modifier::new().padding_values(PaddingValues {
+                    left: Dp(12.0),
+                    right: Dp(12.0),
+                    ..PaddingValues::default()
+                }),
+            }));
         }
         separated.push(item);
     }
@@ -1364,19 +1377,33 @@ fn group(items: Vec<View>) -> View {
 }
 
 fn room_section(key: &str) -> View {
-    Row(Modifier::new()
-        .fill_max_width()
-        .justify_content(JustifyContent::CENTER))
-    .child(section(key))
+    Text(l10n::text(key))
+        .size(theme().typography.title_small)
+        .color(theme().primary)
+        .modifier(Modifier::new().padding_values(PaddingValues {
+            left: Dp(16.0),
+            top: Dp(12.0),
+            bottom: Dp(4.0),
+            ..PaddingValues::default()
+        }))
 }
 
 fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + 'static) -> View {
-    action_row_with_title(
+    ListItem(
         l10n::text(key),
-        None,
         detail,
-        Icon(icon).size(Sp(24.0)),
-        click,
+        None,
+        Some(Icon(icon).size(Sp(24.0))),
+        Some(Icon(Symbols::keyboard_arrow_right).size(Sp(24.0))),
+        Some(Rc::new(click)),
+        None,
+        ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
+            supporting_max_lines: Some(2),
+            supporting_ellipsis: true,
+            ..Default::default()
+        },
     )
 }
 
@@ -1904,20 +1931,23 @@ fn privacy_row(
     } else {
         "room_privacy_following_account_off"
     };
-    let control = Switch(
-        value.unwrap_or(default),
-        move |checked| store.update_room_privacy(&room, |privacy| write(privacy, checked)),
-        Default::default(),
-    );
+    let checked = value.unwrap_or(default);
+    let control = SwitchIndicator(checked, SwitchConfig::default());
     ListItem(
         l10n::text(key),
         Some(l10n::text(description)),
         None,
         Some(Icon(icon).size(Sp(24.0))),
         Some(control),
+        Some(Rc::new(move || {
+            store.update_room_privacy(&room, |privacy| write(privacy, !checked))
+        })),
         None,
-        None,
-        Default::default(),
+        ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
+            ..Default::default()
+        },
     )
 }
 
