@@ -124,6 +124,32 @@ pub fn rows(children: Vec<View>) -> View {
     Column(Modifier::new().fill_max_width()).with_children(children)
 }
 
+pub fn settings_section(title: String, rows: Vec<View>) -> View {
+    Column(Modifier::new().fill_max_width().gap(Dp(4.0))).child((
+        Text(title)
+            .size(theme().typography.title_small)
+            .color(theme().primary)
+            .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
+        ElevatedCard(
+            CardConfig {
+                modifier: Modifier::new().fill_max_width(),
+                shape_radius: Dp(16.0),
+                ..Default::default()
+            },
+            move || Column(Modifier::new().fill_max_width()).with_children(rows),
+        ),
+    ))
+}
+
+pub fn platform_name() -> &'static str {
+    match std::env::consts::OS {
+        "android" => "ANDROID",
+        "ios" => "IOS",
+        "linux" | "windows" | "macos" => "JVM",
+        _ => "WEB",
+    }
+}
+
 pub fn section(key: &str) -> View {
     Text(l10n::text(key))
         .size(theme().typography.label_large)

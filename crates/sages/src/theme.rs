@@ -108,12 +108,12 @@ pub fn install(
 }
 
 pub fn apply_log_level(settings: &crate::settings::Settings) {
-    let level = match settings.developer_log_level as i64 {
-        0 => log::LevelFilter::Error,
-        1 => log::LevelFilter::Warn,
-        2 => log::LevelFilter::Info,
-        3 => log::LevelFilter::Debug,
-        _ => log::LevelFilter::Trace,
+    let level = match settings.developer_log_level.as_str() {
+        "Verbose" => log::LevelFilter::Trace,
+        "Debug" => log::LevelFilter::Debug,
+        "Warn" => log::LevelFilter::Warn,
+        "Error" | "Assert" => log::LevelFilter::Error,
+        _ => log::LevelFilter::Info,
     };
     log::set_max_level(level);
 }

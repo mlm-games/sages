@@ -160,6 +160,40 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("advanced", "Advanced"),
 ];
 
+fn de_developer_log_level<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::String(text) => text,
+        serde_json::Value::Number(number) => match number.as_f64() {
+            Some(0.0) => "Verbose".to_string(),
+            Some(1.0) => "Debug".to_string(),
+            Some(3.0) => "Warn".to_string(),
+            Some(4.0) => "Error".to_string(),
+            Some(5.0) => "Assert".to_string(),
+            _ => "Info".to_string(),
+        },
+        _ => "Info".to_string(),
+    })
+}
+
+fn de_developer_trace_log_packs<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::String(text) => text,
+        serde_json::Value::Bool(true) => {
+            "event_cache,send_queue,timeline,notification_client,sync_profiling,latest_events,sync,crypto,sliding_sync,sso_login"
+                .to_string()
+        }
+        _ => String::new(),
+    })
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -185,8 +219,10 @@ pub struct Settings {
     pub developer_mode: bool,
     pub enable_slash_commands: bool,
     pub thread_unread_indicator: ThreadUnreadIndicator,
-    pub developer_log_level: f64,
-    pub developer_trace_log_packs: bool,
+    #[serde(default, deserialize_with = "de_developer_log_level")]
+    pub developer_log_level: String,
+    #[serde(default, deserialize_with = "de_developer_trace_log_packs")]
+    pub developer_trace_log_packs: String,
     pub hide_deleted_messages_after: f64,
     pub bubble_animations: bool,
     pub reduce_motion: bool,
@@ -306,8 +342,8 @@ impl Default for Settings {
             developer_mode: false,
             enable_slash_commands: false,
             thread_unread_indicator: ThreadUnreadIndicator::Off,
-            developer_log_level: 2.0,
-            developer_trace_log_packs: false,
+            developer_log_level: "Info".to_string(),
+            developer_trace_log_packs: String::new(),
             hide_deleted_messages_after: 0.0,
             bubble_animations: false,
             reduce_motion: false,
@@ -793,21 +829,6 @@ pub const ROWS: &[SettingRow] = &[
         action: None,
     },
     SettingRow {
-        id: "developer_mode",
-        category: CATEGORY_ADVANCED,
-        title_key: "setting_developer_mode",
-        description_key: Some("setting_developer_mode_description"),
-        control: SettingControl::Toggle,
-        options_key: None,
-        inline_options: None,
-        options_count: 0,
-        min: 0.0,
-        max: 1.0,
-        step: 1.0,
-        depends_on: None,
-        action: None,
-    },
-    SettingRow {
         id: "live_location_min_distance_meters",
         category: CATEGORY_ADVANCED,
         title_key: "setting_live_location_update_interval",
@@ -819,36 +840,6 @@ pub const ROWS: &[SettingRow] = &[
         min: 0.0,
         max: 100.0,
         step: 5.0,
-        depends_on: None,
-        action: None,
-    },
-    SettingRow {
-        id: "developer_log_level",
-        category: CATEGORY_ADVANCED,
-        title_key: "setting_developer_log_level",
-        description_key: Some("setting_developer_log_level_description"),
-        control: SettingControl::Slider,
-        options_key: None,
-        inline_options: None,
-        options_count: 0,
-        min: 0.0,
-        max: 4.0,
-        step: 1.0,
-        depends_on: None,
-        action: None,
-    },
-    SettingRow {
-        id: "developer_trace_log_packs",
-        category: CATEGORY_ADVANCED,
-        title_key: "setting_developer_trace_log_packs",
-        description_key: Some("setting_developer_trace_log_packs_description"),
-        control: SettingControl::Toggle,
-        options_key: None,
-        inline_options: None,
-        options_count: 0,
-        min: 0.0,
-        max: 1.0,
-        step: 1.0,
         depends_on: None,
         action: None,
     },
@@ -2250,7 +2241,6 @@ impl Settings {
             "show_sender_role" => Some(self.show_sender_role),
             "developer_mode" => Some(self.developer_mode),
             "enable_slash_commands" => Some(self.enable_slash_commands),
-            "developer_trace_log_packs" => Some(self.developer_trace_log_packs),
             "bubble_animations" => Some(self.bubble_animations),
             "reduce_motion" => Some(self.reduce_motion),
             "auto_back_pagination" => Some(self.auto_back_pagination),
@@ -2312,7 +2302,6 @@ impl Settings {
             "show_sender_role" => self.show_sender_role = value,
             "developer_mode" => self.developer_mode = value,
             "enable_slash_commands" => self.enable_slash_commands = value,
-            "developer_trace_log_packs" => self.developer_trace_log_packs = value,
             "bubble_animations" => self.bubble_animations = value,
             "reduce_motion" => self.reduce_motion = value,
             "auto_back_pagination" => self.auto_back_pagination = value,
@@ -2365,7 +2354,6 @@ impl Settings {
             "app_font_roundness" => Some(self.app_font_roundness),
             "font_size" => Some(self.font_size),
             "hide_deleted_messages_after" => Some(self.hide_deleted_messages_after),
-            "developer_log_level" => Some(self.developer_log_level),
             "ui_scale_index" => Some(self.ui_scale_index as f64),
             "split_room_list_percent" => Some(self.split_room_list_percent as f64),
             "composer_max_lines" => Some(self.composer_max_lines as f64),
@@ -2384,7 +2372,6 @@ impl Settings {
             "app_font_roundness" => self.app_font_roundness = value,
             "font_size" => self.font_size = value,
             "hide_deleted_messages_after" => self.hide_deleted_messages_after = value,
-            "developer_log_level" => self.developer_log_level = value,
             "ui_scale_index" => self.ui_scale_index = value as i64,
             "split_room_list_percent" => self.split_room_list_percent = value as i64,
             "composer_max_lines" => self.composer_max_lines = value as i64,
