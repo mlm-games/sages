@@ -1038,7 +1038,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     } else {
                         Some(n.get())
                     };
-                    let replace_value = replace.get();
+                    let replace_value = replace.get().map(|value| (*value).clone());
                     let remove_flag = remove.get();
                     let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
                         tokio::spawn(async move {
@@ -1046,7 +1046,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                                 let _ = c.set_display_name(value).await;
                                 if remove_flag {
                                     let _ = c.remove_avatar().await;
-                                } else if let Some((path, mime)) = replace_value.as_deref() {
+                                } else if let Some((path, mime)) = replace_value.as_ref() {
                                     let path = path.clone();
                                     let bytes =
                                         tokio::task::spawn_blocking(move || std::fs::read(path))
