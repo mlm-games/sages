@@ -25,12 +25,17 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: mlm-games/sages-call
-          path: ../sages-call
+          path: .siblings/sages-call
 
       - uses: actions/checkout@v7
         with:
           repository: mlm-games/repame
-          path: ../repame
+          path: .siblings/repame
+
+      - name: Link sibling checkouts expected by path dependencies
+        run: |
+          ln -s "$GITHUB_WORKSPACE/.siblings/sages-call" ../sages-call
+          ln -s "$GITHUB_WORKSPACE/.siblings/repame" ../repame
 
       - id: pages
         uses: actions/configure-pages@v6
