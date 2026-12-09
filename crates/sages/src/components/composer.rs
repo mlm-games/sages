@@ -627,6 +627,22 @@ pub fn attachment_sheet(
             .size(th.typography.title_medium)
             .modifier(Modifier::new().padding_values(super::core::pad_hv(Dp(16.0), Dp(8.0)))),
     ];
+    if attach_state.is_visible()
+        && store.editing.get().is_none()
+        && clipawl::blocking::mime_types()
+            .is_ok_and(|types| types.iter().any(|t| t == "image/png"))
+    {
+        let (paste_store, paste_sheet) = (store.clone(), attach_state.clone());
+        attachment_actions.push(picker_option(
+            Symbols::content_paste,
+            "picker_paste",
+            "picker_paste_sub",
+            move || {
+                paste_sheet.dismiss();
+                paste_clipboard_image(&paste_store);
+            },
+        ));
+    }
     let attachment_option =
         |symbol, title: &'static str, detail, extensions: &'static [&'static str], as_sticker| {
             let (store, sheet) = (store.clone(), attach_state.clone());
@@ -854,23 +870,67 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let last_typing = remember_with_key(format!("composer:typing:{room_id}"), || {
         Cell::new(None::<Instant>)
     });
+    let typing_seen = remember_with_key(
+        format!("composer:typing-seen:{room_id}"),
+        || std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>)),
+    );
+    let typing_watchdog = remember_with_key(
+        format!("composer:typing-watchdog:{room_id}"),
+        || std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+    );
     let send_typing = {
         let (store, room) = (store.clone(), room_id.clone());
         move |typing: bool| {
-            let prior = last_typing.get();
-            if typing
-                && (!store.send_typing_setting(&room)
-                    || prior.is_some_and(|last| last.elapsed() < Duration::from_secs(3)))
-            {
+            if typing {
+                *typing_seen.lock().unwrap() = Some(Instant::now());
+                let prior = last_typing.get();
+                if !store.send_typing_setting(&room)
+                    || prior.is_some_and(|last| last.elapsed() < Duration::from_secs(3))
+                {
+                    return;
+                }
+                last_typing.set(Some(Instant::now()));
+                let _ = store.commands.send(crate::store::Command::SetTyping {
+                    room_id: room.clone(),
+                    typing: true,
+                });
+                if !typing_watchdog.load(std::sync::atomic::Ordering::SeqCst) {
+                    typing_watchdog.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let seen = (*typing_seen).clone();
+                    let watchdog = (*typing_watchdog).clone();
+                    let last_room = room.clone();
+                    let sender = store.commands.clone();
+                    std::thread::spawn(move || {
+                        loop {
+                            std::thread::sleep(Duration::from_millis(250));
+                            let seen_at = *seen.lock().unwrap();
+                            match seen_at {
+                                Some(at) if at.elapsed() < Duration::from_secs(4) => continue,
+                                Some(_) => {
+                                    *seen.lock().unwrap() = None;
+                                    let _ =
+                                        sender.send(crate::store::Command::SetTyping {
+                                            room_id: last_room,
+                                            typing: false,
+                                        });
+                                    break;
+                                }
+                                None => break,
+                            }
+                        }
+                        watchdog.store(false, std::sync::atomic::Ordering::SeqCst);
+                    });
+                }
                 return;
             }
-            if !typing && prior.is_none() {
+            if last_typing.get().is_none() {
                 return;
             }
-            last_typing.set(typing.then(Instant::now));
+            last_typing.set(None);
+            *typing_seen.lock().unwrap() = None;
             let _ = store.commands.send(crate::store::Command::SetTyping {
                 room_id: room.clone(),
-                typing,
+                typing: false,
             });
         }
     };
