@@ -1275,6 +1275,9 @@ pub struct Store {
     pub commands: Sender<Command>,
     pub events: Receiver<Event>,
     pub nav: Signal<Vec<Route>>,
+    /// True while a saved session is being restored at cold start; the root
+    /// shows the splash gate instead of the login (Connect) route.
+    pub booting: Signal<bool>,
     pub settings: Signal<Settings>,
     pub homeserver: Signal<String>,
     pub username: Signal<String>,
@@ -1473,6 +1476,7 @@ impl Store {
             settings.live_location_min_distance_meters,
         ));
         let accounts_file = accounts::load_accounts(&data_dir);
+        let booting = saved_session_present(&data_dir, &accounts_file);
         let seeded_search_history: Vec<String> =
             serde_json::from_str(&settings.search_history_json).unwrap_or_default();
         Rc::new(Self {
@@ -1483,6 +1487,7 @@ impl Store {
             commands: cmd_tx,
             events: evt_rx,
             nav: signal(Vec::new()),
+            booting: signal(booting),
             settings: signal(settings),
             homeserver: signal(restore_default_homeserver(&accounts_file)),
             username: signal(String::new()),
@@ -2904,6 +2909,19 @@ pub fn slugify(input: &str) -> String {
         }
     }
     out.trim_matches('-').to_string()
+}
+
+fn saved_session_present(base: &Path, file: &accounts::AccountsFile) -> bool {
+    let Some(active) = file
+        .active_id
+        .clone()
+        .or_else(|| file.accounts.first().map(|a| a.id.clone()))
+    else {
+        return false;
+    };
+    let store_dir = accounts::account_store_dir(base, &active);
+    sages_core::has_session_file(&store_dir)
+        && sages_core::read_stored_session(&store_dir).is_some()
 }
 
 fn restore_default_homeserver(accounts_file: &accounts::AccountsFile) -> String {

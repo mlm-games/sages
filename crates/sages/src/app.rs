@@ -9,7 +9,10 @@ use sages_core::MessageEvent;
 use sages_core::TimelineDiffKind;
 
 use repose_core::RenderContext;
-use repose_material::material3::{SnackbarDuration, show_simple_snackbar};
+use repose_material::material3::{
+    CircularProgressIndicator, CircularProgressIndicatorConfig, SnackbarDuration,
+    show_simple_snackbar,
+};
 use repose_navigation::{
     TransitionDir,
     scene::{SceneMotion, SceneTransitionHostWithMotion},
@@ -188,6 +191,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.verification.set(Some(verification));
             }
             Event::Connected { user_id, restored } => {
+                store.booting.set(false);
                 store.end_call();
                 log::info!("connected as {user_id} (restored={restored})");
                 clear_login_flow(&store);
@@ -229,12 +233,14 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.nav.set(vec![Route::Rooms]);
             }
             Event::SignInRequired => {
+                store.booting.set(false);
                 store.end_call();
                 if store.is_current_probe(0) && !store.busy.get() {
                     store.begin_probe();
                 }
             }
             Event::LoginFailed(msg) => {
+                store.booting.set(false);
                 clear_login_flow(&store);
                 store.reload_accounts();
                 store.status.set(Some(msg));
@@ -1235,12 +1241,19 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
         crate::platform::cancel_room_notifications(&active_room_now);
     }
     let route = nav.last().cloned().unwrap_or(Route::Connect);
-    let current = screen_for_route(&store, &route);
+    let booting = store.booting.get() && nav.is_empty();
+    let current = if booting {
+        splash_screen()
+    } else {
+        screen_for_route(&store, &route)
+    };
     let previous_depth = remember_state_with_key("mages:route-depth", || nav.len());
     let popped = nav.len() < previous_depth.replace(nav.len());
     let gesture_committed = popped && repose_core::back::take_committed();
     let split_panes = split_pane_route(&store, &route);
-    let scene_key = if split_panes {
+    let scene_key = if booting {
+        "splash".to_owned()
+    } else if split_panes {
         "rooms".to_owned()
     } else {
         match &route {
@@ -1716,6 +1729,27 @@ fn split_pane_route(store: &Store, route: &Route) -> bool {
         && matches!(route, Route::Rooms | Route::Room { .. })
 }
 
+fn splash_screen() -> View {
+    let th = theme();
+    Center(
+        Modifier::new()
+            .fill_max_size()
+            .background(th.surface_container_low),
+    )
+    .child(
+        Column(
+            Modifier::new()
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(24.0)),
+        )
+        .child((
+            Text("Sages")
+                .size(th.typography.headline_large)
+                .color(th.on_surface),
+            CircularProgressIndicator(None, CircularProgressIndicatorConfig::default()),
+        )),
+    )
+}
 fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
     let store = store.clone();
     if split_pane_route(&store, route) {
