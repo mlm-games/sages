@@ -92,7 +92,7 @@ pub async fn sign_in(core: &CoreClient, method: BrowserLogin) -> Result<(), FfiE
         futures_util::pin_mut!(receiver_fut);
         match futures_util::future::select(
             receiver_fut,
-            matrix_sdk::sleep::sleep(Duration::from_secs(180)),
+            Box::pin(matrix_sdk::sleep::sleep(Duration::from_secs(180))),
         )
         .await
         {
