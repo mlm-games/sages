@@ -916,8 +916,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     .join(" ");
                     let member_id = member.user_id.clone();
                     let select = select.clone();
+                    let click_member = member.clone();
                     let click =
-                        Rc::new(move || select(Panel::Member(member.clone()), String::new()));
+                        Rc::new(move || select(Panel::Member(click_member.clone()), String::new()));
                     let is_me = member.is_me;
                     let membership = member.membership.clone();
                     let in_call = member.call_joined_ts_ms.is_some();
@@ -2120,6 +2121,7 @@ fn member_row(
     .child((avatar, middle, trailing_view));
     if !is_me {
         row = row
+            .modifier
             .indication(repose_material::ripple::ripple(
                 repose_material::ripple::RippleConfig::default(),
             ))
