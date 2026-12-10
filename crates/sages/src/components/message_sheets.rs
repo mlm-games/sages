@@ -656,15 +656,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
 
         let mut actions: Vec<View> = Vec::new();
         let mut error_actions: Vec<View> = Vec::new();
-        let mut add_action = |icon: repose_material::Symbol, label: String, act: Rc<dyn Fn()>| {
-            let dismiss = dismiss.clone();
-            let wrapped: Rc<dyn Fn()> = Rc::new(move || {
-                dismiss();
-                act();
-            });
-            actions.push(plain_action_item(icon, label, th.on_surface, wrapped));
-        };
-        let mut add_tinted_action =
+        let mut add_action =
             |icon: repose_material::Symbol, label: String, color: Color, act: Rc<dyn Fn()>| {
                 let dismiss = dismiss.clone();
                 let wrapped: Rc<dyn Fn()> = Rc::new(move || {
@@ -681,6 +673,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 add_action(
                     Symbols::refresh,
                     l10n::text("retry"),
+                    th.on_surface,
                     Rc::new(move || {
                         let _ = r_store.commands.send(Command::RetrySend {
                             room_id: rid.clone(),
@@ -702,6 +695,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 add_action(
                     Symbols::close,
                     label,
+                    th.on_surface,
                     Rc::new(move || {
                         let _ = c_store.commands.send(Command::CancelSend {
                             room_id: rid.clone(),
@@ -722,6 +716,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         add_action(
                             Symbols::reply,
                             l10n::text("reply_action"),
+                            th.on_surface,
                             Rc::new(move || {
                                 r_store.cancel_message_edit();
                                 r_store.reply_to.set(Some(ev.clone()));
@@ -742,6 +737,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         add_action(
                             Symbols::gesture,
                             l10n::text("reply_in_thread"),
+                            th.on_surface,
                             Rc::new(move || {
                                 r_store.open_thread(
                                     rid.clone(),
@@ -770,6 +766,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                             add_action(
                                 Symbols::bar_chart,
                                 l10n::text("edit_poll"),
+                                th.on_surface,
                                 Rc::new(move || {
                                     store
                                         .poll_editor
@@ -790,6 +787,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                 } else {
                                     "edit"
                                 }),
+                                th.on_surface,
                                 Rc::new(move || e_store.begin_message_edit(ev.clone())),
                             );
                             if format::is_media_caption(&event) {
@@ -819,6 +817,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     add_action(
                         Symbols::content_copy,
                         l10n::text("copy"),
+                        th.on_surface,
                         Rc::new(move || {
                             let _ = crate::platform::clipboard_write(&body);
                         }),
@@ -832,6 +831,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         add_action(
                             Symbols::forward,
                             l10n::text("forward"),
+                            th.on_surface,
                             Rc::new(move || {
                                 f_store.push_route(Route::ForwardPicker {
                                     room_id: rid.clone(),
@@ -848,6 +848,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     add_action(
                         Symbols::share,
                         l10n::text("share"),
+                        th.on_surface,
                         Rc::new(move || {
                             if let Some(attachment) = &attachment {
                                 let _ = share.commands.send(Command::DownloadAttachment {
@@ -872,6 +873,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                             add_action(
                                 Symbols::push_pin,
                                 l10n::text("unpin"),
+                                th.on_surface,
                                 Rc::new(move || {
                                     let _ = p_store.commands.send(Command::PinEvent {
                                         room_id: rid.clone(),
@@ -884,6 +886,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                             add_action(
                                 Symbols::push_pin,
                                 l10n::text("pin"),
+                                th.on_surface,
                                 Rc::new(move || {
                                     let _ = p_store.commands.send(Command::PinEvent {
                                         room_id: rid.clone(),
@@ -910,7 +913,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         let bpreview = format::display_preview_compact(&event);
                         let bts = event.timestamp_ms;
                         let b_store = bookmark_store.clone();
-                        add_tinted_action(
+                        add_action(
                             Symbols::bookmark,
                             label,
                             if already { th.primary } else { th.on_surface },
@@ -935,6 +938,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     add_action(
                         Symbols::done,
                         l10n::text("mark_as_read_here"),
+                        th.on_surface,
                         Rc::new(move || {
                             m_store
                                 .unread_retention_epoch
@@ -953,6 +957,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     add_action(
                         Symbols::deselect,
                         l10n::text("select"),
+                        th.on_surface,
                         Rc::new(move || {
                             s_store.enter_message_selection(&eid);
                         }),
@@ -964,6 +969,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     add_action(
                         Symbols::info,
                         l10n::text("message_info"),
+                        th.on_surface,
                         Rc::new(move || {
                             store.message_info.set(Some(event.clone()));
                         }),
@@ -995,6 +1001,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             add_action(
                 Symbols::delete,
                 l10n::text("delete"),
+                th.on_surface,
                 Rc::new(move || {
                     if eid.is_empty() {
                         if let Some(txn) = txn.clone().filter(|t| !t.is_empty()) {
@@ -1018,6 +1025,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             add_action(
                 Symbols::flag,
                 l10n::text("report"),
+                th.on_surface,
                 Rc::new(move || {
                     r_store.report_target.set(Some(ev.clone()));
                 }),
