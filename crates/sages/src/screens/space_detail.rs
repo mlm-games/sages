@@ -1,6 +1,6 @@
 use std::rc::Rc;
 
-use repose_core::{FontWeight, prelude::*};
+use repose_core::{FontWeight, PaddingValues, prelude::*};
 use repose_material::{Icon, material3::*};
 use repose_ui::{scroll::ScrollArea, *};
 use sages_core::SpaceSection;
@@ -145,6 +145,27 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 ..Default::default()
             },
             move || {
+                let mut name_row: Vec<View> = vec![
+                    Text(space.name.clone())
+                        .size(theme().typography.title_large)
+                        .font_weight(FontWeight::BOLD)
+                        .max_lines(2)
+                        .overflow_ellipsize(),
+                ];
+                if space.is_public {
+                    name_row.push(
+                        Box(Modifier::new()
+                            .background(theme().secondary_container)
+                            .clip_rounded(Dp(4.0))
+                            .padding_values(PaddingValues {
+                                left: Dp(8.0),
+                                right: Dp(8.0),
+                                top: Dp(2.0),
+                                bottom: Dp(2.0),
+                            }))
+                        .child(Text(l10n::text("public")).size(theme().typography.label_small)),
+                    );
+                }
                 let identity = Row(Modifier::new()
                     .fill_max_width()
                     .gap(Dp(16.0))
@@ -152,12 +173,8 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 .child((
                     pic.clone(),
                     Column(Modifier::new().weight(1.0)).child((
-                        Text(space.name.clone())
-                            .size(theme().typography.title_large)
-                            .font_weight(FontWeight::BOLD)
-                            .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX)
-                            .max_lines(2)
-                            .overflow_ellipsize(),
+                        Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER))
+                            .with_children(name_row),
                         Text(l10n::text_with(
                             "members",
                             &[&space.member_count.to_string()],
