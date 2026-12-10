@@ -94,16 +94,16 @@ impl<T: Send + 'static> Request<T> {
     #[cfg(target_family = "wasm")]
     fn start_spawn_body<F, Fut>(&self, store: &Store, task: F)
     where
-        F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+        F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, FfiError>> + 'static,
     {
         let (tx, rx) = crossbeam_channel::bounded(1);
         *self.pending.borrow_mut() = Some(rx);
         self.result.borrow_mut().take();
+        let task = task;
         let _ = store
             .commands
             .send(Command::SessionJob(Box::new(move |client| {
-                let task = task;
                 crate::store::spawn_detached(async move {
                     let result = match client {
                         Some(client) => task(client).await.map_err(|e| e.to_string()),
