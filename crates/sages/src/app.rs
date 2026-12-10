@@ -1040,6 +1040,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 done,
                 failed,
             } => {
+                if room_id.is_empty() {
+                    store.forward_progress.set(std::collections::HashMap::new());
+                    store.forward_submitting.set(true);
+                    return;
+                }
                 let stage = if !done {
                     1
                 } else if failed {
@@ -1062,6 +1067,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.forward_progress.set(progress);
             }
             Event::ForwardComplete { sent: _, failed: _ } => {
+                store.forward_submitting.set(false);
                 let progress = store.forward_progress.get();
                 let (mut successful, mut partial, mut failed_rooms) = (0usize, 0usize, 0usize);
                 for entry in progress.values() {

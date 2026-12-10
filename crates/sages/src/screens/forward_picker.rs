@@ -26,17 +26,9 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
     let selected_ids = remember_with_key(format!("forward:{room_id}:{event_ids:?}"), || {
         signal(Vec::<String>::new())
     });
-    let submitting = remember_with_key("forward:submitting", || signal(false));
+    let submitting = store.forward_submitting.clone();
     let progress = store.forward_progress.get();
     let is_submitting = submitting.get();
-    if is_submitting
-        && !selected_ids
-            .get()
-            .iter()
-            .any(|id| progress.get(id).is_some_and(|entry| entry.stage == 1))
-    {
-        submitting.set(false);
-    }
     let query = remember_with_key("forward:filter", || signal(String::new()));
     let filter = query.get().trim().to_lowercase();
     let back = store.clone();
@@ -219,7 +211,11 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
             Some(_) => Icon(Symbols::error).size(Sp(24.0)).color(th.error),
             None => Box(Modifier::new()),
         };
+        let row_submitting = is_submitting;
         let on_click: Rc<dyn Fn()> = Rc::new(move || {
+            if row_submitting {
+                return;
+            }
             let mut ids = selection.get();
             if ids.contains(&rid) {
                 ids.retain(|value| value != &rid);
@@ -298,7 +294,6 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
             if targets.is_empty() || submitting.get() {
                 return;
             }
-            submitting.set(true);
             let _ = submit_retry.commands.send(Command::ForwardEvents {
                 source_room_id: submit_room.clone(),
                 event_ids: submit_events.clone(),

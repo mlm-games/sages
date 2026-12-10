@@ -1313,6 +1313,7 @@ pub struct ForwardRoomProgress {
 
 pub struct Store {
     pub forward_progress: Signal<std::collections::HashMap<String, ForwardRoomProgress>>,
+    pub forward_submitting: Signal<bool>,
     pub verification: Signal<Option<Verification>>,
     pub call: Signal<Option<CallSession>>,
     call_attempt: std::cell::Cell<u64>,
@@ -1538,6 +1539,7 @@ impl Store {
             serde_json::from_str(&settings.search_history_json).unwrap_or_default();
         Rc::new(Self {
             forward_progress: signal(std::collections::HashMap::new()),
+            forward_submitting: signal(false),
             verification: signal(None),
             call: signal(None),
             call_attempt: std::cell::Cell::new(0),
@@ -6402,6 +6404,14 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
+                        let _ = tx2.send(Event::ForwardProgress {
+                            room_id: String::new(),
+                            current: 0,
+                            total: 0,
+                            successful: 0,
+                            done: false,
+                            failed: false,
+                        });
                         let mut sent = Vec::new();
                         let mut failed = Vec::new();
                         let total = event_ids.len();
