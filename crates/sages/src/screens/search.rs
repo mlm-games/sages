@@ -429,7 +429,7 @@ pub fn search_screen(store: Rc<Store>) -> View {
         empty_state(Symbols::error, l10n::text("search_error"), Some(message))
     } else if results.is_empty() {
         if loading {
-            empty_state(Symbols::search, l10n::text("search"), None)
+            super::layout::loading()
         } else {
             empty_state(
                 Symbols::search_off,
@@ -480,10 +480,5 @@ pub fn search_screen(store: Rc<Store>) -> View {
         top.push(super::layout::toolbar(&store, title, vec![]));
     }
     top.push(bar);
-    top.push(repose_ui::anim_ext::AnimatedVisibility(
-        loading,
-        LinearProgressIndicator(None, LinearProgressIndicatorConfig::default()),
-        repose_ui::anim_ext::AnimatedVisibilityConfig::with_key("search:progress"),
-    ));
     super::layout::page(super::layout::rows(top), body, None)
 }
