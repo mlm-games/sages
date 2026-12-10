@@ -447,7 +447,7 @@ impl ChatBackend for NostrBackend {
         let backend = self.clone_backend();
         Box::pin(stream! {
             loop {
-                tokio::time::sleep(Duration::from_millis(900)).await;
+                matrix_sdk::sleep::sleep(Duration::from_millis(900)).await;
                 if backend.refresh().await.is_err() {
                     continue;
                 }

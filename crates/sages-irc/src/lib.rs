@@ -330,7 +330,7 @@ impl ChatBackend for IrcBackend {
                         return Err(error);
                     }
                     let jitter = (backoff as f64 * 0.1) as u64;
-                    tokio::time::sleep(Duration::from_millis(
+                    matrix_sdk::sleep::sleep(Duration::from_millis(
                         backoff.saturating_add(jitter).min(180_000),
                     ))
                     .await;

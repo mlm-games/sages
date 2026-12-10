@@ -418,7 +418,7 @@ impl LocationCoordinator {
                         return;
                     }
                     Err(_) => {
-                        tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                        matrix_sdk::sleep::sleep(Duration::from_millis(delay_ms)).await;
                         delay_ms = (delay_ms * 2).min(10_000);
                     }
                 }
@@ -435,7 +435,7 @@ impl LocationCoordinator {
         let this = self.clone();
         let room = room_id.clone();
         let handle = crate::store::spawn_detached(async move {
-            tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+            matrix_sdk::sleep::sleep(Duration::from_millis(delay_ms)).await;
             this.stop_share(&room).await;
         });
         let mut state = self.lock_state();

@@ -86,12 +86,25 @@ pub async fn sign_in(core: &CoreClient, method: BrowserLogin) -> Result<(), FfiE
         });
     let _pending = PendingCallback(attempt);
     super::open_url(&authorization)?;
-    let callback = tokio::time::timeout(Duration::from_secs(180), receiver)
+    let callback = {
+        use futures_util::FutureExt as _;
+        let receiver_fut = receiver.fuse();
+        futures_util::pin_mut!(receiver_fut);
+        match futures_util::future::select(
+            receiver_fut,
+            matrix_sdk::sleep::sleep(Duration::from_secs(180)),
+        )
         .await
-        .map_err(|_| {
-            FfiError::Msg("The browser did not complete sign-in. Please try again.".into())
-        })?
-        .map_err(|_| FfiError::Msg("Browser sign-in was cancelled".into()))?;
+        {
+            futures_util::future::Either::Left((result, _)) => result,
+            futures_util::future::Either::Right(((), _)) => {
+                return Err(FfiError::Msg(
+                    "The browser did not complete sign-in. Please try again.".into(),
+                ));
+            }
+        }
+    }
+    .map_err(|_| FfiError::Msg("Browser sign-in was cancelled".into()))?;
     let result = match method {
         BrowserLogin::OAuth => sages_core::finish_oauth_browser(core, callback).await,
         BrowserLogin::Sso => sages_core::finish_sso_browser(core, callback).await,

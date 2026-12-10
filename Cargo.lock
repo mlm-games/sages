@@ -9928,6 +9928,7 @@ dependencies = [
  "js-sys",
  "libwebrtc",
  "log",
+ "matrix-sdk",
  "mime_guess",
  "mln-rs",
  "ndk-context",

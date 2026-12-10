@@ -1043,7 +1043,7 @@ impl CoreClient {
     pub async fn supports_delayed_events(&self) -> Result<bool, FfiError> {
         use matrix_sdk::ruma::api::FeatureFlag;
 
-        let features = tokio::time::timeout(Duration::from_secs(10), self.sdk.unstable_features())
+        let features = timeout_compat(Duration::from_secs(10), self.sdk.unstable_features())
             .await
             .map_err(|_| FfiError::Msg("Delayed event capability check timed out".into()))?
             .ffi()?;
@@ -1781,7 +1781,7 @@ impl CoreClient {
         let mut stable = 0;
         let deadline = web_time::Instant::now() + std::time::Duration::from_secs(4);
         while items.len() < 61 && web_time::Instant::now() < deadline {
-            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            matrix_sdk::sleep::sleep(std::time::Duration::from_millis(100)).await;
             let snapshot = timeline.subscribe().await.0;
             if snapshot.len() == items.len() {
                 stable += 1;

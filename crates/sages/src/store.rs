@@ -3199,7 +3199,7 @@ fn start_forwarder<T>(
                     }
                     Err(crossbeam_channel::TryRecvError::Disconnected) => break,
                     Err(crossbeam_channel::TryRecvError::Empty) => {
-                        tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+                        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(16)).await;
                     }
                 }
             }
@@ -3530,7 +3530,7 @@ async fn restore_active(
                 log::warn!(
                     "session restore attempt {attempt} failed ({e}); retrying in {delay_ms}ms"
                 );
-                tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                matrix_sdk::sleep::sleep(std::time::Duration::from_millis(delay_ms)).await;
             }
         }
     }
@@ -3852,7 +3852,7 @@ async fn background(
                 Ok(cmd) => break Some(cmd),
                 Err(crossbeam_channel::TryRecvError::Disconnected) => break None,
                 Err(crossbeam_channel::TryRecvError::Empty) => {
-                    tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+                    matrix_sdk::sleep::sleep(std::time::Duration::from_millis(16)).await;
                 }
             }
         };
@@ -4049,7 +4049,7 @@ async fn background(
                 let base2 = base.clone();
                 let probe_generation2 = probe_generation.clone();
                 spawn_detached(async move {
-                    tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+                    matrix_sdk::sleep::sleep(std::time::Duration::from_millis(600)).await;
                     if probe_generation2.load(Ordering::SeqCst) != generation {
                         return;
                     }
@@ -4254,7 +4254,7 @@ async fn background(
                                                     break;
                                                 }
                                                 Err(crossbeam_channel::TryRecvError::Empty) => {
-                                                    tokio::time::sleep(
+                                                    matrix_sdk::sleep::sleep(
                                                         std::time::Duration::from_millis(16),
                                                     )
                                                     .await;
@@ -4478,7 +4478,7 @@ async fn background(
                         .map(|u| u.server_name().to_string())
                         .unwrap_or_default();
                     spawn_detached(async move {
-                        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+                        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(400)).await;
                         let full = format!("#{alias}:{server_domain}");
                         let resolved = core.resolve_room_id(full).await.ok().flatten();
                         let state = if resolved.is_some() {

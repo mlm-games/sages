@@ -980,7 +980,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                     {
                         let _ = crate::store::spawn_detached(async move {
                             loop {
-                                tokio::time::sleep(Duration::from_millis(250)).await;
+                                matrix_sdk::sleep::sleep(Duration::from_millis(250)).await;
                                 let seen_at = *seen.lock().unwrap();
                                 match seen_at {
                                     Some(at) if at.elapsed() < Duration::from_secs(4) => continue,
