@@ -11,6 +11,10 @@ default-run = "sages"
 [lib]
 crate-type = ["rlib", "cdylib"]
 
+[[bin]]
+name = "sages-wasm"
+path = "src/main.rs"
+
 [package.metadata.android]
 package = "org.mlm.sages"
 apk_name = "sages"
