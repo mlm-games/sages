@@ -241,12 +241,12 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     });
     let mut items = Vec::new();
     let mut groups: Vec<(Option<String>, Vec<_>)> = Vec::new();
-    for child in children {
+    for child in &children {
         let tag = child.section_tag.clone();
         if let Some((_, list)) = groups.iter_mut().find(|(t, _)| *t == tag) {
-            list.push(child);
+            list.push(child.clone());
         } else {
-            groups.push((tag, vec![child]));
+            groups.push((tag, vec![child.clone()]));
         }
     }
     for known_section in known
@@ -481,7 +481,9 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         let mut rows: Vec<View> = Vec::new();
         for (room_id, room_name) in &available {
             let picked = add_id.clone();
+            let picked_row = add_id.clone();
             let value = room_id.clone();
+            let row_value = room_id.clone();
             let is_selected = target == *room_id;
             rows.push(ListItem(
                 room_name.clone(),
@@ -493,7 +495,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                     Default::default(),
                 )),
                 None,
-                Some(Rc::new(move || picked.set(room_id.clone()))),
+                Some(Rc::new(move || picked_row.set(row_value.clone()))),
                 None,
                 ListItemConfig {
                     supporting_max_lines: Some(1),
@@ -685,6 +687,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 ..Default::default()
             },
             move || {
+                let invite_save = invite_save.clone();
                 if invite_save.pending() {
                     Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
                         CircularWavyProgressIndicator(
