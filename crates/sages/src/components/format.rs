@@ -24,7 +24,7 @@ pub fn local_now() -> DateTime<Local> {
     }
     #[cfg(not(target_family = "wasm"))]
     {
-        crate::components::format::local_now()
+        Local::now()
     }
 }
 
@@ -58,7 +58,7 @@ fn local_datetime(epoch_ms: u64) -> chrono::DateTime<Local> {
         let secs = (epoch_ms / 1000) as i64;
         let utc = DateTime::<Utc>::from_timestamp(secs, ((epoch_ms % 1000) * 1_000_000) as u32)
             .unwrap_or_default();
-        let offset_min = js_sys::Date::from(utc.timestamp_millis() as f64).get_timezone_offset() as i32;
+        let offset_min = js_sys::Date::from(utc).get_timezone_offset() as i32;
         let shifted = utc.timestamp_millis() - i64::from(offset_min) * 60_000;
         let naive = DateTime::<Utc>::from_timestamp_millis(shifted)
             .unwrap_or_default()
