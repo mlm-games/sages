@@ -179,6 +179,30 @@ pub fn format_pinned_timestamp(epoch_ms: u64, use_24_hour: bool) -> String {
     format!("{time} ({day})")
 }
 
+pub fn waveform_bars(samples: &[f32], count: usize) -> Vec<f32> {
+    if samples.is_empty() {
+        vec![0.2; count]
+    } else if samples.len() <= count {
+        let mut padded = samples.to_vec();
+        padded.resize(count, 0.2);
+        padded
+    } else {
+        let step = samples.len() as f32 / count as f32;
+        (0..count)
+            .map(|i| {
+                let start = (i as f32 * step) as usize;
+                let end = (((i + 1) as f32 * step) as usize).min(samples.len());
+                if start < samples.len() {
+                    let slice = &samples[start..end.max(start + 1)];
+                    slice.iter().sum::<f32>() / slice.len() as f32
+                } else {
+                    0.2
+                }
+            })
+            .collect()
+    }
+}
+
 pub fn format_duration(ms: u64) -> String {
     let secs = (ms / 1000) as u64;
     let h = secs / 3600;

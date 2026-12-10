@@ -708,27 +708,7 @@ fn voice_bubble(
 
     let waveform = att.waveform.clone().unwrap_or_default();
     let bar_count = 40usize;
-    let amps: Vec<f32> = if waveform.is_empty() {
-        vec![0.2; bar_count]
-    } else if waveform.len() <= bar_count {
-        let mut padded = waveform.clone();
-        padded.resize(bar_count, 0.2);
-        padded
-    } else {
-        let step = waveform.len() as f32 / bar_count as f32;
-        (0..bar_count)
-            .map(|i| {
-                let start = (i as f32 * step) as usize;
-                let end = (((i + 1) as f32 * step) as usize).min(waveform.len());
-                if start < waveform.len() {
-                    let slice = &waveform[start..end.max(start + 1)];
-                    slice.iter().sum::<f32>() / slice.len() as f32
-                } else {
-                    0.2
-                }
-            })
-            .collect()
-    };
+    let amps = format::waveform_bars(&waveform, bar_count);
     let progress_index = ((bar_count as f32 * progress) as usize).min(bar_count);
     let bars: Vec<View> = amps
         .into_iter()

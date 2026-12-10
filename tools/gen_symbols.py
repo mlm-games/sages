@@ -12,8 +12,9 @@ from pathlib import Path
 
 from fontTools.ttLib import TTFont
 
-FONT = "/home/ymsr/Documents/Repos/repose/crates/repose-text/src/assets/MaterialSymbolsOutlined.ttf"
-FILLED_FONT = "/home/ymsr/Documents/Repos/repose/crates/repose-text/src/assets/MaterialSymbolsFilled.ttf"
+REPOSE = Path(__file__).resolve().parents[2] / "repose"
+FONT = str(REPOSE / "crates/repose-text/src/assets/MaterialSymbolsOutlined.ttf")
+FILLED_FONT = str(REPOSE / "crates/repose-text/src/assets/MaterialSymbolsFilled.ttf")
 DRAWABLES = Path(sys.argv[1])
 OUT = Path(sys.argv[2])
 

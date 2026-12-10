@@ -354,8 +354,6 @@ impl Recorder {
                 });
             }
         };
-        let retry = self.clone();
-        let cancel = self.clone();
         let playback_for_seek = self.clone();
         let duration_ms = recording.duration_ms();
         let play_button = Box(Modifier::new()
@@ -626,27 +624,7 @@ fn waveform(samples: &[f32], on_seek: impl Fn(f64) + 'static) -> View {
 fn seek_waveform(samples: &[f32], progress: f32, on_seek: impl Fn(f64) + 'static) -> View {
     let on_seek = Rc::new(on_seek);
     let bar_count = 40usize;
-    let amps: Vec<f32> = if samples.is_empty() {
-        vec![0.2; bar_count]
-    } else if samples.len() <= bar_count {
-        let mut padded = samples.to_vec();
-        padded.resize(bar_count, 0.2);
-        padded
-    } else {
-        let step = samples.len() as f32 / bar_count as f32;
-        (0..bar_count)
-            .map(|i| {
-                let start = (i as f32 * step) as usize;
-                let end = (((i + 1) as f32 * step) as usize).min(samples.len());
-                if start < samples.len() {
-                    let slice = &samples[start..end.max(start + 1)];
-                    slice.iter().sum::<f32>() / slice.len() as f32
-                } else {
-                    0.2
-                }
-            })
-            .collect()
-    };
+    let amps = crate::components::format::waveform_bars(samples, bar_count);
     let progress_index = ((bar_count as f32 * progress.clamp(0.0, 1.0)) as usize).min(bar_count);
     let mut seek_bars: Vec<View> = Vec::new();
     for (index, amp) in amps.into_iter().enumerate() {
