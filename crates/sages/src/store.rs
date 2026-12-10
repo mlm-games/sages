@@ -48,7 +48,7 @@ pub(crate) struct EventSender(Sender<Event>);
 impl EventSender {
     pub(crate) fn send(&self, event: Event) -> Result<(), crossbeam_channel::SendError<Event>> {
         self.0.send(event)?;
-        repose_platform::wake_event_loop();
+        crate::platform::wake_event_loop();
         Ok(())
     }
 }

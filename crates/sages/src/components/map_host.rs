@@ -40,7 +40,7 @@ pub fn wake() -> mln_rs::Wake {
         #[cfg(not(target_arch = "wasm32"))]
         {
             repose_core::request_frame_globally();
-            repose_platform::wake_event_loop();
+            crate::platform::wake_event_loop();
         }
     })
 }

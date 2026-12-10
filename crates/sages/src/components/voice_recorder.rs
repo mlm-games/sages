@@ -450,7 +450,7 @@ impl Capture {
                     if last_frame.elapsed() >= Duration::from_millis(75) || samples.pcm.len() == cap
                     {
                         last_frame = Instant::now();
-                        repose_platform::wake_event_loop();
+                        crate::platform::wake_event_loop();
                     }
                 },
                 move |error| {
@@ -458,7 +458,7 @@ impl Capture {
                         .lock()
                         .unwrap_or_else(|error| error.into_inner())
                         .error = Some(error.to_string());
-                    repose_platform::wake_event_loop();
+                    crate::platform::wake_event_loop();
                 },
                 None,
             );

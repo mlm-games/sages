@@ -222,7 +222,7 @@ async fn start_grant(core: std::sync::Arc<CoreClient>, path: PathBuf) -> Result<
                     if choice.is_none() { break; }
                     if let Err(error) = session.confirm().await {
                         let _ = updates_tx.send(QrGrantEvent::Error { message: error.to_string() });
-                        repose_platform::wake_event_loop();
+                        crate::platform::wake_event_loop();
                         break;
                     }
                 }
@@ -231,7 +231,7 @@ async fn start_grant(core: std::sync::Arc<CoreClient>, path: PathBuf) -> Result<
                     for event in events_rx.try_iter() {
                         done = matches!(event, QrGrantEvent::Done | QrGrantEvent::Error { .. });
                         if updates_tx.send(event).is_err() { done = true; }
-                        repose_platform::wake_event_loop();
+                        crate::platform::wake_event_loop();
                         if done { break; }
                     }
                     if done { break; }

@@ -52,16 +52,11 @@ pub fn wake_event_loop() {}
 pub fn clipboard_write(text: &str) -> Result<(), String> {
     #[cfg(not(target_family = "wasm"))]
     {
-        crate::platform::clipboard_write(text).map_err(|error| error.to_string())
+        clipawl::blocking::write(text).map_err(|error| error.to_string())
     }
     #[cfg(target_family = "wasm")]
     {
-        let _ = crate::store::spawn_detached(async move {
-            let _ = clipawl::Clipboard::new().await.map(|clipboard| async move {
-                let _ = clipboard.write(&text).await;
-            });
-        });
-        Ok(())
+        clipawl::blocking::write(text).map_err(|error| error.to_string())
     }
 }
 
