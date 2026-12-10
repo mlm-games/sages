@@ -6,7 +6,7 @@ use repose_material::Icon;
 use repose_material::material3::{
     Button, Checkbox, CheckboxConfig, CircularProgressIndicator, CircularProgressIndicatorConfig,
     IconButton, IconButtonConfig, InputChip, ModalBottomSheet, OutlinedTextField,
-    OutlinedTextFieldConfig, SheetState, TextButton, chip_group_flow,
+    OutlinedTextFieldConfig, SheetState, Switch, SwitchConfig, TextButton, chip_group_flow,
 };
 use repose_ui::*;
 
@@ -175,7 +175,7 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         .gap(theme::spacing::SM)
         .align_items(AlignItems::CENTER))
     .child((
-        Checkbox(
+        Switch(
             public,
             {
                 let is_public = is_public.clone();
@@ -201,9 +201,9 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     }
                 }
             },
-            CheckboxConfig::default(),
+            SwitchConfig::default(),
         ),
-        Text(l10n::text("make_room_public_visible_in_room_directory"))
+        Text(l10n::text("make_this_room_public"))
             .size(th.typography.body_medium)
             .modifier(Modifier::new().flex_shrink(1.0).min_width(Dp(0.0))),
     ));
