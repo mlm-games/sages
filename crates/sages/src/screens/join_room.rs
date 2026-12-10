@@ -1,4 +1,4 @@
-use repose_core::{TextAlign, prelude::*};
+use repose_core::{FontWeight, TextAlign, prelude::*};
 use repose_material::{
     Icon, Symbol,
     material3::{Button, ButtonConfig, DialogState, OutlinedButton, Surface, SurfaceConfig},
@@ -11,7 +11,7 @@ use super::layout::*;
 use crate::{
     components::{
         avatar::avatar,
-        core::pad_hv,
+        core::{empty_state, pad_hv},
         sheets::{decline_invite_dialog, open_decline_invite},
     },
     l10n,
@@ -138,7 +138,18 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
     let bar = toolbar(&store, title, vec![]);
     let body = match result {
         None => loading(),
-        Some(Err(e)) => error(e, move || reload()),
+        Some(Err(e)) => empty_state(
+            Icon(Symbols::error)
+                .size(Sp(64.0))
+                .color(theme().on_surface_variant.with_alpha_f32(0.6)),
+            l10n::text("failed_to_load_room_info"),
+            Some(e.clone()),
+            Some(super::layout::button(
+                l10n::text("retry"),
+                true,
+                move || reload(),
+            )),
+        ),
         Some(Ok(info)) => {
             let id = info.room_id.clone();
             let name = info
@@ -297,7 +308,10 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                     theme().primary_container,
                     theme().on_primary_container,
                 ),
-                Text(name.clone()).size(theme().typography.headline_small),
+                Text(name.clone())
+                    .size(theme().typography.headline_small)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .text_align(TextAlign::Center),
             ];
             if let Some(alias) = &info.canonical_alias
                 && alias != &name
@@ -309,27 +323,55 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                 &[&info.member_count.to_string()],
             )));
             if !info.heroes.is_empty() {
-                content.push(
-                    Row(Modifier::new().gap(Dp(4.0))).with_children(
-                        info.heroes
-                            .iter()
-                            .take(6)
-                            .map(|h| {
-                                avatar(
-                                    &store,
-                                    h.display_name.as_deref().unwrap_or(&h.user_id),
-                                    h.avatar_url.as_deref(),
-                                    Dp(32.0),
-                                    theme().secondary_container,
-                                    theme().on_secondary_container,
-                                )
-                            })
-                            .collect(),
-                    ),
-                );
+                let heroes: Vec<View> = info
+                    .heroes
+                    .iter()
+                    .take(6)
+                    .enumerate()
+                    .map(|(index, h)| {
+                        let pic = avatar(
+                            &store,
+                            h.display_name.as_deref().unwrap_or(&h.user_id),
+                            h.avatar_url.as_deref(),
+                            Dp(40.0),
+                            theme().primary_container,
+                            theme().on_primary_container,
+                        );
+                        if index == 0 {
+                            pic
+                        } else {
+                            Box(Modifier::new().width(Dp(28.0)).clip_to_bounds()).child(
+                                Box(Modifier::new()
+                                    .absolute()
+                                    .offset_left(Dp(-12.0 * index as f32)))
+                                .child(pic),
+                            )
+                        }
+                    })
+                    .collect();
+                let mut pile =
+                    Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(heroes);
+                if info.heroes.len() > 6 {
+                    pile = pile.child(
+                        Text(format!("+{}", info.heroes.len() - 6))
+                            .size(theme().typography.label_large)
+                            .color(theme().on_surface_variant)
+                            .modifier(Modifier::new().padding_values(PaddingValues {
+                                left: Dp(8.0),
+                                ..PaddingValues::default()
+                            })),
+                    );
+                }
+                content.push(pile);
             }
             if let Some(topic) = &info.topic {
-                content.push(Text(topic.clone()));
+                content.push(Box(Modifier::new().height(Dp(8.0))));
+                content.push(
+                    Text(topic.clone())
+                        .size(theme().typography.body_medium)
+                        .text_align(TextAlign::Center)
+                        .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp::ZERO))),
+                );
             }
             scrolling(
                 "preview:scroll",
