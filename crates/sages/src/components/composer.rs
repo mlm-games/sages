@@ -690,6 +690,16 @@ pub fn attachment_sheet(
                 paste_clipboard_image(&paste_store);
             },
         ));
+        attachment_actions.push(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(super::core::pad_v(theme::spacing::SM)))
+            .child(HorizontalDivider(DividerConfig {
+                color: th.outline_variant,
+                thickness: Dp::HAIRLINE,
+                ..Default::default()
+            })),
+        );
     }
     let attachment_option =
         |symbol, title: &'static str, detail, extensions: &'static [&'static str], as_sticker| {
@@ -973,16 +983,13 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                                 tokio::time::sleep(Duration::from_millis(250)).await;
                                 let seen_at = *seen.lock().unwrap();
                                 match seen_at {
-                                    Some(at) if at.elapsed() < Duration::from_secs(4) => {
-                                        continue
-                                    }
+                                    Some(at) if at.elapsed() < Duration::from_secs(4) => continue,
                                     Some(_) => {
                                         *seen.lock().unwrap() = None;
-                                        let _ =
-                                            sender.send(crate::store::Command::SetTyping {
-                                                room_id: last_room,
-                                                typing: false,
-                                            });
+                                        let _ = sender.send(crate::store::Command::SetTyping {
+                                            room_id: last_room,
+                                            typing: false,
+                                        });
                                         break;
                                     }
                                     None => break,
