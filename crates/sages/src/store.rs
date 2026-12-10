@@ -16,11 +16,20 @@ use sages_core::driver::{
     LiveLocationUpdate, RoomListUpdate, SessionGuard, SyncStateUpdate, TimelineUpdate,
     TypingUpdate, run_room_list, run_sync_state, run_thread_timeline, run_timeline, run_typing,
 };
-use sages_core::task_spawn::DetachedHandle;
+pub(crate) use sages_core::task_spawn::DetachedHandle;
 
-fn spawn_detached<F>(fut: F) -> DetachedHandle
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn spawn_detached<F>(fut: F) -> DetachedHandle
 where
     F: std::future::Future<Output = ()> + Send + 'static,
+{
+    sages_core::task_spawn::spawn_detached(fut)
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn spawn_detached<F>(fut: F) -> DetachedHandle
+where
+    F: std::future::Future<Output = ()> + 'static,
 {
     sages_core::task_spawn::spawn_detached(fut)
 }

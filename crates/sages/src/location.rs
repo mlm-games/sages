@@ -23,9 +23,9 @@ struct CoordState {
     active: HashMap<String, u64>,
     beacon_ids: HashMap<String, String>,
     pending: HashMap<String, PendingLocation>,
-    retry_tasks: HashMap<String, tokio::task::JoinHandle<()>>,
-    timeout_tasks: HashMap<String, tokio::task::JoinHandle<()>>,
-    dispatch_task: Option<tokio::task::JoinHandle<()>>,
+    retry_tasks: HashMap<String, crate::store::DetachedHandle>,
+    timeout_tasks: HashMap<String, crate::store::DetachedHandle>,
+    dispatch_task: Option<crate::store::DetachedHandle>,
     started: bool,
     buffered: Option<LocationData>,
     last_dispatch_ms: u64,
@@ -286,7 +286,7 @@ impl LocationCoordinator {
             state.has_last = false;
         }
         let this = self.clone();
-        let dispatch_task = tokio::spawn(async move {
+        let dispatch_task = crate::store::spawn_detached(async move {
             let mut rx = rx;
             while let Some(message) = rx.recv().await {
                 match message {
@@ -395,7 +395,7 @@ impl LocationCoordinator {
         }
         let this = self.clone();
         let room = room_id.clone();
-        let handle = tokio::spawn(async move {
+        let handle = crate::store::spawn_detached(async move {
             let mut delay_ms = 500_u64;
             loop {
                 let pending = {
@@ -434,7 +434,7 @@ impl LocationCoordinator {
         }
         let this = self.clone();
         let room = room_id.clone();
-        let handle = tokio::spawn(async move {
+        let handle = crate::store::spawn_detached(async move {
             tokio::time::sleep(Duration::from_millis(delay_ms)).await;
             this.stop_share(&room).await;
         });

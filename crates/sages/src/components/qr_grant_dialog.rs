@@ -205,7 +205,7 @@ async fn start_grant(core: std::sync::Arc<CoreClient>, path: PathBuf) -> Result<
     let (updates_tx, updates) = crossbeam_channel::unbounded();
     let (confirm, mut confirmations) = tokio::sync::mpsc::unbounded_channel();
     let session = QrGrantSession::start(core, qr, events_tx)?;
-    tokio::spawn(async move {
+    crate::store::spawn_detached(async move {
         let mut poll = tokio::time::interval(Duration::from_millis(50));
         loop {
             tokio::select! {

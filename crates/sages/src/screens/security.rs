@@ -367,7 +367,7 @@ fn devices_tab(
             let _ = key_store
                 .commands
                 .send(Command::SessionJob(Box::new(move |c| {
-                    tokio::spawn(async move {
+                    crate::store::spawn_detached(async move {
                         if let Some(c) = c {
                             let _ = c.set_key_backup_enabled(!checked).await;
                         }
@@ -638,7 +638,7 @@ fn devices_tab(
             let key = key.clone();
             let state = state.clone();
             let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                tokio::spawn(async move {
+                crate::store::spawn_detached(async move {
                     if let Some(c) = c {
                         let _ = c.recover_with_key(key).await;
                     }
@@ -1081,7 +1081,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     let replace_value = replace.get().map(|value| (*value).clone());
                     let remove_flag = remove.get();
                     let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                        tokio::spawn(async move {
+                        crate::store::spawn_detached(async move {
                             if let Some(c) = c {
                                 let _ = c.set_display_name(value).await;
                                 if remove_flag {
@@ -1130,7 +1130,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             Modifier::new(),
             move || {
                 let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                    tokio::spawn(async move {
+                    crate::store::spawn_detached(async move {
                         if let Some(c) = c {
                             let _ = c.clear_user_status().await;
                         }
@@ -1298,7 +1298,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                                         let value = field_name.clone();
                                         let _ = st.commands.send(Command::SessionJob(Box::new(
                                             move |c| {
-                                                tokio::spawn(async move {
+                                                crate::store::spawn_detached(async move {
                                                     if let Some(c) = c {
                                                         let _ = c.delete_profile_field(value).await;
                                                     }
@@ -1409,7 +1409,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     move || {
                         let mx = mx.clone();
                         let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                            tokio::spawn(async move {
+                            crate::store::spawn_detached(async move {
                                 if let Some(c) = c {
                                     let _ = c.unignore_user(mx).await;
                                 }
@@ -1438,7 +1438,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     return;
                 }
                 let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                    tokio::spawn(async move {
+                    crate::store::spawn_detached(async move {
                         if let Some(c) = c {
                             let _ = c.set_profile_field(n, v).await;
                         }
@@ -1557,7 +1557,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     return;
                 }
                 let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                    tokio::spawn(async move {
+                    crate::store::spawn_detached(async move {
                         if let Some(c) = c {
                             let _ = c.set_user_status(e, t).await;
                         }

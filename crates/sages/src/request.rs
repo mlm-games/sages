@@ -5,7 +5,10 @@ use sages_core::{CoreClient, FfiError};
 
 use crate::store::{Command, Store};
 
+#[cfg(not(target_family = "wasm"))]
 pub type SessionJob = Box<dyn FnOnce(Option<Arc<CoreClient>>) + Send>;
+#[cfg(target_family = "wasm")]
+pub type SessionJob = Box<dyn FnOnce(Option<Arc<CoreClient>>)>;
 
 pub struct Request<T> {
     pending: RefCell<Option<Receiver<Result<T, String>>>>,
@@ -26,7 +29,44 @@ impl<T: Send + 'static> Request<T> {
         }
     }
 
+    #[cfg(not(target_family = "wasm"))]
     pub fn start<F, Fut>(&self, store: &Store, task: F)
+    where
+        F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, FfiError>> + Send + 'static,
+    {
+        self.start_impl(store, task);
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub fn start<F, Fut>(&self, store: &Store, task: F)
+    where
+        F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+        Fut: Future<Output = Result<T, FfiError>> + 'static,
+    {
+        self.start_impl(store, task);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn start_impl<F, Fut>(&self, store: &Store, task: F)
+    where
+        F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T, FfiError>> + Send + 'static,
+    {
+        self.start_spawn_body(store, task);
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn start_impl<F, Fut>(&self, store: &Store, task: F)
+    where
+        F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+        Fut: Future<Output = Result<T, FfiError>> + 'static,
+    {
+        self.start_spawn_body(store, task);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn start_spawn_body<F, Fut>(&self, store: &Store, task: F)
     where
         F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, FfiError>> + Send + 'static,
@@ -37,7 +77,32 @@ impl<T: Send + 'static> Request<T> {
         let _ = store
             .commands
             .send(Command::SessionJob(Box::new(move |client| {
-                tokio::spawn(async move {
+                crate::store::spawn_detached(async move {
+                    let result = match client {
+                        Some(client) => task(client).await.map_err(|e| e.to_string()),
+                        None => Err(crate::l10n::text("no_connection")),
+                    };
+                    if tx.send(result).is_ok() {
+                        repose_platform::wake_event_loop();
+                    }
+                });
+            })));
+        repose_core::request_frame();
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn start_spawn_body<F, Fut>(&self, store: &Store, task: F)
+    where
+        F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+        Fut: Future<Output = Result<T, FfiError>> + 'static,
+    {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        *self.pending.borrow_mut() = Some(rx);
+        self.result.borrow_mut().take();
+        let _ = store
+            .commands
+            .send(Command::SessionJob(Box::new(move |client| {
+                crate::store::spawn_detached(async move {
                     let result = match client {
                         Some(client) => task(client).await.map_err(|e| e.to_string()),
                         None => Err(crate::l10n::text("no_connection")),

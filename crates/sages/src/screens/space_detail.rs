@@ -553,7 +553,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         button(l10n::text("invite"), !user.is_empty(), move || {
             let (sid, user) = (sid.clone(), user.clone());
             let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                tokio::spawn(async move {
+                crate::store::spawn_detached(async move {
                     if let Some(c) = c {
                         let _ = c.invite_user(sid, user).await;
                     }
