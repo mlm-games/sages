@@ -212,8 +212,18 @@ impl Recorder {
         let cancel = self.clone();
         let finish = self.clone();
         let live: Vec<_> = (0..28)
-            .map(|i| amplitude * (0.3 + (i * 13 % 16) as f32 / 24.0))
+            .map(|i| amplitude * (0.25 + ((i * 13 + 7) % 16) as f32 / 16.0 * 0.75))
             .collect();
+        let pulse = repose_ui::anim::animate_f32_from(
+            "voice_recording_pulse",
+            1.0,
+            0.2,
+            repose_core::animation::AnimationSpec::tween(
+                Duration::from_millis(600),
+                repose_core::animation::Easing::EaseInOut,
+            )
+            .repeated(repose_core::animation::RepeatableSpec::infinite().reverse()),
+        );
         Some(
             Row(Modifier::new()
                 .fill_max_width()
@@ -237,17 +247,21 @@ impl Recorder {
                 Box(Modifier::new()
                     .size(Dp(8.0), Dp(8.0))
                     .clip_rounded(Dp(4.0))
-                    .background(theme().error)),
+                    .background(theme().error.with_alpha_f32(pulse))),
                 Text(time(duration))
                     .size(theme().typography.body_medium)
                     .modifier(Modifier::new().min_width(Dp(36.0))),
                 Box(Modifier::new().weight(1.0)).child(waveform(&live, |_| {})),
-                voice_button(
-                    Symbols::send_filled,
-                    "send_voice_message",
-                    theme().primary,
-                    true,
+                FilledIconButton(
+                    Icon(Symbols::send_filled).size(Sp(20.0)),
                     move || finish.stop(),
+                    IconButtonConfig {
+                        container_size: Some(Dp(44.0)),
+                        ..Default::default()
+                    },
+                )
+                .semantics(
+                    Semantics::new(Role::Button).with_label(l10n::text("send_voice_message")),
                 ),
             )),
         )
@@ -275,15 +289,14 @@ impl Recorder {
             .is_some_and(|(player, _)| !player.is_paused() && !player.empty());
         let playback = self.clone();
         let audio = recording.clone();
-        let play = voice_button(
-            if playing {
+        let play = IconButton(
+            Icon(if playing {
                 Symbols::pause_filled
             } else {
                 Symbols::play_arrow_filled
-            },
-            if playing { "pause" } else { "play" },
-            theme().on_primary,
-            !busy,
+            })
+            .size(Sp(26.0))
+            .color(theme().on_primary),
             move || {
                 let mut playback = playback.playback.borrow_mut();
                 if let Some((player, _)) = playback.as_ref().filter(|(player, _)| !player.empty()) {
@@ -313,6 +326,17 @@ impl Recorder {
                 }
                 repose_core::request_frame();
             },
+            IconButtonConfig {
+                enabled: !busy,
+                ..Default::default()
+            },
+        )
+        .semantics(
+            Semantics::new(Role::Button).with_label(l10n::text(if playing {
+                "pause"
+            } else {
+                "play"
+            })),
         );
         let send = {
             let (recorder, store, recording) = (self.clone(), store.clone(), recording.clone());
