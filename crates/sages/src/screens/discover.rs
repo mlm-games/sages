@@ -12,6 +12,7 @@ use crate::{
     request::Request,
     store::{Route, Store},
     symbols::Symbols,
+    theme,
 };
 
 #[derive(Default, Clone)]
@@ -180,19 +181,29 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                     &s,
                     &name,
                     user.avatar_url.as_deref(),
-                    Dp(44.0),
+                    Dp(40.0),
                     &user.user_id,
                 );
+                let supporting = user
+                    .display_name
+                    .as_deref()
+                    .filter(|display| !display.trim().is_empty())
+                    .map(|_| id.clone());
                 items.push(ListItem(
                     name,
-                    Some(id.clone()),
+                    supporting,
                     None,
                     Some(pic),
+                    Some(TextButton(
+                        Modifier::new(),
+                        move || {
+                            let id = id.clone();
+                            op.start(&s, move |c| async move { c.ensure_dm(id).await });
+                        },
+                        Default::default(),
+                        || Text(l10n::text("message")),
+                    )),
                     None,
-                    Some(Rc::new(move || {
-                        let id = id.clone();
-                        op.start(&s, move |c| async move { c.ensure_dm(id).await });
-                    })),
                     None,
                     Default::default(),
                 ));
@@ -204,6 +215,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 ));
             }
             for room in &result.rooms {
+                let th = theme();
                 let id = room.room_id.clone();
                 let s = store.clone();
                 let name = room
@@ -211,36 +223,80 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                     .clone()
                     .or(room.alias.clone())
                     .unwrap_or_else(|| id.clone());
-                let pic = avatar(
-                    &s,
-                    &name,
-                    room.avatar_url.as_deref(),
-                    Dp(48.0),
-                    theme().primary_container,
-                    theme().on_primary_container,
-                );
-                let mut labels: Vec<String> = Vec::new();
+                let leading: View = match room.avatar_url.as_deref() {
+                    Some(url) => avatar(
+                        &s,
+                        &name,
+                        Some(url),
+                        Dp(40.0),
+                        th.primary_container,
+                        th.on_primary_container,
+                    ),
+                    None => Icon(if room.is_space {
+                        Symbols::workspaces
+                    } else {
+                        Symbols::group
+                    }),
+                };
+                let mut lines: Vec<View> = vec![
+                    Text(name.clone())
+                        .size(th.typography.body_large)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                ];
                 if room.is_space {
-                    labels.push(l10n::text("spaces"));
+                    lines.push(
+                        Text(l10n::text("spaces"))
+                            .size(th.typography.label_medium)
+                            .color(th.primary),
+                    );
                 }
                 if let Some(alias) = &room.alias
                     && Some(alias) != room.name.as_ref()
                 {
-                    labels.push(alias.clone());
+                    lines.push(
+                        Text(alias.clone())
+                            .size(th.typography.body_small)
+                            .color(th.primary)
+                            .max_lines(1)
+                            .overflow_ellipsize(),
+                    );
                 }
-                items.push(ListItem(
-                    name,
-                    room.topic.clone(),
-                    Some(labels.join(" · ")).filter(|value| !value.is_empty()),
-                    Some(pic),
-                    None,
-                    Some(Rc::new(move || {
-                        s.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
-                            id.clone(),
-                        )))
-                    })),
-                    None,
-                    Default::default(),
+                if let Some(topic) = room.topic.clone().filter(|topic| !topic.trim().is_empty()) {
+                    lines.push(
+                        Text(topic)
+                            .size(th.typography.body_small)
+                            .color(th.on_surface_variant)
+                            .max_lines(2)
+                            .overflow_ellipsize(),
+                    );
+                }
+                items.push(Card(
+                    CardConfig {
+                        modifier: Modifier::new().fill_max_width().on_click(move || {
+                            s.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
+                                id.clone(),
+                            )))
+                        }),
+                        ..Default::default()
+                    },
+                    move || {
+                        Row(Modifier::new()
+                            .fill_max_width()
+                            .padding_values(crate::components::core::pad_hv(
+                                theme::spacing::LG,
+                                theme::spacing::MD,
+                            ))
+                            .align_items(AlignItems::CENTER))
+                        .child((
+                            leading,
+                            Box(Modifier::new().width(theme::spacing::LG)),
+                            Column(Modifier::new().weight(1.0).min_width(Dp::ZERO))
+                                .with_children(lines),
+                            Box(Modifier::new().width(theme::spacing::LG)),
+                            Icon(Symbols::chevron_right).color(th.on_surface_variant),
+                        ))
+                    },
                 ));
             }
             if result.next.is_some() {

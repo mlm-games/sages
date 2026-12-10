@@ -971,7 +971,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         &store,
                         &display,
                         member.avatar_url.as_deref(),
-                        Dp(40.0),
+                        Dp(36.0),
                         &member.user_id,
                     );
                     let status_text = [
@@ -1305,7 +1305,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                             &store,
                             &display,
                             knock.avatar_url.as_deref(),
-                            Dp(40.0),
+                            Dp(36.0),
                             &knock.user_id,
                         ),
                         Column(Modifier::new().weight(1.0)).with_children(lines),
@@ -1531,7 +1531,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                             &store,
                             &display,
                             user.avatar_url.as_deref(),
-                            Dp(40.0),
+                            Dp(28.0),
                             &user_id,
                         )),
                         None,

@@ -1543,7 +1543,7 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         &store,
                         &name,
                         entry.avatar_url.as_deref(),
-                        Dp(44.0),
+                        Dp(28.0),
                         &entry.user_id,
                     )),
                     None,
