@@ -389,6 +389,38 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
     };
     let mut bar_actions = vec![];
     {
+        let share_store = store.clone();
+        let share_ids = selected.clone();
+        let share_events = filtered.clone();
+        bar_actions.push(action_button(
+            Symbols::share,
+            l10n::text("share"),
+            Rc::new(move || {
+                let ids = share_ids.get();
+                let mut shared = false;
+                for event in share_events.iter().filter(|e| ids.contains(&e.item_id)) {
+                    if let Some(att) = &event.attachment {
+                        let _ = share_store.commands.send(Command::DownloadAttachment {
+                            key: att.mxc_uri.clone(),
+                            attachment: att.clone(),
+                            destination: crate::store::AttachmentDownload::Share,
+                        });
+                        shared = true;
+                    }
+                }
+                if !shared {
+                    let text = share_events
+                        .iter()
+                        .filter(|e| ids.contains(&e.item_id))
+                        .map(|e| e.body.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    if crate::platform::clipboard_write(&text).is_ok() {
+                        crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
+                    }
+                }
+            }),
+        ));
         let forward_store = store.clone();
         let forward_ids = selected.clone();
         let forward_room = room_id.clone();
@@ -451,22 +483,39 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                 let s = selected.clone();
                 move || s.set(Vec::new())
             })),
-            vec![],
+            vec![crate::components::core::icon_button(Symbols::select_all, {
+                let s = selected.clone();
+                let all_ids: Vec<String> = filtered.iter().map(|e| e.item_id.clone()).collect();
+                move || s.set(all_ids.clone())
+            })],
             TopAppBarConfig {
-                colors: screen_app_bar_colors(),
+                colors: TopAppBarColors {
+                    container_color: theme().primary_container,
+                    scrolled_container_color: theme().primary_container,
+                    ..TopAppBarColors::default()
+                },
                 ..Default::default()
             },
         )
     };
     let action_bar = AnimatedVisibility(
         !selection.is_empty(),
-        Row(Modifier::new()
-            .fill_max_width()
-            .gap(Dp(8.0))
-            .padding(Dp(8.0))
-            .background(theme().surface_container_low)
-            .justify_content(JustifyContent::SPACE_EVENLY))
-        .with_children(bar_actions),
+        Surface(
+            SurfaceConfig {
+                modifier: Modifier::new().fill_max_width(),
+                color: theme().surface_container,
+                tonal_elevation: Dp(3.0),
+                shape_radius: Dp::ZERO,
+                ..Default::default()
+            },
+            move || {
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .padding(Dp(8.0))
+                    .justify_content(JustifyContent::SPACE_EVENLY))
+                .with_children(bar_actions)
+            },
+        ),
         AnimatedVisibilityConfig {
             key: "gallery:selection-actions".into(),
             enter: EnterTransition::expand_vertically().and(EnterTransition::fade_in()),

@@ -611,7 +611,14 @@ pub(super) fn selected_message_bars(
         vec![icon_button(Symbols::select_all, move || {
             select_all.selected_messages.set(ids.clone())
         })],
-        TopAppBarConfig::default(),
+        TopAppBarConfig {
+            colors: repose_material::material3::TopAppBarColors {
+                container_color: th.primary_container,
+                scrolled_container_color: th.primary_container,
+                ..repose_material::material3::TopAppBarColors::default()
+            },
+            ..Default::default()
+        },
     );
     let picked = messages
         .iter()
