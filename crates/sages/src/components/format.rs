@@ -53,12 +53,30 @@ fn month_abbr(month: u32) -> &'static str {
 }
 
 fn local_datetime(epoch_ms: u64) -> chrono::DateTime<Local> {
-    let secs = (epoch_ms / 1000) as i64;
-    let nanos = ((epoch_ms % 1000) * 1_000_000) as u32;
-    Local
-        .timestamp_opt(secs, nanos)
-        .single()
-        .unwrap_or_else(|| Local.timestamp_opt(0, 0).single().unwrap())
+    #[cfg(target_family = "wasm")]
+    {
+        let secs = (epoch_ms / 1000) as i64;
+        let utc = DateTime::<Utc>::from_timestamp(secs, ((epoch_ms % 1000) * 1_000_000) as u32)
+            .unwrap_or_default();
+        let offset_min = js_sys::Date::from(utc.timestamp_millis() as f64).get_timezone_offset() as i32;
+        let shifted = utc.timestamp_millis() - i64::from(offset_min) * 60_000;
+        let naive = DateTime::<Utc>::from_timestamp_millis(shifted)
+            .unwrap_or_default()
+            .naive_utc();
+        return Local
+            .from_local_datetime(&naive)
+            .single()
+            .unwrap_or_else(|| utc.with_timezone(&Local));
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let secs = (epoch_ms / 1000) as i64;
+        let nanos = ((epoch_ms % 1000) * 1_000_000) as u32;
+        Local
+            .timestamp_opt(secs, nanos)
+            .single()
+            .unwrap_or_else(|| Local.timestamp_opt(0, 0).single().unwrap())
+    }
 }
 
 pub fn format_clock_time(hour: u32, minute: u32, use_24_hour: bool) -> String {

@@ -241,7 +241,7 @@ impl Recorder {
                 Text(time(duration))
                     .size(theme().typography.body_medium)
                     .modifier(Modifier::new().min_width(Dp(36.0))),
-                Box(Modifier::new().weight(1.0)).child(waveform(&live)),
+                Box(Modifier::new().weight(1.0)).child(waveform(&live, |_| {})),
                 voice_button(
                     Symbols::send,
                     "send_voice_message",
@@ -374,7 +374,7 @@ impl Recorder {
                         if let Some((player, _)) = playback.as_mut() {
                             let target =
                                 Duration::from_millis((fraction * duration_ms as f64) as u64);
-                            player.seek(target);
+                            let _ = player.try_seek(target);
                         }
                         repose_core::request_frame();
                     }),
