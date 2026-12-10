@@ -5,7 +5,7 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    CircularProgressIndicator, CircularProgressIndicatorConfig, LinearProgressIndicator,
+    CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig, LinearProgressIndicator,
     LinearProgressIndicatorConfig, ListItem, ListItemConfig, ModalBottomSheet, OutlinedTextField,
     OutlinedTextFieldConfig, SearchBarInputField, SearchBarInputFieldConfig, SheetState,
     TextButton,
@@ -321,10 +321,10 @@ pub fn search_screen(store: Rc<Store>) -> View {
         ));
     }
     if loading {
-        trailing.push(CircularProgressIndicator(
+        trailing.push(CircularWavyProgressIndicator(
             None,
-            CircularProgressIndicatorConfig {
-                modifier: Modifier::new().size(Dp(20.0), Dp(20.0)),
+            CircularWavyProgressIndicatorConfig {
+                size: Dp(24.0),
                 ..Default::default()
             },
         ));
