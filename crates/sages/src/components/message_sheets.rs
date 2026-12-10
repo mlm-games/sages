@@ -759,7 +759,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                             let event = event.clone();
                             let store = store.clone();
                             add_action(
-                                Symbols::edit,
+                                Symbols::bar_chart,
                                 l10n::text("edit_poll"),
                                 Rc::new(move || {
                                     store
@@ -901,10 +901,13 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         let bpreview = format::display_preview_compact(&event);
                         let bts = event.timestamp_ms;
                         let b_store = bookmark_store.clone();
-                        add_action(
+                        let dismiss = dismiss.clone();
+                        actions.push(plain_action_item(
                             Symbols::bookmark,
                             label,
+                            if already { th.primary } else { th.on_surface },
                             Rc::new(move || {
+                                dismiss();
                                 let _ = b_store.commands.send(Command::ToggleBookmark {
                                     room_id: brid.clone(),
                                     room_name: brname.clone(),
@@ -914,7 +917,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                     timestamp_ms: bts,
                                 });
                             }),
-                        );
+                        ));
                     }
                 }
                 "MarkRead" if !event_id.is_empty() => {
