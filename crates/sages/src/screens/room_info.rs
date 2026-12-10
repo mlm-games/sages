@@ -110,6 +110,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let input = remember_with_key(format!("room-info:input:{room_id}"), || {
         signal(String::new())
     });
+    let invite_suggestions = remember_with_key(
+        format!("room-info:invite-suggestions:{room_id}"),
+        Request::<Vec<sages_core::DirectoryUser>>::new,
+    );
+    let invite_suggestion_list = remember_with_key(
+        format!("room-info:invite-suggestions-list:{room_id}"),
+        || std::cell::RefCell::new(Vec::<sages_core::DirectoryUser>::new()),
+    );
+    let invite_last_query =
+        remember_with_key(format!("room-info:invite-last-query:{room_id}"), || {
+            std::cell::RefCell::new(String::new())
+        });
     let name = remember_with_key(format!("room-info:name:{room_id}"), || {
         signal(snapshot.profile.name.clone())
     });
@@ -1327,20 +1339,164 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             )
         }
         Panel::Invite => {
+            let invite_value = input.get();
+            if let Some(Ok(list)) = invite_suggestions.take() {
+                *invite_suggestion_list.borrow_mut() = (*list).clone();
+            }
+            if invite_value != *invite_last_query.borrow() {
+                *invite_last_query.borrow_mut() = invite_value.clone();
+                if invite_value.starts_with('@') && invite_value.len() > 1 {
+                    let term = invite_value.clone();
+                    invite_suggestions.start(&store, |core| async move {
+                        core.search_users(term, 10).await
+                    });
+                } else if invite_value.trim().is_empty() {
+                    invite_suggestion_list.borrow_mut().clear();
+                }
+            }
+            let invite_valid = invite_value.starts_with('@') && invite_value.contains(':');
             let room = room_id.clone();
-            let user = input.get().trim().to_owned();
-            let send = submit(
-                "invite",
-                can_invite && user.starts_with('@') && user.contains(':'),
-                Arc::new(move |core| {
-                    let (room, user) = (room.clone(), user.clone());
-                    Box::pin(async move {
-                        core.invite_user(room, user).await?;
-                        Ok(false)
-                    })
-                }),
-            );
-            ("invite", field("user_id", &input), send)
+            let user = invite_value.trim().to_owned();
+            let send = {
+                let st = store.clone();
+                let act = action.clone();
+                let dlg = dialog.clone();
+                let (room, user) = (room.clone(), user.clone());
+                Button(
+                    Modifier::new(),
+                    move || {
+                        let (room, user) = (room.clone(), user.clone());
+                        if perform(&st, &act, move |core| async move {
+                            core.invite_user(room, user).await?;
+                            Ok(false)
+                        }) {
+                            dlg.dismiss();
+                        }
+                    },
+                    ButtonConfig {
+                        enabled: can_invite && invite_valid && !act.pending(),
+                        ..Default::default()
+                    },
+                    move || {
+                        if act.pending() {
+                            Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child(
+                                (
+                                    LoadingIndicator(
+                                        None,
+                                        LoadingIndicatorConfig {
+                                            modifier: Modifier::new().size(Dp(16.0), Dp(16.0)),
+                                            ..Default::default()
+                                        },
+                                    ),
+                                    Text(l10n::text("invite")),
+                                ),
+                            )
+                        } else {
+                            Text(l10n::text("invite"))
+                        }
+                    },
+                )
+            };
+            let local_matches: Vec<sages_core::DirectoryUser> = data
+                .as_ref()
+                .map(|snapshot| {
+                    snapshot
+                        .members
+                        .iter()
+                        .filter(|member| {
+                            let needle = invite_value.trim().to_lowercase();
+                            needle.is_empty()
+                                || member.user_id.to_lowercase().contains(&needle)
+                                || member
+                                    .display_name
+                                    .as_deref()
+                                    .is_some_and(|name| name.to_lowercase().contains(&needle))
+                        })
+                        .take(10)
+                        .map(|member| sages_core::DirectoryUser {
+                            user_id: member.user_id.clone(),
+                            display_name: member.display_name.clone(),
+                            avatar_url: member.avatar_url.clone(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let directory_matches = invite_suggestion_list.borrow().clone();
+            let mut body_children: Vec<View> = vec![
+                Text(l10n::text(
+                    "enter_the_matrix_id_of_the_user_you_want_to_invite",
+                ))
+                .size(theme().typography.body_medium),
+                Box(Modifier::new().height(Dp(12.0))),
+                OutlinedTextField(
+                    Modifier::new().fill_max_width(),
+                    invite_value.clone(),
+                    {
+                        let f = input.clone();
+                        move |v| f.set(v)
+                    },
+                    OutlinedTextFieldConfig {
+                        label: Some(l10n::text("user_id")),
+                        placeholder: Some(l10n::text("user_id_placeholder")),
+                        single_line: true,
+                        enabled: !action.pending(),
+                        ..Default::default()
+                    },
+                ),
+            ];
+            let mut suggestion_rows: Vec<View> = Vec::new();
+            let mut push_group = |label: String, group: Vec<sages_core::DirectoryUser>| {
+                if group.is_empty() {
+                    return;
+                }
+                suggestion_rows.push(
+                    Text(label)
+                        .size(theme().typography.label_medium)
+                        .color(theme().primary)
+                        .modifier(Modifier::new().padding(Dp(4.0))),
+                );
+                for user in group {
+                    let picked = input.clone();
+                    let user_id = user.user_id.clone();
+                    let display = user
+                        .display_name
+                        .clone()
+                        .filter(|name| !name.is_empty())
+                        .unwrap_or_else(|| user.user_id.clone());
+                    suggestion_rows.push(ListItem(
+                        display.clone(),
+                        Some(user.user_id.clone()),
+                        None,
+                        Some(avatar(
+                            &store,
+                            &display,
+                            user.avatar_url.as_deref(),
+                            Dp(40.0),
+                            theme().primary_container,
+                            theme().on_primary_container,
+                        )),
+                        None,
+                        Some(Rc::new(move || picked.set(user_id.clone()))),
+                        None,
+                        ListItemConfig {
+                            two_line_height: Dp(56.0),
+                            horizontal_padding: Dp(16.0),
+                            ..Default::default()
+                        },
+                    ));
+                }
+            };
+            push_group(l10n::text("space_members_of_any"), local_matches);
+            push_group(l10n::text("people_on_your_server"), directory_matches);
+            if !suggestion_rows.is_empty() {
+                body_children.push(Box(Modifier::new().height(Dp(4.0))));
+                body_children.extend(suggestion_rows);
+            }
+            (
+                "invite_user",
+                Column(Modifier::new().fill_max_width()).with_children(body_children),
+                send,
+            )
         }
         Panel::EnableEncryption => {
             let room = room_id.clone();
