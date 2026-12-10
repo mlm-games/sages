@@ -9,6 +9,7 @@ description = "Sages Matrix client (Repose)"
 default-run = "sages-wasm"
 
 [lib]
+name = "sages"
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
