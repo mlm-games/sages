@@ -114,6 +114,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
+    let chip_icons = [Symbols::apps, Symbols::group, Symbols::workspaces];
     let chips = ["rooms_and_spaces", "public_rooms", "spaces"]
         .into_iter()
         .enumerate()
@@ -124,7 +125,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 i == kind,
                 move || update(q.get(), i),
                 Text(l10n::text(key)),
-                (i == kind).then(|| Icon(Symbols::check).size(Sp(18.0))),
+                Some(Icon(chip_icons[i]).size(Sp(18.0))),
                 None,
                 Default::default(),
             )
