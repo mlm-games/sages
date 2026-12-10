@@ -242,11 +242,6 @@ fn top_chrome(event: &MessageEvent, store: Rc<Store>) -> View {
         }));
     }
     let status_inset = Px(repose_core::locals::window_insets().top).to_dp();
-    println!(
-        "VIEWERTOP status_inset={}dp density={}",
-        status_inset.0,
-        repose_core::locals::density().scale
-    );
     Row(Modifier::new()
         .fill_max_width()
         .background(Color::BLACK.with_alpha_f32(0.45))
