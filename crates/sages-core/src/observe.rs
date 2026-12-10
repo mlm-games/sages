@@ -314,7 +314,7 @@ pub(crate) async fn drive_timeline(
         if let Some(ev) = it.as_event() {
             if let Some(eid) = missing_reply_event_id(ev) {
                 let tlc = tl.clone();
-                let _ = tokio::spawn(async move {
+                let _ = crate::task_spawn::spawn_detached(async move {
                     let _ = tlc.fetch_details_for_event(eid.as_ref()).await;
                 });
             }

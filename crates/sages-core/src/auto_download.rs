@@ -37,7 +37,7 @@ pub struct AutoDownload {
 }
 
 fn spawn_detached<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
-    let _ = tokio::spawn(fut);
+    let _ = crate::task_spawn::spawn_detached(fut);
 }
 
 fn allows(shared: &Shared, kind: MediaKind) -> bool {

@@ -382,7 +382,7 @@ pub async fn run_timeline(
 
     {
         let c = core.clone();
-        tokio::spawn(async move {
+        let _ = crate::task_spawn::spawn_detached(async move {
             c.ensure_sync_active().await;
         });
         core.subscribe_room_full_timeline_when_ready(&room_id).await;

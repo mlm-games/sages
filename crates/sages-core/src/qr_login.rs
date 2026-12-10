@@ -12,7 +12,6 @@ use matrix_sdk::authentication::oauth::registration::{
 };
 use matrix_sdk::reqwest::Url;
 use matrix_sdk::ruma::serde::Raw;
-use tokio::task::JoinHandle;
 
 use crate::{CoreClient, FfiError};
 
@@ -77,7 +76,7 @@ fn qr_registration() -> Raw<ClientMetadata> {
 }
 
 pub struct QrLoginSession {
-    task: JoinHandle<()>,
+    task: crate::task_spawn::DetachedHandle,
     check_code: Arc<tokio::sync::Mutex<Option<CheckCodeSender>>>,
 }
 
@@ -94,14 +93,14 @@ impl QrLoginSession {
         let progress_check_code = check_code.clone();
         let registration = qr_registration().into();
 
-        let task = tokio::spawn(async move {
+        let task = crate::task_spawn::spawn_detached(async move {
             let oauth = sdk.oauth();
             let mut login = oauth.login_with_qr_code(Some(&registration)).generate();
             login.with_msc4388_support();
             let mut progress = login.subscribe_to_progress();
 
             let progress_tx = tx.clone();
-            let progress_task = tokio::spawn(async move {
+            let progress_task = crate::task_spawn::spawn_detached(async move {
                 while let Some(update) = progress.next().await {
                     match update {
                         LoginProgress::Starting => {}
@@ -177,7 +176,7 @@ impl QrLoginSession {
 }
 
 pub struct QrGrantSession {
-    task: JoinHandle<()>,
+    task: crate::task_spawn::DetachedHandle,
     continuation: Arc<tokio::sync::Mutex<Option<ContinuationMessageSender>>>,
 }
 
@@ -193,7 +192,7 @@ impl QrGrantSession {
         let progress_continuation = continuation.clone();
         let progress_tx = tx.clone();
 
-        let task = tokio::spawn(async move {
+        let task = crate::task_spawn::spawn_detached(async move {
             let data = match QrCodeData::from_bytes(&qr_data) {
                 Ok(data) => data,
                 Err(error) => {
@@ -208,7 +207,7 @@ impl QrGrantSession {
             let grant = oauth.grant_login_with_qr_code().scan(&data);
             let mut progress = grant.subscribe_to_progress();
 
-            let progress_task = tokio::spawn(async move {
+            let progress_task = crate::task_spawn::spawn_detached(async move {
                 while let Some(update) = progress.next().await {
                     match update {
                         GrantLoginProgress::Starting => {}

@@ -1013,7 +1013,7 @@ impl CoreClient {
 
     pub async fn finish_authenticated_setup_common(&self) {
         let sdk = self.sdk.clone();
-        tokio::spawn(async move {
+        let _ = crate::task_spawn::spawn_detached(async move {
             sdk.encryption()
                 .wait_for_e2ee_initialization_tasks()
                 .await;
@@ -1028,7 +1028,7 @@ impl CoreClient {
             .await;
 
         let sdk = self.sdk.clone();
-        tokio::spawn(async move {
+        let _ = crate::task_spawn::spawn_detached(async move {
             for room in sdk.joined_rooms() {
                 let _ = room.fetch_missing_global_profiles_in_background().await;
             }

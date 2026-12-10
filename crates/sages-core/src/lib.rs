@@ -36,6 +36,7 @@ use tracing::{trace, warn};
 
 #[cfg(target_os = "android")]
 mod android_tls;
+pub mod task_spawn;
 mod auto_download;
 mod core;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -2803,7 +2804,7 @@ fn map_poll_state(state: &matrix_sdk_ui::timeline::PollState, me: &str) -> PollD
 fn fetch_reply_if_needed(ei: &EventTimelineItem, tl: &Arc<Timeline>) {
     if let Some(eid) = missing_reply_event_id(ei) {
         let tlc = tl.clone();
-        let _ = tokio::spawn(async move {
+        let _ = crate::task_spawn::spawn_detached(async move {
             let _ = tlc.fetch_details_for_event(eid.as_ref()).await;
         });
     }
@@ -3561,7 +3562,7 @@ pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> 
 /// stream closes. Mirrors the old FFI supervision task.
 #[cfg(not(target_family = "wasm"))]
 pub fn spawn_session_supervision(core: std::sync::Arc<CoreClient>, store_dir: std::path::PathBuf) {
-    tokio::spawn(async move {
+    let _ = crate::task_spawn::spawn_detached(async move {
         let mut rx = core.sdk.subscribe_to_session_changes();
         loop {
             match rx.recv().await {

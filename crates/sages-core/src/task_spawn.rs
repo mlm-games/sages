@@ -1,0 +1,83 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::task::{Context, Poll};
+
+pub struct DetachedHandle {
+    #[cfg(not(target_family = "wasm"))]
+    inner: tokio::task::JoinHandle<()>,
+    finished: std::sync::Arc<AtomicBool>,
+    #[cfg(target_family = "wasm")]
+    cancelled: Arc<AtomicBool>,
+}
+
+impl DetachedHandle {
+    pub fn abort(&self) {
+        #[cfg(not(target_family = "wasm"))]
+        self.inner.abort();
+        #[cfg(target_family = "wasm")]
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.finished.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(target_family = "wasm")]
+struct CancelGuard<F> {
+    fut: Pin<Box<F>>,
+    cancelled: Arc<AtomicBool>,
+}
+
+#[cfg(target_family = "wasm")]
+impl<F: Future<Output = ()>> Future for CancelGuard<F> {
+    type Output = ();
+
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        if self.cancelled.load(Ordering::SeqCst) {
+            return Poll::Ready(());
+        }
+        match self.fut.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(()),
+            Poll::Pending => {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+        }
+    }
+}
+
+pub fn spawn_detached<F>(fut: F) -> DetachedHandle
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let finished = Arc::new(AtomicBool::new(false));
+    let wrapped = {
+        let finished = finished.clone();
+        async move {
+            fut.await;
+            finished.store(true, Ordering::SeqCst);
+        }
+    };
+    #[cfg(not(target_family = "wasm"))]
+    {
+        DetachedHandle {
+            inner: tokio::spawn(wrapped),
+            finished,
+        }
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        wasm_bindgen_futures::spawn_local(CancelGuard {
+            fut: Box::pin(wrapped),
+            cancelled: cancelled.clone(),
+        });
+        DetachedHandle {
+            finished,
+            cancelled,
+        }
+    }
+}
