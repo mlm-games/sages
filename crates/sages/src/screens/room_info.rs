@@ -1151,7 +1151,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     let decline_store = store.clone();
                     let decline_action = action.clone();
                     let (room, user) = (room_id.clone(), knock.user_id.clone());
-                    Button(
+                    OutlinedButton(
                         Modifier::new(),
                         move || {
                             let (room, user) = (room.clone(), user.clone());
