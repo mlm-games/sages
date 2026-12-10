@@ -159,7 +159,7 @@ rodio = "0.22.2"
 cpal = "0.18"
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
-[target.'cfg(not(target_os = "android"))'.dependencies]
+[target.'cfg(not(any(target_os = "android", target_family = "wasm")))'.dependencies]
 dirs = "6"
 nokhwa = { version = "0.10", features = ["input-native"] }
 open = "5"
