@@ -41,7 +41,7 @@ impl<T: Send + 'static> Request<T> {
     #[cfg(target_family = "wasm")]
     pub fn start<F, Fut>(&self, store: &Store, task: F)
     where
-        F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+        F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, FfiError>> + 'static,
     {
         self.start_impl(store, task);
@@ -59,7 +59,7 @@ impl<T: Send + 'static> Request<T> {
     #[cfg(target_family = "wasm")]
     fn start_impl<F, Fut>(&self, store: &Store, task: F)
     where
-        F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+        F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
         Fut: Future<Output = Result<T, FfiError>> + 'static,
     {
         self.start_spawn_body(store, task);
