@@ -1127,11 +1127,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         Panel::Knocks => {
             let mut entries = Vec::new();
             for knock in data.as_ref().into_iter().flat_map(|data| &data.knocks) {
-                let name = knock
+                let display = knock
                     .display_name
-                    .as_deref()
-                    .unwrap_or(&knock.user_id)
-                    .to_owned();
+                    .clone()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| knock.user_id.clone());
                 let accept = {
                     let (room, user) = (room_id.clone(), knock.user_id.clone());
                     submit_with_icon(
@@ -1148,33 +1148,86 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     )
                 };
                 let decline = {
+                    let decline_store = store.clone();
+                    let decline_action = action.clone();
                     let (room, user) = (room_id.clone(), knock.user_id.clone());
-                    submit_with_icon(
-                        "decline",
-                        Symbols::close,
-                        true,
-                        Arc::new(move |core| {
+                    Button(
+                        Modifier::new(),
+                        move || {
                             let (room, user) = (room.clone(), user.clone());
-                            Box::pin(async move {
+                            perform(&decline_store, &decline_action, move |core| async move {
                                 core.decline_knock_request(room, user, None).await?;
                                 Ok(false)
-                            })
-                        }),
+                            });
+                        },
+                        ButtonConfig {
+                            enabled: !action.pending(),
+                            content_padding: Some(ButtonDefaults::ICON_CONTENT_PADDING),
+                            ..Default::default()
+                        },
+                        move || {
+                            Row(Modifier::new()
+                                .gap(ButtonDefaults::ICON_SPACING)
+                                .align_items(AlignItems::CENTER))
+                            .child((
+                                Icon(Symbols::close).size(Sp(18.0)),
+                                Text(l10n::text("decline").to_string()).single_line(),
+                            ))
+                        },
                     )
                 };
-                entries.push(ListItem(
-                    name,
-                    knock.reason.clone(),
-                    None,
-                    None,
-                    Some(Row(Modifier::new().gap(Dp(8.0))).child((accept, decline))),
-                    None,
-                    None,
-                    Default::default(),
-                ));
+                let th = theme();
+                let mut lines: Vec<View> = vec![
+                    Text(display.clone())
+                        .size(th.typography.body_large)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                    Text(knock.user_id.clone())
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                ];
+                if let Some(reason) = knock
+                    .reason
+                    .clone()
+                    .filter(|reason| !reason.trim().is_empty())
+                {
+                    lines.push(Box(Modifier::new().height(Dp(4.0))));
+                    lines.push(
+                        Text(reason)
+                            .size(th.typography.body_small)
+                            .color(th.on_surface_variant),
+                    );
+                }
+                entries.push(
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .padding_values(PaddingValues {
+                            left: Dp(16.0),
+                            right: Dp(16.0),
+                            top: Dp(8.0),
+                            bottom: Dp(8.0),
+                        })
+                        .align_items(AlignItems::CENTER)
+                        .gap(Dp(8.0)))
+                    .child((
+                        avatar(
+                            &store,
+                            &display,
+                            knock.avatar_url.as_deref(),
+                            Dp(40.0),
+                            th.primary_container,
+                            th.on_primary_container,
+                        ),
+                        Column(Modifier::new().weight(1.0)).with_children(lines),
+                        Row(Modifier::new().gap(Dp(8.0))).child((decline, accept)),
+                    )),
+                );
+                entries.push(HorizontalDivider(Default::default()));
             }
             if entries.is_empty() {
-                entries.push(Text(l10n::text("no_pending_requests")));
+                entries.push(Text(l10n::text("no_pending_knock_requests")));
             }
             (
                 "knock_requests",
