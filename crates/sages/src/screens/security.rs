@@ -591,52 +591,80 @@ fn devices_tab(
         key_state.dismiss();
     }
     let copy = key_value.clone();
-    let key_dialog = Dialog(
+    let key_dialog = AlertDialog(
         key_state.clone(),
-        Modifier::new(),
-        DialogProperties::default(),
-        Surface(
-            SurfaceConfig {
-                color: theme().surface_container_high,
-                shape_radius: Dp(24.0),
-                modifier: Modifier::new().padding(Dp(20.0)),
-                ..Default::default()
+        Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+            Icon(Symbols::key).size(Sp(48.0)).color(theme().primary),
+            Box(Modifier::new().height(Dp(16.0))),
+            Text(l10n::text("recovery_key_created"))
+                .size(theme().typography.title_large)
+                .font_weight(FontWeight::SEMI_BOLD)
+                .text_align(TextAlign::Center),
+        )),
+        Column(Modifier::new().fill_max_width().gap(Dp(16.0))).child((
+            Text(l10n::text("save_recovery_key_warning"))
+                .size(theme().typography.body_medium)
+                .color(theme().on_surface_variant)
+                .text_align(TextAlign::Center),
+            Box(Modifier::new()
+                .fill_max_width()
+                .clip_rounded(Dp(12.0))
+                .background(theme().surface_container_highest)
+                .padding(Dp(16.0))
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(
+                Text(
+                    copy.chars()
+                        .collect::<Vec<_>>()
+                        .chunks(4)
+                        .map(|chunk| chunk.iter().collect::<String>())
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                )
+                .size(theme().typography.body_large)
+                .font_family("monospace")
+                .text_align(TextAlign::Center)
+                .selectable(|_| {}),
+            ),
+            super::layout::button_with_icon(
+                if recovery_copied.get() {
+                    l10n::text("copied")
+                } else {
+                    l10n::text("copy")
+                },
+                if recovery_copied.get() {
+                    Symbols::check
+                } else {
+                    Symbols::content_copy
+                },
+                true,
+                {
+                    let key = key_value.clone();
+                    let copied = recovery_copied.clone();
+                    move || {
+                        if crate::platform::clipboard_write(&key).is_ok() {
+                            copied.set(true);
+                        }
+                    }
+                },
+            ),
+        )),
+        Button(
+            Modifier::new().fill_max_width(),
+            {
+                let state = key_state.clone();
+                move || state.dismiss()
             },
-            move || {
-                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
-                    Text(l10n::text("recovery_key"))
-                        .size(theme().typography.title_medium)
-                        .font_weight(FontWeight::SEMI_BOLD),
-                    Text(copy.clone())
-                        .size(theme().typography.body_medium)
-                        .selectable(|_| {}),
-                    super::layout::button_with_icon(
-                        if recovery_copied.get() {
-                            l10n::text("copied")
-                        } else {
-                            l10n::text("copy")
-                        },
-                        if recovery_copied.get() {
-                            Symbols::check
-                        } else {
-                            Symbols::content_copy
-                        },
-                        true,
-                        {
-                            let key = key_value.clone();
-                            let state = key_state.clone();
-                            let copied = recovery_copied.clone();
-                            move || {
-                                if crate::platform::clipboard_write(&key).is_ok() {
-                                    copied.set(true);
-                                    state.dismiss();
-                                }
-                            }
-                        },
-                    ),
-                ))
-            },
+            ButtonConfig::default(),
+            || Text(l10n::text("i_have_saved_my_key")),
         ),
+        None,
+        AlertDialogConfig {
+            modifier: Modifier::new().fill_max_width(),
+            container_color: theme().surface,
+            ..Default::default()
+        },
     );
     let enter_focus = remember_with_key(
         "security:enter-key-focus",
