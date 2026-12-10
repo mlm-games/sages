@@ -431,7 +431,7 @@ impl Recorder {
                 move || retry.start(),
                 ButtonConfig {
                     enabled: !busy,
-                    content_padding: Some	ButtonDefaults::ICON_CONTENT_PADDING),
+                    content_padding: Some(ButtonDefaults::ICON_CONTENT_PADDING),
                     ..Default::default()
                 },
                 || Icon(Symbols::refresh).size(Sp(16.0)),
