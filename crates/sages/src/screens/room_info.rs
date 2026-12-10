@@ -945,6 +945,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let no_button = || Box(Modifier::new());
     let is_permissions = matches!(&panel_type, Panel::Permissions);
     let is_report = matches!(&panel_type, Panel::Report);
+    let panel_icon = match &panel_type {
+        Panel::Invite => Some(Symbols::person_add),
+        Panel::Leave => Some(Symbols::warning),
+        _ => None,
+    };
     let (title, body, confirm) = match panel_type {
         Panel::Members => {
             let mut entries = Vec::new();
@@ -1640,11 +1645,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             &action,
         )
     } else {
-        let panel_icon = match &panel_type {
-            Panel::Invite => Some(Symbols::person_add),
-            Panel::Leave => Some(Symbols::warning),
-            _ => None,
-        };
         form_with_icon(dialog, l10n::text(title), body, confirm, panel_icon)
     };
     stacked(
@@ -2214,7 +2214,7 @@ fn report_sheet(
             .size(th.typography.label_large)
             .color(th.on_surface),
         Box(Modifier::new().height(crate::theme::spacing::SM)),
-        HorizontalScrollArea(
+        repose_ui::scroll::HorizontalScrollArea(
             Modifier::new().fill_max_width().height(Dp(48.0)),
             remember_with_key(
                 "room-info:report-categories",
