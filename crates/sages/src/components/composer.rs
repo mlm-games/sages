@@ -1012,9 +1012,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     };
     let attach_state = attachment_sheet_state(&room_id, thread_root.as_deref());
     let attach = IconButton(
-        Icon(Symbols::attach_file)
-            .size(Sp(22.0))
-            .color(th.on_surface_variant),
+        Icon(Symbols::attach_file).color(th.on_surface_variant),
         move || attach_state.show(),
         IconButtonConfig {
             enabled: !editing_scheduled && !scheduling,
@@ -1071,7 +1069,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     } else {
         let submit = submit.clone();
         FilledIconButton(
-            Icon(if editing_scheduled {
+            Icon(if editing_scheduled || store.editing.get().is_some() {
                 Symbols::check
             } else {
                 Symbols::send_filled
@@ -1214,11 +1212,27 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             ..Default::default()
         },
     );
-    let mut controls = vec![attach, field];
+    let mut controls = Vec::new();
+    if upload_busy.is_none() {
+        controls.push(attach);
+    }
+    controls.push(field);
+    controls.push(Box(Modifier::new().width(Dp(8.0))));
     if let Some(button) = schedule_button {
         controls.push(button);
     }
-    controls.push(if can_record {
+    controls.push(if upload_busy.is_some() {
+        Center(Modifier::new().size(Dp(48.0), Dp(48.0))).child(
+            repose_material::material3::CircularWavyProgressIndicator(
+                None,
+                repose_material::material3::CircularWavyProgressIndicatorConfig {
+                    size: Dp(24.0),
+                    color: th.on_primary,
+                    ..Default::default()
+                },
+            ),
+        )
+    } else if can_record {
         recorder.mic_button()
     } else {
         send
@@ -1262,7 +1276,6 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         Row(Modifier::new()
             .fill_max_width()
             .padding(Dp(8.0))
-            .gap(Dp(8.0))
             .align_items(AlignItems::CENTER))
         .with_children(controls),
     ));

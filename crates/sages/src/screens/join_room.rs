@@ -369,7 +369,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                         if index == 0 {
                             pic
                         } else {
-                            Box(Modifier::new().width(Dp(28.0)).clip_to_bounds()).child(
+                            Box(Modifier::new().size(Dp(40.0), Dp(40.0))).child(
                                 Box(Modifier::new()
                                     .absolute()
                                     .offset_left(Dp(-12.0 * index as f32)))
