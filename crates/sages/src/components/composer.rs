@@ -211,7 +211,7 @@ fn attachment_tray(store: Rc<Store>) -> View {
                             .background(th.surface.with_alpha_f32(0.75)),
                     )
                     .child(
-                        Icon(Symbols::play_arrow)
+                        Icon(Symbols::play_arrow_filled)
                             .size(Sp(14.0))
                             .color(th.on_surface),
                     ),
@@ -810,7 +810,7 @@ pub fn attachment_sheet(
             },
         ));
         attachment_actions.push(picker_option(
-            Symbols::location_on,
+            Symbols::place,
             "picker_location",
             "picker_location_sub",
             {
@@ -1063,7 +1063,11 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                     .on_click(move || submit())
                     .on_long_click(move || open_schedule()),
             )
-            .child(Icon(Symbols::send).size(Sp(24.0)).color(th.on_primary))
+            .child(
+                Icon(Symbols::send_filled)
+                    .size(Sp(24.0))
+                    .color(th.on_primary),
+            )
             .semantics(Semantics::new(Role::Button).with_label(l10n::text("send"))),
         )
     } else {
@@ -1072,7 +1076,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             Icon(if editing_scheduled {
                 Symbols::check
             } else {
-                Symbols::send
+                Symbols::send_filled
             })
             .size(Sp(24.0)),
             move || submit(),

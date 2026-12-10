@@ -243,7 +243,7 @@ impl Recorder {
                     .modifier(Modifier::new().min_width(Dp(36.0))),
                 Box(Modifier::new().weight(1.0)).child(waveform(&live, |_| {})),
                 voice_button(
-                    Symbols::send,
+                    Symbols::send_filled,
                     "send_voice_message",
                     theme().primary,
                     true,
@@ -277,9 +277,9 @@ impl Recorder {
         let audio = recording.clone();
         let play = voice_button(
             if playing {
-                Symbols::pause
+                Symbols::pause_filled
             } else {
-                Symbols::play_arrow
+                Symbols::play_arrow_filled
             },
             if playing { "pause" } else { "play" },
             theme().on_primary,
@@ -397,7 +397,7 @@ impl Recorder {
         let send_button = {
             let send = send.clone();
             voice_button(
-                Symbols::send,
+                Symbols::send_filled,
                 "send",
                 theme().on_surface_variant,
                 !busy,

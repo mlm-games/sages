@@ -100,9 +100,9 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
     let detail = d.device_id.clone();
     let mut line = vec![
         Icon(if d.verified {
-            Symbols::verified_user
+            Symbols::verified_user_filled
         } else {
-            Symbols::devices
+            Symbols::mobile
         })
         .size(Sp(40.0))
         .color(if d.verified {
@@ -367,7 +367,7 @@ fn devices_tab(
             action_card(
                 l10n::text("verify_user"),
                 l10n::text("verify_another_user"),
-                Symbols::verified_user,
+                Symbols::verified_user_filled,
                 None,
                 true,
                 { move || on_verify_user() },
@@ -1948,7 +1948,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
                             .align_items(AlignItems::CENTER),
                     )
                     .child((
-                        Icon(Symbols::verified_user)
+                        Icon(Symbols::verified_user_filled)
                             .size(Sp(24.0))
                             .color(theme().on_surface_variant),
                         Text(l10n::text("verify_user"))
@@ -2328,7 +2328,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
             },
             move || {
                 let mut children: Vec<View> = vec![
-                    Icon(Symbols::verified_user)
+                    Icon(Symbols::verified_user_filled)
                         .size(Sp(48.0))
                         .color(theme().primary),
                     Text(l10n::text("verify_device"))

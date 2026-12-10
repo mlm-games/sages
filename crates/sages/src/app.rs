@@ -1816,7 +1816,7 @@ fn app_lock_screen(store: &Rc<Store>) -> View {
                     .gap(Dp(8.0)),
             )
             .child((
-                repose_material::Icon(crate::symbols::Symbols::lock)
+                repose_material::Icon(crate::symbols::Symbols::lock_filled)
                     .size(Sp(80.0))
                     .color(th.primary),
                 Text(crate::l10n::text("sages_is_locked"))

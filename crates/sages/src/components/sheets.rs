@@ -421,7 +421,11 @@ pub fn room_actions_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         let fav_store = store.clone();
         let rid = room_id.clone();
         sheet_action(
-            Symbols::star,
+            if is_favourite {
+                Symbols::star_filled
+            } else {
+                Symbols::star
+            },
             if is_favourite {
                 l10n::text("remove_from_favorites")
             } else {

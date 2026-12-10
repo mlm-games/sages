@@ -660,7 +660,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                 OutlinedTextFieldConfig {
                     label: Some(crate::l10n::text("password")),
                     placeholder: Some(crate::l10n::text("enter_your_password")),
-                    leading_icon: Some(Icon(Symbols::lock).size(Sp(24.0))),
+                    leading_icon: Some(Icon(Symbols::lock_filled).size(Sp(24.0))),
                     trailing_icon: Some(visibility_toggle),
                     single_line: true,
                     enabled: !busy,

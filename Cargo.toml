@@ -24,7 +24,7 @@ repose-material = "0.39"
 repose-navigation = "0.39"
 repose-platform = "0.39"
 repose-render-wgpu = "0.39"
-repose-text = { version = "0.39", features = ["emoji"] }
+repose-text = { version = "0.39", features = ["emoji", "symbols-filled"] }
 repose-canvas = "0.39"
 repame-l10n = { path = "../repame/crates/repame-l10n" }
 sages-core = { path = "crates/sages-core" }

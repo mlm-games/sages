@@ -314,7 +314,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
                     Icon(if public {
                         Symbols::public
                     } else {
-                        Symbols::lock
+                        Symbols::lock_filled
                     })
                     .size(Sp(24.0))
                     .color(th.on_surface_variant),
@@ -495,7 +495,7 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
             .overflow_ellipsize(),
     ];
     if space.is_encrypted {
-        heading.push(Icon(Symbols::lock).size(Sp(16.0)).color(th.primary));
+        heading.push(Icon(Symbols::lock_filled).size(Sp(16.0)).color(th.primary));
     }
     if space.is_public {
         heading.push(Icon(Symbols::public).size(Sp(16.0)).color(th.tertiary));

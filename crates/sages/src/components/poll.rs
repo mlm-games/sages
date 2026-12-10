@@ -306,17 +306,22 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
                 submit,
                 ButtonConfig {
                     enabled,
-                    on_long_click: if editing { None } else { Some(Rc::new(open_schedule) as Rc<dyn Fn()>) },
+                    on_long_click: if editing {
+                        None
+                    } else {
+                        Some(Rc::new(open_schedule) as Rc<dyn Fn()>)
+                    },
                     ..Default::default()
                 },
                 move || {
+                    let mut items = vec![Text(l10n::text(submit_label)).single_line()];
+                    if !editing {
+                        items.insert(0, Icon(Symbols::send_filled).size(Sp(18.0)));
+                    }
                     Row(Modifier::new()
                         .gap(ButtonDefaults::ICON_SPACING)
                         .align_items(AlignItems::CENTER))
-                    .child((
-                        Icon(Symbols::send).size(Sp(18.0)),
-                        Text(l10n::text(submit_label)).single_line(),
-                    ))
+                    .with_children(items)
                 },
             ),
         )),
@@ -337,11 +342,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
 
     let mut header: Vec<View> = Vec::new();
     if poll.is_ended {
-        header.push(
-            Icon(Symbols::workspace_premium)
-                .size(Sp(16.0))
-                .color(winner),
-        );
+        header.push(Icon(Symbols::trophy).size(Sp(16.0)).color(winner));
         header.push(Space(Modifier::new().width(Dp(6.0))));
     }
     header.push(

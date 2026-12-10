@@ -31,7 +31,7 @@ pub fn live_location_sheet(store: Rc<Store>, room_id: &str, state: &SheetState) 
 
     let mut column_children: Vec<View> = vec![
         Icon(if sharing {
-            crate::symbols::Symbols::location_on
+            crate::symbols::Symbols::place
         } else {
             crate::symbols::Symbols::location_searching
         })
@@ -112,7 +112,7 @@ pub fn live_location_sheet(store: Rc<Store>, room_id: &str, state: &SheetState) 
                         .align_items(AlignItems::CENTER)
                         .gap(theme::spacing::SM))
                     .child((
-                        Icon(crate::symbols::Symbols::stop).size(Sp(24.0)),
+                        Icon(crate::symbols::Symbols::stop_filled).size(Sp(24.0)),
                         Text(l10n::text("live_location_stop_sharing")),
                     ))
                 }

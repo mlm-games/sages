@@ -58,7 +58,7 @@ fn placeholder_map(th: &Theme) -> View {
         .background(th.primary_container.with_alpha_f32(0.3)))
     .child(
         Center(Modifier::new().fill_max_size())
-            .child(Icon(Symbols::location_on).size(Sp(40.0)).color(th.primary)),
+            .child(Icon(Symbols::place).size(Sp(40.0)).color(th.primary)),
     )
 }
 
@@ -666,7 +666,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                     },
                 )
             } else {
-                Icon(Symbols::my_location).size(Sp(24.0))
+                Icon(Symbols::my_location_filled).size(Sp(24.0))
             },
             move || {
                 if !center_store.picker_centering.get() {
@@ -853,7 +853,10 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                     .clip_rounded(Dp(16.0))
                     .background(th.primary_container)
                     .on_click(move || {
-                        let _ = crate::platform::clipboard_write(&format!("{}, {}", initial.0, initial.1));
+                        let _ = crate::platform::clipboard_write(&format!(
+                            "{}, {}",
+                            initial.0, initial.1
+                        ));
                         crate::app::show_snackbar(l10n::text("map_coordinates_copied"));
                         let _ = &copy_store;
                     })

@@ -184,7 +184,7 @@ pub fn latest_preview(entry: &RoomListEntry) -> RoomPreview {
         },
         LastMessageKind::Location => RoomPreview {
             text: with_prefix(l10n::text("location")),
-            icon: Some(Symbols::pin_drop),
+            icon: Some(Symbols::place),
         },
         LastMessageKind::Poll => RoomPreview {
             text: with_prefix(l10n::text("picker_poll")),
@@ -196,7 +196,7 @@ pub fn latest_preview(entry: &RoomListEntry) -> RoomPreview {
         },
         LastMessageKind::Encrypted => RoomPreview {
             text: l10n::text("encrypted_message"),
-            icon: Some(Symbols::lock),
+            icon: Some(Symbols::lock_filled),
         },
         LastMessageKind::Redacted => RoomPreview {
             text: with_prefix(l10n::text("message_deleted")),
@@ -466,10 +466,10 @@ pub fn room_list_item(
 
     let mut name_row: Vec<View> = vec![name];
     if entry.is_favourite {
-        name_row.push(Icon(Symbols::star).size(Sp(14.0)).color(th.primary));
+        name_row.push(Icon(Symbols::star_filled).size(Sp(14.0)).color(th.primary));
     }
     if entry.is_encrypted {
-        name_row.push(Icon(Symbols::lock).size(Sp(14.0)).color(th.tertiary));
+        name_row.push(Icon(Symbols::lock_filled).size(Sp(14.0)).color(th.tertiary));
     }
     if entry.is_dm {
         let status_line = [

@@ -1311,7 +1311,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .overflow_ellipsize();
     let mut labels = vec![if verified.get() {
         Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER)).child((
-            Icon(Symbols::verified)
+            Icon(Symbols::verified_filled)
                 .size(Sp(16.0))
                 .color(crate::theme::VERIFIED),
             title_text,
@@ -1887,7 +1887,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 .gap(crate::theme::spacing::SM)
                 .align_items(AlignItems::CENTER))
             .child((
-                Icon(Symbols::my_location)
+                Icon(Symbols::place)
                     .size(Sp(24.0))
                     .color(th.colors.on_secondary_container),
                 Row(Modifier::new()).with_children(avatars),
@@ -1970,7 +1970,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 .align_items(AlignItems::CENTER))
             .child((
                 indicators,
-                Icon(Symbols::push_pin).size(Sp(18.0)).color(th.primary),
+                Icon(Symbols::push_pin_filled)
+                    .size(Sp(18.0))
+                    .color(th.primary),
                 Column(
                     Modifier::new()
                         .weight(1.0)
@@ -2018,7 +2020,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .gap(Dp(8.0))
             .align_items(AlignItems::CENTER))
         .child((
-            Icon(Symbols::push_pin).color(th.primary),
+            Icon(Symbols::push_pin_filled).color(th.primary),
             Text(l10n::text("pinned_messages"))
                 .size(th.typography.title_medium)
                 .font_weight(FontWeight::BOLD)
@@ -2060,7 +2062,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     .gap(Dp(8.0))
                     .align_items(AlignItems::CENTER))
                 .child((
-                    Icon(Symbols::push_pin).size(Sp(18.0)).color(th.primary),
+                    Icon(Symbols::push_pin_filled)
+                        .size(Sp(18.0))
+                        .color(th.primary),
                     Column(Modifier::new().weight(1.0).on_click(move || {
                         jump.pinned_open.set(false);
                         jump.focus_room_event(&room, Some(jump_id.clone()));

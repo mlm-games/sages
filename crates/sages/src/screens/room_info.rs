@@ -217,7 +217,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     };
     let lock = profile
         .is_encrypted
-        .then(|| Icon(Symbols::lock).size(Sp(16.0)).color(theme().primary))
+        .then(|| {
+            Icon(Symbols::lock_filled)
+                .size(Sp(16.0))
+                .color(theme().primary)
+        })
         .unwrap_or_else(|| Box(Modifier::new()));
     let mut header = vec![
         photo,
@@ -319,7 +323,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             &store,
             &room_id,
             "favourite_room",
-            Symbols::star,
+            if entry.is_favourite {
+                Symbols::star_filled
+            } else {
+                Symbols::star
+            },
             entry.is_favourite,
             true,
         );
@@ -357,7 +365,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             l10n::text("verify_user"),
             Some(label),
             None,
-            Some(Icon(Symbols::verified_user).size(Sp(24.0))),
+            Some(Icon(Symbols::verified_user_filled).size(Sp(24.0))),
             Some(TextButton(
                 Modifier::new(),
                 move || {
@@ -594,7 +602,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 l10n::text("encryption"),
                 Some(l10n::text("enabled")),
                 None,
-                Some(Icon(Symbols::lock).size(Sp(24.0))),
+                Some(Icon(Symbols::lock_filled).size(Sp(24.0))),
                 None,
                 None,
                 None,
@@ -1127,7 +1135,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 entries.push(nav_row(
                     "verify_user",
                     Some(l10n::text("start_an_emoji_verification_with_them")),
-                    Symbols::verified_user,
+                    Symbols::verified_user_filled,
                     move || {
                         let _ = verify_store.commands.send(Command::Verify {
                             user: verify_user.clone(),
@@ -1360,8 +1368,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let send = {
                 let st = store.clone();
                 let act = action.clone();
+                let act_content = action.clone();
                 let dlg = dialog.clone();
                 let (room, user) = (room.clone(), user.clone());
+                let invite_enabled = can_invite && invite_valid && !action.pending();
                 Button(
                     Modifier::new(),
                     move || {
@@ -1374,11 +1384,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         }
                     },
                     ButtonConfig {
-                        enabled: can_invite && invite_valid && !act.pending(),
+                        enabled: invite_enabled,
                         ..Default::default()
                     },
                     move || {
-                        if act.pending() {
+                        if act_content.pending() {
                             Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child(
                                 (
                                     LoadingIndicator(

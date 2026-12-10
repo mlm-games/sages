@@ -198,7 +198,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
         Box(Modifier::new()
             .size(Dp(48.0), Dp(48.0))
             .translate(0.0, pin_offset))
-        .child(Icon(Symbols::location_on).size(Sp(48.0)).color(th.primary)),
+        .child(Icon(Symbols::place).size(Sp(48.0)).color(th.primary)),
     );
 
     let close_store = store.clone();
@@ -220,7 +220,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
                     },
                 )
             } else {
-                Icon(Symbols::my_location).size(Sp(24.0))
+                Icon(Symbols::my_location_filled).size(Sp(24.0))
             },
             move || {
                 if !center_store.picker_centering.get() {
@@ -301,9 +301,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
             .justify_content(JustifyContent::CENTER)
             .gap(Dp(8.0)))
         .child((
-            Icon(Symbols::location_on)
-                .size(Sp(24.0))
-                .color(th.on_primary),
+            Icon(Symbols::place).size(Sp(24.0)).color(th.on_primary),
             Text(l10n::text("map_send_location"))
                 .size(th.typography.body_large)
                 .color(th.on_primary),

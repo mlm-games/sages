@@ -864,7 +864,7 @@ fn selection_top_bar(store: Rc<Store>, selected_count: usize, selectable_ids: Ve
             }),
         ),
         menu_entry(
-            Symbols::star,
+            Symbols::star_filled,
             l10n::text("remove_from_favorites"),
             Rc::new({
                 let s = store.clone();
@@ -967,7 +967,11 @@ fn rooms_top_bar(
         .font_weight(FontWeight::SEMI_BOLD)
         .max_lines(1)
         .overflow_ellipsize();
-    let total_unread = store.total_unread.get();
+    let total_unread = if store.settings.get().show_total_unread_badge {
+        store.total_unread.get()
+    } else {
+        0
+    };
     if total_unread > 0 {
         title = Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER))
             .child((title, unread_badge_count(total_unread)));

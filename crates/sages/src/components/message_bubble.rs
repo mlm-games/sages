@@ -150,8 +150,8 @@ fn reply_preview_icon(kind: &ReplyPreviewKind) -> Option<repose_material::Symbol
         ReplyPreviewKind::Poll => Symbols::bar_chart,
         ReplyPreviewKind::Call | ReplyPreviewKind::VoiceCall => Symbols::call,
         ReplyPreviewKind::VideoCall => Symbols::videocam,
-        ReplyPreviewKind::Location | ReplyPreviewKind::LiveLocation => Symbols::pin_drop,
-        ReplyPreviewKind::Encrypted => Symbols::lock,
+        ReplyPreviewKind::Location | ReplyPreviewKind::LiveLocation => Symbols::place,
+        ReplyPreviewKind::Encrypted => Symbols::lock_filled,
         ReplyPreviewKind::Redacted => Symbols::delete,
         ReplyPreviewKind::Unsupported => Symbols::info,
         ReplyPreviewKind::Text => return None,
@@ -788,9 +788,9 @@ fn voice_bubble(
             .on_click(move || on_toggle()))
         .child(
             Icon(if is_playing {
-                Symbols::pause
+                Symbols::pause_filled
             } else {
-                Symbols::play_arrow
+                Symbols::play_arrow_filled
             })
             .size(Sp(22.0))
             .color(th.on_primary),
@@ -965,7 +965,7 @@ fn time_and_status(
     let mut children: Vec<View> = Vec::new();
     if is_pinned && !is_mine {
         children.push(
-            Icon(Symbols::push_pin)
+            Icon(Symbols::push_pin_filled)
                 .size(Sp(12.0))
                 .color(text_color.with_alpha_f32(0.7)),
         );
@@ -977,7 +977,7 @@ fn time_and_status(
     );
     if is_pinned && is_mine {
         children.push(
-            Icon(Symbols::push_pin)
+            Icon(Symbols::push_pin_filled)
                 .size(Sp(12.0))
                 .color(text_color.with_alpha_f32(0.7)),
         );

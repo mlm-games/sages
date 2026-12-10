@@ -129,7 +129,7 @@ fn month_tiles(
                             .background(theme().on_surface.with_alpha_f32(0.6)),
                     )
                     .child(
-                        Icon(Symbols::play_arrow)
+                        Icon(Symbols::play_arrow_filled)
                             .size(Sp(12.0))
                             .color(theme().surface),
                     ),

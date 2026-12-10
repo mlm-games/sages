@@ -307,7 +307,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
             let member_user = member.user_id.clone();
             let verify_store = store.clone();
             rows.push(action_item(
-                Symbols::verified_user,
+                Symbols::verified_user_filled,
                 l10n::text("verify_user"),
                 Some(l10n::text("start_an_emoji_verification_with_them")),
                 th.on_surface,
@@ -1008,7 +1008,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         let p_store = pin_store.clone();
                         if is_pinned {
                             add_action(
-                                Symbols::push_pin,
+                                Symbols::push_pin_filled,
                                 l10n::text("unpin"),
                                 th.on_surface,
                                 Rc::new(move || {
