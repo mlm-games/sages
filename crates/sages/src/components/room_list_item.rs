@@ -23,7 +23,7 @@ use crate::theme;
 
 pub fn format_relative_time(timestamp_ms: i64) -> String {
     let now = crate::components::format::local_now();
-    let Some(message_time) = Local.timestamp_millis_opt(timestamp_ms).single() else {
+    let Some(message_time) = crate::components::format::local_from_epoch_ms(timestamp_ms) else {
         return String::new();
     };
     let delta = now.signed_duration_since(message_time);

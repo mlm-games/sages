@@ -779,9 +779,7 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
         );
     };
     dialog.show();
-    let day = Local
-        .timestamp_millis_opt(epoch as i64)
-        .single()
+    let day = crate::components::format::local_from_epoch_ms(epoch as i64)
         .map(|time| time.date_naive())
         .unwrap_or_else(|| crate::components::format::local_now().date_naive());
     let picker = remember_with_key(format!("timeline:date-picker:{epoch}"), || {
@@ -794,16 +792,19 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
         let close = close.clone();
         move |year, month, day| {
             close();
-            let Some(date) = Local.with_ymd_and_hms(year, month, day, 0, 0, 0).earliest() else {
+            let Some(naive) = chrono::NaiveDate::from_ymd_opt(year, month, day)
+                .and_then(|date| date.and_hms_opt(0, 0, 0))
+            else {
+                return;
+            };
+            let Some(date) = crate::components::format::local_from_naive(&naive) else {
                 return;
             };
             let timestamp = date.timestamp_millis();
             let room_id = room_id.clone();
             if let Some(event) = store.messages.get().iter().find(|event| {
                 !event.event_id.is_empty()
-                    && Local
-                        .timestamp_millis_opt(event.timestamp_ms as i64)
-                        .single()
+                    && crate::components::format::local_from_epoch_ms(event.timestamp_ms as i64)
                         .is_some_and(|time| time.date_naive() == date.date_naive())
             }) {
                 store.focus_room_event(&room_id, Some(event.event_id.clone()));

@@ -52,6 +52,42 @@ fn month_abbr(month: u32) -> &'static str {
     }
 }
 
+pub fn local_from_epoch_ms(epoch_ms: i64) -> Option<chrono::DateTime<Local>> {
+    #[cfg(target_family = "wasm")]
+    {
+        let utc = DateTime::<Utc>::from_timestamp_millis(epoch_ms)?;
+        let offset_min = js_sys::Date::from(utc).get_timezone_offset() as i32;
+        let shifted = epoch_ms - i64::from(offset_min) * 60_000;
+        let naive = DateTime::<Utc>::from_timestamp_millis(shifted)?.naive_utc();
+        Local.from_local_datetime(&naive).single().or_else(|| {
+            let utc2 = DateTime::<Utc>::from_timestamp_millis(epoch_ms)?;
+            Some(utc2.with_timezone(&Local))
+        })
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        Local.timestamp_millis_opt(epoch_ms).single()
+    }
+}
+
+pub fn local_from_naive(naive: &chrono::NaiveDateTime) -> Option<chrono::DateTime<Local>> {
+    #[cfg(target_family = "wasm")]
+    {
+        let utc_ms = naive.and_utc().timestamp_millis();
+        let offset_min = js_sys::Date::from(naive.and_utc()).get_timezone_offset() as i32;
+        let shifted = utc_ms - i64::from(offset_min) * 60_000;
+        let shifted_naive = DateTime::<Utc>::from_timestamp_millis(shifted)?.naive_utc();
+        Local
+            .from_local_datetime(&shifted_naive)
+            .single()
+            .or_else(|| Some(naive.and_utc().with_timezone(&Local)))
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        Local.from_local_datetime(naive).earliest()
+    }
+}
+
 fn local_datetime(epoch_ms: u64) -> chrono::DateTime<Local> {
     #[cfg(target_family = "wasm")]
     {

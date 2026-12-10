@@ -1295,7 +1295,7 @@ fn schedule_sheet(state: Rc<SheetState>, choose: impl Fn(Schedule) + 'static) ->
 fn delay_until(date: NaiveDate, hour: u32, minute: u32) -> u64 {
     let now = crate::components::format::local_now();
     date.and_hms_opt(hour, minute, 0)
-        .and_then(|date| Local.from_local_datetime(&date).earliest())
+        .and_then(|date| crate::components::format::local_from_naive(&date))
         .map_or(MINUTE_MS, |target| {
             (target - now).num_milliseconds().max(MINUTE_MS as i64) as u64
         })

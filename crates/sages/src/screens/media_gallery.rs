@@ -43,10 +43,7 @@ enum GridBody {
 }
 
 fn month_label(timestamp_ms: u64) -> String {
-    use chrono::TimeZone;
-    chrono::Local
-        .timestamp_millis_opt(timestamp_ms as i64)
-        .single()
+    crate::components::format::local_from_epoch_ms(timestamp_ms as i64)
         .map(|time| time.format("%B %Y").to_string())
         .unwrap_or_default()
 }
