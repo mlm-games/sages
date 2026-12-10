@@ -1183,6 +1183,28 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     )
 }
 
+fn readable_enum_name(raw: &str) -> String {
+    if raw.trim().is_empty() {
+        return raw.to_string();
+    }
+    let mut spaced = String::with_capacity(raw.len() + 4);
+    let mut prev: Option<char> = None;
+    for ch in raw.chars() {
+        let c = if ch == '_' { ' ' } else { ch };
+        if c.is_uppercase() && prev.is_some_and(|p| p.is_lowercase()) {
+            spaced.push(' ');
+        }
+        spaced.push(c);
+        prev = Some(c);
+    }
+    let lowered = spaced.to_lowercase();
+    let mut chars = lowered.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
+        None => lowered,
+    }
+}
+
 pub fn message_info_sheet(store: Rc<Store>) -> View {
     let state = remember_with_key("room:message_info", || SheetState::new(Dp(320.0)));
     let snapshot = store.message_info.get();
@@ -1267,17 +1289,21 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                     .clone()
                     .unwrap_or_else(|| event.sender.clone()),
             ),
-            row("sender_id", event.sender),
+            copy_row("sender_id", event.sender.clone()),
             row(
                 "sent_at",
                 format::format_absolute_datetime(event.timestamp_ms),
             ),
-            row("message_type", format!("{:?}", event.event_type)),
+            row(
+                "message_type",
+                readable_enum_name(&format!("{:?}", event.event_type)),
+            ),
             row(
                 "send_status",
-                event
-                    .send_state
-                    .map_or_else(|| l10n::text("sent"), |state| format!("{state:?}")),
+                event.send_state.map_or_else(
+                    || l10n::text("sent"),
+                    |state| readable_enum_name(&format!("{state:?}")),
+                ),
             ),
             row(
                 "edited",
