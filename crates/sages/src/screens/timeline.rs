@@ -2239,6 +2239,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             )
         },
         repose_material::material3::ScaffoldConfig {
+            content_insets_sides: repose_material::material3::WindowInsetsSides::TOP,
             container_color: theme().surface_container,
             content_color: theme().on_surface,
             top_bar: Some(super::layout::rows(header)),

@@ -366,6 +366,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             .child(thread.clone())
         },
         ScaffoldConfig {
+            content_insets_sides: repose_material::material3::WindowInsetsSides::TOP,
             top_bar: Some(bar),
             bottom_bar: Some(composer),
             floating_action_button: Some(fab),
