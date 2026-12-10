@@ -1342,7 +1342,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     )
 }
 
+#[cfg(not(target_family = "wasm"))]
 type Job = std::pin::Pin<Box<dyn Future<Output = Result<bool, FfiError>> + Send>>;
+#[cfg(target_family = "wasm")]
+type Job = std::pin::Pin<Box<dyn Future<Output = Result<bool, FfiError>>>>;
 
 #[cfg(not(target_family = "wasm"))]
 fn perform<F, Fut>(store: &Store, request: &Request<bool>, work: F) -> bool

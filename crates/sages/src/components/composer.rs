@@ -946,6 +946,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                     let watchdog = (*typing_watchdog).clone();
                     let last_room = room.clone();
                     let sender = store.commands.clone();
+                    #[cfg(not(target_family = "wasm"))]
                     std::thread::spawn(move || {
                         loop {
                             std::thread::sleep(Duration::from_millis(250));
@@ -965,6 +966,31 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                         }
                         watchdog.store(false, std::sync::atomic::Ordering::SeqCst);
                     });
+                    #[cfg(target_family = "wasm")]
+                    {
+                        let _ = crate::store::spawn_detached(async move {
+                            loop {
+                                tokio::time::sleep(Duration::from_millis(250)).await;
+                                let seen_at = *seen.lock().unwrap();
+                                match seen_at {
+                                    Some(at) if at.elapsed() < Duration::from_secs(4) => {
+                                        continue
+                                    }
+                                    Some(_) => {
+                                        *seen.lock().unwrap() = None;
+                                        let _ =
+                                            sender.send(crate::store::Command::SetTyping {
+                                                room_id: last_room,
+                                                typing: false,
+                                            });
+                                        break;
+                                    }
+                                    None => break,
+                                }
+                            }
+                            watchdog.store(false, std::sync::atomic::Ordering::SeqCst);
+                        });
+                    }
                 }
                 return;
             }

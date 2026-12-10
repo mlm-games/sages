@@ -8,7 +8,7 @@ use crate::store::{Command, Store};
 #[cfg(not(target_family = "wasm"))]
 pub type SessionJob = Box<dyn FnOnce(Option<Arc<CoreClient>>) + Send>;
 #[cfg(target_family = "wasm")]
-pub type SessionJob = Box<dyn FnOnce(Option<Arc<CoreClient>>)>;
+pub type SessionJob = Box<dyn FnOnce(Option<Arc<CoreClient>>) + Send>;
 
 pub struct Request<T> {
     pending: RefCell<Option<Receiver<Result<T, String>>>>,

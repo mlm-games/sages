@@ -215,6 +215,7 @@ console_error_panic_hook = "0.1"
 console_log = "1"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
+web-time = "1"
 uuid = { version = "1.26", features = ["v4", "js"] }
 wgpu = { version = "30", features = ["webgpu", "webgl"] }
 tokio = { version = "1", features = ["rt", "macros"] }

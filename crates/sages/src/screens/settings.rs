@@ -15,10 +15,15 @@ use std::rc::Rc;
 
 fn request_notification_permission(store: &Store) {
     let tx = store.commands.clone();
+    #[cfg(not(target_family = "wasm"))]
     std::thread::spawn(move || {
         let ok = crate::platform::request_notification_permission();
         let _ = tx.send(crate::store::Command::NotificationPermissionResult(ok));
     });
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = tx.send(crate::store::Command::NotificationPermissionResult(true));
+    }
 }
 
 fn action(action: Option<&str>) -> Option<Route> {

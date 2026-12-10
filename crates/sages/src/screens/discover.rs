@@ -341,9 +341,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
     Scaffold(
         move |padding| {
             Column(Modifier::new().fill_max_size().padding_values(padding)).child((
-                controls,
+                controls.clone(),
                 Box(Modifier::new().fill_max_width().weight(1.0))
-                    .child(scrolling("discover:list", rows(items))),
+                    .child(scrolling("discover:list", rows(items.clone()))),
             ))
         },
         ScaffoldConfig {

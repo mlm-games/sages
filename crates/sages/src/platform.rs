@@ -1,5 +1,10 @@
 use std::path::PathBuf;
 
+#[cfg(not(target_family = "wasm"))]
+pub type LifecycleInstant = std::time::Instant;
+#[cfg(target_family = "wasm")]
+pub type LifecycleInstant = web_time::Instant;
+
 #[cfg(target_os = "android")]
 mod android;
 

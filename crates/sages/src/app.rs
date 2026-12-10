@@ -1341,7 +1341,16 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
         repose_platform::add_lifecycle_listener(Box::new(move |state| {
             let at = repose_platform::lifecycle_transition()
                 .map(|(_, instant)| instant)
-                .unwrap_or_else(std::time::Instant::now);
+                .unwrap_or_else(|| {
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        std::time::Instant::now()
+                    }
+                    #[cfg(target_family = "wasm")]
+                    {
+                        web_time::Instant::now()
+                    }
+                });
             let _ = tx.send(match state {
                 repose_platform::AppLifecycle::Foreground => Command::AppForegrounded(at),
                 repose_platform::AppLifecycle::Background => Command::AppBackgrounded(at),
