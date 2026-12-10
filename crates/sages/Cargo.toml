@@ -182,6 +182,7 @@ jni-webrtc = { package = "jni", version = "0.21" }
 libwebrtc = "=0.3.55"
 mime_guess = "2"
 ndk-context = "0.1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 nokhwa = { version = "0.10", default-features = false }
 pollster = "1"
 rlobkit-app-events = { version = "0.8.25", features = ["jni-bridge"] }
