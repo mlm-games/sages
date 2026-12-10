@@ -2019,6 +2019,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             Icon(Symbols::push_pin).color(th.primary),
             Text(l10n::text("pinned_messages"))
                 .size(th.typography.title_medium)
+                .font_weight(FontWeight::BOLD)
                 .modifier(Modifier::new().weight(1.0)),
             Text(pins.len().to_string())
                 .size(th.typography.label_medium)
