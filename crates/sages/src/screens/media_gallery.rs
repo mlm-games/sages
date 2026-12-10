@@ -403,7 +403,11 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         let _ = share_store.commands.send(Command::DownloadAttachment {
                             key: att.mxc_uri.clone(),
                             attachment: att.clone(),
-                            destination: crate::store::AttachmentDownload::Share,
+                            destination: crate::store::AttachmentDownload::Share(
+                                att.mime
+                                    .clone()
+                                    .unwrap_or_else(|| "application/octet-stream".to_owned()),
+                            ),
                         });
                         shared = true;
                     }
