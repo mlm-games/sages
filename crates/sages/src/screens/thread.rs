@@ -108,7 +108,21 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
 fn thread_toolbar(store: &Rc<Store>, room_name: String) -> View {
     let th = theme();
     let back = store.clone();
-    TopAppBar(
+    let mut title_children = vec![
+        Text(l10n::text("thread"))
+            .size(th.typography.title_medium)
+            .font_weight(repose_core::FontWeight::SEMI_BOLD),
+    ];
+    if !room_name.trim().is_empty() {
+        title_children.push(
+            Text(room_name)
+                .size(th.typography.body_small)
+                .color(th.on_surface_variant)
+                .single_line()
+                .overflow_ellipsize(),
+        );
+    }
+    let bar = TopAppBar(
         Row(Modifier::new()
             .gap(Dp(12.0))
             .align_items(AlignItems::CENTER))
@@ -121,24 +135,25 @@ fn thread_toolbar(store: &Rc<Store>, room_name: String) -> View {
                 .justify_content(JustifyContent::CENTER))
             .child(
                 Icon(Symbols::gesture)
-                    .size(Sp(22.0))
+                    .size(Sp(20.0))
                     .color(th.on_primary_container),
             ),
-            Column(Modifier::new()).child((
-                Text(l10n::text("thread"))
-                    .size(th.typography.title_medium)
-                    .font_weight(repose_core::FontWeight::BOLD),
-                Text(room_name)
-                    .size(th.typography.body_small)
-                    .color(th.on_surface_variant)
-                    .single_line()
-                    .overflow_ellipsize(),
-            )),
+            Column(Modifier::new()).with_children(title_children),
         )),
         None,
         Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
         vec![],
         TopAppBarConfig::default(),
+    );
+    Surface(
+        SurfaceConfig {
+            color: th.surface,
+            content_color: th.on_surface,
+            shadow_elevation: Dp(2.0),
+            shape_radius: Dp::ZERO,
+            ..Default::default()
+        },
+        move || bar,
     )
 }
 
