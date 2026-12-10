@@ -355,7 +355,7 @@ fn paste_clipboard_image(store: &Store) -> bool {
         return false;
     }
     let stamp = web_time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let path = dir.join(format!("paste-{stamp}.png"));

@@ -70,7 +70,7 @@ pub fn account_store_dir(base: &Path, id: &str) -> PathBuf {
 
 pub fn new_account_id() -> String {
     let t = web_time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
     format!("acct_{t}_{}_{}", simple_uuid(), simple_uuid())

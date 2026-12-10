@@ -28,7 +28,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, UNIX_EPOCH},
+    time::Duration,
 };
 use tracing::{trace, warn};
 
@@ -280,7 +280,7 @@ pub(crate) async fn queue_send_attachment(
 
 fn now_ms() -> u64 {
     web_time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .unwrap()
         .as_millis() as u64
 }

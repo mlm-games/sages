@@ -166,7 +166,7 @@ pub struct IncomingCall {
 
 pub fn now_ms() -> u64 {
     web_time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
 }
@@ -3401,7 +3401,7 @@ fn finish_login_account(
         .unwrap_or_default();
     let resolved_hs = core.sdk.homeserver().to_string();
     let now_ms = web_time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
 

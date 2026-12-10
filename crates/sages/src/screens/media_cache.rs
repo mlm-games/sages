@@ -1014,7 +1014,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     let media_for_older = media.clone();
     let older = older_days.get();
     let now = web_time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0);
     let older_uris: Vec<String> = media_for_older

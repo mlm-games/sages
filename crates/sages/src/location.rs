@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::Duration;
 
 use rlobkit_location::{
     LocationData, LocationError, LocationObserver, LocationSource, completion_of, location_source,
@@ -64,7 +64,7 @@ pub struct LocationCoordinator {
 
 fn now_ms() -> u64 {
     web_time::SystemTime::now()
-        .duration_since(UNIX_EPOCH)
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0)
 }
