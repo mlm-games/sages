@@ -1182,9 +1182,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .attachment_busy
                     .set(Some(format!("{file_name} ({}/{})", index + 1, total)));
                 store.attachment_progress.set(progress);
-                store.attachment_txn.set(
-                    (!txn_id.is_empty()).then_some((room_id.clone(), txn_id.clone())),
-                );
+                store
+                    .attachment_txn
+                    .set((!txn_id.is_empty()).then_some((room_id.clone(), txn_id.clone())));
                 store.attachment_stage.set(if progress >= 1.0 {
                     crate::store::AttachmentStage::Sending
                 } else if sent == 0 {

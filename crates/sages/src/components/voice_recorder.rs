@@ -447,8 +447,7 @@ impl Capture {
                     if length != 0 {
                         samples.peaks.push((power / length as f32).sqrt().min(1.0));
                     }
-                    if last_frame.elapsed() >= Duration::from_millis(75)
-                        || samples.pcm.len() == cap
+                    if last_frame.elapsed() >= Duration::from_millis(75) || samples.pcm.len() == cap
                     {
                         last_frame = Instant::now();
                         repose_platform::wake_event_loop();

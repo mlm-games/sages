@@ -325,9 +325,7 @@ pub(crate) async fn drive_timeline(
         for diff in diffs {
             let insert_neighbors = match &diff {
                 VectorDiff::Insert { index, .. } => Some((
-                    index
-                        .checked_sub(1)
-                        .and_then(|i| item_ids.get(i).cloned()),
+                    index.checked_sub(1).and_then(|i| item_ids.get(i).cloned()),
                     item_ids.get(*index).cloned(),
                 )),
                 _ => None,
@@ -411,18 +409,17 @@ pub(crate) async fn drive_timeline(
 
                 other => {
                     if let Some(mapped) = map_vec_diff(other, room_id, &tl, me) {
-                        let mapped =
-                            match (mapped, &insert_neighbors) {
-                                (
-                                    TimelineDiffKind::UpsertByItemId { value, .. },
-                                    Some((predecessor_item_id, successor_item_id)),
-                                ) => TimelineDiffKind::InsertNear {
-                                    predecessor_item_id: predecessor_item_id.clone(),
-                                    successor_item_id: successor_item_id.clone(),
-                                    value,
-                                },
-                                (mapped, _) => mapped,
-                            };
+                        let mapped = match (mapped, &insert_neighbors) {
+                            (
+                                TimelineDiffKind::UpsertByItemId { value, .. },
+                                Some((predecessor_item_id, successor_item_id)),
+                            ) => TimelineDiffKind::InsertNear {
+                                predecessor_item_id: predecessor_item_id.clone(),
+                                successor_item_id: successor_item_id.clone(),
+                                value,
+                            },
+                            (mapped, _) => mapped,
+                        };
                         safe_call(|| obs.on_diff(mapped));
                     }
                 }

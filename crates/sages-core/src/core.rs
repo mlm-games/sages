@@ -1014,9 +1014,7 @@ impl CoreClient {
     pub async fn finish_authenticated_setup_common(&self) {
         let sdk = self.sdk.clone();
         let _ = crate::task_spawn::spawn_detached(async move {
-            sdk.encryption()
-                .wait_for_e2ee_initialization_tasks()
-                .await;
+            sdk.encryption().wait_for_e2ee_initialization_tasks().await;
             tracing::info!("e2ee initialization tasks finished");
         });
 
@@ -1781,8 +1779,7 @@ impl CoreClient {
         let _ = timeline.paginate_forwards(30).await;
         let mut items = timeline.subscribe().await.0;
         let mut stable = 0;
-        let deadline =
-            std::time::Instant::now() + std::time::Duration::from_secs(4);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
         while items.len() < 61 && std::time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             let snapshot = timeline.subscribe().await.0;
@@ -3038,7 +3035,7 @@ impl CoreClient {
         lang: String,
         profile_tag: Option<String>,
     ) -> Result<(), FfiError> {
-        use matrix_sdk::ruma::api::client::push::{PusherInit, PusherIds, PusherKind};
+        use matrix_sdk::ruma::api::client::push::{PusherIds, PusherInit, PusherKind};
         use matrix_sdk::ruma::push::{HttpPusherData, PushFormat};
         async fn resolve_push_gateway(endpoint: &str) -> String {
             const DEFAULT_GATEWAY: &str =

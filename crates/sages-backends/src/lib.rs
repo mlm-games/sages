@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use sages_matrix::MatrixFactory;
 #[cfg(feature = "irc")]
 use sages_irc::IrcFactory;
+use sages_matrix::MatrixFactory;
 #[cfg(feature = "nostr")]
 use sages_nostr::NostrFactory;
 use sages_protocol::{BackendFactory, ProtocolError, ProtocolKind};

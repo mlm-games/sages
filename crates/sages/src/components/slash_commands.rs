@@ -693,8 +693,7 @@ pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>)
                 }
                 SlashAction::Rainbow { message, send_type } => {
                     let formatted = rainbow_html(&message);
-                    if !send_typed(store, room, message, Some(formatted), send_type, None, None)
-                    {
+                    if !send_typed(store, room, message, Some(formatted), send_type, None, None) {
                         return true;
                     }
                 }

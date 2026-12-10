@@ -36,9 +36,7 @@ pub fn desktop_main() {
         move |_sched, _rc| {
             let link_can_open = matches!(store2.nav.get().first(), Some(store::Route::Rooms))
                 && !store2.adding_account.get();
-            if link_can_open
-                && let Some(link) = pending_link2.borrow_mut().take()
-            {
+            if link_can_open && let Some(link) = pending_link2.borrow_mut().take() {
                 log::info!("received desktop Matrix link");
                 let _ = store2.commands.send(store::Command::OpenMatrixLink(link));
             }

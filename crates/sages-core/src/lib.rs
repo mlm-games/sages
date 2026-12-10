@@ -34,7 +34,6 @@ use tracing::{trace, warn};
 
 #[cfg(target_os = "android")]
 mod android_tls;
-pub mod task_spawn;
 mod auto_download;
 mod core;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -46,6 +45,7 @@ mod observe;
 mod platform;
 pub mod qr_login;
 mod sections;
+pub mod task_spawn;
 mod types;
 mod verification_flow;
 pub use verification_flow::{EmojiEntry, VerifEvent};
@@ -1105,8 +1105,15 @@ fn rtc_ring_and_expiry(raw_json: &Option<String>, ts: u64) -> (bool, Option<u64>
     let ring = content.get("notification_type").and_then(|t| t.as_str()) == Some("ring");
     let expires_at_ms = (|| {
         let lifetime = content.get("lifetime")?.as_u64()?;
-        let sender_ts = content.get("sender_ts").and_then(|v| v.as_u64()).unwrap_or(ts);
-        let start = if sender_ts.abs_diff(ts) > 20_000 { ts } else { sender_ts };
+        let sender_ts = content
+            .get("sender_ts")
+            .and_then(|v| v.as_u64())
+            .unwrap_or(ts);
+        let start = if sender_ts.abs_diff(ts) > 20_000 {
+            ts
+        } else {
+            sender_ts
+        };
         Some(start.saturating_add(lifetime))
     })();
     (ring, expires_at_ms)

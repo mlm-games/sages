@@ -441,10 +441,7 @@ fn composer_suggestions(
             if store.editing.get().is_none() && store.scheduled_edit.get().is_none() {
                 if in_thread {
                     if let Some(root) = store.thread_root_id.get() {
-                        store.save_room_draft(
-                            &crate::store::thread_draft_key(&room, &root),
-                            &text,
-                        );
+                        store.save_room_draft(&crate::store::thread_draft_key(&room, &root), &text);
                     }
                 } else {
                     store.save_room_draft(&room, &text);
@@ -681,8 +678,7 @@ pub fn attachment_sheet(
     ];
     if attach_state.is_visible()
         && store.editing.get().is_none()
-        && clipawl::blocking::mime_types()
-            .is_ok_and(|types| types.iter().any(|t| t == "image/png"))
+        && clipawl::blocking::mime_types().is_ok_and(|types| types.iter().any(|t| t == "image/png"))
     {
         let (paste_store, paste_sheet) = (store.clone(), attach_state.clone());
         attachment_actions.push(picker_option(
@@ -922,14 +918,12 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let last_typing = remember_with_key(format!("composer:typing:{room_id}"), || {
         Cell::new(None::<Instant>)
     });
-    let typing_seen = remember_with_key(
-        format!("composer:typing-seen:{room_id}"),
-        || std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>)),
-    );
-    let typing_watchdog = remember_with_key(
-        format!("composer:typing-watchdog:{room_id}"),
-        || std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
-    );
+    let typing_seen = remember_with_key(format!("composer:typing-seen:{room_id}"), || {
+        std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>))
+    });
+    let typing_watchdog = remember_with_key(format!("composer:typing-watchdog:{room_id}"), || {
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
+    });
     let send_typing = {
         let (store, room) = (store.clone(), room_id.clone());
         move |typing: bool| {
@@ -960,11 +954,10 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                                 Some(at) if at.elapsed() < Duration::from_secs(4) => continue,
                                 Some(_) => {
                                     *seen.lock().unwrap() = None;
-                                    let _ =
-                                        sender.send(crate::store::Command::SetTyping {
-                                            room_id: last_room,
-                                            typing: false,
-                                        });
+                                    let _ = sender.send(crate::store::Command::SetTyping {
+                                        room_id: last_room,
+                                        typing: false,
+                                    });
                                     break;
                                 }
                                 None => break,
@@ -1104,9 +1097,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             submit();
             return true;
         }
-        if !modified
-            && let Some((start, end, suggestion)) = shortcut_first.borrow_mut().take()
-        {
+        if !modified && let Some((start, end, suggestion)) = shortcut_first.borrow_mut().take() {
             let mut state = shortcut_input.borrow_mut();
             if end <= state.text.len()
                 && state.text.is_char_boundary(start)
@@ -1117,9 +1108,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                 let text = state.text.clone();
                 drop(state);
                 edit_store.message_text.set(text.clone());
-                if edit_store.editing.get().is_none()
-                    && edit_store.scheduled_edit.get().is_none()
-                {
+                if edit_store.editing.get().is_none() && edit_store.scheduled_edit.get().is_none() {
                     let draft_key = match &shortcut_thread_root {
                         Some(root) => crate::store::thread_draft_key(&shortcut_room, root),
                         None => shortcut_room.clone(),
@@ -1174,9 +1163,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         input,
         move |value| {
             send_typing(!value.trim().is_empty());
-            if text_store.editing.get().is_none()
-                && text_store.scheduled_edit.get().is_none()
-            {
+            if text_store.editing.get().is_none() && text_store.scheduled_edit.get().is_none() {
                 text_store.save_room_draft(&draft_room, &value);
             }
             text_store.message_text.set(value);

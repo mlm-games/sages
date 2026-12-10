@@ -31,6 +31,7 @@ use irc::client::prelude::{
 };
 use irc::proto::{BatchSubCommand, CapSubCommand};
 use isupport::Isupport;
+use metadata::MetadataStore;
 use sages_protocol::{
     Account, BackendEvent, BackendFactory, BackendRef, Capabilities, Chat as NeutralChat,
     ChatBackend, ChatKind, Credentials, Device, EventStream, LoginOptions, MediaRef,
@@ -38,7 +39,6 @@ use sages_protocol::{
     ProtocolError, ProtocolKind, Reaction as NeutralReaction, Recipients, SearchChats, SendMessage,
     Session, Status, TimelineDiff, TrustState, impl_backend_any,
 };
-use metadata::MetadataStore;
 use sasl::ScramClient;
 use tokio::sync::broadcast;
 

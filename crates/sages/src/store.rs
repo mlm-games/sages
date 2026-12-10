@@ -1580,7 +1580,9 @@ impl Store {
             active_room_name: signal(String::new()),
             unread_retention_epoch: signal(0),
             message_text: signal(String::new()),
-            room_drafts: RefCell::new(serde_json::from_str(&settings.room_drafts_json).unwrap_or_default()),
+            room_drafts: RefCell::new(
+                serde_json::from_str(&settings.room_drafts_json).unwrap_or_default(),
+            ),
             room_drafts_saved_at: std::cell::Cell::new(None),
             composer_backup: RefCell::new(String::new()),
             scheduled_edit: signal(None),
@@ -3802,8 +3804,7 @@ async fn background(
     let mut session: Option<(String, Arc<CoreClient>)> = restored.map(|(id, core, _)| (id, core));
     let mut thread_task: Option<DetachedHandle> = None;
     let mut room_observers_task: Option<DetachedHandle> = None;
-    let mut timeline_tasks: Option<(DetachedHandle, DetachedHandle)> =
-        None;
+    let mut timeline_tasks: Option<(DetachedHandle, DetachedHandle)> = None;
     let mut qr_session: Option<(String, QrLoginSession)> = None;
     let mut voice_control: Option<VoiceControl> = None;
     let mut location_coordinator: Option<Arc<crate::location::LocationCoordinator>> = None;
@@ -4186,11 +4187,9 @@ async fn background(
                                                     QrLoginEvent::Scanned => {
                                                         let _ = tx2.send(Event::QrScanned);
                                                     }
-                                                    QrLoginEvent::WaitingForToken {
-                                                        user_code,
-                                                    } => {
-                                                        let _ = tx2
-                                                            .send(Event::QrWaitingForToken {
+                                                    QrLoginEvent::WaitingForToken { user_code } => {
+                                                        let _ =
+                                                            tx2.send(Event::QrWaitingForToken {
                                                                 user_code,
                                                             });
                                                     }
@@ -4206,19 +4205,20 @@ async fn background(
                                                             &tx2,
                                                             &session_generation_qr,
                                                         );
-                                                        let _ = cmd_tx_qr.send(
-                                                            Command::SessionReady {
+                                                        let _ =
+                                                            cmd_tx_qr.send(Command::SessionReady {
                                                                 id: account_id2.clone(),
                                                                 core,
                                                                 guard,
-                                                            },
-                                                        );
+                                                            });
                                                     }
                                                     QrLoginEvent::Error { message } => {
                                                         let _ = tx2.send(Event::QrFailed(message));
                                                     }
                                                 },
-                                                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                                                Err(
+                                                    crossbeam_channel::TryRecvError::Disconnected,
+                                                ) => {
                                                     break;
                                                 }
                                                 Err(crossbeam_channel::TryRecvError::Empty) => {

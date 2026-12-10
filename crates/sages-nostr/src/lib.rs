@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use async_stream::stream;
 use async_trait::async_trait;
+use nostr::prelude::*;
+use nostr_sdk::prelude::Client;
 use sages_protocol::{
     Account, BackendEvent, BackendFactory, BackendRef, Capabilities, Chat as NeutralChat,
     ChatBackend, ChatKind, Credentials, EventStream, LoginOptions, MediaRef,
@@ -17,8 +19,6 @@ use sages_protocol::{
     ProtocolError, ProtocolKind, Reaction as NeutralReaction, SendMessage, Session, Status,
     TrustState, impl_backend_any,
 };
-use nostr::prelude::*;
-use nostr_sdk::prelude::Client;
 use tokio::sync::RwLock;
 
 use dm::{DecryptedDm, EncryptionScheme};
