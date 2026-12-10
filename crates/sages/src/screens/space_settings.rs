@@ -136,6 +136,14 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         .unwrap_or_default();
     let mode = members_and_mode.as_ref().and_then(|data| data.1.as_ref());
     let mut items = Vec::new();
+    if busy || data.pending() || children_request.pending() {
+        items.push(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(pad_hv(Dp(16.0), Dp::ZERO)))
+            .child(WavyProgressIndicator(None, Default::default())),
+        );
+    }
     if let Some(profile) = profile {
         let picture = avatar(
             &store,
@@ -145,6 +153,31 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             theme().primary_container,
             theme().on_primary_container,
         );
+        let picture = if edit_photo {
+            let store = store.clone();
+            let room = space_id.clone();
+            let action = mutation.clone();
+            ZStack(Modifier::new().size(Dp(48.0), Dp(48.0))).child((
+                picture,
+                Box(Modifier::new()
+                    .absolute()
+                    .offset_right(Dp::ZERO)
+                    .offset_bottom(Dp::ZERO)
+                    .size(Dp(20.0), Dp(20.0))
+                    .clip_rounded(Dp(10.0))
+                    .background(theme().primary)
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER)
+                    .on_click(move || pick_avatar(store.clone(), action.clone(), room.clone())))
+                .child(
+                    Icon(Symbols::photo_camera)
+                        .size(Sp(12.0))
+                        .color(theme().on_primary),
+                ),
+            ))
+        } else {
+            picture
+        };
         let name = profile.name.clone();
         let members = l10n::text_with("members", &[&profile.member_count.to_string()]);
         items.push(Surface(
@@ -180,7 +213,13 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 .modifier(Modifier::new().padding(Dp(16.0))),
         );
     }
-    items.push(section("actions"));
+    items.push(
+        Text(l10n::text("actions"))
+            .size(theme().typography.title_small)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .color(theme().primary)
+            .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
+    );
     if let Some(profile) = profile.filter(|_| edit_name || edit_topic || manage) {
         let open = open.clone();
         let fields = (name.clone(), topic.clone(), alias.clone());
@@ -887,6 +926,35 @@ fn join_rule_label(rule: RoomJoinRule, long: bool) -> String {
         (RoomJoinRule::KnockRestricted, _) => "ask_to_join_with_space_members",
     };
     l10n::text(key)
+}
+
+fn pick_avatar(store: Rc<Store>, request: Rc<Request<bool>>, room: String) {
+    crate::platform::pick_file(
+        "Images".into(),
+        &["png", "jpg", "jpeg", "webp", "gif"],
+        move |path| {
+            let mime = match path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or_default()
+                .to_ascii_lowercase()
+                .as_str()
+            {
+                "jpg" | "jpeg" => "image/jpeg",
+                "webp" => "image/webp",
+                "gif" => "image/gif",
+                _ => "image/png",
+            };
+            request.start(&store, move |core| async move {
+                let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
+                    .await
+                    .map_err(|error| FfiError::Msg(error.to_string()))?
+                    .map_err(FfiError::from)?;
+                core.set_room_avatar(room, bytes, mime.to_owned()).await?;
+                Ok(false)
+            });
+        },
+    );
 }
 
 fn row(
