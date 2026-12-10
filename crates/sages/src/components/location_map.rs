@@ -976,7 +976,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                             .align_items(AlignItems::CENTER)
                             .gap(theme::spacing::SM))
                         .child((
-                            Icon(Symbols::close).size(Sp(24.0)),
+                            Icon(Symbols::stop_filled).size(Sp(24.0)),
                             Text(l10n::text("live_location_stop_sharing")),
                         ))
                     },
