@@ -779,6 +779,16 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::PushReceived => {
                 let _ = store.commands.send(Command::RefreshSync);
             }
+            Event::PushPayload(raw) => {
+                store.record_push_history(
+                    if cfg!(target_os = "android") {
+                        "Android"
+                    } else {
+                        "Desktop"
+                    },
+                    &raw,
+                );
+            }
             Event::PushEndpointReceived(endpoint) => {
                 dispatch_register_pusher(&store, &endpoint);
             }

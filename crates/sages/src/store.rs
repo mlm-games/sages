@@ -417,6 +417,7 @@ pub enum Command {
     RequestRecordAudioPermission,
     SetScreenSecurity(bool),
     PushReceived,
+    PushPayload(String),
     PushEndpointReceived(String),
     RegisterPusher {
         endpoint: String,
@@ -773,6 +774,7 @@ pub enum Event {
     RecordAudioPermissionReady(bool),
     ScreenSecurityChanged(bool),
     PushReceived,
+    PushPayload(String),
     PushEndpointReceived(String),
     PinnedReady {
         room_id: String,
@@ -1144,6 +1146,113 @@ pub struct Bookmark {
     pub added_at_ms: u64,
 }
 
+#[derive(Clone, Debug)]
+pub struct PushHistoryEntry {
+    pub id: u64,
+    pub timestamp_ms: u64,
+    pub platform: String,
+    pub raw: String,
+    pub summary: String,
+}
+
+fn push_prim_str(value: &serde_json::Value) -> String {
+    match value {
+        serde_json::Value::String(s) => s.clone(),
+        serde_json::Value::Number(n) => n.to_string(),
+        serde_json::Value::Bool(b) => b.to_string(),
+        serde_json::Value::Null => "null".to_owned(),
+        _ => String::new(),
+    }
+}
+
+fn push_prim_int(value: &serde_json::Value) -> Option<i64> {
+    push_prim_str(value).parse::<i64>().ok()
+}
+
+fn summarize_push_payload(raw: &str) -> String {
+    #[derive(PartialEq)]
+    enum Parsed {
+        Event(String, String),
+        Counts(Option<String>, Option<i64>, Option<i64>, bool),
+    }
+    if raw.trim().is_empty() {
+        return "unparsed payload".to_owned();
+    }
+    let parsed: Vec<Parsed> = (|| {
+        let root = serde_json::from_str::<serde_json::Value>(raw).ok()?;
+        let obj = root.as_object()?;
+        if let Some(notif) = obj.get("notification").and_then(|v| v.as_object()) {
+            let eid = notif.get("event_id").map(push_prim_str).unwrap_or_default();
+            let rid = notif.get("room_id").map(push_prim_str).unwrap_or_default();
+            if !eid.is_empty() && !rid.is_empty() {
+                return Some(vec![Parsed::Event(rid, eid)]);
+            }
+            if eid.is_empty() {
+                let counts = notif.get("counts").and_then(|v| v.as_object());
+                let unread = counts.and_then(|c| c.get("unread")).and_then(push_prim_int);
+                let mentions = counts
+                    .and_then(|c| c.get("mentions"))
+                    .and_then(push_prim_int);
+                let room = if rid.is_empty() { None } else { Some(rid) };
+                return Some(vec![Parsed::Counts(
+                    room,
+                    unread,
+                    mentions,
+                    counts.is_some(),
+                )]);
+            }
+        }
+        let mut results: Vec<Parsed> = Vec::new();
+        if obj.contains_key("event_id") && obj.contains_key("room_id") {
+            let eid = obj.get("event_id").map(push_prim_str).unwrap_or_default();
+            let rid = obj.get("room_id").map(push_prim_str).unwrap_or_default();
+            if !eid.is_empty() && !rid.is_empty() {
+                results.push(Parsed::Event(rid, eid));
+            }
+        }
+        for key in ["events", "notifications"] {
+            if let Some(arr) = obj.get(key).and_then(|v| v.as_array()) {
+                for item in arr {
+                    let Some(item) = item.as_object() else {
+                        continue;
+                    };
+                    let eid = item.get("event_id").map(push_prim_str).unwrap_or_default();
+                    let rid = item.get("room_id").map(push_prim_str).unwrap_or_default();
+                    if !eid.is_empty() && !rid.is_empty() {
+                        results.push(Parsed::Event(rid, eid));
+                    }
+                }
+            }
+        }
+        let mut deduped: Vec<Parsed> = Vec::new();
+        for result in results {
+            if !deduped.contains(&result) {
+                deduped.push(result);
+            }
+        }
+        Some(deduped)
+    })()
+    .unwrap_or_default();
+    let summary = parsed
+        .iter()
+        .map(|entry| match entry {
+            Parsed::Event(rid, eid) => format!("event {eid} in {rid}"),
+            Parsed::Counts(room, unread, mentions, _) => format!(
+                "counts room={} unread={} mentions={}",
+                room.as_deref().unwrap_or("null"),
+                unread.map_or_else(|| "null".to_owned(), |v| v.to_string()),
+                mentions.map_or_else(|| "null".to_owned(), |v| v.to_string()),
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    if summary.trim().is_empty() {
+        "unparsed payload".to_owned()
+    } else {
+        summary
+    }
+}
+
 #[derive(Serialize, Deserialize, Default)]
 struct BookmarksContent {
     #[serde(default)]
@@ -1486,6 +1595,7 @@ pub struct Store {
     pub search_scoped_room: Signal<Option<String>>,
     pub room_search_open: Signal<bool>,
     pub search_history: Signal<Vec<String>>,
+    pub push_history: Signal<Vec<PushHistoryEntry>>,
     pub search_next_offset: Signal<Option<u32>>,
     pub search_generation: AtomicU64,
     pub attachment_progress: Signal<f32>,
@@ -1534,6 +1644,10 @@ impl Store {
             let push_tx = cmd_tx.clone();
             rlobkit_app_events::push::set_on_push_message(move || {
                 let _ = push_tx.send(Command::PushReceived);
+            });
+            let payload_tx = cmd_tx.clone();
+            rlobkit_app_events::push::set_on_push_payload_message(move |raw| {
+                let _ = payload_tx.send(Command::PushPayload(raw));
             });
             let endpoint_tx = cmd_tx.clone();
             rlobkit_app_events::push::set_on_endpoint(move |endpoint| {
@@ -1720,6 +1834,7 @@ impl Store {
             search_scoped_room: signal(None),
             room_search_open: signal(false),
             search_history: signal(seeded_search_history),
+            push_history: signal(Vec::new()),
             search_next_offset: signal(None),
             search_generation: AtomicU64::new(0),
             attachment_progress: signal(0.0),
@@ -2508,6 +2623,28 @@ impl Store {
         self.update_settings(|settings| {
             settings.search_history_json = encoded;
         });
+    }
+
+    pub fn record_push_history(&self, platform: &str, raw: &str) {
+        let summary = summarize_push_payload(raw);
+        let mut entries = self.push_history.get();
+        let id = entries.first().map(|entry| entry.id + 1).unwrap_or(1);
+        let timestamp_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        entries.insert(
+            0,
+            PushHistoryEntry {
+                id,
+                timestamp_ms,
+                platform: platform.to_owned(),
+                raw: raw.chars().take(4000).collect(),
+                summary,
+            },
+        );
+        entries.truncate(50);
+        self.push_history.set(entries);
     }
 
     pub fn remove_search_history(&self, query: &str) {
@@ -4833,6 +4970,9 @@ async fn background(
             Command::PushReceived => {
                 let _ = tx.send(Event::PushReceived);
             }
+            Command::PushPayload(raw) => {
+                let _ = tx.send(Event::PushPayload(raw));
+            }
             Command::PushEndpointReceived(endpoint) => {
                 let _ = tx.send(Event::PushEndpointReceived(endpoint));
             }
@@ -5591,7 +5731,9 @@ async fn background(
                                 sender,
                                 preview,
                                 timestamp_ms,
-                                added_at_ms: crate::components::format::local_now().timestamp_millis().max(0) as u64,
+                                added_at_ms: crate::components::format::local_now()
+                                    .timestamp_millis()
+                                    .max(0) as u64,
                             }),
                         }
                         match serde_json::to_string(&content) {

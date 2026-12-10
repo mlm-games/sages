@@ -338,6 +338,40 @@ pub fn developer_tools_screen(store: Rc<Store>) -> View {
         })
         .collect();
 
+    let push_history = store.push_history.get();
+    let push_history_rows: Vec<View> = if push_history.is_empty() {
+        vec![ListItem(
+            l10n::text("developer_tools_no_push_history"),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            ListItemConfig::default(),
+        )]
+    } else {
+        push_history
+            .iter()
+            .take(20)
+            .map(|entry| {
+                let raw = entry.raw.clone();
+                ListItem(
+                    format!("{} \u{b7} {}", entry.platform, entry.summary),
+                    Some(entry.raw.chars().take(160).collect()),
+                    None,
+                    None,
+                    None,
+                    Some(Rc::new(move || {
+                        let _ = crate::platform::clipboard_write(&raw);
+                    })),
+                    None,
+                    supporting_small(),
+                )
+            })
+            .collect()
+    };
+
     let sections = vec![
         settings_section(l10n::text("developer_tools_preferences"), preferences_rows),
         settings_section(l10n::text("developer_tools_trace_logs"), trace_rows),
@@ -347,16 +381,7 @@ pub fn developer_tools_screen(store: Rc<Store>) -> View {
         settings_section(l10n::text("developer_tools_push_rules"), push_rule_rows),
         settings_section(
             l10n::text("developer_tools_push_history"),
-            vec![ListItem(
-                l10n::text("developer_tools_no_push_history"),
-                None,
-                None,
-                None,
-                None,
-                None,
-                None,
-                ListItemConfig::default(),
-            )],
+            push_history_rows,
         ),
         settings_section(
             l10n::text("developer_tools_crash"),

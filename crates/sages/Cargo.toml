@@ -185,7 +185,7 @@ ndk-context = "0.1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 nokhwa = { version = "0.10", default-features = false }
 pollster = "1"
-rlobkit-app-events = { version = "0.8.25", features = ["jni-bridge"] }
+rlobkit-app-events = { version = "0.8.26", features = ["jni-bridge"] }
 rlobkit-dialogs = "0.8.21"
 ruma-common = "0.21"
 rustls-platform-verifier = "0.7"
