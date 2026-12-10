@@ -1228,7 +1228,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         RefCell::new(None)
     });
     let mark_candidate = remember_with_key(format!("timeline:mark-candidate:{room_id}"), || {
-        RefCell::new(None::<(String, Instant)>)
+        RefCell::new(None::<(String, web_time::Instant)>)
     });
     let mark_seen_epoch = remember_with_key(format!("timeline:mark-seen-epoch:{room_id}"), || {
         Cell::new(store.unread_retention_epoch.get())

@@ -306,7 +306,7 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
                 submit,
                 ButtonConfig {
                     enabled,
-                    on_long_click: if editing { None } else { Some(open_schedule) },
+                    on_long_click: if editing { None } else { Some(Rc::new(open_schedule) as Rc<dyn Fn()>) },
                     ..Default::default()
                 },
                 move || {
