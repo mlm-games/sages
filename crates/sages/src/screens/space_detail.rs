@@ -443,8 +443,12 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
 
     let target = add_id.get();
     let suggested_now = add_suggested.get();
-    let existing_ids: std::collections::HashSet<String> =
-        children.iter().map(|child| child.room_id.clone()).collect();
+    let existing_ids: std::collections::HashSet<String> = store
+        .space_children
+        .get()
+        .iter()
+        .map(|child| child.room_id.clone())
+        .collect();
     let available: Vec<(String, String)> = store
         .rooms
         .get()
@@ -480,6 +484,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     } else {
         let mut rows: Vec<View> = Vec::new();
         for (room_id, room_name) in &available {
+            let room_id = room_id.clone();
             let picked = add_id.clone();
             let picked_row = add_id.clone();
             let value = room_id.clone();
