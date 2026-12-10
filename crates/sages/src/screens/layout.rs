@@ -324,6 +324,16 @@ pub fn error(message: String, retry: impl Fn() + 'static) -> View {
 }
 
 pub fn form(state: Rc<DialogState>, title: String, body: View, confirm: View) -> View {
+    form_with_icon(state, title, body, confirm, None)
+}
+
+pub fn form_with_icon(
+    state: Rc<DialogState>,
+    title: String,
+    body: View,
+    confirm: View,
+    icon: Option<Symbol>,
+) -> View {
     let cancel = state.clone();
     AlertDialog(
         state,
@@ -339,6 +349,7 @@ pub fn form(state: Rc<DialogState>, title: String, body: View, confirm: View) ->
         AlertDialogConfig {
             modifier: Modifier::new().fill_max_width(),
             max_width: Dp(560.0),
+            icon: icon.map(|s| Icon(s).size(Sp(24.0)).color(theme().on_surface_variant)),
             ..Default::default()
         },
     )

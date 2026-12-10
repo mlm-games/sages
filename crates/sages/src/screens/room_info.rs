@@ -42,7 +42,6 @@ enum Panel {
     Permissions,
     Addresses,
     Invite,
-    EnableEncryption,
     Report,
     Leave,
 }
@@ -104,6 +103,13 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let permissions_tab = remember_with_key(format!("room-info:permissions-tab:{room_id}"), || {
         signal(0usize)
     });
+    let invite_error = remember_with_key(format!("room-info:invite-error:{room_id}"), || {
+        signal(None::<String>)
+    });
+    let encryption_feedback =
+        remember_with_key(format!("room-info:encryption-feedback:{room_id}"), || {
+            signal(false)
+        });
     let panel = remember_with_key(format!("room-info:panel:{room_id}"), || {
         signal(None::<Panel>)
     });
@@ -142,10 +148,25 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 }
             }
             Ok(_) => {
+                if encryption_feedback.get() {
+                    encryption_feedback.set(false);
+                    show_snackbar(l10n::text("encryption_enabled"));
+                }
+                if matches!(panel.get(), Some(Panel::Invite)) {
+                    invite_error.set(None);
+                    dialog.dismiss();
+                }
                 refresh();
                 load_details(&store, &details, room_id.clone(), can_invite);
             }
-            Err(message) => show_snackbar(message),
+            Err(message) => {
+                encryption_feedback.set(false);
+                if matches!(panel.get(), Some(Panel::Invite)) {
+                    invite_error.set(Some(message));
+                } else {
+                    show_snackbar(message);
+                }
+            }
         }
     }
     let data = details.value().and_then(Result::ok);
@@ -609,7 +630,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Default::default(),
             ));
         } else {
-            let open = select.clone();
             security.push(ListItem(
                 l10n::text("encryption"),
                 Some(l10n::text("not_enabled")),
@@ -622,8 +642,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         .modifier(Modifier::new().padding(Dp(8.0))),
                 ),
                 Some({
-                    let open = open.clone();
-                    Rc::new(move || open(Panel::EnableEncryption, String::new()))
+                    let st = store.clone();
+                    let act = action.clone();
+                    let feedback = encryption_feedback.clone();
+                    let room_click = room_id.clone();
+                    Rc::new(move || {
+                        feedback.set(true);
+                        let room = room_click.clone();
+                        perform(&st, &act, move |core| async move {
+                            core.enable_room_encryption(room).await?;
+                            Ok(false)
+                        });
+                    })
                 }),
                 None,
                 Default::default(),
@@ -1369,19 +1399,16 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 let st = store.clone();
                 let act = action.clone();
                 let act_content = action.clone();
-                let dlg = dialog.clone();
                 let (room, user) = (room.clone(), user.clone());
                 let invite_enabled = can_invite && invite_valid && !action.pending();
                 Button(
                     Modifier::new(),
                     move || {
                         let (room, user) = (room.clone(), user.clone());
-                        if perform(&st, &act, move |core| async move {
+                        perform(&st, &act, move |core| async move {
                             core.invite_user(room, user).await?;
                             Ok(false)
-                        }) {
-                            dlg.dismiss();
-                        }
+                        });
                     },
                     ButtonConfig {
                         enabled: invite_enabled,
@@ -1443,12 +1470,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     invite_value.clone(),
                     {
                         let f = input.clone();
-                        move |v| f.set(v)
+                        let err = invite_error.clone();
+                        move |v| {
+                            err.set(None);
+                            f.set(v)
+                        }
                     },
                     OutlinedTextFieldConfig {
                         label: Some(l10n::text("user_id")),
                         placeholder: Some(l10n::text("user_id_placeholder")),
                         single_line: true,
+                        is_error: invite_error.get().is_some(),
+                        supporting_text: invite_error.get(),
                         enabled: !action.pending(),
                         ..Default::default()
                     },
@@ -1508,21 +1541,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 send,
             )
         }
-        Panel::EnableEncryption => {
-            let room = room_id.clone();
-            let enable = submit(
-                "enable",
-                can_manage,
-                Arc::new(move |core| {
-                    let room = room.clone();
-                    Box::pin(async move {
-                        core.enable_room_encryption(room).await?;
-                        Ok(false)
-                    })
-                }),
-            );
-            ("encryption", Text(l10n::text("not_enabled")), enable)
-        }
         Panel::Report => {
             let (room, reason) = (room_id.clone(), input.get().trim().to_owned());
             let report = submit(
@@ -1545,18 +1563,61 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         }
         Panel::Leave => {
             let leave_room = room_id.clone();
-            let leave = submit(
-                "leave",
-                true,
-                Arc::new(move |core| {
-                    let room = leave_room.clone();
-                    Box::pin(async move {
-                        core.leave_room(room).await?;
-                        Ok(true)
-                    })
-                }),
-            );
-            ("leave_room", Text(l10n::text("leave_rooms_warning")), leave)
+            let leave_enabled = !action.pending();
+            let leave = {
+                let st = store.clone();
+                let act_click = action.clone();
+                let act_content = action.clone();
+                let dlg = dialog.clone();
+                let th = theme();
+                Button(
+                    Modifier::new(),
+                    move || {
+                        let room = leave_room.clone();
+                        if perform(&st, &act_click, move |core| async move {
+                            core.leave_room(room).await?;
+                            Ok(true)
+                        }) {
+                            dlg.dismiss();
+                        }
+                    },
+                    ButtonConfig {
+                        enabled: leave_enabled,
+                        colors: Some(ButtonColors {
+                            container_color: th.error,
+                            content_color: th.on_error,
+                            disabled_container_color: th.error,
+                            disabled_content_color: th.on_error,
+                        }),
+                        ..Default::default()
+                    },
+                    move || {
+                        if act_content.pending() {
+                            Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child(
+                                (
+                                    LoadingIndicator(
+                                        None,
+                                        LoadingIndicatorConfig {
+                                            modifier: Modifier::new().size(Dp(16.0), Dp(16.0)),
+                                            ..Default::default()
+                                        },
+                                    ),
+                                    Text(l10n::text("leave")),
+                                ),
+                            )
+                        } else {
+                            Text(l10n::text("leave"))
+                        }
+                    },
+                )
+            };
+            (
+                "leave_room",
+                Text(l10n::text(
+                    "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again",
+                )),
+                leave,
+            )
         }
     };
     let my_level = store
@@ -1574,7 +1635,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             &action,
         )
     } else {
-        form(dialog, l10n::text(title), body, confirm)
+        let panel_icon = match &panel_type {
+            Panel::Invite => Some(Symbols::person_add),
+            Panel::Leave => Some(Symbols::warning),
+            _ => None,
+        };
+        form_with_icon(dialog, l10n::text(title), body, confirm, panel_icon)
     };
     stacked(
         stacked(frame, overlay),
