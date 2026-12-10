@@ -3,7 +3,7 @@ use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
     DialogState, ExtendedFAB, FABConfig, LoadingIndicator, Scaffold, ScaffoldConfig, SheetState,
-    TextButton, TopAppBar, TopAppBarConfig,
+    Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
