@@ -651,7 +651,7 @@ fn devices_tab(
         let st = s.clone();
         let key = enter_value.clone();
         let state = enter_state.clone();
-        button(l10n::text("verify"), !key.trim().is_empty(), move || {
+        button(l10n::text("recover"), !key.trim().is_empty(), move || {
             let st = st.clone();
             let key = key.clone();
             let state = state.clone();
@@ -674,48 +674,59 @@ fn devices_tab(
             || Text(l10n::text("cancel")),
         )
     };
-    let enter_dialog = Dialog(
-        enter_state.clone(),
-        Modifier::new(),
-        DialogProperties {
-            use_platform_default_width: false,
-            ..Default::default()
-        },
-        Surface(
-            SurfaceConfig {
-                color: theme().surface_container_high,
-                shape_radius: Dp(24.0),
-                modifier: Modifier::new().fill_max_width().padding(Dp(20.0)),
+    let enter_body = Column(Modifier::new().fill_max_width().gap(Dp(16.0))).child((
+        Text(l10n::text(
+            "paste_your_recovery_key_to_restore_end_to_end_encryption_and_verify_this_session",
+        ))
+        .size(theme().typography.body_medium)
+        .color(theme().on_surface_variant),
+        OutlinedTextField(
+            Modifier::new()
+                .fill_max_width()
+                .focus_requester(enter_focus.as_ref().clone()),
+            enter_value.clone(),
+            {
+                let v = enter_key.clone();
+                move |x| v.set(x)
+            },
+            OutlinedTextFieldConfig {
+                placeholder: Some(l10n::text("enter_recovery_key")),
+                supporting_text: Some(l10n::text(
+                    "recovery_keys_are_usually_48_characters_in_groups_of_4",
+                )),
+                single_line: false,
+                shape_radius: Some(Dp(12.0)),
                 ..Default::default()
             },
-            move || {
-                Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
-                    Text(l10n::text("enter_recovery_key"))
-                        .size(theme().typography.title_medium)
-                        .font_weight(FontWeight::SEMI_BOLD),
-                    OutlinedTextField(
-                        Modifier::new()
-                            .fill_max_width()
-                            .focus_requester(enter_focus.as_ref().clone()),
-                        enter_value.clone(),
-                        {
-                            let v = enter_key.clone();
-                            move |x| v.set(x)
-                        },
-                        OutlinedTextFieldConfig {
-                            label: Some(l10n::text("recovery_key_hint")),
-                            single_line: true,
-                            ..Default::default()
-                        },
-                    ),
-                    Row(Modifier::new()
-                        .fill_max_width()
-                        .gap(Dp(8.0))
-                        .justify_content(JustifyContent::FLEX_END))
-                    .child((enter_cancel, enter_confirm)),
-                ))
-            },
         ),
+    ));
+    let enter_dialog = AlertDialog(
+        enter_state.clone(),
+        Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+            Box(Modifier::new()
+                .size(Dp(40.0), Dp(40.0))
+                .clip_rounded(Dp(20.0))
+                .background(theme().primary_container)
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(
+                Icon(Symbols::key)
+                    .size(Sp(24.0))
+                    .color(theme().on_primary_container),
+            ),
+            Box(Modifier::new().height(Dp(16.0))),
+            Text(l10n::text("enter_recovery_key"))
+                .size(theme().typography.headline_small)
+                .text_align(TextAlign::Center),
+        )),
+        enter_body,
+        enter_confirm,
+        Some(enter_cancel),
+        AlertDialogConfig {
+            modifier: Modifier::new().fill_max_width(),
+            container_color: theme().surface,
+            ..Default::default()
+        },
     );
     let warning = form(
         recovery_warning.clone(),
