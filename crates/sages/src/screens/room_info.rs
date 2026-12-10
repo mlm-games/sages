@@ -100,6 +100,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         remember_with_key(format!("room-info:permissions-sheet:{room_id}"), || {
             SheetState::new(Dp(480.0)).with_partial_expansion()
         });
+    let report_sheet_state = remember_with_key(format!("room-info:report-sheet:{room_id}"), || {
+        SheetState::new(Dp(480.0))
+    });
+    let report_category = remember_with_key(format!("room-info:report-category:{room_id}"), || {
+        signal(None::<&'static str>)
+    });
     let permissions_tab = remember_with_key(format!("room-info:permissions-tab:{room_id}"), || {
         signal(0usize)
     });
@@ -173,12 +179,20 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let select = {
         let (panel, dialog, input) = (panel.clone(), dialog.clone(), input.clone());
         let sheet = permissions_sheet_state.clone();
+        let report_sheet = report_sheet_state.clone();
+        let report_category = report_category.clone();
         move |next, initial| {
             input.set(initial);
-            let use_sheet = matches!(next, Panel::Permissions);
+            if matches!(next, Panel::Report) {
+                report_category.set(None);
+            }
+            let is_permissions = matches!(next, Panel::Permissions);
+            let is_report = matches!(next, Panel::Report);
             panel.set(Some(next));
-            if use_sheet {
+            if is_permissions {
                 sheet.show();
+            } else if is_report {
+                report_sheet.show();
             } else {
                 dialog.show();
             }
@@ -930,6 +944,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         };
     let no_button = || Box(Modifier::new());
     let is_permissions = matches!(&panel_type, Panel::Permissions);
+    let is_report = matches!(&panel_type, Panel::Report);
     let (title, body, confirm) = match panel_type {
         Panel::Members => {
             let mut entries = Vec::new();
@@ -1541,26 +1556,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 send,
             )
         }
-        Panel::Report => {
-            let (room, reason) = (room_id.clone(), input.get().trim().to_owned());
-            let report = submit(
-                "report",
-                true,
-                Arc::new(move |core| {
-                    let (room, reason) = (room.clone(), reason.clone());
-                    Box::pin(async move {
-                        core.report_room(room, (!reason.is_empty()).then_some(reason))
-                            .await?;
-                        Ok(false)
-                    })
-                }),
-            );
-            (
-                "report_room",
-                field("why_are_you_reporting_this", &input),
-                report,
-            )
-        }
+        Panel::Report => ("report_room", Box(Modifier::new()), no_button()),
         Panel::Leave => {
             let leave_room = room_id.clone();
             let leave_enabled = !action.pending();
@@ -1632,6 +1628,15 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             my_level,
             permissions_sheet_state.clone(),
             permissions_tab.clone(),
+            &action,
+        )
+    } else if is_report {
+        report_sheet(
+            &store,
+            &room_id,
+            report_sheet_state.clone(),
+            &input,
+            &report_category,
             &action,
         )
     } else {
@@ -2136,6 +2141,146 @@ fn permissions_sheet(
             ),
         )),
     );
+    ModalBottomSheet(sheet, Modifier::new(), content, Default::default())
+}
+
+fn report_sheet(
+    store: &Rc<Store>,
+    room_id: &str,
+    sheet: Rc<SheetState>,
+    reason: &Rc<Signal<String>>,
+    category: &Rc<Signal<Option<&'static str>>>,
+    action: &Rc<Request<bool>>,
+) -> View {
+    let th = theme();
+    let selected = category.get();
+    let categories: [(&'static str, &str); 4] = [
+        ("spam", "spam"),
+        ("abuse", "abuse"),
+        ("illegal", "illegal_content"),
+        ("other", "other"),
+    ];
+    let mut chips = Vec::new();
+    for (value, label_key) in categories {
+        let is_selected = selected == Some(value);
+        let pick = category.clone();
+        chips.push(FilterChip(
+            is_selected,
+            move || pick.set(Some(value)),
+            Text(l10n::text(label_key)),
+            is_selected.then(|| Icon(Symbols::check).size(Sp(18.0))),
+            None,
+            ChipConfig::default(),
+        ));
+    }
+    let header_icon = Box(Modifier::new()
+        .size(Dp(40.0), Dp(40.0))
+        .clip_rounded(theme().shapes.medium)
+        .background(th.error_container)
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .child(
+        Icon(Symbols::warning)
+            .size(Sp(20.0))
+            .color(th.on_error_container),
+    );
+    let submit_store = store.clone();
+    let submit_action = action.clone();
+    let submit_sheet = sheet.clone();
+    let submit_room = room_id.to_owned();
+    let submit_reason = reason.clone();
+    let submit_category = category.clone();
+    let cancel = sheet.clone();
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(pad_hv(crate::theme::spacing::LG, Dp::ZERO)),
+    )
+    .child((Column(Modifier::new().fill_max_width()).child((
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .gap(crate::theme::spacing::SM))
+        .child((
+            header_icon,
+            Text(l10n::text("report_room")).size(th.typography.title_large),
+        )),
+        Box(Modifier::new().height(crate::theme::spacing::SM)),
+        Text(l10n::text("report_this_room_to_the_server_administrators"))
+            .size(th.typography.body_medium)
+            .color(th.on_surface_variant),
+        Box(Modifier::new().height(crate::theme::spacing::LG)),
+        Text(l10n::text("category"))
+            .size(th.typography.label_large)
+            .color(th.on_surface),
+        Box(Modifier::new().height(crate::theme::spacing::SM)),
+        HorizontalScrollArea(
+            Modifier::new().fill_max_width().height(Dp(48.0)),
+            remember_with_key(
+                "room-info:report-categories",
+                repose_core::scroll::HorizontalScrollState::new,
+            ),
+            Row(Modifier::new().gap(crate::theme::spacing::SM)).with_children(chips),
+        ),
+        Box(Modifier::new().height(crate::theme::spacing::LG)),
+        OutlinedTextField(
+            Modifier::new().fill_max_width(),
+            reason.get(),
+            {
+                let r = reason.clone();
+                move |v| r.set(v)
+            },
+            OutlinedTextFieldConfig {
+                label: Some(l10n::text("additional_details_optional")),
+                single_line: false,
+                shape_radius: Some(theme().shapes.medium),
+                enabled: !action.pending(),
+                ..Default::default()
+            },
+        ),
+        Box(Modifier::new().height(crate::theme::spacing::LG)),
+        Row(Modifier::new()
+            .fill_max_width()
+            .gap(crate::theme::spacing::SM)
+            .justify_content(JustifyContent::FLEX_END)
+            .align_items(AlignItems::CENTER))
+        .child((
+            OutlinedButton(
+                Modifier::new(),
+                move || cancel.dismiss(),
+                ButtonConfig::default(),
+                || Text(l10n::text("cancel")),
+            ),
+            Button(
+                Modifier::new(),
+                move || {
+                    let Some(selected) = submit_category.get() else {
+                        return;
+                    };
+                    let full = format!("[{selected}] {}", submit_reason.get());
+                    let room = submit_room.clone();
+                    if perform(&submit_store, &submit_action, move |core| async move {
+                        core.report_room(room, Some(full)).await?;
+                        Ok(false)
+                    }) {
+                        submit_sheet.dismiss();
+                    }
+                },
+                ButtonConfig {
+                    enabled: selected.is_some() && !action.pending(),
+                    colors: Some(ButtonColors {
+                        container_color: th.error,
+                        content_color: th.on_error,
+                        disabled_container_color: th.on_surface.with_alpha_f32(0.12),
+                        disabled_content_color: th.on_surface.with_alpha_f32(0.38),
+                    }),
+                    ..Default::default()
+                },
+                || Text(l10n::text("report")),
+            ),
+        )),
+        Box(Modifier::new().height(crate::theme::spacing::XL)),
+    )),));
     ModalBottomSheet(sheet, Modifier::new(), content, Default::default())
 }
 
