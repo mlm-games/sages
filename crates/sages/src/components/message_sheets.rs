@@ -664,6 +664,15 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             });
             actions.push(plain_action_item(icon, label, th.on_surface, wrapped));
         };
+        let mut add_tinted_action =
+            |icon: repose_material::Symbol, label: String, color: Color, act: Rc<dyn Fn()>| {
+                let dismiss = dismiss.clone();
+                let wrapped: Rc<dyn Fn()> = Rc::new(move || {
+                    dismiss();
+                    act();
+                });
+                actions.push(plain_action_item(icon, label, color, wrapped));
+            };
 
         if is_mine && event.send_state == Some(SendState::Failed) {
             if let Some(txn_id) = event.txn_id.clone().filter(|t| !t.is_empty()) {
@@ -901,13 +910,11 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         let bpreview = format::display_preview_compact(&event);
                         let bts = event.timestamp_ms;
                         let b_store = bookmark_store.clone();
-                        let dismiss = dismiss.clone();
-                        actions.push(plain_action_item(
+                        add_tinted_action(
                             Symbols::bookmark,
                             label,
                             if already { th.primary } else { th.on_surface },
                             Rc::new(move || {
-                                dismiss();
                                 let _ = b_store.commands.send(Command::ToggleBookmark {
                                     room_id: brid.clone(),
                                     room_name: brname.clone(),
@@ -917,7 +924,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                     timestamp_ms: bts,
                                 });
                             }),
-                        ));
+                        );
                     }
                 }
                 "MarkRead" if !event_id.is_empty() => {
