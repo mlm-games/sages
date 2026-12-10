@@ -303,7 +303,12 @@ fn set_android_bar_icons(dark: bool) {
     });
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_family = "wasm")]
+pub fn system_is_dark() -> bool {
+    true
+}
+
+#[cfg(not(any(target_os = "android", target_family = "wasm")))]
 pub fn system_is_dark() -> bool {
     fn out_is_dark(cmd: &mut std::process::Command) -> Option<bool> {
         let out = cmd.output().ok()?;

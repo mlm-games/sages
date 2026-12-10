@@ -946,10 +946,13 @@ fn pick_avatar(store: Rc<Store>, request: Rc<Request<bool>>, room: String) {
                 _ => "image/png",
             };
             request.start(&store, move |core| async move {
+                #[cfg(not(target_family = "wasm"))]
                 let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
                     .await
                     .map_err(|error| FfiError::Msg(error.to_string()))?
                     .map_err(FfiError::from)?;
+                #[cfg(target_family = "wasm")]
+                let bytes = std::fs::read(&path).map_err(FfiError::from)?;
                 core.set_room_avatar(room, bytes, mime.to_owned()).await?;
                 Ok(false)
             });

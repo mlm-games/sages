@@ -322,9 +322,13 @@ impl ChatBackend for MatrixBackend {
             let mut events: HashMap<String, HashSet<String>> = HashMap::new();
             let mut signatures: HashMap<String, String> = HashMap::new();
             let mut connected = false;
-            let mut ticker = tokio::time::interval(Duration::from_millis(300));
+            let mut first_tick = true;
             loop {
-                ticker.tick().await;
+                if first_tick {
+                    first_tick = false;
+                } else {
+                    sages_core::task_spawn::sleep_ms(300).await;
+                }
                 let now_connected = core.is_logged_in();
                 if now_connected != connected {
                     connected = now_connected;

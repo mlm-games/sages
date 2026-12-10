@@ -41,10 +41,7 @@ impl<F: Future<Output = ()>> Future for CancelGuard<F> {
         }
         match self.fut.as_mut().poll(cx) {
             Poll::Ready(()) => Poll::Ready(()),
-            Poll::Pending => {
-                cx.waker().wake_by_ref();
-                Poll::Pending
-            }
+            Poll::Pending => Poll::Pending,
         }
     }
 }
@@ -90,4 +87,8 @@ where
         finished,
         cancelled,
     }
+}
+
+pub async fn sleep_ms(ms: u64) {
+    matrix_sdk::sleep::sleep(std::time::Duration::from_millis(ms)).await;
 }

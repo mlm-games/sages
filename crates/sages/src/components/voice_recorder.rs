@@ -500,7 +500,10 @@ impl Recorder {
 }
 
 impl Capture {
+    #[allow(unreachable_code)]
     fn start() -> Result<Self, String> {
+        #[cfg(target_family = "wasm")]
+        return Err("Voice recording is not available on the web.".to_owned());
         let device = cpal::default_host()
             .default_input_device()
             .ok_or_else(|| "No audio input available".to_owned())?;

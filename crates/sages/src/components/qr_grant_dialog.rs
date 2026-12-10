@@ -207,15 +207,18 @@ impl GrantDialog {
 }
 
 async fn start_grant(core: std::sync::Arc<CoreClient>, path: PathBuf) -> Result<Grant, FfiError> {
+    #[cfg(not(target_family = "wasm"))]
     let qr = tokio::task::spawn_blocking(move || decode_grant_image(&path))
         .await
         .map_err(|error| FfiError::Msg(error.to_string()))??;
+    #[cfg(target_family = "wasm")]
+    let qr = decode_grant_image(&path)?;
     let (events_tx, events_rx) = crossbeam_channel::unbounded();
     let (updates_tx, updates) = crossbeam_channel::unbounded();
     let (confirm, mut confirmations) = tokio::sync::mpsc::unbounded_channel();
     let session = QrGrantSession::start(core, qr, events_tx)?;
     crate::store::spawn_detached(async move {
-        let mut poll = tokio::time::interval(Duration::from_millis(50));
+
         loop {
             tokio::select! {
                 choice = confirmations.recv() => {
@@ -226,7 +229,7 @@ async fn start_grant(core: std::sync::Arc<CoreClient>, path: PathBuf) -> Result<
                         break;
                     }
                 }
-                _ = poll.tick() => {
+                _ = matrix_sdk::sleep::sleep(Duration::from_millis(50)) => {
                     let mut done = false;
                     for event in events_rx.try_iter() {
                         done = matches!(event, QrGrantEvent::Done | QrGrantEvent::Error { .. });
