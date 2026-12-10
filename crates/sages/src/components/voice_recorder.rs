@@ -282,7 +282,7 @@ impl Recorder {
                 Symbols::play_arrow
             },
             if playing { "pause" } else { "play" },
-            theme().primary,
+            theme().on_primary,
             !busy,
             move || {
                 let mut playback = playback.playback.borrow_mut();
@@ -332,35 +332,60 @@ impl Recorder {
         };
         let retry = self.clone();
         let cancel = self.clone();
-        let body = Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
-            Text(time(recording.duration_ms())).size(theme().typography.body_small),
+        let playback_for_seek = self.clone();
+        let duration_ms = recording.duration_ms();
+        let play_button = Box(Modifier::new()
+            .size(Dp(48.0), Dp(48.0))
+            .clip_rounded(Dp(24.0))
+            .background(theme().primary)
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::CENTER))
+        .child(play);
+        let position_label = {
+            let position = self
+                .playback
+                .borrow()
+                .as_ref()
+                .map(|(player, _)| {
+                    let position = player.get_pos();
+                    (position.as_millis() as u64).min(duration_ms)
+                })
+                .unwrap_or(0);
+            if position > 0 || playing {
+                format!("{} / {}", crate::components::format::format_duration(position), crate::components::format::format_duration(duration_ms))
+            } else {
+                crate::components::format::format_duration(duration_ms)
+            }
+        };
+        let body = Column(Modifier::new().fill_max_width()).child((
             Row(Modifier::new()
                 .fill_max_width()
                 .align_items(AlignItems::CENTER)
-                .gap(Dp(8.0)))
+                .gap(Dp(12.0)))
             .child((
-                play,
-                Box(Modifier::new().weight(1.0)).child(waveform(&recording.waveform)),
+                play_button,
+                Box(Modifier::new().weight(1.0)).child(
+                    Column(Modifier::new().fill_max_width()).child((
+                        waveform(&recording.waveform, move |fraction| {
+                            let mut playback = playback_for_seek.playback.borrow_mut();
+                            if let Some((player, _)) = playback.as_mut() {
+                                let target = Duration::from_millis(
+                                    (fraction * duration_ms as f64) as u64,
+                                );
+                                player.seek(target);
+                            }
+                            repose_core::request_frame();
+                        }),
+                        Box(Modifier::new().height(Dp(2.0))),
+                        Text(position_label)
+                            .size(theme().typography.label_small)
+                            .color(theme().on_surface_variant),
+                    )),
+                ),
             )),
-            TextButton(
-                Modifier::new(),
-                move || retry.start(),
-                ButtonConfig {
-                    enabled: !busy,
-                    ..Default::default()
-                },
-                || Text(l10n::text("record_voice")),
-            ),
-        ));
-        let confirm = Button(
-            Modifier::new(),
-            send,
-            ButtonConfig {
-                enabled: !busy,
-                ..Default::default()
-            },
-            || Text(l10n::text("send")),
         );
+        let retry = self.clone();
+        let cancel = self.clone();
         let dismiss = Rc::new(move || {
             if !cancel.upload.pending() {
                 cancel.playback.borrow_mut().take();
@@ -368,26 +393,58 @@ impl Recorder {
                 repose_core::request_frame();
             }
         });
-        let cancel_button = TextButton(
-            Modifier::new(),
-            {
-                let dismiss = dismiss.clone();
-                move || dismiss()
-            },
-            ButtonConfig {
-                enabled: !busy,
-                ..Default::default()
-            },
-            || Text(l10n::text("cancel")),
-        );
-        let heading = Text(l10n::text("voice_message"))
-            .font_weight(FontWeight::MEDIUM)
-            .size(theme().typography.title_medium);
+        let send_button = {
+            let send = send.clone();
+            voice_button(
+                Symbols::send,
+                "send",
+                theme().on_surface_variant,
+                !busy,
+                move || send(),
+            )
+        };
+        let delete_button = {
+            let dismiss = dismiss.clone();
+            voice_button(
+                Symbols::delete,
+                "delete",
+                theme().on_surface_variant,
+                !busy,
+                move || dismiss(),
+            )
+        };
+        let heading = Column(Modifier::new().fill_max_width()).child((
+            Text(l10n::text("voice_message"))
+                .size(theme().typography.title_medium)
+                .color(theme().on_surface),
+            Text(crate::components::format::format_duration(duration_ms))
+                .size(theme().typography.body_small)
+                .color(theme().on_surface_variant),
+        ));
         let actions = Row(Modifier::new()
             .fill_max_width()
             .gap(Dp(8.0))
-            .justify_content(JustifyContent::FLEX_END))
-        .child((cancel_button, confirm));
+            .align_items(AlignItems::CENTER))
+        .child((
+            OutlinedButton(
+                Modifier::new().weight(1.0),
+                move || retry.start(),
+                ButtonConfig {
+                    enabled: !busy,
+                    content_padding: Some	ButtonDefaults::ICON_CONTENT_PADDING),
+                    ..Default::default()
+                },
+                || Icon(Symbols::refresh).size(Sp(16.0)),
+            ),
+            Box(Modifier::new().weight(1.0))
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER)
+                .child(delete_button),
+            Box(Modifier::new().weight(1.0))
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER)
+                .child(send_button),
+        ));
         Some(Dialog(
             state,
             Modifier::new().max_width(Dp(480.0)),
@@ -507,25 +564,29 @@ fn voice_button(
     .semantics(Semantics::new(Role::Button).with_label(l10n::text(label)))
 }
 
-fn waveform(samples: &[f32]) -> View {
+fn waveform(samples: &[f32], on_seek: impl Fn(f64) + 'static) -> View {
+    let on_seek = Rc::new(on_seek);
     let peaks = samples.iter().step_by(samples.len().div_ceil(28).max(1));
+    let count = peaks.clone().count().max(1);
+    let mut seek_bars: Vec<View> = Vec::new();
+    for (index, value) in peaks.enumerate() {
+        let seek = on_seek.clone();
+        seek_bars.push(
+            Box(Modifier::new()
+                .width(Dp(3.0))
+                .height(Dp(3.0 + 29.0 * value.clamp(0.0, 1.0)))
+                .clip_rounded(Dp(1.5))
+                .background(theme().primary)
+                .on_click(move || seek(index as f64 / count as f64))),
+        );
+    }
     Row(Modifier::new()
         .fill_max_width()
         .height(Dp(32.0))
         .gap(Dp(2.0))
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER))
-    .with_children(
-        peaks
-            .map(|value| {
-                Box(Modifier::new()
-                    .width(Dp(3.0))
-                    .height(Dp(3.0 + 29.0 * value.clamp(0.0, 1.0)))
-                    .clip_rounded(Dp(1.5))
-                    .background(theme().primary))
-            })
-            .collect(),
-    )
+    .with_children(seek_bars)
 }
 
 fn time(ms: u64) -> String {
