@@ -281,13 +281,18 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
             )),
         );
     } else if let Some(Ok(permissions)) = permissions.value() {
-        if permissions.direct_message.presentation == ActionPresentation::Enabled {
-            let (room, user) = (member.room_id.clone(), member.user_id.clone());
+        if permissions.direct_message.presentation != ActionPresentation::Hidden {
+            let (room, user) = (room_id.clone(), member.user_id.clone());
             let dm_store = store.clone();
-            rows.push(plain_action_item(
+            let dm_enabled = permissions.direct_message.presentation == ActionPresentation::Enabled;
+            rows.push(action_item(
                 Symbols::chat,
-                l10n::text("start_chat"),
+                l10n::text("send_direct_message"),
+                (!dm_enabled)
+                    .then(|| permissions.direct_message.reason.clone())
+                    .flatten(),
                 th.on_surface,
+                dm_enabled,
                 Rc::new(move || {
                     if !pending_dm.pending() {
                         let (room, user) = (room.clone(), user.clone());
@@ -298,34 +303,138 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 }),
             ));
         }
-        for (entry, permission) in [
-            (ModerationAction::Kick, &permissions.kick),
-            (ModerationAction::Ban, &permissions.ban),
-            (ModerationAction::Unban, &permissions.unban),
-        ] {
-            if permission.presentation == ActionPresentation::Enabled {
-                let (action, reason) = (action.clone(), reason.clone());
-                rows.push(plain_action_item(
-                    Symbols::block,
-                    l10n::text(entry.label()),
-                    th.error,
-                    Rc::new(move || {
-                        reason.set(String::new());
-                        action.set(Some(entry));
-                    }),
-                ));
+        {
+            let member_user = member.user_id.clone();
+            let verify_store = store.clone();
+            rows.push(action_item(
+                Symbols::verified_user,
+                l10n::text("verify_user"),
+                Some(l10n::text("start_an_emoji_verification_with_them")),
+                th.on_surface,
+                true,
+                Rc::new(move || {
+                    let _ = verify_store.commands.send(Command::Verify {
+                        user: member_user.clone(),
+                        device: None,
+                        incoming: None,
+                    });
+                }),
+            ));
+        }
+        {
+            let user_id = member.user_id.clone();
+            rows.push(action_item(
+                Symbols::share,
+                l10n::text("share_profile"),
+                Some(format!("https://matrix.to/#/{user_id}")),
+                th.on_surface,
+                true,
+                Rc::new(move || {
+                    let link = format!("https://matrix.to/#/{user_id}");
+                    if crate::platform::clipboard_write(&link).is_ok() {
+                        crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
+                    }
+                }),
+            ));
+        }
+        if store.active_user_id().as_deref() != Some(member.user_id.as_str()) {
+            let ignore_action = action.clone();
+            rows.push(action_item(
+                Symbols::block,
+                l10n::text("ignore_user"),
+                Some(l10n::text("hide_their_messages_everywhere")),
+                th.on_surface,
+                true,
+                Rc::new(move || ignore_action.set(Some(ModerationAction::Ignore))),
+            ));
+        }
+        let can_moderate = permissions.kick.presentation != ActionPresentation::Hidden
+            || permissions.ban.presentation != ActionPresentation::Hidden
+            || (member.membership == "ban"
+                && permissions.unban.presentation != ActionPresentation::Hidden);
+        if can_moderate {
+            rows.push(Box(Modifier::new().height(Dp(8.0))));
+            rows.push(HorizontalDivider(Default::default()));
+            rows.push(
+                Text(l10n::text("moderation"))
+                    .size(th.typography.label_medium)
+                    .color(th.on_surface_variant)
+                    .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
+            );
+            if member.membership == "ban" {
+                if permissions.unban.presentation != ActionPresentation::Hidden {
+                    let unban_enabled =
+                        permissions.unban.presentation == ActionPresentation::Enabled;
+                    let unban_action = action.clone();
+                    rows.push(action_item(
+                        Symbols::cancel,
+                        l10n::text("unban_user"),
+                        Some(
+                            permissions
+                                .unban
+                                .reason
+                                .clone()
+                                .filter(|_| !unban_enabled)
+                                .unwrap_or_else(|| l10n::text("allow_them_to_rejoin")),
+                        ),
+                        th.error,
+                        unban_enabled,
+                        Rc::new(move || unban_action.set(Some(ModerationAction::Unban))),
+                    ));
+                }
+            } else {
+                if permissions.kick.presentation != ActionPresentation::Hidden {
+                    let kick_enabled = permissions.kick.presentation == ActionPresentation::Enabled;
+                    let kick_action = action.clone();
+                    let kick_reason = reason.clone();
+                    rows.push(action_item(
+                        Symbols::exit_to_app,
+                        l10n::text("remove_from_room"),
+                        Some(
+                            permissions
+                                .kick
+                                .reason
+                                .clone()
+                                .filter(|_| !kick_enabled)
+                                .unwrap_or_else(|| l10n::text("kick_user_from_this_room")),
+                        ),
+                        th.error,
+                        kick_enabled,
+                        Rc::new(move || {
+                            kick_reason.set(String::new());
+                            kick_action.set(Some(ModerationAction::Kick));
+                        }),
+                    ));
+                }
+                if permissions.ban.presentation != ActionPresentation::Hidden {
+                    let ban_enabled = permissions.ban.presentation == ActionPresentation::Enabled;
+                    let ban_action = action.clone();
+                    let ban_reason = reason.clone();
+                    rows.push(action_item(
+                        Symbols::block,
+                        l10n::text("ban_from_room"),
+                        Some(
+                            permissions
+                                .ban
+                                .reason
+                                .clone()
+                                .filter(|_| !ban_enabled)
+                                .unwrap_or_else(|| {
+                                    l10n::text("permanently_remove_and_prevent_rejoining")
+                                }),
+                        ),
+                        th.error,
+                        ban_enabled,
+                        Rc::new(move || {
+                            ban_reason.set(String::new());
+                            ban_action.set(Some(ModerationAction::Ban));
+                        }),
+                    ));
+                }
             }
         }
     }
-    if action.get().is_none() && store.active_user_id().as_deref() != Some(member.user_id.as_str())
-    {
-        rows.push(plain_action_item(
-            Symbols::visibility_off,
-            l10n::text("ignore_user"),
-            th.error,
-            Rc::new(move || action.set(Some(ModerationAction::Ignore))),
-        ));
-    }
+
     if let Some(error) = error.get() {
         rows.push(Text(error).color(th.error));
     }
@@ -344,16 +453,43 @@ fn plain_action_item(
     color: Color,
     on_click: Rc<dyn Fn()>,
 ) -> View {
+    action_item(icon, label, None, color, true, on_click)
+}
+
+fn action_item(
+    icon: repose_material::Symbol,
+    label: String,
+    subtitle: Option<String>,
+    color: Color,
+    enabled: bool,
+    on_click: Rc<dyn Fn()>,
+) -> View {
+    let resolved = if enabled {
+        color
+    } else {
+        theme().on_surface_variant
+    };
     ListItem(
         label,
+        subtitle,
         None,
+        Some(Icon(icon).size(Sp(24.0)).color(resolved)),
         None,
-        Some(Icon(icon).size(Sp(24.0)).color(color)),
+        enabled.then_some(on_click),
         None,
-        Some(on_click),
-        None,
-        ListItemConfig::default(),
+        ListItemConfig {
+            enabled,
+            colors: ListItemColors {
+                headline_color: resolved,
+                leading_icon_color: resolved,
+                ..Default::default()
+            },
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
+            ..Default::default()
+        },
     )
+    .modifier(Modifier::new().alpha(if enabled { 1.0 } else { 0.6 }))
 }
 
 fn message_preview(event: &MessageEvent) -> View {
