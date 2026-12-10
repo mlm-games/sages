@@ -49,6 +49,7 @@ impl<F: Future<Output = ()>> Future for CancelGuard<F> {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub fn spawn_detached<F>(fut: F) -> DetachedHandle
 where
     F: Future<Output = ()> + Send + 'static,
@@ -61,23 +62,32 @@ where
             finished.store(true, Ordering::SeqCst);
         }
     };
-    #[cfg(not(target_family = "wasm"))]
-    {
-        DetachedHandle {
-            inner: tokio::spawn(wrapped),
-            finished,
-        }
+    DetachedHandle {
+        inner: tokio::spawn(wrapped),
+        finished,
     }
-    #[cfg(target_family = "wasm")]
-    {
-        let cancelled = Arc::new(AtomicBool::new(false));
-        wasm_bindgen_futures::spawn_local(CancelGuard {
-            fut: Box::pin(wrapped),
-            cancelled: cancelled.clone(),
-        });
-        DetachedHandle {
-            finished,
-            cancelled,
+}
+
+#[cfg(target_family = "wasm")]
+pub fn spawn_detached<F>(fut: F) -> DetachedHandle
+where
+    F: Future<Output = ()> + 'static,
+{
+    let finished = Arc::new(AtomicBool::new(false));
+    let wrapped = {
+        let finished = finished.clone();
+        async move {
+            fut.await;
+            finished.store(true, Ordering::SeqCst);
         }
+    };
+    let cancelled = Arc::new(AtomicBool::new(false));
+    wasm_bindgen_futures::spawn_local(CancelGuard {
+        fut: Box::pin(wrapped),
+        cancelled: cancelled.clone(),
+    });
+    DetachedHandle {
+        finished,
+        cancelled,
     }
 }

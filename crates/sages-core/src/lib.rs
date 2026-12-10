@@ -15,7 +15,6 @@ use matrix_sdk::ruma::serde::Raw;
 #[cfg(not(target_family = "wasm"))]
 use matrix_sdk::search_index::SearchIndexStoreKind;
 #[cfg(not(target_family = "wasm"))]
-#[cfg(not(target_family = "wasm"))]
 use matrix_sdk_ui::notification_client::NotificationItem;
 use matrix_sdk_ui::timeline::default_event_filter;
 use matrix_sdk_ui::{

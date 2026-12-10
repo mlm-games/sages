@@ -220,6 +220,12 @@ pub fn init_logging(config: TracingConfiguration) {
     init_logging_once(&config);
 }
 
+#[cfg(target_family = "wasm")]
+pub fn init_logging(config: TracingConfiguration) {
+    let _ = config;
+    init_tracing();
+}
+
 pub fn reset_store_dir(path: &Path) {
     #[cfg(not(target_family = "wasm"))]
     {
