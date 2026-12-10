@@ -1,4 +1,4 @@
-use repose_core::prelude::*;
+use repose_core::{PaddingValues, prelude::*};
 use repose_material::material3::*;
 use repose_material::{Icon, Symbol};
 use repose_ui::*;

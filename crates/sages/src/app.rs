@@ -1043,28 +1043,28 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if room_id.is_empty() {
                     store.forward_progress.set(std::collections::HashMap::new());
                     store.forward_submitting.set(true);
-                    return;
-                }
-                let stage = if !done {
-                    1
-                } else if failed {
-                    4
-                } else if successful >= total && total > 0 {
-                    2
                 } else {
-                    3
-                };
-                let mut progress = store.forward_progress.get();
-                progress.insert(
-                    room_id,
-                    crate::store::ForwardRoomProgress {
-                        current,
-                        total,
-                        successful,
-                        stage,
-                    },
-                );
-                store.forward_progress.set(progress);
+                    let stage = if !done {
+                        1
+                    } else if failed {
+                        4
+                    } else if successful >= total && total > 0 {
+                        2
+                    } else {
+                        3
+                    };
+                    let mut progress = store.forward_progress.get();
+                    progress.insert(
+                        room_id,
+                        crate::store::ForwardRoomProgress {
+                            current,
+                            total,
+                            successful,
+                            stage,
+                        },
+                    );
+                    store.forward_progress.set(progress);
+                }
             }
             Event::ForwardComplete { sent: _, failed: _ } => {
                 store.forward_submitting.set(false);

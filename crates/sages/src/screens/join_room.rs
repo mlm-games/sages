@@ -1,4 +1,4 @@
-use repose_core::{FontWeight, TextAlign, prelude::*};
+use repose_core::{FontWeight, PaddingValues, TextAlign, prelude::*};
 use repose_material::{
     Icon, Symbol,
     material3::{Button, ButtonConfig, DialogState, OutlinedButton, Surface, SurfaceConfig},
