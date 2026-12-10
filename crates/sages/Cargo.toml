@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Sages Matrix client (Repose)"
-default-run = "sages"
+default-run = "sages-wasm"
 
 [lib]
 crate-type = ["rlib", "cdylib"]
