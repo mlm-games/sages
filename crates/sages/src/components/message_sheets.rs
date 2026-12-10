@@ -6,8 +6,8 @@ use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
     AlertDialog, AlertDialogConfig, Button, ButtonConfig, CircularProgressIndicator, DialogState,
-    HorizontalDivider, ListItem, ListItemConfig, ModalBottomSheet, OutlinedTextField,
-    OutlinedTextFieldConfig, SheetState, Surface, SurfaceConfig, TextButton,
+    HorizontalDivider, ListItem, ListItemColors, ListItemConfig, ModalBottomSheet,
+    OutlinedTextField, OutlinedTextFieldConfig, SheetState, Surface, SurfaceConfig, TextButton,
 };
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::scroll::HorizontalScrollArea;
@@ -282,7 +282,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         );
     } else if let Some(Ok(permissions)) = permissions.value() {
         if permissions.direct_message.presentation != ActionPresentation::Hidden {
-            let (room, user) = (room_id.clone(), member.user_id.clone());
+            let (room, user) = (member.room_id.clone(), member.user_id.clone());
             let dm_store = store.clone();
             let dm_enabled = permissions.direct_message.presentation == ActionPresentation::Enabled;
             rows.push(action_item(
@@ -348,10 +348,11 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 Rc::new(move || ignore_action.set(Some(ModerationAction::Ignore))),
             ));
         }
+        let is_banned = permissions.unban.presentation != ActionPresentation::Hidden
+            && permissions.ban.presentation == ActionPresentation::Disabled;
         let can_moderate = permissions.kick.presentation != ActionPresentation::Hidden
             || permissions.ban.presentation != ActionPresentation::Hidden
-            || (member.membership == "ban"
-                && permissions.unban.presentation != ActionPresentation::Hidden);
+            || (is_banned && permissions.unban.presentation != ActionPresentation::Hidden);
         if can_moderate {
             rows.push(Box(Modifier::new().height(Dp(8.0))));
             rows.push(HorizontalDivider(Default::default()));
@@ -361,7 +362,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                     .color(th.on_surface_variant)
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
             );
-            if member.membership == "ban" {
+            if is_banned {
                 if permissions.unban.presentation != ActionPresentation::Hidden {
                     let unban_enabled =
                         permissions.unban.presentation == ActionPresentation::Enabled;
