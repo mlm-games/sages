@@ -918,7 +918,26 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     let select = select.clone();
                     let click =
                         Rc::new(move || select(Panel::Member(member.clone()), String::new()));
-                    entries.push(member_row(display, member_id, status_text, pic, click));
+                    let is_me = member.is_me;
+                    let membership = member.membership.clone();
+                    let in_call = member.call_joined_ts_ms.is_some();
+                    let level = snapshot
+                        .power_levels
+                        .users
+                        .get(&member.user_id)
+                        .copied()
+                        .unwrap_or(snapshot.power_levels.users_default);
+                    entries.push(member_row(
+                        display,
+                        member_id,
+                        status_text,
+                        pic,
+                        click,
+                        is_me,
+                        membership,
+                        in_call,
+                        level,
+                    ));
                 }
             }
             if details.pending() {
@@ -1978,38 +1997,136 @@ fn member_row(
     status: String,
     avatar: View,
     click: Rc<dyn Fn()>,
+    is_me: bool,
+    membership: String,
+    in_call: bool,
+    power_level: i64,
 ) -> View {
-    let row = ListItem(
-        name,
-        Some(user_id.clone()),
-        None,
-        Some(avatar),
-        Some(Icon(Symbols::chevron_right)),
-        Some(click),
-        None,
-        Default::default(),
-    );
-    let revealed = repose_ui::anim_ext::AnimatedVisibility(
-        !status.is_empty(),
-        Box(Modifier::new()
-            .fill_max_width()
-            .padding_values(repose_core::PaddingValues {
-                left: Dp(72.0),
-                right: Dp(16.0),
-                top: Dp::ZERO,
-                bottom: Dp(10.0),
-            }))
-        .child(
+    let th = theme();
+    let mut headline: Vec<View> = vec![
+        Text(name)
+            .size(th.typography.body_large)
+            .font_weight(if is_me {
+                FontWeight::BOLD
+            } else {
+                FontWeight::NORMAL
+            })
+            .max_lines(1)
+            .overflow_ellipsize(),
+    ];
+    let mut trailing: Vec<View> = Vec::new();
+    if is_me {
+        headline.push(
+            Box(Modifier::new()
+                .background(th.primary_container)
+                .clip_rounded(Dp(4.0))
+                .padding_values(PaddingValues {
+                    left: Dp(6.0),
+                    right: Dp(6.0),
+                    top: Dp(2.0),
+                    bottom: Dp(2.0),
+                }))
+            .child(
+                Text(l10n::text("you"))
+                    .size(th.typography.label_small)
+                    .color(th.on_primary_container),
+            ),
+        );
+    }
+    if in_call {
+        trailing.push(
+            Row(Modifier::new()
+                .background(th.primary.with_alpha_f32(0.12))
+                .clip_rounded(Dp(4.0))
+                .padding_values(PaddingValues {
+                    left: Dp(8.0),
+                    right: Dp(8.0),
+                    top: Dp(4.0),
+                    bottom: Dp(4.0),
+                })
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(4.0)))
+            .child((
+                Icon(Symbols::call).size(Sp(14.0)).color(th.primary),
+                Text(l10n::text("in_call"))
+                    .size(th.typography.label_small)
+                    .color(th.primary),
+            )),
+        );
+    }
+    if power_level > 0 {
+        trailing.push(
+            Text(role_name(power_level))
+                .size(th.typography.label_small)
+                .color(th.on_surface_variant),
+        );
+    }
+    let membership_lower = membership.to_lowercase();
+    if membership_lower != "join" {
+        let (color, label) = match membership_lower.as_str() {
+            "invite" => (th.tertiary, l10n::text("invited")),
+            "ban" => (th.error, l10n::text("banned")),
+            "leave" => (th.outline, l10n::text("left")),
+            _ => (th.outline, membership.clone()),
+        };
+        trailing.push(
+            Box(Modifier::new()
+                .background(color.with_alpha_f32(0.1))
+                .clip_rounded(Dp(4.0))
+                .padding_values(PaddingValues {
+                    left: Dp(8.0),
+                    right: Dp(8.0),
+                    top: Dp(4.0),
+                    bottom: Dp(4.0),
+                }))
+            .child(Text(label).size(th.typography.label_small).color(color)),
+        );
+    }
+    let mut supporting: Vec<View> = Vec::new();
+    if !status.is_empty() {
+        supporting.push(
             Text(status)
-                .size(theme().typography.body_small)
-                .color(theme().on_surface_variant),
-        ),
-        repose_ui::anim_ext::AnimatedVisibilityConfig::with_key(format!("member-row:{user_id}")),
+                .size(th.typography.body_small)
+                .color(th.on_surface)
+                .max_lines(1)
+                .overflow_ellipsize(),
+        );
+    }
+    supporting.push(
+        Text(user_id.clone())
+            .size(th.typography.body_small)
+            .color(th.on_surface_variant)
+            .max_lines(1)
+            .overflow_ellipsize(),
     );
-    Box(Modifier::new()
+    let headline_view =
+        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).with_children(headline);
+    let middle = Column(Modifier::new().weight(1.0)).child((
+        headline_view,
+        Column(Modifier::new()).with_children(supporting),
+    ));
+    let trailing_view =
+        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(6.0))).with_children(trailing);
+    let mut row = Row(Modifier::new()
         .fill_max_width()
-        .animate_content_size(theme().motion.default_spatial))
-    .child((row, revealed))
+        .padding_values(PaddingValues {
+            left: Dp(16.0),
+            right: Dp(16.0),
+            top: Dp(8.0),
+            bottom: Dp(8.0),
+        })
+        .align_items(AlignItems::CENTER)
+        .gap(Dp(12.0)))
+    .child((avatar, middle, trailing_view));
+    if !is_me {
+        row = row
+            .indication(repose_material::ripple::ripple(
+                repose_material::ripple::RippleConfig::default(),
+            ))
+            .clickable()
+            .on_click(move || click());
+    }
+    row
 }
 
 fn panel_list(key: &str, entries: Vec<View>) -> View {
