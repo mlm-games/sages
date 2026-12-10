@@ -319,7 +319,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     }
     let room = room_id.clone().unwrap_or_default();
     let (bar, composer, selection_dialog) = if store.message_selection.get() {
-        super::timeline::selected_message_bars(&store, &room, &messages)
+        super::timeline::selected_message_bars(&store, &room, &messages, false)
     } else {
         (
             thread_toolbar(&store, title),

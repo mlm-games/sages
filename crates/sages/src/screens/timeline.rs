@@ -587,9 +587,11 @@ pub(super) fn selected_message_bars(
     store: &Rc<Store>,
     room: &str,
     messages: &[MessageEvent],
+    show_share: bool,
 ) -> (View, View, View) {
     use repose_material::material3::{
-        AlertDialog, AlertDialogConfig, ButtonConfig, ButtonDefaults, DialogState, TextButton,
+        AlertDialog, AlertDialogConfig, ButtonConfig, ButtonDefaults, DialogState, Surface,
+        SurfaceConfig, TextButton,
     };
     let th = theme();
     let selected = store.selected_messages.get();
@@ -665,25 +667,28 @@ pub(super) fn selected_message_bars(
             },
         )
     };
-    let mut actions = vec![text_icon_button(
-        Symbols::share,
-        l10n::text("share"),
-        Rc::new(move || {
-            if attachments.is_empty() {
-                if crate::platform::clipboard_write(&text).is_ok() {
-                    crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
+    let mut actions = Vec::new();
+    if show_share {
+        actions.push(text_icon_button(
+            Symbols::share,
+            l10n::text("share"),
+            Rc::new(move || {
+                if attachments.is_empty() {
+                    if crate::platform::clipboard_write(&text).is_ok() {
+                        crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
+                    }
+                } else {
+                    for attachment in &attachments {
+                        let _ = sharer.commands.send(Command::DownloadAttachment {
+                            key: attachment.mxc_uri.clone(),
+                            attachment: attachment.clone(),
+                            destination: crate::store::AttachmentDownload::reveal(attachment),
+                        });
+                    }
                 }
-            } else {
-                for attachment in &attachments {
-                    let _ = sharer.commands.send(Command::DownloadAttachment {
-                        key: attachment.mxc_uri.clone(),
-                        attachment: attachment.clone(),
-                        destination: crate::store::AttachmentDownload::reveal(attachment),
-                    });
-                }
-            }
-        }),
-    )];
+            }),
+        ));
+    }
     if can_forward {
         actions.push(text_icon_button(
             Symbols::forward,
@@ -704,13 +709,22 @@ pub(super) fn selected_message_bars(
             Rc::new(move || open.show()),
         ));
     }
-    let bottom = Row(Modifier::new()
-        .fill_max_width()
-        .gap(Dp(16.0))
-        .padding(Dp(8.0))
-        .background(th.surface_container_low)
-        .justify_content(JustifyContent::CENTER))
-    .with_children(actions);
+    let bottom = Surface(
+        SurfaceConfig {
+            modifier: Modifier::new().fill_max_width(),
+            color: th.surface_container,
+            tonal_elevation: Dp(3.0),
+            shape_radius: Dp::ZERO,
+            ..Default::default()
+        },
+        move || {
+            Row(Modifier::new()
+                .fill_max_width()
+                .padding(Dp(8.0))
+                .justify_content(JustifyContent::SPACE_EVENLY))
+            .with_children(actions)
+        },
+    );
     let delete_store = store.clone();
     let delete_room = room.to_owned();
     let dialog = AlertDialog(
@@ -2203,7 +2217,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .collect();
 
     let (composer, selection_dialog) = if store.message_selection.get() {
-        let (top, bottom, dialog) = selected_message_bars(&store, &room_id, &copy_messages);
+        let (top, bottom, dialog) = selected_message_bars(&store, &room_id, &copy_messages, true);
         header = vec![top];
         (bottom, dialog)
     } else {
