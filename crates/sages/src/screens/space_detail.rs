@@ -2,7 +2,10 @@ use std::rc::Rc;
 
 use repose_core::{FontWeight, PaddingValues, prelude::*};
 use repose_material::{Icon, material3::*};
-use repose_ui::{scroll::ScrollArea, *};
+use repose_ui::{
+    scroll::{ScrollArea, remember_scroll_state},
+    *,
+};
 use sages_core::SpaceSection;
 
 use super::layout::*;
@@ -57,6 +60,22 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         }
     }
     let known = sections.value().and_then(Result::ok).unwrap_or_default();
+    let members_data = remember_with_key(
+        format!("space:members:{space_id}"),
+        Request::<Vec<sages_core::MemberSummary>>::new,
+    );
+    if members_data.value().is_none() && !members_data.pending() {
+        let room = space_id.clone();
+        members_data.start(
+            &store,
+            move |core| async move { core.list_members(room).await },
+        );
+    }
+    let members = members_data
+        .value()
+        .and_then(Result::ok)
+        .map(|list| (*list).clone())
+        .unwrap_or_default();
     let children = store.space_children.get();
     let is_loading = store.space_hierarchy_loading.get();
     let add_request =
