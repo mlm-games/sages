@@ -443,7 +443,7 @@ pub fn room_list_item(
                 selected,
                 |_| {},
                 CheckboxConfig {
-                    enabled: false,
+                    enabled: true,
                     ..Default::default()
                 },
             ),
