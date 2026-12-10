@@ -51,6 +51,13 @@ chrono = { version = "0.4", default-features = false, features = [
     "clock",
     "std",
 ] }
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+chrono = { version = "0.4", default-features = false, features = [
+    "clock",
+    "std",
+    "wasmbind",
+] }
 arboard = "3"
 rfd = "0.17"
 
