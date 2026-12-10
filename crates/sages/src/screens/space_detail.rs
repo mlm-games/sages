@@ -84,6 +84,8 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     });
     let add_state = remember_with_key(format!("space:add:{space_id}"), DialogState::new);
     let add_id = remember_with_key(format!("space:add-id:{space_id}"), || signal(String::new()));
+    let add_suggested =
+        remember_with_key(format!("space:add-suggested:{space_id}"), || signal(false));
     let parent = store
         .spaces
         .get()
@@ -405,36 +407,85 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     );
 
     let target = add_id.get();
+    let suggested_now = add_suggested.get();
+    let existing_ids: std::collections::HashSet<String> =
+        children.iter().map(|child| child.room_id.clone()).collect();
+    let available: Vec<(String, String)> = store
+        .rooms
+        .get()
+        .iter()
+        .filter(|room| {
+            !room.is_invited && !existing_ids.contains(&room.room_id) && room.room_id != space_id
+        })
+        .map(|room| (room.room_id.clone(), room.name.clone()))
+        .collect();
     let confirm = {
         let st = store.clone();
         let value = target.clone();
         let sid = space_id.clone();
         let state = add_state.clone();
+        let suggested = add_suggested.clone();
         button(
             l10n::text("add"),
             !value.trim().is_empty() && !add_request.pending(),
             move || {
                 let (sid, v) = (sid.clone(), value.trim().to_owned());
+                let is_suggested = suggested.get();
                 add_request.start(&st, move |core| async move {
-                    core.space_add_child(sid, v, None, None).await
+                    core.space_add_child(sid, v, None, Some(is_suggested)).await
                 });
                 state.dismiss();
             },
         )
     };
-    let body = OutlinedTextField(
-        Modifier::new().fill_max_width(),
-        target,
-        {
-            let f = add_id.clone();
-            move |v| f.set(v)
-        },
-        OutlinedTextFieldConfig {
-            label: Some(l10n::text("room_id")),
-            single_line: true,
-            ..Default::default()
-        },
-    );
+    let body = if available.is_empty() {
+        Text(l10n::text("all_your_rooms_are_already_in_this_space"))
+            .size(theme().typography.body_medium)
+            .color(theme().on_surface_variant)
+    } else {
+        let mut rows: Vec<View> = Vec::new();
+        for (room_id, room_name) in &available {
+            let picked = add_id.clone();
+            let value = room_id.clone();
+            let is_selected = target == *room_id;
+            rows.push(ListItem(
+                room_name.clone(),
+                Some(room_id.clone()),
+                None,
+                Some(RadioButton(
+                    is_selected,
+                    move || picked.set(value.clone()),
+                    Default::default(),
+                )),
+                None,
+                Some(Rc::new(move || picked.set(room_id.clone()))),
+                None,
+                ListItemConfig {
+                    supporting_max_lines: Some(1),
+                    supporting_ellipsis: true,
+                    ..Default::default()
+                },
+            ));
+        }
+        let suggested_row = add_suggested.clone();
+        Column(Modifier::new().fill_max_width()).child((
+            ScrollArea(
+                Modifier::new().fill_max_width().max_height(Dp(300.0)),
+                remember_scroll_state(format!("space:add-scroll:{space_id}")),
+                Column(Modifier::new().fill_max_width().gap(Dp(4.0))).with_children(rows),
+            ),
+            Box(Modifier::new().height(Dp(12.0))),
+            Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+                Checkbox(
+                    suggested_now,
+                    move |value| suggested_row.set(value),
+                    Default::default(),
+                ),
+                Box(Modifier::new().width(Dp(8.0))),
+                Text(l10n::text("mark_as_suggested")),
+            )),
+        ))
+    };
     let mut options = vec![button(l10n::text("new_section"), !update.pending(), {
         let (name, tag, editor) = (
             section_name.clone(),
@@ -590,7 +641,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             field("user_id", &invite_user_id),
             invite_confirm,
         ),
-        form(add_state, l10n::text("add"), body, confirm),
+        form(add_state, l10n::text("add_room_to_space"), body, confirm),
     ];
     if let Some(target) = delete_target.get() {
         let remove = {
