@@ -792,7 +792,7 @@ fn voice_bubble(
             } else {
                 Symbols::play_arrow_filled
             })
-            .size(Sp(22.0))
+            .size(Sp(24.0))
             .color(th.on_primary),
         ),
         Column(Modifier::new().gap(Dp(2.0))).child((
