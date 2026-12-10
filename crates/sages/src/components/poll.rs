@@ -301,18 +301,12 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
                 Default::default(),
                 || Text(l10n::text("cancel")),
             ),
-            if !editing {
-                TextButton(Modifier::new(), open_schedule, Default::default(), || {
-                    Text(l10n::text("send_later"))
-                })
-            } else {
-                Space(Modifier::new())
-            },
             Button(
                 Modifier::new(),
                 submit,
                 ButtonConfig {
                     enabled,
+                    on_long_click: if editing { None } else { Some(open_schedule) },
                     ..Default::default()
                 },
                 move || {
