@@ -2262,11 +2262,12 @@ impl CoreClient {
             }
         };
 
-        let (kick, ban, unban) = if is_dm {
+        let (kick, ban, unban, membership) = if is_dm {
             (
                 ActionAvailability::hidden(),
                 ActionAvailability::hidden(),
                 ActionAvailability::hidden(),
+                "join".to_string(),
             )
         } else {
             let min_kick_level: i64 = power_levels.kick.into();
@@ -2287,6 +2288,10 @@ impl CoreClient {
                     m.membership() == &matrix_sdk::ruma::events::room::member::MembershipState::Ban
                 })
                 .unwrap_or(false);
+            let membership = target_member
+                .as_ref()
+                .map(|m| m.membership().to_string())
+                .unwrap_or_else(|| "leave".to_string());
 
             if is_banned {
                 // Target is banned: only unban is relevant
@@ -2303,6 +2308,7 @@ impl CoreClient {
                     ActionAvailability::hidden(),
                     ActionAvailability::hidden(),
                     unban,
+                    membership,
                 )
             } else {
                 // Target is not banned: kick and ban are relevant
@@ -2330,13 +2336,14 @@ impl CoreClient {
                     ActionAvailability::enabled()
                 };
 
-                (kick, ban, ActionAvailability::hidden())
+                (kick, ban, ActionAvailability::hidden(), membership)
             }
         };
 
         Ok(MemberActionState {
             room_id: room.room_id().to_string(),
             user_id: user_id.to_owned(),
+            membership,
             direct_message,
             kick,
             ban,

@@ -584,6 +584,7 @@ pub struct RoomActionState {
 pub struct MemberActionState {
     pub room_id: String,
     pub user_id: String,
+    pub membership: String,
     pub direct_message: ActionAvailability,
     pub kick: ActionAvailability,
     pub ban: ActionAvailability,
