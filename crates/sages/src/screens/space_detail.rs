@@ -82,6 +82,22 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     let invite_user_id = remember_with_key(format!("space:invite-user:{space_id}"), || {
         signal(String::new())
     });
+    let invite_suggestions = remember_with_key(
+        format!("space:invite-suggestions:{space_id}"),
+        Request::<Vec<sages_core::DirectoryUser>>::new,
+    );
+    let invite_suggestion_list =
+        remember_with_key(format!("space:invite-suggestions-list:{space_id}"), || {
+            std::cell::RefCell::new(Vec::<sages_core::DirectoryUser>::new())
+        });
+    let invite_last_query =
+        remember_with_key(format!("space:invite-last-query:{space_id}"), || {
+            std::cell::RefCell::new(String::new())
+        });
+    let invite_save = remember_with_key(
+        format!("space:invite-save:{space_id}"),
+        Request::<bool>::new,
+    );
     let add_state = remember_with_key(format!("space:add:{space_id}"), DialogState::new);
     let add_id = remember_with_key(format!("space:add-id:{space_id}"), || signal(String::new()));
     let add_suggested =
@@ -613,22 +629,145 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         save,
     );
     let invite_value = invite_user_id.get();
+    if let Some(Ok(list)) = invite_suggestions.take() {
+        *invite_suggestion_list.borrow_mut() = (*list).clone();
+    }
+    if invite_value != *invite_last_query.borrow() {
+        *invite_last_query.borrow_mut() = invite_value.clone();
+        if invite_value.starts_with('@') && invite_value.len() > 1 {
+            let term = invite_value.clone();
+            invite_suggestions.start(
+                &store,
+                |core| async move { core.search_users(term, 10).await },
+            );
+        } else if invite_value.trim().is_empty() {
+            invite_suggestion_list.borrow_mut().clear();
+        }
+    }
+    let invite_valid = invite_value.starts_with('@') && invite_value.contains(':');
     let invite_confirm = {
         let st = store.clone();
         let sid = space_id.clone();
         let user = invite_value.trim().to_owned();
         let dialog = invite_state.clone();
-        button(l10n::text("invite"), !user.is_empty(), move || {
-            let (sid, user) = (sid.clone(), user.clone());
-            let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                crate::store::spawn_detached(async move {
-                    if let Some(c) = c {
-                        let _ = c.invite_user(sid, user).await;
-                    }
+        let save = invite_save.clone();
+        Button(
+            Modifier::new(),
+            move || {
+                let (sid, user) = (sid.clone(), user.clone());
+                save.start(&st, move |core| async move {
+                    core.invite_user(sid, user).await?;
+                    Ok(true)
                 });
-            })));
-            dialog.dismiss();
-        })
+                dialog.dismiss();
+            },
+            ButtonConfig {
+                enabled: invite_valid && !invite_save.pending(),
+                ..Default::default()
+            },
+            move || {
+                if invite_save.pending() {
+                    Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+                        CircularWavyProgressIndicator(
+                            None,
+                            CircularWavyProgressIndicatorConfig {
+                                size: Dp(16.0),
+                                ..Default::default()
+                            },
+                        ),
+                        Text(l10n::text("invite")),
+                    ))
+                } else {
+                    Text(l10n::text("invite"))
+                }
+            },
+        )
+    };
+    let invite_body = {
+        let mut children: Vec<View> = vec![OutlinedTextField(
+            Modifier::new().fill_max_width(),
+            invite_value.clone(),
+            {
+                let f = invite_user_id.clone();
+                move |v| f.set(v)
+            },
+            OutlinedTextFieldConfig {
+                label: Some(l10n::text("user_id")),
+                placeholder: Some(l10n::text("user_id_placeholder")),
+                single_line: true,
+                is_error: !invite_value.trim().is_empty() && !invite_valid,
+                enabled: !invite_save.pending(),
+                ..Default::default()
+            },
+        )];
+        let local_matches: Vec<sages_core::DirectoryUser> = members
+            .iter()
+            .filter(|member| {
+                let needle = invite_value.trim().to_lowercase();
+                needle.is_empty()
+                    || member.user_id.to_lowercase().contains(&needle)
+                    || member
+                        .display_name
+                        .as_deref()
+                        .is_some_and(|name| name.to_lowercase().contains(&needle))
+            })
+            .take(10)
+            .map(|member| sages_core::DirectoryUser {
+                user_id: member.user_id.clone(),
+                display_name: member.display_name.clone(),
+                avatar_url: member.avatar_url.clone(),
+            })
+            .collect();
+        let directory_matches = invite_suggestion_list.borrow().clone();
+        let mut suggestion_rows: Vec<View> = Vec::new();
+        let mut push_group = |label: String, group: Vec<sages_core::DirectoryUser>| {
+            if group.is_empty() {
+                return;
+            }
+            suggestion_rows.push(
+                Text(label)
+                    .size(theme().typography.label_medium)
+                    .color(theme().primary)
+                    .modifier(Modifier::new().padding(Dp(4.0))),
+            );
+            for user in group {
+                let picked = invite_user_id.clone();
+                let user_id = user.user_id.clone();
+                let display = user
+                    .display_name
+                    .clone()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or_else(|| user.user_id.clone());
+                suggestion_rows.push(ListItem(
+                    display,
+                    Some(user.user_id.clone()),
+                    None,
+                    Some(avatar(
+                        &store,
+                        &user_id,
+                        user.avatar_url.as_deref(),
+                        Dp(40.0),
+                        theme().primary_container,
+                        theme().on_primary_container,
+                    )),
+                    None,
+                    Some(Rc::new(move || picked.set(user_id.clone()))),
+                    None,
+                    ListItemConfig {
+                        two_line_height: Dp(56.0),
+                        horizontal_padding: Dp(16.0),
+                        ..Default::default()
+                    },
+                ));
+            }
+        };
+        push_group(l10n::text("space_members_of_any"), local_matches);
+        push_group(l10n::text("people_on_your_server"), directory_matches);
+        if !suggestion_rows.is_empty() {
+            children.push(Box(Modifier::new().height(Dp(4.0))));
+            children.extend(suggestion_rows);
+        }
+        Column(Modifier::new().fill_max_width().gap(Dp(4.0))).with_children(children)
     };
     let mut overlays = vec![
         sheet,
@@ -637,8 +776,8 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         create_room_sheet(store.clone(), create_room_sheet_state),
         form(
             invite_state,
-            l10n::text("invite_user"),
-            field("user_id", &invite_user_id),
+            l10n::text("invite_user_to_space"),
+            invite_body,
             invite_confirm,
         ),
         form(add_state, l10n::text("add_room_to_space"), body, confirm),
