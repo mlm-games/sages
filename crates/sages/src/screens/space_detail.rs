@@ -310,6 +310,15 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             let is_space = child.is_space;
             let nav = store.clone();
             let current = space_id.clone();
+            let unread = store
+                .rooms
+                .get()
+                .iter()
+                .find(|room| room.room_id == child_id)
+                .map(|room| (room.messages, room.notifications, room.marked_unread));
+            let has_unread = unread.is_some_and(|(messages, notifications, marked)| {
+                messages > 0 || notifications > 0 || marked
+            });
             let pic = shaped_avatar(
                 &store,
                 &child_name,
@@ -319,6 +328,51 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 theme().primary_container,
                 theme().on_primary_container,
             );
+            let pic = match unread.filter(|_| has_unread) {
+                Some((messages, notifications, marked)) => {
+                    let th = theme();
+                    let highlighted = notifications > 0 || marked;
+                    let count = if notifications > 0 {
+                        notifications
+                    } else if marked {
+                        messages.max(1)
+                    } else {
+                        messages
+                    };
+                    let show_count = highlighted || store.settings.get().show_silent_unread_count;
+                    let cap = crate::theme::limits::UNREAD_BADGE_CAP;
+                    let text = if !show_count {
+                        "•".to_string()
+                    } else if count > cap {
+                        format!("{cap}+")
+                    } else {
+                        count.to_string()
+                    };
+                    let badge = TextBadge(
+                        text,
+                        if highlighted {
+                            BadgeConfig::default()
+                        } else {
+                            BadgeConfig {
+                                container_color: th.surface_variant,
+                                content_color: th.on_surface_variant,
+                                ..Default::default()
+                            }
+                        },
+                    );
+                    ZStack(Modifier::new()).child((
+                        pic,
+                        Box(Modifier::new().absolute().inset(
+                            None,
+                            Some(Dp(-4.0)),
+                            Some(Dp(-4.0)),
+                            None,
+                        ))
+                        .child(badge),
+                    ))
+                }
+                None => pic,
+            };
             let move_target = child_id.clone();
             let move_room = move_room.clone();
             let move_state = move_state.clone();
