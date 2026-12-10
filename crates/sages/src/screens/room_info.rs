@@ -917,6 +917,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     let member_id = member.user_id.clone();
                     let select = select.clone();
                     let click_member = member.clone();
+                    let level_member_id = member.user_id.clone();
                     let click =
                         Rc::new(move || select(Panel::Member(click_member.clone()), String::new()));
                     let is_me = member.is_me;
@@ -925,7 +926,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     let level = snapshot
                         .power_levels
                         .users
-                        .get(&member.user_id)
+                        .get(&level_member_id)
                         .copied()
                         .unwrap_or(snapshot.power_levels.users_default);
                     entries.push(member_row(
@@ -2108,7 +2109,7 @@ fn member_row(
     ));
     let trailing_view =
         Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(6.0))).with_children(trailing);
-    let mut row = Row(Modifier::new()
+    let row_modifier = Modifier::new()
         .fill_max_width()
         .padding_values(PaddingValues {
             left: Dp(16.0),
@@ -2117,18 +2118,18 @@ fn member_row(
             bottom: Dp(8.0),
         })
         .align_items(AlignItems::CENTER)
-        .gap(Dp(12.0)))
-    .child((avatar, middle, trailing_view));
-    if !is_me {
-        row = row
-            .modifier
+        .gap(Dp(12.0));
+    let row_modifier = if is_me {
+        row_modifier
+    } else {
+        row_modifier
             .indication(repose_material::ripple::ripple(
                 repose_material::ripple::RippleConfig::default(),
             ))
             .clickable()
-            .on_click(move || click());
-    }
-    row
+            .on_click(move || click())
+    };
+    Row(row_modifier).child((avatar, middle, trailing_view))
 }
 
 fn panel_list(key: &str, entries: Vec<View>) -> View {
