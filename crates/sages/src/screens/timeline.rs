@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use repose_core::FontWeight;
 use repose_core::TextAlign;
 use repose_core::animation::{AnimationSpec, CubicBezier};
 use repose_core::dnd::{DragDropModifierExt, DroppedFiles};
