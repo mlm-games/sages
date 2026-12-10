@@ -2191,12 +2191,7 @@ fn report_sheet(
     let submit_reason = reason.clone();
     let submit_category = category.clone();
     let cancel = sheet.clone();
-    let content = Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(pad_hv(crate::theme::spacing::LG, Dp::ZERO)),
-    )
-    .child((Column(Modifier::new().fill_max_width()).child((
+    let children: Vec<View> = vec![
         Row(Modifier::new()
             .fill_max_width()
             .align_items(AlignItems::CENTER)
@@ -2280,7 +2275,13 @@ fn report_sheet(
             ),
         )),
         Box(Modifier::new().height(crate::theme::spacing::XL)),
-    )),));
+    ];
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(pad_hv(crate::theme::spacing::LG, Dp::ZERO)),
+    )
+    .child((Column(Modifier::new().fill_max_width()).with_children(children),));
     ModalBottomSheet(sheet, Modifier::new(), content, Default::default())
 }
 
