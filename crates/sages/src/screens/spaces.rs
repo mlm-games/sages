@@ -452,6 +452,13 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
 }
 
 fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 'static) -> View {
+    let unread = store.space_unread.get().get(&space.room_id).cloned();
+    let has_unread = unread
+        .as_ref()
+        .is_some_and(|entry| entry.unread_messages > 0 || entry.unread_notifications > 0);
+    let highlighted = unread
+        .as_ref()
+        .is_some_and(|entry| entry.unread_notifications > 0);
     let th = theme();
     let image = space.avatar_url.as_ref().and_then(|url| {
         store.request_image(url, 128);
@@ -479,7 +486,11 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
     let mut heading = vec![
         Text(space.name.clone())
             .size(th.typography.title_medium)
-            .font_weight(FontWeight::MEDIUM)
+            .font_weight(if has_unread {
+                FontWeight::BOLD
+            } else {
+                FontWeight::MEDIUM
+            })
             .max_lines(1)
             .overflow_ellipsize(),
     ];
@@ -531,7 +542,34 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
                 .gap(Dp(16.0))
                 .align_items(AlignItems::CENTER))
             .child((
-                picture.clone(),
+                {
+                    let pic = picture.clone();
+                    if has_unread {
+                        let entry = unread.clone().expect("unread entry");
+                        let show_count =
+                            highlighted || store.settings.get().show_silent_unread_count;
+                        let badge = if show_count {
+                            let count = if highlighted {
+                                entry.unread_notifications
+                            } else {
+                                entry.unread_messages
+                            };
+                            crate::components::core::unread_badge_count(count)
+                        } else {
+                            crate::components::core::silent_unread_dot()
+                        };
+                        ZStack(Modifier::new().size(Dp(56.0), Dp(56.0))).child((
+                            pic,
+                            Box(Modifier::new()
+                                .absolute()
+                                .offset_right(Dp(-4.0))
+                                .offset_top(Dp(-4.0)))
+                            .child(badge),
+                        ))
+                    } else {
+                        pic
+                    }
+                },
                 Column(Modifier::new().weight(1.0)).with_children(details.clone()),
                 Icon(Symbols::chevron_right)
                     .size(Sp(24.0))

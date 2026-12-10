@@ -1145,6 +1145,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.media_cache_loading.set(false);
                 show_snackbar(message);
             }
+            Event::SpaceUnreadReady(map) => {
+                store.space_unread.set(map);
+            }
             Event::SpacesReady(spaces) => {
                 store.spaces_loading.set(false);
                 store.spaces.set(spaces);

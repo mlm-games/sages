@@ -859,6 +859,7 @@ pub enum Event {
         room_id: Option<String>,
     },
     SpacesReady(Vec<sages_core::SpaceInfo>),
+    SpaceUnreadReady(std::collections::HashMap<String, sages_core::SpaceUnread>),
     SpacesFailed(String),
     SpaceCreated {
         room_id: String,
@@ -1444,6 +1445,7 @@ pub struct Store {
     pub wallpaper_uploading: Signal<bool>,
     pub spaces: Signal<Vec<sages_core::SpaceInfo>>,
     pub spaces_loading: Signal<bool>,
+    pub space_unread: Signal<std::collections::HashMap<String, sages_core::SpaceUnread>>,
     pub space_children: Signal<Vec<sages_core::SpaceChildInfo>>,
     pub space_hierarchy_loading: Signal<bool>,
     pub space_hierarchy_next: Signal<Option<String>>,
@@ -1677,6 +1679,7 @@ impl Store {
             wallpaper_uploading: signal(false),
             spaces: signal(Vec::new()),
             spaces_loading: signal(false),
+            space_unread: signal(std::collections::HashMap::new()),
             space_children: signal(Vec::new()),
             space_hierarchy_loading: signal(false),
             space_hierarchy_next: signal(None),
@@ -6259,6 +6262,13 @@ async fn background(
                     spawn_detached(async move {
                         let spaces = core.my_spaces().await;
                         let _ = tx2.send(Event::SpacesReady(spaces));
+                        let unread = core.space_unread_counts().await;
+                        let _ = tx2.send(Event::SpaceUnreadReady(
+                            unread
+                                .into_iter()
+                                .map(|entry| (entry.space_id.clone(), entry))
+                                .collect(),
+                        ));
                     });
                 }
             }
