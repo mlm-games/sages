@@ -1,7 +1,10 @@
 use repose_core::{FontWeight, PaddingValues, TextAlign, prelude::*};
 use repose_material::{
     Icon, Symbol,
-    material3::{Button, ButtonConfig, DialogState, OutlinedButton, Surface, SurfaceConfig},
+    material3::{
+        Button, ButtonConfig, DialogState, OutlinedButton, Scaffold, ScaffoldConfig, Surface,
+        SurfaceConfig, TopAppBar, TopAppBarColors, TopAppBarConfig,
+    },
 };
 use repose_ui::*;
 use sages_core::{RoomJoinRule, RoomPreview, RoomPreviewMembership as Membership};
@@ -11,7 +14,7 @@ use super::layout::*;
 use crate::{
     components::{
         avatar::avatar,
-        core::{empty_state, pad_hv},
+        core::{empty_state, icon_button, pad_hv},
         sheets::{decline_invite_dialog, open_decline_invite},
     },
     l10n,
@@ -135,7 +138,24 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                 .unwrap_or_else(|| info.room_id.clone())
         })
         .unwrap_or_else(|| target.clone());
-    let bar = toolbar(&store, title, vec![]);
+    let back = store.clone();
+    let bar = TopAppBar(
+        Text(title)
+            .size(theme().typography.title_large)
+            .max_lines(1)
+            .overflow_ellipsize(),
+        None,
+        Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
+        vec![],
+        TopAppBarConfig {
+            colors: TopAppBarColors {
+                container_color: theme().surface_container_low,
+                scrolled_container_color: theme().surface_container_low,
+                ..TopAppBarColors::default()
+            },
+            ..Default::default()
+        },
+    );
     let body = match result {
         None => loading(),
         Some(Err(e)) => empty_state(
@@ -316,12 +336,22 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
             if let Some(alias) = &info.canonical_alias
                 && alias != &name
             {
-                content.push(Text(alias.clone()).color(theme().primary));
+                content.push(
+                    Text(alias.clone())
+                        .size(theme().typography.body_medium)
+                        .color(theme().primary)
+                        .single_line()
+                        .overflow_ellipsize(),
+                );
             }
-            content.push(Text(l10n::text_with(
-                "members",
-                &[&info.member_count.to_string()],
-            )));
+            content.push(
+                Text(l10n::text_with(
+                    "members",
+                    &[&info.member_count.to_string()],
+                ))
+                .size(theme().typography.body_medium)
+                .color(theme().on_surface_variant),
+            );
             if !info.heroes.is_empty() {
                 let heroes: Vec<View> = info
                     .heroes
@@ -386,8 +416,17 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
             )
         }
     };
-    stacked(
-        page(bar, body, bottom),
-        decline_invite_dialog(store, decline),
-    )
+    let frame = Scaffold(
+        move |padding: PaddingValues| {
+            Box(Modifier::new().fill_max_size().padding_values(padding)).child(body.clone())
+        },
+        ScaffoldConfig {
+            top_bar: Some(bar),
+            bottom_bar: bottom,
+            container_color: theme().surface_container_lowest,
+            content_color: theme().on_surface,
+            ..Default::default()
+        },
+    );
+    stacked(frame, decline_invite_dialog(store, decline))
 }
