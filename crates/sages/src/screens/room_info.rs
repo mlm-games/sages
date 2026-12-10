@@ -1317,19 +1317,15 @@ where
     F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
     Fut: Future<Output = Result<bool, FfiError>> + Send + 'static,
 {
-    perform_inner(store, request, work)
+    if request.pending() {
+        return false;
+    }
+    request.start(store, work);
+    true
 }
 
 #[cfg(target_family = "wasm")]
 fn perform<F, Fut>(store: &Store, request: &Request<bool>, work: F) -> bool
-where
-    F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
-    Fut: Future<Output = Result<bool, FfiError>> + 'static,
-{
-    perform_inner(store, request, work)
-}
-
-fn perform_inner<F, Fut>(store: &Store, request: &Request<bool>, work: F) -> bool
 where
     F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
     Fut: Future<Output = Result<bool, FfiError>> + 'static,

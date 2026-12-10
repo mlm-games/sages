@@ -199,24 +199,14 @@ fn load_once<T: Send + 'static, F, Fut>(
     F: FnOnce(Arc<sages_core::CoreClient>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Result<T, sages_core::FfiError>> + Send + 'static,
 {
-    load_once_inner(loaded, failed, req, s, task);
+    if !loaded.get() && !failed.get() && !req.pending() && req.value().is_none() {
+        let (s, r) = (s.clone(), req.clone());
+        r.start(&s, task);
+    }
 }
 
 #[cfg(target_family = "wasm")]
 fn load_once<T: Send + 'static, F, Fut>(
-    loaded: &Rc<Cell<bool>>,
-    failed: &Rc<Cell<bool>>,
-    req: &Rc<Request<T>>,
-    s: &Rc<Store>,
-    task: F,
-) where
-    F: FnOnce(Arc<sages_core::CoreClient>) -> Fut + 'static,
-    Fut: std::future::Future<Output = Result<T, sages_core::FfiError>> + 'static,
-{
-    load_once_inner(loaded, failed, req, s, task);
-}
-
-fn load_once_inner<T: Send + 'static, F, Fut>(
     loaded: &Rc<Cell<bool>>,
     failed: &Rc<Cell<bool>>,
     req: &Rc<Request<T>>,

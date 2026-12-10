@@ -794,20 +794,15 @@ fn start(
     dialog: &DialogState,
     task: impl FnOnce(Arc<CoreClient>) -> JobFuture + Send + 'static,
 ) {
-    start_inner(store, request, dialog, task);
+    if request.pending() {
+        return;
+    }
+    request.start(store, task);
+    dialog.dismiss();
 }
 
 #[cfg(target_family = "wasm")]
 fn start(
-    store: &Store,
-    request: &Request<bool>,
-    dialog: &DialogState,
-    task: impl FnOnce(Arc<CoreClient>) -> JobFuture + 'static,
-) {
-    start_inner(store, request, dialog, task);
-}
-
-fn start_inner(
     store: &Store,
     request: &Request<bool>,
     dialog: &DialogState,
