@@ -955,13 +955,12 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     ))
                 });
                 let avatar_view = if avatar_remove.get() {
-                    avatar(
+                    crate::components::avatar::palette_avatar(
                         s,
                         &avatar_name,
                         None,
                         Dp(128.0),
-                        theme().primary_container,
-                        theme().on_primary_container,
+                        &user,
                     )
                 } else if let Some(guard) =
                     preview_handle.as_ref().and_then(|rc| rc.as_ref().as_ref())
@@ -974,13 +973,12 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     )
                     .image_fit(repose_core::ImageFit::Cover)
                 } else {
-                    avatar(
+                    crate::components::avatar::palette_avatar(
                         s,
                         &avatar_name,
                         preview_url,
                         Dp(128.0),
-                        theme().primary_container,
-                        theme().on_primary_container,
+                        &user,
                     )
                 };
                 let avatar_view = if let Some(url) = preview_url {

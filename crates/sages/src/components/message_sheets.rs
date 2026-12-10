@@ -150,13 +150,12 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                         .set(Some((url.clone(), avatar_name.clone())));
                 }
             }))
-            .child(avatar(
+            .child(crate::components::avatar::palette_avatar(
                 &store,
                 &name,
                 member.avatar_url.as_deref(),
                 theme::sizes::AVATAR_MEDIUM,
-                th.primary_container,
-                th.on_primary_container,
+                &member.user_id,
             )),
             Column(Modifier::new().weight(1.0)).child((
                 Text(name)
@@ -1387,13 +1386,12 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                     let mut people: Vec<View> = Vec::new();
                     if show_reaction_avatars {
                         for user_id in reaction.user_ids.iter().take(3) {
-                            people.push(crate::components::avatar::avatar(
+                            people.push(crate::components::avatar::palette_avatar(
                                 &store,
                                 user_id,
                                 None,
                                 Dp(20.0),
-                                th.surface_container_high,
-                                th.on_surface,
+                                user_id,
                             ));
                         }
                     }
@@ -1541,13 +1539,12 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     name.clone(),
                     entry.ts_ms.map(format::format_absolute_datetime),
                     None,
-                    Some(avatar(
+                    Some(crate::components::avatar::palette_avatar(
                         &store,
                         &name,
                         entry.avatar_url.as_deref(),
                         Dp(44.0),
-                        th.primary_container,
-                        th.on_primary_container,
+                        &entry.user_id,
                     )),
                     None,
                     Some(Rc::new(move || {
@@ -1591,14 +1588,15 @@ pub fn seen_by_chip(
             .clone()
             .unwrap_or_else(|| entry.user_id.clone());
         avatars.push(
-            Box(Modifier::new().absolute().offset_left(Dp(offset))).child(avatar(
-                &store,
-                &name,
-                entry.avatar_url.as_deref(),
-                Dp(16.0),
-                th.surface_container_high,
-                th.on_surface,
-            )),
+            Box(Modifier::new().absolute().offset_left(Dp(offset))).child(
+                crate::components::avatar::palette_avatar(
+                    &store,
+                    &name,
+                    entry.avatar_url.as_deref(),
+                    Dp(16.0),
+                    &entry.user_id,
+                ),
+            ),
         );
     }
     let mut text_children: Vec<View> = vec![

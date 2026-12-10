@@ -196,13 +196,12 @@ pub fn location_item(
             .any(|room| room == &event.room_id);
 
     let mut header_children: Vec<View> = vec![
-        avatar(
+        crate::components::avatar::palette_avatar(
             &store,
             sender_name,
             event.sender_avatar_url.as_deref(),
             Dp(24.0),
-            th.primary_container,
-            th.on_primary_container,
+            &event.sender,
         ),
         Space(Modifier::new().width(theme::spacing::SM)),
         Column(Modifier::new().weight(1.0).gap(Dp(0.0))).child((
@@ -1015,26 +1014,28 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                     .padding(theme::spacing::MD)
                     .align_items(AlignItems::CENTER)
                     .gap(theme::spacing::MD)
-                    .on_click(move || {
-                        *row_selected.borrow_mut() = Some(row_user.clone());
-                        row_follow.set(false);
-                        if let Some(created) = row_host.borrow().as_ref() {
-                            created.jump_to(row_lat, row_lon, VIEWER_ZOOM, true);
+                    .on_click({
+                        let row_user = row_user.clone();
+                        move || {
+                            *row_selected.borrow_mut() = Some(row_user.clone());
+                            row_follow.set(false);
+                            if let Some(created) = row_host.borrow().as_ref() {
+                                created.jump_to(row_lat, row_lon, VIEWER_ZOOM, true);
+                            }
+                            row_open.set(false);
                         }
-                        row_open.set(false);
                     }))
                 .child((
                     Box(Modifier::new()
                         .size(Dp(12.0), Dp(12.0))
                         .clip_rounded(Dp(6.0))
                         .background(parse_hex_color(color))),
-                    avatar(
+                    crate::components::avatar::palette_avatar(
                         &store,
                         &row_name,
                         None,
                         Dp(40.0),
-                        th.primary_container,
-                        th.on_primary_container,
+                        &row_user,
                     ),
                     Text(row_name)
                         .size(th.typography.body_large)

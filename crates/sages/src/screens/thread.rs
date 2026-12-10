@@ -46,13 +46,12 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
         .clone()
         .unwrap_or_else(|| crate::components::format::format_display_name(&event.sender));
     let reply = event.clone();
-    let image = avatar(
+    let image = crate::components::avatar::palette_avatar(
         &store,
         &name,
         event.sender_avatar_url.as_deref(),
         Dp(36.0),
-        th.primary_container,
-        th.on_primary_container,
+        &event.sender,
     );
     Box(Modifier::new()
         .fill_max_width()

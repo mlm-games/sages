@@ -35,6 +35,41 @@ pub fn initials(name: &str) -> String {
 
 pub const AVATAR_PX: u32 = 96;
 
+const AVATAR_PALETTE: [(u32, u32); 8] = [
+    (0xC6F68D, 0x213600),
+    (0x8FE8C8, 0x003828),
+    (0x8FE3F0, 0x00363C),
+    (0xB3D1FF, 0x001E4A),
+    (0xD6B8FF, 0x2A0066),
+    (0xFFB3CE, 0x4A0026),
+    (0xFFC894, 0x4A2600),
+    (0xF2DE8A, 0x3D3200),
+];
+
+fn rgb(hex: u32) -> Color {
+    Color::from_rgb((hex >> 16) as u8, (hex >> 8) as u8, hex as u8)
+}
+
+pub fn avatar_colors_for(key: &str) -> (Color, Color) {
+    let mut hash: i32 = -0x7EE3623B;
+    for byte in key.as_bytes() {
+        hash = (hash ^ (*byte as i32)).wrapping_mul(0x01000193);
+    }
+    let (container, content) = AVATAR_PALETTE[((hash & i32::MAX) as usize) % AVATAR_PALETTE.len()];
+    (rgb(container), rgb(content))
+}
+
+pub fn palette_avatar(
+    store: &Store,
+    name: &str,
+    avatar_url: Option<&str>,
+    size: Dp,
+    key: &str,
+) -> View {
+    let (container, content) = avatar_colors_for(key);
+    avatar(store, name, avatar_url, size, container, content)
+}
+
 /// Round letter-avatar, falling back to the mxc image when it finishes loading.
 pub fn avatar(
     store: &Store,
@@ -75,7 +110,16 @@ pub fn shaped_avatar(
         }
     }
 
-    let font_size = Sp((size.0 * 0.45).max(11.0));
+    let th = theme();
+    let (font_size, line_height) = if size >= theme::sizes::AVATAR_LARGE {
+        (th.typography.title_large, None)
+    } else if size >= theme::sizes::AVATAR_MEDIUM {
+        (th.typography.title_medium, None)
+    } else if size >= theme::sizes::AVATAR_SMALL {
+        (th.typography.label_large, None)
+    } else {
+        (Sp(size.0 * 0.45), Some(Sp(size.0 * 0.55)))
+    };
     Surface(
         repose_material::material3::SurfaceConfig {
             color: container,
@@ -89,13 +133,17 @@ pub fn shaped_avatar(
                 .fill_max_size()
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER))
-            .child(
-                Text(initials(name))
+            .child({
+                let text = Text(initials(name))
                     .size(font_size)
                     .font_weight(repose_core::FontWeight::BOLD)
                     .color(content)
-                    .single_line(),
-            )
+                    .single_line();
+                match line_height {
+                    Some(height) => text.line_height(height),
+                    None => text,
+                }
+            })
         },
     )
 }

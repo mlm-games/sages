@@ -21,7 +21,7 @@ use crate::store::Store;
 use crate::symbols::Symbols;
 use crate::theme;
 
-pub fn format_relative_time(timestamp_ms: i64) -> String {
+pub fn format_relative_time(timestamp_ms: i64, use_24_hour: bool) -> String {
     let now = crate::components::format::local_now();
     let Some(message_time) = crate::components::format::local_from_epoch_ms(timestamp_ms) else {
         return String::new();
@@ -37,7 +37,7 @@ pub fn format_relative_time(timestamp_ms: i64) -> String {
         return format!("{minutes}m");
     }
     if now.date_naive() == message_time.date_naive() {
-        return message_time.format("%H:%M").to_string();
+        return crate::components::format::format_time(timestamp_ms.max(0) as u64, use_24_hour);
     }
     if (now.date_naive() - message_time.date_naive()).num_days() == 1 {
         return l10n::text("yesterday");
@@ -63,7 +63,6 @@ pub enum LastMessageKind {
     Image,
     Video,
     Audio,
-    Voice,
     File,
     Sticker,
     Location,
@@ -87,18 +86,7 @@ pub fn determine_message_type(entry: &RoomListEntry) -> LastMessageKind {
     match msgtype {
         Some("m.image") => return LastMessageKind::Image,
         Some("m.video") => return LastMessageKind::Video,
-        Some("m.audio") => {
-            let is_voice = latest
-                .attachment
-                .as_ref()
-                .and_then(|a| a.is_voice)
-                .unwrap_or(false);
-            return if is_voice {
-                LastMessageKind::Voice
-            } else {
-                LastMessageKind::Audio
-            };
-        }
+        Some("m.audio") => return LastMessageKind::Audio,
         Some("m.file") => return LastMessageKind::File,
         Some("m.sticker") => return LastMessageKind::Sticker,
         Some("m.location") => return LastMessageKind::Location,
@@ -168,10 +156,6 @@ pub fn latest_preview(entry: &RoomListEntry) -> RoomPreview {
         },
         LastMessageKind::Audio => RoomPreview {
             text: with_prefix(l10n::text("audio_message")),
-            icon: Some(Symbols::mic),
-        },
-        LastMessageKind::Voice => RoomPreview {
-            text: with_prefix(l10n::text("voice_message")),
             icon: Some(Symbols::mic),
         },
         LastMessageKind::File => RoomPreview {
@@ -397,13 +381,12 @@ pub fn room_list_item(
     } else {
         52.0
     };
-    let badge_x = Dp(base_width - 18.0);
     let mut avatar_children: Vec<View> = vec![base];
     if let Some(badge) = avatar_badge {
         avatar_children.push(
             Box(Modifier::new()
                 .absolute()
-                .inset(Some(badge_x), Some(Dp(-2.0)), None, None))
+                .inset(None, Some(Dp(-4.0)), Some(Dp(-4.0)), None))
             .child(badge),
         );
     }
@@ -411,7 +394,7 @@ pub fn room_list_item(
         avatar_children.push(
             Box(Modifier::new()
                 .absolute()
-                .inset(Some(badge_x), Some(Dp(34.0)), None, None))
+                .inset(None, None, Some(Dp(-2.0)), Some(Dp(-2.0))))
             .child(
                 Box(Modifier::new()
                     .size(Dp(18.0), Dp(18.0))
@@ -466,9 +449,11 @@ pub fn room_list_item(
 
     let mut name_row: Vec<View> = vec![name];
     if entry.is_favourite {
+        name_row.push(Box(Modifier::new().width(Dp(4.0))));
         name_row.push(Icon(Symbols::star_filled).size(Sp(14.0)).color(th.primary));
     }
     if entry.is_encrypted {
+        name_row.push(Box(Modifier::new().width(Dp(4.0))));
         name_row.push(Icon(Symbols::lock_filled).size(Sp(14.0)).color(th.tertiary));
     }
     if entry.is_dm {
@@ -487,6 +472,7 @@ pub fn room_list_item(
         .collect::<Vec<_>>()
         .join(" ");
         if !status_line.is_empty() {
+            name_row.push(Box(Modifier::new().width(Dp(4.0))));
             name_row.push(Surface(
                 SurfaceConfig {
                     color: th.surface_variant,
@@ -508,6 +494,7 @@ pub fn room_list_item(
             ));
         }
         if entry.peer_call_joined_ts_ms.is_some() {
+            name_row.push(Box(Modifier::new().width(Dp(4.0))));
             name_row.push(Icon(Symbols::call).size(Sp(14.0)).color(th.primary));
         }
     }
@@ -538,8 +525,7 @@ pub fn room_list_item(
             }
         }
     }
-    let name_row =
-        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).with_children(name_row);
+    let name_row = Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(name_row);
 
     let preview = latest_preview(entry);
     let preview_line: View = if let Some(draft) = draft {
@@ -604,7 +590,7 @@ pub fn room_list_item(
     let time_str = entry
         .latest_event
         .as_ref()
-        .map(|e| format_relative_time(e.timestamp))
+        .map(|e| format_relative_time(e.timestamp, store.settings.get().use_24_hour_time))
         .unwrap_or_default();
 
     let mut trailing: Vec<View> = Vec::new();
@@ -623,12 +609,13 @@ pub fn room_list_item(
     let row_content = Row(Modifier::new()
         .fill_max_width()
         .padding_values(pad_hv(theme::spacing::LG, theme::spacing::MD))
-        .gap(theme::spacing::MD)
         .align_items(AlignItems::CENTER))
     .child((
         leading,
+        Box(Modifier::new().width(theme::spacing::MD)),
         Column(Modifier::new().weight(1.0).min_width(Dp::ZERO).gap(Dp(2.0)))
             .child((name_row, preview_line)),
+        Box(Modifier::new().width(theme::spacing::SM)),
         Row(Modifier::new()
             .align_items(AlignItems::CENTER)
             .gap(theme::spacing::SM))
@@ -706,7 +693,6 @@ pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn
     Surface(
         SurfaceConfig {
             color: th.surface_container,
-            shape_radius: Dp(3.0),
             tonal_elevation: Dp(3.0),
             modifier: Modifier::new().fill_max_width().on_click(move || on_open()),
             ..Default::default()
@@ -743,7 +729,7 @@ pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn
                     col
                 }),
                 Icon(Symbols::chevron_right)
-                    .size(Sp(20.0))
+                    .size(Sp(24.0))
                     .color(th.on_surface_variant),
             ));
             invite_row

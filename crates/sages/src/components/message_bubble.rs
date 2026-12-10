@@ -283,13 +283,12 @@ fn sender_info_row(
     }
     let mut row_children: Vec<View> = Vec::new();
     if show_avatar {
-        let image = avatar(
+        let image = crate::components::avatar::palette_avatar(
             store,
             sender_name,
             event.sender_avatar_url.as_deref(),
             Dp(36.0),
-            th.primary_container,
-            th.on_primary_container,
+            &event.sender,
         );
         row_children.push(match on_sender_click.clone() {
             Some(f) => Box(ripple_clickable(th.on_surface)

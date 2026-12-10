@@ -497,13 +497,12 @@ fn composer_suggestions(
                 l10n::text("everyone"),
                 Some("@room".into()),
                 None,
-                Some(super::avatar::avatar(
+                Some(super::avatar::palette_avatar(
                     store,
                     "@room",
                     avatar.as_deref(),
                     Dp(36.0),
-                    th.primary_container,
-                    th.on_primary_container,
+                    "@room",
                 )),
                 None,
                 Some(Rc::new(move || {
@@ -556,13 +555,12 @@ fn composer_suggestions(
                     name.clone(),
                     Some(user),
                     None,
-                    Some(crate::components::avatar::avatar(
+                    Some(crate::components::avatar::palette_avatar(
                         store,
                         &name,
                         member.avatar_url.as_deref(),
                         Dp(36.0),
-                        th.primary_container,
-                        th.on_primary_container,
+                        &member.user_id,
                     )),
                     None,
                     Some(Rc::new(move || insert(markdown.clone()))),

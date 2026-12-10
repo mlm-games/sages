@@ -8,7 +8,7 @@ use sages_core::ConnectionState;
 use sages_core::MessageEvent;
 use sages_core::TimelineDiffKind;
 
-use repose_core::RenderContext;
+use repose_core::{PaddingValues, RenderContext};
 use repose_material::material3::{
     CircularProgressIndicator, CircularProgressIndicatorConfig, SnackbarDuration,
     show_simple_snackbar,
@@ -1661,78 +1661,109 @@ fn incoming_call_screen(store: &Rc<Store>, call: crate::store::IncomingCall) -> 
     let decline_store = store.clone();
     let decline_room = call.room_id.clone();
     let decline_event = call.event_id.clone();
-    let subtitle = if call.room_name.trim().is_empty() || call.room_name == call.caller_name {
-        crate::l10n::text("incoming_call")
+    let call_label = if call.is_voice_only {
+        crate::l10n::text("incoming_voice_call")
     } else {
-        crate::l10n::text_with("notif_incoming_call_for", &[&call.room_name])
+        crate::l10n::text("incoming_call")
     };
-    UiBox(Modifier::new().fill_max_size().background(th.background)).child(
-        Center(Modifier::new().fill_max_size()).child(
-            Column(
-                Modifier::new()
-                    .padding(Dp(32.0))
-                    .align_items(AlignItems::CENTER)
-                    .gap(Dp(8.0)),
-            )
+    let subtitle = if call.room_name.trim().is_empty() || call.room_name == call.caller_name {
+        call_label
+    } else {
+        format!("{call_label} • {}", call.room_name)
+    };
+    let button_colors =
+        |container: Color, content: Color| repose_material::material3::IconButtonColors {
+            container_color: container,
+            content_color: content,
+            disabled_container_color: container,
+            disabled_content_color: content,
+        };
+    let card = repose_material::material3::Surface(
+        repose_material::material3::SurfaceConfig {
+            color: th.surface_container_high,
+            tonal_elevation: Dp(6.0),
+            shadow_elevation: Dp(12.0),
+            shape_radius: Dp(20.0),
+            modifier: Modifier::new()
+                .padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    right: Dp(16.0),
+                    top: Dp(76.0),
+                    bottom: Dp(76.0),
+                })
+                .max_width(Dp(380.0)),
+            ..Default::default()
+        },
+        move || {
+            Row(Modifier::new()
+                .padding_values(PaddingValues {
+                    left: Dp(14.0),
+                    right: Dp(14.0),
+                    top: Dp(12.0),
+                    bottom: Dp(12.0),
+                })
+                .align_items(AlignItems::CENTER))
             .child((
-                crate::components::avatar::avatar(
+                crate::components::avatar::palette_avatar(
                     store,
                     &call.caller_name,
                     call.caller_avatar_url.as_deref(),
-                    Dp(96.0),
-                    th.primary_container,
-                    th.on_primary_container,
+                    Dp(48.0),
+                    &call.caller_id,
                 ),
-                Text(call.caller_name.clone())
-                    .size(th.typography.headline_small)
-                    .color(th.on_background),
-                Text(subtitle)
-                    .size(th.typography.body_medium)
-                    .color(th.on_surface_variant),
-                UiBox(Modifier::new().height(Dp(24.0))),
-                Row(Modifier::new().gap(Dp(16.0))).child((
-                    repose_material::material3::Button(
-                        Modifier::new(),
+                UiBox(Modifier::new().width(Dp(12.0))),
+                Column(Modifier::new().weight(1.0).min_width(Dp::ZERO)).child((
+                    Text(call.caller_name.clone())
+                        .size(th.typography.title_small)
+                        .font_weight(repose_core::FontWeight::SEMI_BOLD)
+                        .color(th.on_surface)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                    Text(subtitle.clone())
+                        .size(th.typography.body_small)
+                        .color(th.primary)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                )),
+                Row(Modifier::new().gap(Dp(8.0))).child((
+                    repose_material::material3::IconButton(
+                        repose_material::Icon(crate::symbols::Symbols::call_end).size(Sp(22.0)),
                         move || {
                             decline_store
                                 .decline_incoming_call(decline_room.clone(), decline_event.clone())
                         },
-                        repose_material::material3::ButtonConfig {
-                            colors: Some(repose_material::material3::ButtonColors {
-                                container_color: th.error,
-                                content_color: th.on_error,
-                                disabled_container_color: th.error,
-                                disabled_content_color: th.on_error,
-                            }),
+                        repose_material::material3::IconButtonConfig {
+                            colors: button_colors(th.error, th.on_error),
+                            container_size: Some(Dp(44.0)),
+                            shape_radius: Some(Dp(22.0)),
                             ..Default::default()
                         },
-                        || {
-                            Row(Modifier::new().gap(Dp(8.0))).child((
-                                repose_material::Icon(crate::symbols::Symbols::call_end)
-                                    .size(Sp(20.0)),
-                                Text(crate::l10n::text("decline")),
-                            ))
-                        },
                     ),
-                    repose_material::material3::Button(
-                        Modifier::new(),
+                    repose_material::material3::IconButton(
+                        repose_material::Icon(crate::symbols::Symbols::call).size(Sp(22.0)),
                         move || answer_store.answer_incoming_call(answer_call.clone()),
-                        repose_material::material3::ButtonConfig::default(),
-                        || {
-                            Row(Modifier::new().gap(Dp(8.0))).child((
-                                repose_material::Icon(if call.is_voice_only {
-                                    crate::symbols::Symbols::call
-                                } else {
-                                    crate::symbols::Symbols::videocam
-                                })
-                                .size(Sp(20.0)),
-                                Text(crate::l10n::text("answer")),
-                            ))
+                        repose_material::material3::IconButtonConfig {
+                            colors: button_colors(
+                                Color::from_rgb(0x22, 0xC5, 0x5E),
+                                Color::from_rgb(0x06, 0x21, 0x0F),
+                            ),
+                            container_size: Some(Dp(44.0)),
+                            shape_radius: Some(Dp(22.0)),
+                            ..Default::default()
                         },
                     ),
                 )),
-            )),
-        ),
+            ))
+        },
+    );
+    UiBox(Modifier::new().fill_max_size()).child(
+        UiBox(
+            Modifier::new()
+                .fill_max_size()
+                .justify_content(JustifyContent::CENTER)
+                .align_items(AlignItems::START),
+        )
+        .child(card),
     )
 }
 

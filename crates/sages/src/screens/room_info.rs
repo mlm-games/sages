@@ -967,13 +967,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         .clone()
                         .unwrap_or_else(|| member.user_id.clone());
                     let select = select.clone();
-                    let pic = avatar(
+                    let pic = crate::components::avatar::palette_avatar(
                         &store,
                         &display,
                         member.avatar_url.as_deref(),
                         Dp(40.0),
-                        theme().primary_container,
-                        theme().on_primary_container,
+                        &member.user_id,
                     );
                     let status_text = [
                         member.status_emoji.as_deref(),
@@ -1094,13 +1093,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                             .set(Some((url.clone(), view_name.clone())));
                     }
                 }))
-                .child(avatar(
+                .child(crate::components::avatar::palette_avatar(
                     &store,
                     &display,
                     member.avatar_url.as_deref(),
                     Dp(56.0),
-                    th.primary_container,
-                    th.on_primary_container,
+                    &member.user_id,
                 )),
                 Text(display.clone())
                     .size(th.typography.title_medium)
@@ -1303,13 +1301,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         .align_items(AlignItems::CENTER)
                         .gap(Dp(8.0)))
                     .child((
-                        avatar(
+                        crate::components::avatar::palette_avatar(
                             &store,
                             &display,
                             knock.avatar_url.as_deref(),
                             Dp(40.0),
-                            th.primary_container,
-                            th.on_primary_container,
+                            &knock.user_id,
                         ),
                         Column(Modifier::new().weight(1.0)).with_children(lines),
                         Row(Modifier::new().gap(Dp(8.0))).child((decline, accept)),
@@ -1530,13 +1527,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         display.clone(),
                         Some(user.user_id.clone()),
                         None,
-                        Some(avatar(
+                        Some(crate::components::avatar::palette_avatar(
                             &store,
                             &display,
                             user.avatar_url.as_deref(),
                             Dp(40.0),
-                            theme().primary_container,
-                            theme().on_primary_container,
+                            &user_id,
                         )),
                         None,
                         Some(Rc::new(move || picked.set(user_id.clone()))),

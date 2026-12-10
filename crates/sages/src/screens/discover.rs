@@ -176,13 +176,12 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 let op = open_dm.clone();
                 let id = user.user_id.clone();
                 let name = user.display_name.clone().unwrap_or_else(|| id.clone());
-                let pic = avatar(
+                let pic = crate::components::avatar::palette_avatar(
                     &s,
                     &name,
                     user.avatar_url.as_deref(),
                     Dp(44.0),
-                    theme().primary_container,
-                    theme().on_primary_container,
+                    &user.user_id,
                 );
                 items.push(ListItem(
                     name,

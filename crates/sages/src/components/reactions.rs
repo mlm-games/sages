@@ -100,14 +100,15 @@ fn reaction_chip(
             if index > 0 {
                 avatar_modifier.margin_left = Some(Dp(-6.0));
             }
-            avatar_row.push(Box(avatar_modifier).child(avatar(
-                &store,
-                user_id,
-                None,
-                Dp(20.0),
-                th.surface_container_high,
-                th.on_surface,
-            )));
+            avatar_row.push(
+                Box(avatar_modifier).child(crate::components::avatar::palette_avatar(
+                    &store,
+                    user_id,
+                    None,
+                    Dp(20.0),
+                    user_id,
+                )),
+            );
         }
         let hidden = chip.count.saturating_sub(avatar_row.len() as u32);
         children

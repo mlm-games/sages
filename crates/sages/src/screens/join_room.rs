@@ -359,13 +359,12 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                     .take(6)
                     .enumerate()
                     .map(|(index, h)| {
-                        let pic = avatar(
+                        let pic = crate::components::avatar::palette_avatar(
                             &store,
                             h.display_name.as_deref().unwrap_or(&h.user_id),
                             h.avatar_url.as_deref(),
                             Dp(40.0),
-                            theme().primary_container,
-                            theme().on_primary_container,
+                            &h.user_id,
                         );
                         if index == 0 {
                             pic

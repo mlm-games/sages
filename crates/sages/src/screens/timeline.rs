@@ -1887,16 +1887,21 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let mut avatars: Vec<View> = Vec::new();
         for (index, share) in live_shares.iter().take(3).enumerate() {
             avatars.push(
-                Box(Modifier::new().offset_left(Dp(-8.0 * index as f32))).child(avatar(
-                    &store,
-                    &format::format_display_name(&share.user_id),
-                    None,
-                    Dp(24.0),
-                    th.primary_container,
-                    th.on_primary_container,
-                )),
+                Box(Modifier::new().offset_left(Dp(-8.0 * index as f32))).child(
+                    crate::components::avatar::palette_avatar(
+                        &store,
+                        &format::format_display_name(&share.user_id),
+                        None,
+                        Dp(24.0),
+                        &share.user_id,
+                    ),
+                ),
             );
         }
+        let me_sharing = store
+            .active_account
+            .get()
+            .is_some_and(|me| live_shares.iter().any(|share| share.user_id == me));
         live_banner = Some(
             Row(Modifier::new()
                 .fill_max_width()
@@ -1919,9 +1924,21 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         .max_lines(2)
                         .overflow_ellipsize(),
                 ),
-                icon_button(Symbols::map, move || {
-                    crate::app::show_snackbar(l10n::text("live_location_web_foreground_desc"))
-                }),
+                {
+                    let mut actions: Vec<View> = Vec::new();
+                    if me_sharing {
+                        let stop_store = store.clone();
+                        let stop_room = room_id.clone();
+                        actions.push(icon_button(Symbols::stop_filled, move || {
+                            stop_store.stop_live_location(stop_room.clone())
+                        }));
+                    }
+                    let map_store = store.clone();
+                    actions.push(icon_button(Symbols::map, move || {
+                        map_store.live_location_sheet_open.set(true)
+                    }));
+                    actions
+                },
             )),
         );
     }
