@@ -836,12 +836,12 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 match destination {
                     #[cfg(not(target_os = "android"))]
                     AttachmentDownload::Open => {
-                        let _ = open::that_detached(&path);
+                        let _ = crate::platform::open_file(std::path::Path::new(&path), "");
                     }
                     #[cfg(not(target_os = "android"))]
                     AttachmentDownload::Reveal => {
                         if let Some(parent) = std::path::Path::new(&path).parent() {
-                            let _ = open::that_detached(parent);
+                            let _ = crate::platform::open_file(parent, "");
                         }
                     }
                     #[cfg(not(target_os = "android"))]

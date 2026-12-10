@@ -1877,7 +1877,7 @@ fn copy_row(key: &str, value: String, icon: Symbol) -> View {
                 .color(theme().on_surface_variant),
         ),
         Some(Rc::new(move || {
-            let _ = clipawl::blocking::write(&copied);
+            let _ = crate::platform::clipboard_write(&copied);
         })),
         None,
         ListItemConfig {

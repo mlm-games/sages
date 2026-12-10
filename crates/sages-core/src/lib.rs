@@ -3494,6 +3494,12 @@ pub enum RestoreOutcome {
 /// restore path: load the session file, activate it on the SDK, then restart
 /// e2ee/sync/event-cache. Non-auth failures (e.g. no network) keep the
 /// session and proceed so sync can recover when connectivity returns.
+#[cfg(target_family = "wasm")]
+pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> RestoreOutcome {
+    let _ = (core, store_dir);
+    RestoreOutcome::NoSession
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> RestoreOutcome {
     use matrix_sdk::authentication::matrix::MatrixSession;
@@ -3579,6 +3585,13 @@ pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> 
 /// Keep the stored session file fresh: persist on token refresh, drop the
 /// session file on hard token invalidation. Runs until the SDK's session
 /// stream closes. Mirrors the old FFI supervision task.
+#[cfg(target_family = "wasm")]
+pub fn spawn_session_supervision(
+    _core: std::sync::Arc<CoreClient>,
+    _store_dir: std::path::PathBuf,
+) {
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub fn spawn_session_supervision(core: std::sync::Arc<CoreClient>, store_dir: std::path::PathBuf) {
     let _ = crate::task_spawn::spawn_detached(async move {
@@ -3679,6 +3692,15 @@ pub async fn password_login(
 /// the server for its login flows and OAuth metadata, and reports what it
 /// found. Mirrors the old `RustMatrixPort(isProbe = true)` probe the login
 /// screen used.
+#[cfg(target_family = "wasm")]
+pub async fn probe_homeserver(
+    _homeserver_url: &str,
+    _base_store_dir: &str,
+    _proxy: Option<&str>,
+) -> Result<HomeserverLoginDetails, FfiError> {
+    Err(FfiError::Msg("homeserver probe is not available on the web".into()))
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub async fn probe_homeserver(
     homeserver_url: &str,
@@ -3729,6 +3751,17 @@ pub async fn probe_homeserver(
 /// Spawns a localhost HTTP server for the callback, opens the browser with
 /// the authorization URL, and returns once the server receives the callback.
 /// The caller must then run [`post_login_setup`].
+#[cfg(target_family = "wasm")]
+pub async fn login_oauth_loopback(
+    _core: &CoreClient,
+    _device_name: Option<String>,
+    _open_url: impl FnOnce(String) -> std::io::Result<()> + 'static,
+) -> Result<(), FfiError> {
+    Err(FfiError::Msg(
+        "OAuth loopback sign-in is not available on the web".into(),
+    ))
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub async fn login_oauth_loopback(
     core: &CoreClient,
@@ -3766,6 +3799,16 @@ pub async fn login_oauth_loopback(
 /// Spawns a localhost HTTP server for the callback, opens `open_url` with the
 /// authorization URL, and returns once the server receives the callback. The
 /// caller must then run [`post_login_setup`] and persist the session.
+#[cfg(target_family = "wasm")]
+pub async fn login_sso_loopback(
+    _core: &CoreClient,
+    _open_url: impl FnOnce(String) -> std::io::Result<()> + 'static,
+) -> Result<(), FfiError> {
+    Err(FfiError::Msg(
+        "SSO loopback sign-in is not available on the web".into(),
+    ))
+}
+
 #[cfg(not(target_family = "wasm"))]
 pub async fn login_sso_loopback(
     core: &CoreClient,

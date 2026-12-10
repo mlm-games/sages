@@ -853,7 +853,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                     .clip_rounded(Dp(16.0))
                     .background(th.primary_container)
                     .on_click(move || {
-                        let _ = clipawl::blocking::write(&format!("{}, {}", initial.0, initial.1));
+                        let _ = crate::platform::clipboard_write(&format!("{}, {}", initial.0, initial.1));
                         crate::app::show_snackbar(l10n::text("map_coordinates_copied"));
                         let _ = &copy_store;
                     })

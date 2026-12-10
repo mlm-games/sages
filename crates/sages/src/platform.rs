@@ -13,19 +13,92 @@ pub use android::*;
 
 #[cfg(not(target_os = "android"))]
 pub fn share_file(path: &std::path::Path, _mime: &str) {
-    let _ = open::that_detached(path);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let _ = open::that_detached(path);
+    }
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn open_file(path: &std::path::Path, _mime: &str) {
-    let _ = open::that_detached(path);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let _ = open::that_detached(path);
+    }
 }
 
 #[cfg(not(target_os = "android"))]
 pub fn data_dir() -> PathBuf {
-    dirs::data_dir()
-        .map(|dir| dir.join("sages"))
-        .unwrap_or_else(|| PathBuf::from(".sages"))
+    #[cfg(target_family = "wasm")]
+    {
+        PathBuf::from(".sages")
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        dirs::data_dir()
+            .map(|dir| dir.join("sages"))
+            .unwrap_or_else(|| PathBuf::from(".sages"))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn wake_event_loop() {
+    repose_platform::wake_event_loop();
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn wake_event_loop() {}
+
+pub fn clipboard_write(text: &str) -> Result<(), String> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        crate::platform::clipboard_write(text).map_err(|error| error.to_string())
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = crate::store::spawn_detached(async move {
+            let _ = clipawl::Clipboard::new().await.map(|clipboard| async move {
+                let _ = clipboard.write(&text).await;
+            });
+        });
+        Ok(())
+    }
+}
+
+pub fn clipboard_read_image_png() -> Option<Vec<u8>> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        clipawl::blocking::read_as("image/png").ok()
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        None
+    }
+}
+
+pub fn clipboard_has_image_png() -> bool {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        clipawl::blocking::mime_types()
+            .is_ok_and(|types| types.iter().any(|mime| mime == "image/png"))
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        false
+    }
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn open_url(url: &str) -> std::io::Result<()> {
+    #[cfg(not(target_family = "wasm"))]
+    {
+        open::that_detached(url)
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = url;
+        Ok(())
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -34,11 +107,6 @@ pub fn viewer_cache_path(attachment: &sages_core::AttachmentInfo) -> PathBuf {
         "{}.bin",
         attachment.mxc_uri.replace(['/', ':'], "_")
     ))
-}
-
-#[cfg(not(target_os = "android"))]
-pub fn open_url(url: &str) -> std::io::Result<()> {
-    open::that_detached(url)
 }
 
 #[cfg(not(target_os = "android"))]
@@ -132,7 +200,7 @@ pub fn request_notification_permission() -> bool {
     false
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub fn pick_files(
     title: String,
     extensions: &'static [&'static str],
@@ -153,12 +221,27 @@ pub fn pick_files(
     }
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_arch = "wasm32")]
+pub fn pick_files(
+    _title: String,
+    _extensions: &'static [&'static str],
+    _multiple: bool,
+    _selected: impl FnOnce(Vec<PathBuf>) + 'static,
+) {
+}
+
+#[cfg(not(target_family = "wasm"))]
 pub fn capture_photo(selected: impl FnOnce(Vec<PathBuf>) + 'static) {
     match crate::components::camera_capture::capture_photo_frame() {
         Ok(path) => selected(vec![path]),
         Err(error) => crate::app::show_snackbar(error),
     }
+}
+
+#[cfg(target_family = "wasm")]
+pub fn capture_photo(selected: impl FnOnce(Vec<PathBuf>) + 'static) {
+    let _ = selected;
+    crate::app::show_snackbar("Camera is not available on the web.".to_string());
 }
 
 pub fn pick_file(

@@ -47,7 +47,7 @@ fn copy_row(title: String, value: String) -> View {
         None,
         None,
         Some(Rc::new(move || {
-            let _ = clipawl::blocking::write(&value);
+            let _ = crate::platform::clipboard_write(&value);
         })),
         None,
         supporting_small(),

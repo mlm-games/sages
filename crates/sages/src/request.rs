@@ -83,7 +83,7 @@ impl<T: Send + 'static> Request<T> {
                         None => Err(crate::l10n::text("no_connection")),
                     };
                     if tx.send(result).is_ok() {
-                        repose_platform::wake_event_loop();
+                        crate::platform::wake_event_loop();
                     }
                 });
             })));
@@ -108,7 +108,7 @@ impl<T: Send + 'static> Request<T> {
                         None => Err(crate::l10n::text("no_connection")),
                     };
                     if tx.send(result).is_ok() {
-                        repose_platform::wake_event_loop();
+                        crate::platform::wake_event_loop();
                     }
                 });
             })));

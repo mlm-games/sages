@@ -153,7 +153,7 @@ fn preference(
                 click = Some(Rc::new(
                     move || match crate::platform::unified_push_endpoint() {
                         Some(endpoint) => {
-                            let _ = clipawl::blocking::write(&endpoint);
+                            let _ = crate::platform::clipboard_write(&endpoint);
                             crate::app::show_snackbar(crate::l10n::text(
                                 "unified_push_endpoint_copied",
                             ));

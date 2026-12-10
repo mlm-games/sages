@@ -124,12 +124,21 @@ impl GrantDialog {
                             let request = camera_request.clone();
                             let store = camera_store.clone();
                             request.start(&store, move |core| async move {
+                                #[cfg(not(target_family = "wasm"))]
                                 let path = tokio::task::spawn_blocking(
                                     crate::components::camera_capture::capture_qr_frame,
                                 )
                                 .await
                                 .map_err(|error| FfiError::Msg(error.to_string()))?
                                 .map_err(FfiError::Msg)?;
+                                #[cfg(target_family = "wasm")]
+                                let path: std::path::PathBuf = {
+                                    let _ = &core;
+                                    return Err(FfiError::Msg(
+                                        "Camera QR scanning is not available on the web."
+                                            .to_string(),
+                                    ));
+                                };
                                 start_grant(core, path).await
                             });
                         },

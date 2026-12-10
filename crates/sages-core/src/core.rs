@@ -6260,6 +6260,20 @@ impl CoreClient {
         Ok(())
     }
 
+    #[cfg(target_family = "wasm")]
+    pub async fn search_room(
+        &self,
+        _room_id: String,
+        _query: String,
+        _limit: u32,
+        _offset: Option<u32>,
+    ) -> Result<SearchPage, FfiError> {
+        Ok(SearchPage {
+            hits: vec![],
+            next_offset: None,
+        })
+    }
+
     #[cfg(not(target_family = "wasm"))]
     pub async fn search_room(
         &self,

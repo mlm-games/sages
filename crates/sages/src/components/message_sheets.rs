@@ -180,7 +180,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                     .overflow_ellipsize()
                     .modifier(
                         super::core::ripple_clickable(th.on_surface_variant).on_click(move || {
-                            let _ = clipawl::blocking::write(&copy);
+                            let _ = crate::platform::clipboard_write(&copy);
                         }),
                     ),
                 details(
@@ -811,7 +811,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         Symbols::content_copy,
                         l10n::text("copy"),
                         Rc::new(move || {
-                            let _ = clipawl::blocking::write(&body);
+                            let _ = crate::platform::clipboard_write(&body);
                         }),
                     );
                 }
@@ -848,7 +848,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                         attachment,
                                     ),
                                 });
-                            } else if clipawl::blocking::write(&body).is_ok() {
+                            } else if crate::platform::clipboard_write(&body).is_ok() {
                                 crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
                             }
                         }),
@@ -1087,7 +1087,7 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                 Text(value).size(th.typography.body_medium),
             )),
             crate::components::core::icon_button(Symbols::content_copy, move || {
-                let _ = clipawl::blocking::write(&copied);
+                let _ = crate::platform::clipboard_write(&copied);
             }),
         ))
     };
@@ -1301,7 +1301,7 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                     TextButton(
                         Modifier::new(),
                         move || {
-                            let _ = clipawl::blocking::write(&json);
+                            let _ = crate::platform::clipboard_write(&json);
                         },
                         ButtonConfig::default(),
                         || Text(l10n::text("copy")),

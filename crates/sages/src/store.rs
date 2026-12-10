@@ -1257,7 +1257,7 @@ pub struct ActiveCall {
     pub handle: sages_call::CallHandle,
     pub room_name: String,
     runtime: tokio::runtime::Handle,
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(target_family = "wasm"))]
     capture: Option<crate::call_capture::CallCapture>,
     #[cfg(target_os = "android")]
     capture: Option<crate::platform::call_media::CaptureLease>,
@@ -1277,21 +1277,30 @@ impl ActiveCall {
 
     pub fn preview(&self) -> Option<std::rc::Rc<sages_call::FrameSlot>> {
         #[cfg(target_os = "android")]
-        return self
-            .capture
-            .as_ref()
-            .map(|capture| std::rc::Rc::new(capture.preview()));
-        #[cfg(not(target_os = "android"))]
-        self.capture
-            .as_ref()
-            .map(|capture| std::rc::Rc::new(capture.slot()))
+        {
+            return self
+                .capture
+                .as_ref()
+                .map(|capture| std::rc::Rc::new(capture.preview()));
+        }
+        #[cfg(all(not(target_os = "android"), not(target_family = "wasm")))]
+        {
+            return self
+                .capture
+                .as_ref()
+                .map(|capture| std::rc::Rc::new(capture.slot()));
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            None
+        }
     }
 }
 
 #[cfg(feature = "calls")]
 impl Drop for ActiveCall {
     fn drop(&mut self) {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(all(not(target_os = "android"), not(target_family = "wasm")))]
         if let Some(capture) = &self.capture {
             capture.stop();
         }
@@ -3721,7 +3730,7 @@ async fn open_room_call(
     )
     .await
     .map_err(|error| error.to_string())?;
-    #[cfg(not(target_os = "android"))]
+    #[cfg(not(target_family = "wasm"))]
     let capture = crate::call_capture::start(handle.clone())
         .inspect_err(|error| log::warn!("call capture: {error}"))
         .ok();
@@ -5169,7 +5178,14 @@ async fn background(
                                 #[cfg(target_os = "android")]
                                 let save_path: Option<&PathBuf> = None;
                                 let path = if let Some(path) = save_path {
+                                    #[cfg(not(target_family = "wasm"))]
                                     if let Err(error) = tokio::fs::write(path, &bytes).await {
+                                        log::warn!("attachment save failed: {error}");
+                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                                        return;
+                                    }
+                                    #[cfg(target_family = "wasm")]
+                                    if let Err(error) = std::fs::write(path, &bytes) {
                                         log::warn!("attachment save failed: {error}");
                                         let _ = tx2.send(Event::AttachmentDownloadFailed { key });
                                         return;
@@ -5177,7 +5193,14 @@ async fn background(
                                     path.clone()
                                 } else {
                                     let dir = base2.join("cache").join("attachments");
+                                    #[cfg(not(target_family = "wasm"))]
                                     if let Err(error) = tokio::fs::create_dir_all(&dir).await {
+                                        log::warn!("attachment cache directory failed: {error}");
+                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
+                                        return;
+                                    }
+                                    #[cfg(target_family = "wasm")]
+                                    if let Err(error) = std::fs::create_dir_all(&dir) {
                                         log::warn!("attachment cache directory failed: {error}");
                                         let _ = tx2.send(Event::AttachmentDownloadFailed { key });
                                         return;
@@ -5188,12 +5211,21 @@ async fn background(
                                         sanitize_filename(&key),
                                         extension
                                     ));
-                                    if !path.exists()
-                                        && let Err(error) = tokio::fs::write(&path, &bytes).await
-                                    {
-                                        log::warn!("attachment cache write failed: {error}");
-                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
-                                        return;
+                                    if !path.exists() {
+                                        #[cfg(not(target_family = "wasm"))]
+                                        if let Err(error) = tokio::fs::write(&path, &bytes).await {
+                                            log::warn!("attachment cache write failed: {error}");
+                                            let _ =
+                                                tx2.send(Event::AttachmentDownloadFailed { key });
+                                            return;
+                                        }
+                                        #[cfg(target_family = "wasm")]
+                                        if let Err(error) = std::fs::write(&path, &bytes) {
+                                            log::warn!("attachment cache write failed: {error}");
+                                            let _ =
+                                                tx2.send(Event::AttachmentDownloadFailed { key });
+                                            return;
+                                        }
                                     }
                                     path
                                 };
@@ -5342,10 +5374,15 @@ async fn background(
                                     txn_id: String::new(),
                                 });
                                 let result = async {
+                                    #[cfg(not(target_family = "wasm"))]
                                     let bytes =
                                         tokio::fs::read(&item.path).await.map_err(|error| {
                                             sages_core::FfiError::Msg(error.to_string())
                                         })?;
+                                    #[cfg(target_family = "wasm")]
+                                    let bytes = std::fs::read(&item.path).map_err(|error| {
+                                        sages_core::FfiError::Msg(error.to_string())
+                                    })?;
                                     let image = core.upload_pack_image(bytes, item.mime).await?;
                                     core.send_sticker_mxc(
                                         room_id.clone(),

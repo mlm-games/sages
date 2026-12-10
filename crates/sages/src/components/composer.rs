@@ -344,7 +344,7 @@ fn paste_clipboard_image(store: &Store) -> bool {
     if store.editing.get().is_some() {
         return false;
     }
-    let Ok(bytes) = clipawl::blocking::read_as("image/png") else {
+    let Some(bytes) = crate::platform::clipboard_read_image_png() else {
         return false;
     };
     if bytes.is_empty() {
@@ -678,7 +678,7 @@ pub fn attachment_sheet(
     ];
     if attach_state.is_visible()
         && store.editing.get().is_none()
-        && clipawl::blocking::mime_types().is_ok_and(|types| types.iter().any(|t| t == "image/png"))
+        && crate::platform::clipboard_has_image_png()
     {
         let (paste_store, paste_sheet) = (store.clone(), attach_state.clone());
         attachment_actions.push(picker_option(

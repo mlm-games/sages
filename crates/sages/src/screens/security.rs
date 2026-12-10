@@ -627,7 +627,7 @@ fn devices_tab(
                             let state = key_state.clone();
                             let copied = recovery_copied.clone();
                             move || {
-                                if clipawl::blocking::write(&key).is_ok() {
+                                if crate::platform::clipboard_write(&key).is_ok() {
                                     copied.set(true);
                                     state.dismiss();
                                 }

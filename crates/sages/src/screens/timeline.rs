@@ -309,7 +309,7 @@ pub(super) fn message_row(
     let copy: Rc<dyn Fn()> = {
         let body = m.body.clone();
         Rc::new(move || {
-            let _ = clipawl::blocking::write(&body);
+            let _ = crate::platform::clipboard_write(&body);
         })
     };
     let reply: Rc<dyn Fn()> = {
@@ -565,7 +565,7 @@ pub(super) fn message_row(
                     });
                 }
                 MessageSwipeAction::Copy => {
-                    let _ = clipawl::blocking::write(&event.body);
+                    let _ = crate::platform::clipboard_write(&event.body);
                 }
                 MessageSwipeAction::Nothing => {}
             }
@@ -669,7 +669,7 @@ pub(super) fn selected_message_bars(
         l10n::text("share"),
         Rc::new(move || {
             if attachments.is_empty() {
-                if clipawl::blocking::write(&text).is_ok() {
+                if crate::platform::clipboard_write(&text).is_ok() {
                     crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
                 }
             } else {
