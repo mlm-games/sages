@@ -365,16 +365,17 @@ impl Recorder {
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
         .child(play);
+        let position_ms = self
+            .playback
+            .borrow()
+            .as_ref()
+            .map(|(player, _)| {
+                let position = player.get_pos();
+                (position.as_millis() as u64).min(duration_ms)
+            })
+            .unwrap_or(0);
         let position_label = {
-            let position = self
-                .playback
-                .borrow()
-                .as_ref()
-                .map(|(player, _)| {
-                    let position = player.get_pos();
-                    (position.as_millis() as u64).min(duration_ms)
-                })
-                .unwrap_or(0);
+            let position = position_ms;
             if position > 0 || playing {
                 format!(
                     "{} / {}",
@@ -393,15 +394,23 @@ impl Recorder {
             play_button,
             Box(Modifier::new().weight(1.0)).child(
                 Column(Modifier::new().fill_max_width()).child((
-                    waveform(&recording.waveform, move |fraction| {
-                        let mut playback = playback_for_seek.playback.borrow_mut();
-                        if let Some((player, _)) = playback.as_mut() {
-                            let target =
-                                Duration::from_millis((fraction * duration_ms as f64) as u64);
-                            let _ = player.try_seek(target);
-                        }
-                        repose_core::request_frame();
-                    }),
+                    seek_waveform(
+                        &recording.waveform,
+                        if duration_ms > 0 {
+                            position_ms as f32 / duration_ms as f32
+                        } else {
+                            0.0
+                        },
+                        move |fraction| {
+                            let mut playback = playback_for_seek.playback.borrow_mut();
+                            if let Some((player, _)) = playback.as_mut() {
+                                let target =
+                                    Duration::from_millis((fraction * duration_ms as f64) as u64);
+                                let _ = player.try_seek(target);
+                            }
+                            repose_core::request_frame();
+                        },
+                    ),
                     Box(Modifier::new().height(Dp(2.0))),
                     Text(position_label)
                         .size(theme().typography.label_small)
@@ -604,6 +613,55 @@ fn waveform(samples: &[f32], on_seek: impl Fn(f64) + 'static) -> View {
             .clip_rounded(Dp(1.5))
             .background(theme().primary)
             .on_click(move || seek(index as f64 / count as f64))));
+    }
+    Row(Modifier::new()
+        .fill_max_width()
+        .height(Dp(32.0))
+        .gap(Dp(2.0))
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .with_children(seek_bars)
+}
+
+fn seek_waveform(samples: &[f32], progress: f32, on_seek: impl Fn(f64) + 'static) -> View {
+    let on_seek = Rc::new(on_seek);
+    let bar_count = 40usize;
+    let amps: Vec<f32> = if samples.is_empty() {
+        vec![0.2; bar_count]
+    } else if samples.len() <= bar_count {
+        let mut padded = samples.to_vec();
+        padded.resize(bar_count, 0.2);
+        padded
+    } else {
+        let step = samples.len() as f32 / bar_count as f32;
+        (0..bar_count)
+            .map(|i| {
+                let start = (i as f32 * step) as usize;
+                let end = (((i + 1) as f32 * step) as usize).min(samples.len());
+                if start < samples.len() {
+                    let slice = &samples[start..end.max(start + 1)];
+                    slice.iter().sum::<f32>() / slice.len() as f32
+                } else {
+                    0.2
+                }
+            })
+            .collect()
+    };
+    let progress_index = ((bar_count as f32 * progress.clamp(0.0, 1.0)) as usize).min(bar_count);
+    let mut seek_bars: Vec<View> = Vec::new();
+    for (index, amp) in amps.into_iter().enumerate() {
+        let seek = on_seek.clone();
+        let played = index < progress_index;
+        seek_bars.push(Box(Modifier::new()
+            .width(Dp(3.0))
+            .height(Dp((4.0 + amp.clamp(0.0, 1.0) * 28.0).clamp(4.0, 32.0)))
+            .clip_rounded(Dp(2.0))
+            .background(if played {
+                theme().primary
+            } else {
+                theme().on_surface.with_alpha_f32(0.20)
+            })
+            .on_click(move || seek(index as f64 / bar_count as f64))));
     }
     Row(Modifier::new()
         .fill_max_width()

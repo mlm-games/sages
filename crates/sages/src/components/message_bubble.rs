@@ -707,33 +707,42 @@ fn voice_bubble(
     };
 
     let waveform = att.waveform.clone().unwrap_or_default();
-    let bars: Vec<View> = if waveform.is_empty() {
-        (0..32)
-            .map(|_| {
-                Box(Modifier::new()
-                    .width(Dp(3.0))
-                    .height(Dp(12.0))
-                    .background(content.with_alpha_f32(0.35))
-                    .clip_rounded(Dp(1.5)))
-            })
-            .collect()
+    let bar_count = 40usize;
+    let amps: Vec<f32> = if waveform.is_empty() {
+        vec![0.2; bar_count]
+    } else if waveform.len() <= bar_count {
+        let mut padded = waveform.clone();
+        padded.resize(bar_count, 0.2);
+        padded
     } else {
-        waveform
-            .iter()
-            .take(32)
-            .enumerate()
-            .map(|(i, amp)| {
-                let amp = amp.clamp(0.05, 1.0);
-                let played = (i as f32 + 0.5) / 32.0 <= progress;
-                let alpha = if played { 1.0 } else { 0.35 };
-                Box(Modifier::new()
-                    .width(Dp(3.0))
-                    .height(Dp(4.0 + amp * 24.0))
-                    .background(content.with_alpha_f32(alpha))
-                    .clip_rounded(Dp(1.5)))
+        let step = waveform.len() as f32 / bar_count as f32;
+        (0..bar_count)
+            .map(|i| {
+                let start = (i as f32 * step) as usize;
+                let end = (((i + 1) as f32 * step) as usize).min(waveform.len());
+                if start < waveform.len() {
+                    let slice = &waveform[start..end.max(start + 1)];
+                    slice.iter().sum::<f32>() / slice.len() as f32
+                } else {
+                    0.2
+                }
             })
             .collect()
     };
+    let progress_index = ((bar_count as f32 * progress) as usize).min(bar_count);
+    let bars: Vec<View> = amps
+        .into_iter()
+        .enumerate()
+        .map(|(i, amp)| {
+            let amp = amp.clamp(0.0, 1.0);
+            let alpha = if i < progress_index { 1.0 } else { 0.28 };
+            Box(Modifier::new()
+                .width(Dp(3.0))
+                .height(Dp((4.0 + amp * 28.0).clamp(4.0, 32.0)))
+                .background(content.with_alpha_f32(alpha))
+                .clip_rounded(Dp(2.0)))
+        })
+        .collect();
 
     let scrub_origin: Rc<Cell<repose_core::Vec2>> =
         remember_with_key(format!("voice-scrub-origin:{}", event.event_id), || {
