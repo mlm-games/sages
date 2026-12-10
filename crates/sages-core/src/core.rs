@@ -1779,8 +1779,8 @@ impl CoreClient {
         let _ = timeline.paginate_forwards(30).await;
         let mut items = timeline.subscribe().await.0;
         let mut stable = 0;
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
-        while items.len() < 61 && std::time::Instant::now() < deadline {
+        let deadline = web_time::Instant::now() + std::time::Duration::from_secs(4);
+        while items.len() < 61 && web_time::Instant::now() < deadline {
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             let snapshot = timeline.subscribe().await.0;
             if snapshot.len() == items.len() {

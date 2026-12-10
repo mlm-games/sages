@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use repose_core::prelude::*;
@@ -354,7 +354,7 @@ fn paste_clipboard_image(store: &Store) -> bool {
     if std::fs::create_dir_all(&dir).is_err() {
         return false;
     }
-    let stamp = std::time::SystemTime::now()
+    let stamp = web_time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);
@@ -916,10 +916,10 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let edit_store = store.clone();
     let edit_in_thread = thread_root.is_some();
     let last_typing = remember_with_key(format!("composer:typing:{room_id}"), || {
-        Cell::new(None::<Instant>)
+        Cell::new(None::<web_time::Instant>)
     });
     let typing_seen = remember_with_key(format!("composer:typing-seen:{room_id}"), || {
-        std::sync::Arc::new(std::sync::Mutex::new(None::<Instant>))
+        std::sync::Arc::new(std::sync::Mutex::new(None::<web_time::Instant>))
     });
     let typing_watchdog = remember_with_key(format!("composer:typing-watchdog:{room_id}"), || {
         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
@@ -928,14 +928,14 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         let (store, room) = (store.clone(), room_id.clone());
         move |typing: bool| {
             if typing {
-                *typing_seen.lock().unwrap() = Some(Instant::now());
+                *typing_seen.lock().unwrap() = Some(web_time::Instant::now());
                 let prior = last_typing.get();
                 if !store.send_typing_setting(&room)
                     || prior.is_some_and(|last| last.elapsed() < Duration::from_secs(3))
                 {
                     return;
                 }
-                last_typing.set(Some(Instant::now()));
+                last_typing.set(Some(web_time::Instant::now()));
                 let _ = store.commands.send(crate::store::Command::SetTyping {
                     room_id: room.clone(),
                     typing: true,

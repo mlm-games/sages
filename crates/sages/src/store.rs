@@ -165,7 +165,7 @@ pub struct IncomingCall {
 }
 
 pub fn now_ms() -> u64 {
-    std::time::SystemTime::now()
+    web_time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0)
@@ -1385,7 +1385,7 @@ pub struct Store {
     pub unread_retention_epoch: Signal<u64>,
     pub message_text: Signal<String>,
     room_drafts: RefCell<HashMap<String, String>>,
-    room_drafts_saved_at: std::cell::Cell<Option<std::time::Instant>>,
+    room_drafts_saved_at: std::cell::Cell<Option<web_time::Instant>>,
     composer_backup: RefCell<String>,
     pub scheduled_edit: Signal<Option<crate::components::scheduled::Entry>>,
     pub scheduled_pending: Signal<std::collections::HashSet<String>>,
@@ -2296,7 +2296,7 @@ impl Store {
             drafts.insert(room_id.to_string(), text.to_string());
         }
         drop(drafts);
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         let due = self
             .room_drafts_saved_at
             .get()
@@ -3400,7 +3400,7 @@ fn finish_login_account(
         .map(|u| u.to_string())
         .unwrap_or_default();
     let resolved_hs = core.sdk.homeserver().to_string();
-    let now_ms = std::time::SystemTime::now()
+    let now_ms = web_time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);

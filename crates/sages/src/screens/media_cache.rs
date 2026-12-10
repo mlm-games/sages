@@ -1013,7 +1013,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     let clear_store = store.clone();
     let media_for_older = media.clone();
     let older = older_days.get();
-    let now = std::time::SystemTime::now()
+    let now = web_time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|duration| duration.as_millis() as u64)
         .unwrap_or(0);

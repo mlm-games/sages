@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use repose_core::FontWeight;
 use repose_core::TextAlign;
@@ -894,7 +894,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .chain(store.room_retention.get())
         .min()
     {
-        let now = std::time::SystemTime::now()
+        let now = web_time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_millis() as u64;
@@ -1260,7 +1260,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             mark_candidate.borrow_mut().take();
         } else {
             if !matches!(&*candidate, Some((id, _)) if id == &event_id) {
-                *candidate = Some((event_id.clone(), Instant::now()));
+                *candidate = Some((event_id.clone(), web_time::Instant::now()));
             }
             drop(candidate);
             repose_core::timer::scoped_delay_with_key(

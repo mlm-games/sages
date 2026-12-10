@@ -69,7 +69,7 @@ pub fn account_store_dir(base: &Path, id: &str) -> PathBuf {
 }
 
 pub fn new_account_id() -> String {
-    let t = std::time::SystemTime::now()
+    let t = web_time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis())
         .unwrap_or(0);

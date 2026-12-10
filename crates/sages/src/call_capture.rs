@@ -9,7 +9,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     mpsc::{Receiver, SyncSender, sync_channel},
 };
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use cpal::{
     FromSample, Sample, SizedSample,
@@ -121,7 +121,7 @@ fn start_camera(handle: CallHandle, slot: FrameSlot, stop: Arc<AtomicBool>) -> R
                 let width = frame.resolution().width();
                 let height = frame.resolution().height();
                 let converted = rgb_to_i420(frame.buffer(), width, height);
-                let timestamp = SystemTime::now()
+                let timestamp = web_time::SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .unwrap_or_default()
                     .as_micros() as i64;
@@ -132,7 +132,7 @@ fn start_camera(handle: CallHandle, slot: FrameSlot, stop: Arc<AtomicBool>) -> R
                     planes: converted,
                     timestamp_us: timestamp,
                     rotation: Rotation::Deg0,
-                    received_at: Instant::now(),
+                    received_at: web_time::Instant::now(),
                 };
                 slot.publish(frame.clone());
                 handle.push_camera_frame(frame);

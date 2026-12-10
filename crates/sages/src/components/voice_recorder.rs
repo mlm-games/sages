@@ -6,7 +6,7 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -426,7 +426,7 @@ impl Capture {
         let handle = std::thread::spawn(move || {
             let samples = thread_data.clone();
             let errors = thread_data.clone();
-            let mut last_frame = Instant::now();
+            let mut last_frame = web_time::Instant::now();
             let stream = device.build_input_stream(
                 config,
                 move |values: &[f32], _| {
@@ -449,7 +449,7 @@ impl Capture {
                     }
                     if last_frame.elapsed() >= Duration::from_millis(75) || samples.pcm.len() == cap
                     {
-                        last_frame = Instant::now();
+                        last_frame = web_time::Instant::now();
                         crate::platform::wake_event_loop();
                     }
                 },
