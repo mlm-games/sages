@@ -1,8 +1,32 @@
-use chrono::{Local, TimeZone, Timelike};
+use chrono::{DateTime, Local, TimeZone, Timelike, Utc};
 
 use sages_core::MessageEvent;
 
 use crate::l10n;
+
+pub fn local_now() -> DateTime<Local> {
+    #[cfg(target_family = "wasm")]
+    {
+        let utc_ms = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0);
+        let utc = DateTime::<Utc>::from_timestamp_millis(utc_ms).unwrap_or_default();
+        let offset_min = js_sys::Date::from(utc).get_timezone_offset() as i32;
+        let shifted = utc_ms - i64::from(offset_min) * 60_000;
+        let naive = DateTime::<Utc>::from_timestamp_millis(shifted)
+            .unwrap_or_default()
+            .naive_utc();
+        match Local.from_local_datetime(&naive).single() {
+            Some(local) => local,
+            None => utc.with_timezone(&Local),
+        }
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        crate::components::format::local_now()
+    }
+}
 
 const GROUP_WINDOW_MS: u64 = 5 * 60 * 1000;
 
@@ -59,7 +83,7 @@ pub fn format_time(epoch_ms: u64, use_24_hour: bool) -> String {
 }
 
 fn day_label(dt: chrono::DateTime<Local>) -> String {
-    let today = Local::now().date_naive();
+    let today = crate::components::format::local_now().date_naive();
     let yesterday = today.pred_opt().unwrap_or(today);
     let date = dt.date_naive();
     if date == today {
@@ -82,7 +106,7 @@ pub fn format_date(epoch_ms: u64) -> String {
 
 pub fn format_pinned_timestamp(epoch_ms: u64, use_24_hour: bool) -> String {
     let dt = local_datetime(epoch_ms);
-    let today = Local::now().date_naive();
+    let today = crate::components::format::local_now().date_naive();
     let date = dt.date_naive();
     let time = format_clock_time(dt.hour(), dt.minute(), use_24_hour);
     if date == today {
@@ -192,7 +216,7 @@ pub fn format_typing_text(users: &[String]) -> String {
 
 pub fn format_timeline_date(epoch_ms: u64, today_label: &str, yesterday_label: &str) -> String {
     let dt = local_datetime(epoch_ms);
-    let today = Local::now().date_naive();
+    let today = crate::components::format::local_now().date_naive();
     let yesterday = today.pred_opt().unwrap_or(today);
     let date = dt.date_naive();
     if date == today {

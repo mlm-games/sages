@@ -226,6 +226,7 @@ console_log = "1"
 getrandom = { version = "0.3", features = ["wasm_js"] }
 getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 uuid = { version = "1.26", features = ["v4", "js"] }
+js-sys = "0.3"
 wgpu = { version = "30", features = ["webgpu", "webgl"] }
 tokio = { version = "1", features = ["rt", "macros"] }
 

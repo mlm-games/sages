@@ -218,7 +218,7 @@ impl Operation {
                 false,
             ),
         };
-        let created_at = Local::now().timestamp_millis();
+        let created_at = crate::components::format::local_now().timestamp_millis();
         let result = match &payload {
             Payload::RawText { formatted_body } => core
                 .schedule_message(
@@ -423,7 +423,7 @@ fn draft_key(account: &str, room: &str) -> String {
 
 pub fn active_entries(store: &Store) -> Vec<Entry> {
     let account = store.active_account.get();
-    let now = Local::now().timestamp_millis();
+    let now = crate::components::format::local_now().timestamp_millis();
     let mut entries: Vec<_> = store
         .settings
         .get()
@@ -1128,7 +1128,7 @@ fn scheduled_card(
 
 fn schedule_sheet(state: Rc<SheetState>, choose: impl Fn(Schedule) + 'static) -> View {
     let cancel_on_reply = remember_with_key(state.key("cancel-on-reply"), || signal(true));
-    let now = Local::now();
+    let now = crate::components::format::local_now();
     let today = now.date_naive();
     let date_dialog = remember_with_key(state.key("date-dialog"), DialogState::new);
     let time_dialog = remember_with_key(state.key("time-dialog"), DialogState::new);
@@ -1293,7 +1293,7 @@ fn schedule_sheet(state: Rc<SheetState>, choose: impl Fn(Schedule) + 'static) ->
 }
 
 fn delay_until(date: NaiveDate, hour: u32, minute: u32) -> u64 {
-    let now = Local::now();
+    let now = crate::components::format::local_now();
     date.and_hms_opt(hour, minute, 0)
         .and_then(|date| Local.from_local_datetime(&date).earliest())
         .map_or(MINUTE_MS, |target| {

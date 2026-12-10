@@ -5591,7 +5591,7 @@ async fn background(
                                 sender,
                                 preview,
                                 timestamp_ms,
-                                added_at_ms: chrono::Utc::now().timestamp_millis().max(0) as u64,
+                                added_at_ms: crate::components::format::local_now().timestamp_millis().max(0) as u64,
                             }),
                         }
                         match serde_json::to_string(&content) {

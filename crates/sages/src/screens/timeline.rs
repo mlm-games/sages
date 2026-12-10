@@ -783,7 +783,7 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
         .timestamp_millis_opt(epoch as i64)
         .single()
         .map(|time| time.date_naive())
-        .unwrap_or_else(|| Local::now().date_naive());
+        .unwrap_or_else(|| crate::components::format::local_now().date_naive());
     let picker = remember_with_key(format!("timeline:date-picker:{epoch}"), || {
         DatePickerState::new(day.year(), day.month(), day.day())
     });

@@ -22,7 +22,7 @@ use crate::symbols::Symbols;
 use crate::theme;
 
 pub fn format_relative_time(timestamp_ms: i64) -> String {
-    let now = Local::now();
+    let now = crate::components::format::local_now();
     let Some(message_time) = Local.timestamp_millis_opt(timestamp_ms).single() else {
         return String::new();
     };
