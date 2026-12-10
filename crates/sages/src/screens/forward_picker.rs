@@ -4,7 +4,8 @@ use repose_core::{FontWeight, PaddingValues, Sp, prelude::*};
 use repose_material::{
     Icon,
     material3::{
-        AssistChip, Button, ButtonConfig, Checkbox, CheckboxConfig, ChipConfig, IconButton,
+        AssistChip, Button, ButtonConfig, Checkbox, CheckboxConfig, ChipConfig,
+        CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig, IconButton,
         IconButtonConfig, OutlinedTextField, OutlinedTextFieldConfig, Surface, SurfaceConfig,
         TextFieldDefaults, TopAppBar, TopAppBarConfig,
     },
@@ -25,6 +26,17 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
     let selected_ids = remember_with_key(format!("forward:{room_id}:{event_ids:?}"), || {
         signal(Vec::<String>::new())
     });
+    let submitting = remember_with_key("forward:submitting", || signal(false));
+    let progress = store.forward_progress.get();
+    let is_submitting = submitting.get();
+    if is_submitting
+        && !selected_ids
+            .get()
+            .iter()
+            .any(|id| progress.get(id).is_some_and(|entry| entry.stage == 1))
+    {
+        submitting.set(false);
+    }
     let query = remember_with_key("forward:filter", || signal(String::new()));
     let filter = query.get().trim().to_lowercase();
     let back = store.clone();
@@ -163,10 +175,49 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
         let rid = room.room_id.clone();
         let is_selected = selected.contains(&rid);
         let name = room.name.clone();
-        let supporting = if room.is_dm {
-            l10n::text("direct_message")
-        } else {
-            l10n::text("room")
+        let status = progress.get(&rid).copied();
+        let (supporting, supporting_color) = match status {
+            Some(entry) if entry.stage == 1 => (
+                Some(crate::l10n::text_with(
+                    "sending_n_of_m",
+                    &[&entry.current.to_string(), &entry.total.to_string()],
+                )),
+                th.on_surface_variant,
+            ),
+            Some(entry) if entry.stage == 2 => (Some(crate::l10n::text("sent")), th.primary),
+            Some(entry) if entry.stage == 3 => (
+                Some(crate::l10n::text_with(
+                    "sent_n_of_m",
+                    &[&entry.successful.to_string(), &entry.total.to_string()],
+                )),
+                th.tertiary,
+            ),
+            Some(_) => (
+                Some(crate::l10n::text("some_messages_could_not_be_forwarded")),
+                th.error,
+            ),
+            None if room.is_dm => (
+                Some(crate::l10n::text("direct_message")),
+                th.on_surface_variant,
+            ),
+            None => (None, th.on_surface_variant),
+        };
+        let trailing: View = match status {
+            Some(entry) if entry.stage == 1 => CircularWavyProgressIndicator(
+                None,
+                CircularWavyProgressIndicatorConfig {
+                    size: Dp(22.0),
+                    ..Default::default()
+                },
+            ),
+            Some(entry) if entry.stage == 2 => {
+                Icon(Symbols::check_circle).size(Sp(24.0)).color(th.primary)
+            }
+            Some(entry) if entry.stage == 3 => {
+                Icon(Symbols::warning).size(Sp(24.0)).color(th.tertiary)
+            }
+            Some(_) => Icon(Symbols::error).size(Sp(24.0)).color(th.error),
+            None => Box(Modifier::new()),
         };
         let on_click: Rc<dyn Fn()> = Rc::new(move || {
             let mut ids = selection.get();
@@ -199,7 +250,14 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
                     .gap(Dp(12.0))
                     .align_items(AlignItems::CENTER))
                 .child((
-                    Checkbox(is_selected, move |_| click(), CheckboxConfig::default()),
+                    Checkbox(
+                        is_selected,
+                        move |_| click(),
+                        CheckboxConfig {
+                            enabled: !is_submitting,
+                            ..Default::default()
+                        },
+                    ),
                     crate::components::avatar::avatar(
                         &avatar_store,
                         &room_name,
@@ -208,38 +266,47 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
                         th.primary_container,
                         th.on_primary_container,
                     ),
-                    Column(Modifier::new().weight(1.0)).child((
-                        Text(name.clone())
-                            .size(th.typography.body_large)
-                            .font_weight(FontWeight::MEDIUM)
-                            .single_line(),
-                        Text(supporting.clone())
-                            .size(th.typography.body_small)
-                            .color(th.on_surface_variant),
-                    )),
+                    Column(Modifier::new().weight(1.0)).child({
+                        let mut lines = vec![
+                            Text(name.clone())
+                                .size(th.typography.body_large)
+                                .font_weight(FontWeight::MEDIUM)
+                                .single_line()
+                                .overflow_ellipsize(),
+                        ];
+                        if let Some(supporting) = supporting {
+                            lines.push(
+                                Text(supporting)
+                                    .size(th.typography.body_small)
+                                    .color(supporting_color),
+                            );
+                        }
+                        lines
+                    }),
+                    trailing,
                 ))
             },
         ));
     }
 
     let count = selected.len();
+    let submit_retry = store.clone();
     let submit = Button(
         Modifier::new().fill_max_width(),
         move || {
             let targets = selected_ids.get();
-            if targets.is_empty() {
+            if targets.is_empty() || submitting.get() {
                 return;
             }
-            let _ = submit_store.commands.send(Command::ForwardEvents {
+            submitting.set(true);
+            let _ = submit_retry.commands.send(Command::ForwardEvents {
                 source_room_id: submit_room.clone(),
                 event_ids: submit_events.clone(),
                 target_room_ids: targets,
             });
-            selected_ids.set(Vec::new());
-            submit_store.pop_route();
         },
         ButtonConfig {
-            enabled: count > 0,
+            enabled: count > 0 && !is_submitting,
             ..Default::default()
         },
         move || {

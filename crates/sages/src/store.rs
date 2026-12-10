@@ -886,6 +886,14 @@ pub enum Event {
         sent: Vec<String>,
         failed: Vec<String>,
     },
+    ForwardProgress {
+        room_id: String,
+        current: usize,
+        total: usize,
+        successful: usize,
+        done: bool,
+        failed: bool,
+    },
     JoinRoomResult {
         room_id: String,
         ok: bool,
@@ -1295,7 +1303,16 @@ impl Drop for ActiveCall {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub struct ForwardRoomProgress {
+    pub current: usize,
+    pub total: usize,
+    pub successful: usize,
+    pub stage: u8,
+}
+
 pub struct Store {
+    pub forward_progress: Signal<std::collections::HashMap<String, ForwardRoomProgress>>,
     pub verification: Signal<Option<Verification>>,
     pub call: Signal<Option<CallSession>>,
     call_attempt: std::cell::Cell<u64>,
@@ -1520,6 +1537,7 @@ impl Store {
         let seeded_search_history: Vec<String> =
             serde_json::from_str(&settings.search_history_json).unwrap_or_default();
         Rc::new(Self {
+            forward_progress: signal(std::collections::HashMap::new()),
             verification: signal(None),
             call: signal(None),
             call_attempt: std::cell::Cell::new(0),
@@ -6386,21 +6404,53 @@ async fn background(
                     spawn_detached(async move {
                         let mut sent = Vec::new();
                         let mut failed = Vec::new();
-                        for event_id in event_ids {
-                            match core
-                                .forward_event(
-                                    source_room_id.clone(),
-                                    event_id,
-                                    target_room_ids.clone(),
-                                )
-                                .await
-                            {
-                                Ok(result) => {
-                                    sent.extend(result.sent);
-                                    failed.extend(result.failed);
+                        let total = event_ids.len();
+                        for target in &target_room_ids {
+                            let _ = tx2.send(Event::ForwardProgress {
+                                room_id: target.clone(),
+                                current: 0,
+                                total,
+                                successful: 0,
+                                done: false,
+                                failed: false,
+                            });
+                            let mut successful = 0usize;
+                            for (index, event_id) in event_ids.iter().enumerate() {
+                                let _ = tx2.send(Event::ForwardProgress {
+                                    room_id: target.clone(),
+                                    current: index + 1,
+                                    total,
+                                    successful,
+                                    done: false,
+                                    failed: false,
+                                });
+                                match core
+                                    .forward_event(
+                                        source_room_id.clone(),
+                                        event_id.clone(),
+                                        vec![target.clone()],
+                                    )
+                                    .await
+                                {
+                                    Ok(result) => {
+                                        if result.sent.iter().any(|id| id == target) {
+                                            successful += 1;
+                                            sent.push(target.clone());
+                                        } else {
+                                            failed.push(target.clone());
+                                        }
+                                    }
+                                    Err(_) => failed.push(target.clone()),
                                 }
-                                Err(e) => failed.push(format!("{e}")),
                             }
+                            let _ = tx2.send(Event::ForwardProgress {
+                                room_id: target.clone(),
+                                current: total,
+                                total,
+                                successful,
+                                done: true,
+                                failed: successful == 0,
+                            });
                         }
                         let _ = tx2.send(Event::ForwardComplete { sent, failed });
                     });
