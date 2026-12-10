@@ -672,6 +672,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         let user = invite_value.trim().to_owned();
         let dialog = invite_state.clone();
         let save = invite_save.clone();
+        let save_label = invite_save.clone();
         Button(
             Modifier::new(),
             move || {
@@ -687,7 +688,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 ..Default::default()
             },
             move || {
-                let invite_save = invite_save.clone();
+                let invite_save = save_label.clone();
                 if invite_save.pending() {
                     Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
                         CircularWavyProgressIndicator(
