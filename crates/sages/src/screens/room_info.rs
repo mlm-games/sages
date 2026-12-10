@@ -1311,10 +1311,28 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
 
 type Job = std::pin::Pin<Box<dyn Future<Output = Result<bool, FfiError>> + Send>>;
 
+#[cfg(not(target_family = "wasm"))]
 fn perform<F, Fut>(store: &Store, request: &Request<bool>, work: F) -> bool
 where
     F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
     Fut: Future<Output = Result<bool, FfiError>> + Send + 'static,
+{
+    perform_inner(store, request, work)
+}
+
+#[cfg(target_family = "wasm")]
+fn perform<F, Fut>(store: &Store, request: &Request<bool>, work: F) -> bool
+where
+    F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+    Fut: Future<Output = Result<bool, FfiError>> + 'static,
+{
+    perform_inner(store, request, work)
+}
+
+fn perform_inner<F, Fut>(store: &Store, request: &Request<bool>, work: F) -> bool
+where
+    F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+    Fut: Future<Output = Result<bool, FfiError>> + 'static,
 {
     if request.pending() {
         return false;

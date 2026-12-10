@@ -658,9 +658,12 @@ fn import_images(
         return;
     }
     work.start(store, move |_| async move {
+        #[cfg(not(target_family = "wasm"))]
         let images = tokio::task::spawn_blocking(read)
             .await
             .map_err(|error| FfiError::Msg(error.to_string()))??;
+        #[cfg(target_family = "wasm")]
+        let images = read()?;
         if images.is_empty() {
             return Err(FfiError::Msg(l10n::text("sticker_pack_zip_failed")));
         }

@@ -1772,10 +1772,15 @@ fn request_unlock(store: &Store) {
     let tx = store.commands.clone();
     let title = crate::l10n::text("sages_is_locked");
     let subtitle = crate::l10n::text("unlock_with_biometrics_or_device_pin");
+    #[cfg(not(target_family = "wasm"))]
     std::thread::spawn(move || {
         let ok = crate::platform::request_app_unlock(&title, &subtitle);
         let _ = tx.send(Command::AppUnlockResult(ok));
     });
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = tx.send(Command::AppUnlockResult(true));
+    }
 }
 
 fn app_lock_screen(store: &Rc<Store>) -> View {
