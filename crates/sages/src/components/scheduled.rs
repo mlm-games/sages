@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use chrono::{Datelike, Days, Local, NaiveDate, TimeZone, Timelike};
 use repose_core::prelude::*;
-use repose_material::Icon;
 use repose_material::material3::*;
 use repose_material::ripple::{RippleConfig, ripple};
+use repose_material::{Icon, Symbol};
 use repose_ui::anim::animate_f32;
 use repose_ui::*;
 use sages_core::{CoreClient, EventType};
@@ -1020,12 +1020,19 @@ fn scheduled_card(
         Modifier::new()
             .indication(ripple(RippleConfig::default()))
             .clickable()
-            .align_self(AlignSelf::CENTER)
-            .width(Dp(320.0))
+            .max_width(Dp(320.0))
             .margin_horizontal(Dp(12.0))
             .margin_vertical(Dp(8.0))
             .clip_rounded(Dp(16.0))
-            .border(Dp(2.0), th.outline, Dp(16.0))
+            .border_dashed(
+                Dp(1.0),
+                th.surface_container_low
+                    .with_alpha_f32(0.5)
+                    .composite_over(th.outline),
+                Dp(16.0),
+                Dp(8.0),
+                Dp(6.0),
+            )
             .background(th.surface_container_low.with_alpha_f32(0.5))
             .padding_values(pad_hv(Dp(12.0), Dp(8.0)))
             .on_click({
@@ -1045,17 +1052,9 @@ fn scheduled_card(
         Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER))
             .child((Text(format!("{date} {clock}")).size(th.typography.body_small),)),
     ));
-    let mut rows = Vec::new();
-    for (label, icon, mode) in [
-        ("send_now", Symbols::send, RemoveMode::SendNow),
-        (
-            "delete_without_sending",
-            Symbols::delete,
-            RemoveMode::Cancel,
-        ),
-    ] {
+    let remove_row = |label: &'static str, icon: Symbol, mode: RemoveMode| {
         let (store, entry, actions) = (store.clone(), entry.clone(), actions.clone());
-        rows.push(ListItem(
+        ListItem(
             l10n::text(label),
             None,
             None,
@@ -1074,8 +1073,9 @@ fn scheduled_card(
             })),
             None,
             ListItemConfig::default(),
-        ));
-    }
+        )
+    };
+    let mut rows = vec![remove_row("send_now", Symbols::send, RemoveMode::SendNow)];
     if entry.is_text() {
         let (store, entry, actions) = (store.clone(), entry.clone(), actions.clone());
         rows.insert(
@@ -1117,13 +1117,22 @@ fn scheduled_card(
         None,
         ListItemConfig::default(),
     ));
+    rows.push(remove_row(
+        "delete_without_sending",
+        Symbols::delete,
+        RemoveMode::Cancel,
+    ));
     let action_sheet = ModalBottomSheet(
         actions,
         Modifier::new(),
         Column(Modifier::new().fill_max_width().padding(Dp(16.0))).with_children(rows),
         Default::default(),
     );
-    ZStack(Modifier::new().fill_max_width()).child((card, action_sheet))
+    let card_row = Row(Modifier::new()
+        .fill_max_width()
+        .justify_content(JustifyContent::END))
+    .child((card,));
+    ZStack(Modifier::new().fill_max_width()).child((card_row, action_sheet))
 }
 
 fn schedule_sheet(state: Rc<SheetState>, choose: impl Fn(Schedule) + 'static) -> View {
