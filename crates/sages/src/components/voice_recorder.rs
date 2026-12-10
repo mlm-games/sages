@@ -437,14 +437,16 @@ impl Recorder {
                 },
                 || Icon(Symbols::refresh).size(Sp(16.0)),
             ),
-            Box(Modifier::new().weight(1.0))
+            Box(Modifier::new()
+                .weight(1.0)
                 .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER)
-                .child(delete_button),
-            Box(Modifier::new().weight(1.0))
+                .justify_content(JustifyContent::CENTER))
+            .child(delete_button),
+            Box(Modifier::new()
+                .weight(1.0)
                 .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER)
-                .child(send_button),
+                .justify_content(JustifyContent::CENTER))
+            .child(send_button),
         ));
         Some(Dialog(
             state,
