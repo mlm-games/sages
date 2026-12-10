@@ -56,7 +56,13 @@ pub fn clipboard_write(text: &str) -> Result<(), String> {
     }
     #[cfg(target_family = "wasm")]
     {
-        clipawl::blocking::write(text).map_err(|error| error.to_string())
+        let owned = text.to_owned();
+        let _ = crate::store::spawn_detached(async move {
+            if let Ok(clipboard) = clipawl::Clipboard::new() {
+                let _ = clipboard.write(&owned).await;
+            }
+        });
+        Ok(())
     }
 }
 

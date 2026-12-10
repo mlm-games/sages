@@ -77,6 +77,7 @@ impl<T: Send + 'static> Request<T> {
         let _ = store
             .commands
             .send(Command::SessionJob(Box::new(move |client| {
+                let task = task;
                 crate::store::spawn_detached(async move {
                     let result = match client {
                         Some(client) => task(client).await.map_err(|e| e.to_string()),
@@ -102,6 +103,7 @@ impl<T: Send + 'static> Request<T> {
         let _ = store
             .commands
             .send(Command::SessionJob(Box::new(move |client| {
+                let task = task;
                 crate::store::spawn_detached(async move {
                     let result = match client {
                         Some(client) => task(client).await.map_err(|e| e.to_string()),
