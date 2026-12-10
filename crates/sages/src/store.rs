@@ -16,6 +16,14 @@ use sages_core::driver::{
     LiveLocationUpdate, RoomListUpdate, SessionGuard, SyncStateUpdate, TimelineUpdate,
     TypingUpdate, run_room_list, run_sync_state, run_thread_timeline, run_timeline, run_typing,
 };
+use sages_core::task_spawn::DetachedHandle;
+
+fn spawn_detached<F>(fut: F) -> DetachedHandle
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    sages_core::task_spawn::spawn_detached(fut)
+}
 use sages_core::qr_login::{QrLoginEvent, QrLoginSession, QrMatrix};
 use sages_core::{AttachmentInfo, ImagePackSummary, SeenByEntry, ThreadUnreadCount};
 use sages_core::{ConnectionState, RoomHeroInfo, SpaceParentInfo};
@@ -3085,6 +3093,7 @@ fn restore_default_homeserver(accounts_file: &accounts::AccountsFile) -> String 
         .unwrap_or_else(|| "https://matrix.org".to_string())
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn spawn_background(
     rx: Receiver<Command>,
     tx: EventSender,
@@ -3106,6 +3115,16 @@ fn spawn_background(
     });
 }
 
+#[cfg(target_family = "wasm")]
+fn spawn_background(
+    rx: Receiver<Command>,
+    tx: EventSender,
+    probe_generation: Arc<AtomicU64>,
+    cmd_tx_holder: Sender<Command>,
+) {
+    wasm_bindgen_futures::spawn_local(background(rx, tx, probe_generation, cmd_tx_holder));
+}
+
 fn start_forwarder<T>(
     rx: Receiver<T>,
     map: impl Fn(T) -> Event + Send + 'static,
@@ -3114,6 +3133,7 @@ fn start_forwarder<T>(
 ) where
     T: Send + 'static,
 {
+    #[cfg(not(target_family = "wasm"))]
     std::thread::spawn(move || {
         while let Ok(item) = rx.recv() {
             if !guard.is_current() {
@@ -3124,6 +3144,24 @@ fn start_forwarder<T>(
             }
         }
     });
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = spawn_detached(async move {
+            loop {
+                match rx.try_recv() {
+                    Ok(item) => {
+                        if !guard.is_current() || tx.send(map(item)).is_err() {
+                            break;
+                        }
+                    }
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => break,
+                    Err(crossbeam_channel::TryRecvError::Empty) => {
+                        tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+                    }
+                }
+            }
+        });
+    }
 }
 
 fn begin_session(generation: &Arc<AtomicU64>) -> SessionGuard {
@@ -3134,12 +3172,12 @@ fn begin_session(generation: &Arc<AtomicU64>) -> SessionGuard {
 fn start_sync_state(core: &Arc<CoreClient>, tx: &EventSender, guard: SessionGuard) {
     let inbox = VerificationInbox(tx.clone(), guard.clone());
     let client = core.clone();
-    tokio::spawn(async move { client.start_verification_inbox(&inbox).await });
+    spawn_detached(async move { client.start_verification_inbox(&inbox).await });
     let core = core.clone();
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<SyncStateUpdate>();
     let spawn_guard = guard.clone();
     let account_updates = upd_tx.clone();
-    tokio::spawn(async move {
+    spawn_detached(async move {
         tokio::join!(
             run_sync_state(core.clone(), upd_tx, spawn_guard.clone()),
             sages_core::driver::run_account_data(core, account_updates, spawn_guard),
@@ -3168,7 +3206,7 @@ fn start_room_list(
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<RoomListUpdate>();
     let core2 = core.clone();
     let spawn_guard = guard.clone();
-    tokio::spawn(async move {
+    spawn_detached(async move {
         run_room_list(core2, store_dir, upd_tx, spawn_guard).await;
     });
     start_forwarder(
@@ -3188,14 +3226,14 @@ fn start_room_observers(
     room_id: String,
     tx: &EventSender,
     guard: SessionGuard,
-) -> tokio::task::JoinHandle<()> {
+) -> DetachedHandle {
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<LiveLocationUpdate>();
     let (policy_tx, policy_rx) = crossbeam_channel::unbounded();
     let core2 = core.clone();
     let forward_guard = guard.clone();
     let policy_room = room_id.clone();
     let receive_room = room_id.clone();
-    let task = tokio::spawn(async move {
+    let task = spawn_detached(async move {
         tokio::join!(
             sages_core::driver::run_live_location(core2.clone(), room_id, upd_tx, guard.clone()),
             sages_core::driver::run_room_policy(core2, &policy_room, policy_tx, guard),
@@ -3234,11 +3272,11 @@ fn start_typing(
     room_id: String,
     tx: &EventSender,
     guard: SessionGuard,
-) -> tokio::task::JoinHandle<()> {
+) -> DetachedHandle {
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<TypingUpdate>();
     let core2 = core.clone();
     let spawn_guard = guard.clone();
-    let task = tokio::spawn(async move {
+    let task = spawn_detached(async move {
         run_typing(core2, room_id, upd_tx, spawn_guard).await;
     });
     start_forwarder(
@@ -3257,12 +3295,12 @@ fn start_timeline(
     room_id: String,
     tx: &EventSender,
     guard: SessionGuard,
-) -> tokio::task::JoinHandle<()> {
+) -> DetachedHandle {
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<TimelineUpdate>();
     let core2 = core.clone();
     let spawn_guard = guard.clone();
     let error_room = room_id.clone();
-    let task = tokio::spawn(async move {
+    let task = spawn_detached(async move {
         run_timeline(core2, room_id, upd_tx, spawn_guard).await;
     });
     start_forwarder(
@@ -3348,7 +3386,7 @@ fn finish_login_account(
     let guard = begin_session(generation);
     sages_core::spawn_session_supervision(core.clone(), store_dir.to_path_buf());
     let c = core.clone();
-    tokio::spawn(async move { c.ensure_sync_active().await });
+    spawn_detached(async move { c.ensure_sync_active().await });
     let _ = tx.send(Event::Connected {
         user_id: user_id.clone(),
         restored: false,
@@ -3422,7 +3460,7 @@ async fn restore_active(
                     start_sync_state(&core, tx, guard.clone());
                     start_room_list(&core, store_dir, tx, guard.clone());
                     let sync_core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         sync_core.ensure_sync_active().await;
                     });
                     break Some((active, core, guard));
@@ -3684,7 +3722,7 @@ fn ensure_location_coordinator(
         ));
         *slot = Some(coordinator.clone());
         let recover = coordinator.clone();
-        tokio::spawn(async move {
+        spawn_detached(async move {
             recover.recover().await;
         });
     }
@@ -3753,9 +3791,9 @@ async fn background(
     }
     let mut session_guard: Option<SessionGuard> = restored.as_ref().map(|(_, _, g)| g.clone());
     let mut session: Option<(String, Arc<CoreClient>)> = restored.map(|(id, core, _)| (id, core));
-    let mut thread_task: Option<tokio::task::JoinHandle<()>> = None;
-    let mut room_observers_task: Option<tokio::task::JoinHandle<()>> = None;
-    let mut timeline_tasks: Option<(tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>)> =
+    let mut thread_task: Option<DetachedHandle> = None;
+    let mut room_observers_task: Option<DetachedHandle> = None;
+    let mut timeline_tasks: Option<(DetachedHandle, DetachedHandle)> =
         None;
     let mut qr_session: Option<(String, QrLoginSession)> = None;
     let mut voice_control: Option<VoiceControl> = None;
@@ -3766,7 +3804,17 @@ async fn background(
         0.0
     };
 
-    while let Ok(cmd) = rx.recv() {
+    loop {
+        let cmd = loop {
+            match rx.try_recv() {
+                Ok(cmd) => break Some(cmd),
+                Err(crossbeam_channel::TryRecvError::Disconnected) => break None,
+                Err(crossbeam_channel::TryRecvError::Empty) => {
+                    tokio::time::sleep(std::time::Duration::from_millis(16)).await;
+                }
+            }
+        };
+        let Some(cmd) = cmd else { break };
         match cmd {
             #[cfg(feature = "calls")]
             Command::StartCall {
@@ -3782,7 +3830,7 @@ async fn background(
                     continue;
                 };
                 let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
-                tokio::spawn(async move {
+                spawn_detached(async move {
                     let result = open_room_call(&core, &room_id, room_name).await;
                     if !guard.is_current() {
                         return;
@@ -3808,7 +3856,7 @@ async fn background(
             Command::DeclineCall { room_id, event_id } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(error) = core.decline_call(room_id, event_id).await {
                             log::error!("decline call failed: {error}");
                         }
@@ -3819,7 +3867,7 @@ async fn background(
                 use crate::matrix_links::{MatrixLink, RoomLink};
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let event = match link {
                             MatrixLink::Room(link) => {
                                 let joined = core
@@ -3851,7 +3899,7 @@ async fn background(
             } => {
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let result = core
                             .verify_peer(user.clone(), device.clone(), incoming, |flow, phase| {
                                 if guard.is_current() {
@@ -3879,7 +3927,7 @@ async fn background(
             } => {
                 if let Some((_, core)) = &session {
                     let (core, tx) = (core.clone(), tx.clone());
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let ok = if matches {
                             core.confirm_sas(flow, Some(user)).await
                         } else {
@@ -3898,7 +3946,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let name = core
                             .room_profile(room_id.clone())
                             .await
@@ -3918,7 +3966,7 @@ async fn background(
                     .filter(|(account, _)| account == &operation.account)
                     .map(|(_, core)| core.clone());
                 let tx = tx.clone();
-                tokio::spawn(async move {
+                spawn_detached(async move {
                     let outcome = operation.execute(core.as_deref()).await;
                     let _ = tx.send(Event::ScheduledFinished(operation, outcome));
                 });
@@ -3926,7 +3974,7 @@ async fn background(
             Command::SetInviteBlocking(blocked) => {
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let result = core.set_invite_blocked(blocked).await;
                         if guard.is_current() {
                             let _ = tx.send(match result {
@@ -3940,7 +3988,7 @@ async fn background(
             Command::SetMediaPreviews(mode) => {
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let result = core.set_media_preview_config(mode).await;
                         if guard.is_current() {
                             let _ = tx.send(match result {
@@ -3958,7 +4006,7 @@ async fn background(
                 let tx2 = tx.clone();
                 let base2 = base.clone();
                 let probe_generation2 = probe_generation.clone();
-                tokio::spawn(async move {
+                spawn_detached(async move {
                     tokio::time::sleep(std::time::Duration::from_millis(600)).await;
                     if probe_generation2.load(Ordering::SeqCst) != generation {
                         return;
@@ -4014,7 +4062,7 @@ async fn background(
             } => {
                 let base = base.clone();
                 let commands = cmd_tx_holder.clone();
-                tokio::spawn(async move {
+                spawn_detached(async move {
                     let result = tokio::select! {
                         biased;
                         _ = &mut cancelled => {
@@ -4079,6 +4127,7 @@ async fn background(
                                 let account_id2 = account_id.clone();
                                 let session_generation_qr = session_generation.clone();
                                 let cmd_tx_qr = cmd_tx_holder.clone();
+                                #[cfg(not(target_family = "wasm"))]
                                 tokio::task::spawn_blocking(move || {
                                     while let Ok(evt) = qr_rx.recv() {
                                         match evt {
@@ -4116,6 +4165,63 @@ async fn background(
                                         }
                                     }
                                 });
+                                #[cfg(target_family = "wasm")]
+                                {
+                                    let _ = spawn_detached(async move {
+                                        loop {
+                                            match qr_rx.try_recv() {
+                                                Ok(evt) => match evt {
+                                                    QrLoginEvent::Ready(matrix) => {
+                                                        let _ = tx2.send(Event::QrReady(matrix));
+                                                    }
+                                                    QrLoginEvent::Scanned => {
+                                                        let _ = tx2.send(Event::QrScanned);
+                                                    }
+                                                    QrLoginEvent::WaitingForToken {
+                                                        user_code,
+                                                    } => {
+                                                        let _ = tx2
+                                                            .send(Event::QrWaitingForToken {
+                                                                user_code,
+                                                            });
+                                                    }
+                                                    QrLoginEvent::SyncingSecrets => {
+                                                        let _ = tx2.send(Event::QrSyncingSecrets);
+                                                    }
+                                                    QrLoginEvent::Done => {
+                                                        let (core, guard) = finish_login_account(
+                                                            &base2,
+                                                            &account_id2,
+                                                            &core2,
+                                                            &store_dir2,
+                                                            &tx2,
+                                                            &session_generation_qr,
+                                                        );
+                                                        let _ = cmd_tx_qr.send(
+                                                            Command::SessionReady {
+                                                                id: account_id2.clone(),
+                                                                core,
+                                                                guard,
+                                                            },
+                                                        );
+                                                    }
+                                                    QrLoginEvent::Error { message } => {
+                                                        let _ = tx2.send(Event::QrFailed(message));
+                                                    }
+                                                },
+                                                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                                                    break;
+                                                }
+                                                Err(crossbeam_channel::TryRecvError::Empty) => {
+                                                    tokio::time::sleep(
+                                                        std::time::Duration::from_millis(16),
+                                                    )
+                                                    .await;
+                                                }
+                                            }
+                                        }
+                                    });
+                                }
                                 qr_session = Some((account_id, qr));
                             }
                             Err(e) => {
@@ -4156,7 +4262,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.mark_read(room_id, send_public_receipt).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -4171,7 +4277,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(error) = core
                             .mark_read_at(room_id, event_id, send_public_receipt)
                             .await
@@ -4185,7 +4291,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.set_mark_unread(room_id, true).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -4196,7 +4302,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.set_room_favourite(room_id, value).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -4207,7 +4313,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.set_room_low_priority(room_id, value).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -4218,7 +4324,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let mode = if muted {
                             sages_core::FfiRoomNotificationMode::Mute
                         } else {
@@ -4234,7 +4340,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.accept_invite(room_id).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -4250,7 +4356,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let inviter = if block_user {
                             core.room_inviter(room_id.clone()).await.ok().flatten()
                         } else {
@@ -4286,7 +4392,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         for rid in room_ids {
                             if let Err(e) = core.leave_room(rid).await {
                                 let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
@@ -4299,7 +4405,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let inviter = core.room_inviter(room_id.clone()).await.ok().flatten();
                         let name = match inviter {
                             Some(user_id) => core
@@ -4316,7 +4422,7 @@ async fn background(
             Command::RefreshSync => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         core.ensure_sync_active().await;
                     });
                 }
@@ -4330,7 +4436,7 @@ async fn background(
                         .user_id()
                         .map(|u| u.server_name().to_string())
                         .unwrap_or_default();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         tokio::time::sleep(std::time::Duration::from_millis(400)).await;
                         let full = format!("#{alias}:{server_domain}");
                         let resolved = core.resolve_room_id(full).await.ok().flatten();
@@ -4353,7 +4459,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core
                             .create_room(name, topic, invitees, is_public, room_alias)
                             .await
@@ -4372,7 +4478,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let parents = core.rooms_parent_spaces(room_ids.clone()).await;
                         let _ = tx2.send(Event::ParentSpacesReady(parents));
                         if room_ids.is_empty() {
@@ -4414,7 +4520,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Ok(state) = core.room_action_state(room_id).await {
                             let _ = tx.send(Event::ChatPermissionsReady(state));
                         }
@@ -4423,6 +4529,7 @@ async fn background(
             }
             Command::LocalThumbnail { key, path } => {
                 let tx = tx.clone();
+                #[cfg(not(target_family = "wasm"))]
                 tokio::task::spawn_blocking(move || {
                     let event = match local_thumbnail(&path) {
                         Some(bytes) => Event::ImageLoaded { key, bytes },
@@ -4430,6 +4537,16 @@ async fn background(
                     };
                     let _ = tx.send(event);
                 });
+                #[cfg(target_family = "wasm")]
+                {
+                    let _ = spawn_detached(async move {
+                        let event = match local_thumbnail(&path) {
+                            Some(bytes) => Event::ImageLoaded { key, bytes },
+                            None => Event::ImageFailed { key },
+                        };
+                        let _ = tx.send(event);
+                    });
+                }
             }
             Command::LoadImage {
                 key,
@@ -4440,7 +4557,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let result = if let Some(encrypted) = encrypted {
                             core.encrypted_media_bytes(&encrypted).await
                         } else {
@@ -4464,7 +4581,7 @@ async fn background(
             Command::SendMessage { room_id, body } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.send_message(room_id, body, None).await {
                             log::error!("send failed: {e}");
                         }
@@ -4479,7 +4596,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.react(room_id, event_id, key, None).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -4490,7 +4607,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.redact(room_id, event_id, None).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -4507,7 +4624,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let result = if is_caption {
                             core.edit_caption(
                                 room_id,
@@ -4533,7 +4650,7 @@ async fn background(
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core
                             .reply(room_id, reply_to_event_id, body, formatted_body)
                             .await
@@ -4550,7 +4667,7 @@ async fn background(
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.send_message(room_id, body, formatted_body).await {
                             log::error!("send failed: {e}");
                         }
@@ -4570,7 +4687,7 @@ async fn background(
                         live_min_distance_m,
                     );
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(error) =
                             coordinator.start_share(&room_id, duration_minutes).await
                         {
@@ -4589,7 +4706,7 @@ async fn background(
                         live_min_distance_m,
                     );
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         coordinator.stop_share(&room_id).await;
                         let _ = tx2.send(Event::LiveLocationStopped);
                     });
@@ -4605,7 +4722,7 @@ async fn background(
                         live_min_distance_m,
                     );
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match coordinator.send_picked_location(&room_id, lat, lon).await {
                             Ok(()) => {
                                 let _ = tx2.send(Event::StaticLocationShared);
@@ -4631,7 +4748,7 @@ async fn background(
                         live_min_distance_m,
                     );
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let position = coordinator
                             .current_location()
                             .await
@@ -4652,7 +4769,7 @@ async fn background(
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core
                             .send_thread_text(
                                 room_id,
@@ -4688,7 +4805,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(error) = core
                             .register_http_pusher(endpoint, app_id, device_name, lang, profile_tag)
                             .await
@@ -4734,7 +4851,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let result = if let Some(root) = thread_root {
                             core.send_thread_text_typed(
                                 room_id,
@@ -4763,7 +4880,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         use crate::components::slash_commands::SlashAction;
                         let result: Result<(), sages_core::FfiError> = match action {
                             SlashAction::Ban { user_id, reason } => {
@@ -4828,7 +4945,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let receipt = core.own_last_read(room_id.clone()).await;
                         let _ = tx2.send(Event::LastReadLoaded {
                             room_id,
@@ -4845,7 +4962,7 @@ async fn background(
             Command::PaginateBack { room_id } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let _ = core.paginate_backwards(room_id, 50).await;
                     });
                 }
@@ -4854,7 +4971,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.seen_by_for_event(room_id, event_id.clone(), 20).await {
                             Ok(entries) => {
                                 let _ = tx2.send(Event::SeenByReady { event_id, entries });
@@ -4870,7 +4987,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if !core.retry_by_txn(room_id, txn_id).await {
                             let _ = tx2.send(Event::RoomActionFailed(
                                 "could not retry the message".to_string(),
@@ -4883,7 +5000,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if !core.cancel_by_txn(room_id, txn_id).await {
                             let _ = tx2.send(Event::RoomActionFailed(
                                 "could not cancel the message".to_string(),
@@ -4895,7 +5012,7 @@ async fn background(
             Command::SetTyping { room_id, typing } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let _ = core.set_typing(room_id, typing).await;
                     });
                 }
@@ -4908,7 +5025,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let reason = reason.trim();
                         let reason = if reason.is_empty() {
                             None
@@ -4934,7 +5051,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let current = core
                             .get_pinned_events(room_id.clone())
                             .await
@@ -4965,7 +5082,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.get_pinned_events(room_id.clone()).await {
                             Some(ids) => {
                                 let _ = tx2.send(Event::PinnedReady { room_id, ids });
@@ -4987,7 +5104,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let event = core.event_details(room_id, event_id).await.ok().flatten();
                         let _ = tx2.send(Event::EventDetailsReady { key, event });
                     });
@@ -4997,7 +5114,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let preview = core.get_link_preview(url).await.ok().flatten();
                         let _ = tx2.send(Event::LinkPreviewReady { event_id, preview });
                     });
@@ -5012,7 +5129,7 @@ async fn background(
                     let core = core.clone();
                     let base2 = base.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.download_attachment(&attachment).await {
                             Ok(bytes) => {
                                 #[cfg(not(target_os = "android"))]
@@ -5078,6 +5195,7 @@ async fn background(
                 let tx2 = tx.clone();
                 let control = VoiceControl::new(speed);
                 voice_control = Some(control.clone());
+                #[cfg(not(target_family = "wasm"))]
                 std::thread::spawn(move || {
                     let Ok(file) = std::fs::File::open(&path) else {
                         let _ = tx2.send(Event::RoomActionFailed(
@@ -5169,7 +5287,7 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     let total = items.len();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         for (index, item) in items.into_iter().enumerate() {
                             let is_last = index + 1 == total;
                             let item_txn = uuid::Uuid::new_v4().to_string();
@@ -5270,7 +5388,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.send_poll_response(room_id, event_id, answers).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -5281,7 +5399,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.send_poll_end(room_id, event_id).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
@@ -5292,7 +5410,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.list_all_image_packs(refresh).await {
                             Ok(packs) => {
                                 let _ = tx2.send(Event::ImagePacksReady(packs));
@@ -5310,7 +5428,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.account_data(BOOKMARKS_EVENT_TYPE.to_string()).await {
                             Ok(raw) => {
                                 let list = raw
@@ -5332,7 +5450,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.account_data(BOOKMARKS_EVENT_TYPE.to_string()).await {
                             Ok(raw) => {
                                 let mut content = raw
@@ -5381,7 +5499,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let raw = core
                             .account_data(BOOKMARKS_EVENT_TYPE.to_string())
                             .await
@@ -5433,7 +5551,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         search_page(core, query, room_id, generation, 0, tx2).await
                     });
                 }
@@ -5447,7 +5565,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         search_page(core, query, room_id, generation, offset, tx2).await
                     });
                 }
@@ -5460,7 +5578,7 @@ async fn background(
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let _ = core
                             .mark_thread_read_at(
                                 room_id,
@@ -5484,7 +5602,7 @@ async fn background(
                     let (client, room, root) =
                         (core.clone(), room_id.clone(), root_event_id.clone());
                     let spawn_guard = guard.clone();
-                    thread_task = Some(tokio::spawn(async move {
+                    thread_task = Some(spawn_detached(async move {
                         run_thread_timeline(client, room, root, updates, spawn_guard).await;
                     }));
                     let root = root_event_id.clone();
@@ -5505,7 +5623,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core
                             .thread_replies(room_id.clone(), root_event_id.clone(), None, 30, false)
                             .await
@@ -5533,7 +5651,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core
                             .thread_replies(room_id, root_event_id.clone(), from, 30, false)
                             .await
@@ -5562,7 +5680,7 @@ async fn background(
                     let core = core.clone();
                     let formatted = crate::components::markdown::parse_composer_markdown(&body)
                         .map(|parsed| parsed.formatted_body);
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core
                             .send_thread_text(room_id, root_event_id, body, None, None, formatted)
                             .await
@@ -5576,7 +5694,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.set_reaction_notifications_enabled(enabled).await {
                             Ok(()) => {
                                 let _ = tx2.send(Event::ReactionNotificationsReady(enabled));
@@ -5597,7 +5715,7 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     let rule_out = rule_id.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.set_push_rule_enabled(kind, rule_id, enabled).await {
                             Ok(()) => {
                                 let _ = tx2.send(Event::PushRuleToggled {
@@ -5620,7 +5738,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core
                             .set_default_room_notification_mode(
                                 is_encrypted,
@@ -5647,7 +5765,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.add_notification_keyword(keyword).await {
                             let _ = tx2.send(Event::NotificationKeywordAddFailed(format!("{e}")));
                             return;
@@ -5661,7 +5779,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.remove_notification_keyword(keyword).await {
                             let _ = tx2.send(Event::PushRuleToggleFailed(format!("{e}")));
                             return;
@@ -5675,7 +5793,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.room_info_snapshot(room_id).await {
                             Ok(Some(snapshot)) => {
                                 let _ = tx2.send(Event::RoomInfoReady(snapshot));
@@ -5695,7 +5813,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let mut rules: Vec<(String, bool)> = Vec::new();
                         for toggle in NOTIFICATION_TOGGLES {
                             let mut enabled = toggle.default_ui_value;
@@ -5761,7 +5879,7 @@ async fn background(
                     let _ = tx.send(Event::WallpaperUploadStarted);
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         const MAX: u64 = 8 * 1024 * 1024;
                         let meta = match std::fs::metadata(&path) {
                             Ok(meta) if meta.len() <= MAX => meta,
@@ -5803,7 +5921,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let global = core
                             .account_data(WALLPAPER_EVENT_TYPE.to_string())
                             .await
@@ -5847,7 +5965,7 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     let command = cmd;
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let global = core
                             .account_data(WALLPAPER_EVENT_TYPE.to_string())
                             .await
@@ -6072,7 +6190,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let spaces = core.my_spaces().await;
                         let _ = tx2.send(Event::SpacesReady(spaces));
                     });
@@ -6087,7 +6205,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.create_space(name, topic, is_public, invitees).await {
                             Ok(room_id) => {
                                 let _ = tx2.send(Event::SpaceCreated { room_id });
@@ -6108,7 +6226,7 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     let append = from.is_some();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core
                             .space_hierarchy(space_id.clone(), from, 50, None, false)
                             .await
@@ -6137,7 +6255,7 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     let store_dir = base_store_dir().join("accounts").join(account_id);
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let items = core.collect_media_items_public(room_id).await;
                         let _ = tx2.send(Event::MediaCacheReady(items));
                         let overview = core.media_cache_overview_public(&store_dir).await;
@@ -6149,7 +6267,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let counts = core.thread_unread_counts(room_id).await;
                         let map: std::collections::HashMap<_, _> = counts
                             .into_iter()
@@ -6163,7 +6281,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let items = core.collect_media_items_public(room_id.clone()).await;
                         let uris: Vec<String> = items
                             .into_iter()
@@ -6188,7 +6306,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.clear_media_type_public(&kind).await {
                             let _ = tx2.send(Event::MediaCacheFailed(format!("{e}")));
                             return;
@@ -6202,7 +6320,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.clear_media_uris_public(uris).await {
                             let _ = tx2.send(Event::MediaCacheFailed(format!("{e}")));
                             return;
@@ -6216,7 +6334,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let events = core.recent_media_events(room_id.clone(), 200).await;
                         let _ = tx2.send(Event::MediaGalleryReady { room_id, events });
                     });
@@ -6232,7 +6350,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core
                             .send_sticker_mxc(
                                 room_id,
@@ -6256,7 +6374,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         let mut sent = Vec::new();
                         let mut failed = Vec::new();
                         for event_id in event_ids {
@@ -6283,7 +6401,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core
                             .join_by_id_or_alias(room_id_or_alias.clone(), Vec::new())
                             .await
@@ -6310,7 +6428,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         match core.public_rooms(None, Some(search), 50, None, None).await {
                             Ok(page) => {
                                 let _ = tx2.send(Event::PublicRoomsReady(page.rooms));
@@ -6326,7 +6444,7 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
-                    tokio::spawn(async move {
+                    spawn_detached(async move {
                         if let Err(e) = core.ignore_user(user_id).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
