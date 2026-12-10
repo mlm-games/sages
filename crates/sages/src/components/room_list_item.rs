@@ -52,7 +52,9 @@ pub fn format_relative_time(timestamp_ms: i64, use_24_hour: bool) -> String {
 }
 
 pub fn format_sender_name(sender: &str) -> String {
-    let stripped = sender.strip_prefix('@').unwrap_or(sender);
+    let Some(stripped) = sender.strip_prefix('@') else {
+        return sender.to_string();
+    };
     let local = stripped.split(':').next().unwrap_or(stripped);
     local.chars().take(15).collect()
 }
@@ -337,12 +339,16 @@ pub fn room_list_item(
     let has_unread = entry.messages > 0 || entry.marked_unread;
     let unread = entry.notifications;
     let show_count = store.settings.get().show_silent_unread_count;
-    let parent_spaces = store
-        .parent_spaces
-        .get()
-        .get(&entry.room_id)
-        .cloned()
-        .unwrap_or_default();
+    let parent_spaces = if store.settings.get().show_space_badge_in_room_list {
+        store
+            .parent_spaces
+            .get()
+            .get(&entry.room_id)
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let heroes: Vec<sages_core::RoomHeroInfo> =
         if store.settings.get().show_room_list_heroes && !entry.is_dm {
             store
