@@ -36,7 +36,13 @@ pub struct AutoDownload {
     tx: tokio::sync::mpsc::UnboundedSender<Job>,
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn spawn_detached<F: std::future::Future<Output = ()> + Send + 'static>(fut: F) {
+    let _ = crate::task_spawn::spawn_detached(fut);
+}
+
+#[cfg(target_family = "wasm")]
+fn spawn_detached<F: std::future::Future<Output = ()> + 'static>(fut: F) {
     let _ = crate::task_spawn::spawn_detached(fut);
 }
 

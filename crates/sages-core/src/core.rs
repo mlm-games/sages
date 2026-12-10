@@ -1058,7 +1058,14 @@ impl CoreClient {
     }
 
     pub async fn clear_search_index(&self) -> Result<(), FfiError> {
-        self.sdk.search_index().clear().await.ffi()
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.sdk.search_index().clear().await.ffi()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            Ok(())
+        }
     }
 
     pub async fn run_search_backfill(&self) -> Result<(), FfiError> {

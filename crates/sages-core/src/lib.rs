@@ -14,7 +14,6 @@ use matrix_sdk::ruma::room_version_rules::RoomVersionRules;
 use matrix_sdk::ruma::serde::Raw;
 #[cfg(not(target_family = "wasm"))]
 use matrix_sdk::search_index::SearchIndexStoreKind;
-#[cfg(not(target_family = "wasm"))]
 use matrix_sdk_ui::notification_client::NotificationItem;
 use matrix_sdk_ui::timeline::default_event_filter;
 use matrix_sdk_ui::{
@@ -3418,6 +3417,20 @@ pub async fn open_account(
             builder = builder.with_enable_share_history_on_invite(false);
         }
 
+        build_client(builder, is_probe).await?
+    };
+
+    #[cfg(target_arch = "wasm32")]
+    let sdk = {
+        let builder = if use_direct_homeserver_url {
+            SdkClient::builder().homeserver_url(server_name_or_url.clone())
+        } else {
+            SdkClient::builder().server_name_or_homeserver_url(server_name_or_url.clone())
+        }
+        .request_config(request_config(is_probe))
+        .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::Discover)
+        .dm_room_definition(matrix_sdk_base::DmRoomDefinition::TwoMembers)
+        .handle_refresh_tokens();
         build_client(builder, is_probe).await?
     };
 
