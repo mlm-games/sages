@@ -352,38 +352,39 @@ impl Recorder {
                 })
                 .unwrap_or(0);
             if position > 0 || playing {
-                format!("{} / {}", crate::components::format::format_duration(position), crate::components::format::format_duration(duration_ms))
+                format!(
+                    "{} / {}",
+                    crate::components::format::format_duration(position),
+                    crate::components::format::format_duration(duration_ms)
+                )
             } else {
                 crate::components::format::format_duration(duration_ms)
             }
         };
-        let body = Column(Modifier::new().fill_max_width()).child((
-            Row(Modifier::new()
-                .fill_max_width()
-                .align_items(AlignItems::CENTER)
-                .gap(Dp(12.0)))
-            .child((
-                play_button,
-                Box(Modifier::new().weight(1.0)).child(
-                    Column(Modifier::new().fill_max_width()).child((
-                        waveform(&recording.waveform, move |fraction| {
-                            let mut playback = playback_for_seek.playback.borrow_mut();
-                            if let Some((player, _)) = playback.as_mut() {
-                                let target = Duration::from_millis(
-                                    (fraction * duration_ms as f64) as u64,
-                                );
-                                player.seek(target);
-                            }
-                            repose_core::request_frame();
-                        }),
-                        Box(Modifier::new().height(Dp(2.0))),
-                        Text(position_label)
-                            .size(theme().typography.label_small)
-                            .color(theme().on_surface_variant),
-                    )),
-                ),
-            )),
-        );
+        let body = Column(Modifier::new().fill_max_width()).child((Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .gap(Dp(12.0)))
+        .child((
+            play_button,
+            Box(Modifier::new().weight(1.0)).child(
+                Column(Modifier::new().fill_max_width()).child((
+                    waveform(&recording.waveform, move |fraction| {
+                        let mut playback = playback_for_seek.playback.borrow_mut();
+                        if let Some((player, _)) = playback.as_mut() {
+                            let target =
+                                Duration::from_millis((fraction * duration_ms as f64) as u64);
+                            player.seek(target);
+                        }
+                        repose_core::request_frame();
+                    }),
+                    Box(Modifier::new().height(Dp(2.0))),
+                    Text(position_label)
+                        .size(theme().typography.label_small)
+                        .color(theme().on_surface_variant),
+                )),
+            ),
+        )),));
         let retry = self.clone();
         let cancel = self.clone();
         let dismiss = Rc::new(move || {
@@ -571,14 +572,12 @@ fn waveform(samples: &[f32], on_seek: impl Fn(f64) + 'static) -> View {
     let mut seek_bars: Vec<View> = Vec::new();
     for (index, value) in peaks.enumerate() {
         let seek = on_seek.clone();
-        seek_bars.push(
-            Box(Modifier::new()
-                .width(Dp(3.0))
-                .height(Dp(3.0 + 29.0 * value.clamp(0.0, 1.0)))
-                .clip_rounded(Dp(1.5))
-                .background(theme().primary)
-                .on_click(move || seek(index as f64 / count as f64))),
-        );
+        seek_bars.push(Box(Modifier::new()
+            .width(Dp(3.0))
+            .height(Dp(3.0 + 29.0 * value.clamp(0.0, 1.0)))
+            .clip_rounded(Dp(1.5))
+            .background(theme().primary)
+            .on_click(move || seek(index as f64 / count as f64))));
     }
     Row(Modifier::new()
         .fill_max_width()
