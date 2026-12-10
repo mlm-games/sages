@@ -13,6 +13,8 @@ jobs:
       android-check-rapk: true
       cargo-rapk-version: "0.26.4"
       android-rapk-args: "-p sages"
+      upload-artifacts: true
+      app-slug: "sages"
       toolchain: "1.98.0"
       sibling-checkouts: |
         ../repame=mlm-games/repame@master
