@@ -845,7 +845,7 @@ fn start(
     store: &Store,
     request: &Request<bool>,
     dialog: &DialogState,
-    task: impl FnOnce(Arc<CoreClient>) -> JobFuture + 'static,
+    task: impl FnOnce(Arc<CoreClient>) -> JobFuture + Send + 'static,
 ) {
     if request.pending() {
         return;

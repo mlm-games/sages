@@ -213,7 +213,7 @@ fn load_once<T: Send + 'static, F, Fut>(
     s: &Rc<Store>,
     task: F,
 ) where
-    F: FnOnce(Arc<sages_core::CoreClient>) -> Fut + 'static,
+    F: FnOnce(Arc<sages_core::CoreClient>) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Result<T, sages_core::FfiError>> + 'static,
 {
     if !loaded.get() && !failed.get() && !req.pending() && req.value().is_none() {

@@ -1363,7 +1363,7 @@ where
 #[cfg(target_family = "wasm")]
 fn perform<F, Fut>(store: &Store, request: &Request<bool>, work: F) -> bool
 where
-    F: FnOnce(Arc<CoreClient>) -> Fut + 'static,
+    F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
     Fut: Future<Output = Result<bool, FfiError>> + 'static,
 {
     if request.pending() {

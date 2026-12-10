@@ -215,7 +215,7 @@ pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
         let status = if let Some(error) = store.search_error.get() {
             Text(error).color(th.error)
         } else if loading {
-            CircularProgressIndicator(None, Default::default())
+            CircularWavyProgressIndicator(None, Default::default())
         } else if query.trim().chars().count() >= MIN_QUERY && *previous.borrow() == query {
             Text(l10n::text("search_no_results_found")).color(th.on_surface_variant)
         } else {
