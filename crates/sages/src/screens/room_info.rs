@@ -789,12 +789,45 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         items.push(group(permissions));
     }
     items.push(room_section("advanced"));
+    let show_advanced =
+        remember_with_key(format!("room-info:advanced:{room_id}"), || signal(false));
     let mut advanced = Vec::new();
-    let query_room = room_id.clone();
-    let search_store = store.clone();
-    advanced.push(nav_row("search_room", None, Symbols::search, move || {
-        search_store.open_search(Some(query_room.clone()))
-    }));
+    let toggle_advanced = show_advanced.clone();
+    advanced.push(nav_row(
+        if show_advanced.get() {
+            "hide_advanced"
+        } else {
+            "show_advanced"
+        },
+        None,
+        if show_advanced.get() {
+            Symbols::expand_less
+        } else {
+            Symbols::expand_more
+        },
+        move || toggle_advanced.set(!toggle_advanced.get()),
+    ));
+    if show_advanced.get() {
+        advanced.push(info_row(
+            "room_version",
+            profile
+                .room_version
+                .clone()
+                .unwrap_or_else(|| l10n::text("unknown")),
+            Symbols::info,
+        ));
+        advanced.push(copy_row("room_id", room_id.clone(), Symbols::tag));
+        if let Some(alias) = profile.canonical_alias.clone() {
+            advanced.push(copy_row("primary_address", alias, Symbols::alternate_email));
+        }
+        if !profile.alt_aliases.is_empty() {
+            advanced.push(info_row(
+                "alternative_addresses",
+                profile.alt_aliases.len().to_string(),
+                Symbols::link,
+            ));
+        }
+    }
     items.push(group(advanced));
     items.push(Box(Modifier::new().height(Dp(24.0))));
     let mut danger = Vec::new();
@@ -1811,6 +1844,49 @@ fn role_name(level: i64) -> String {
     }
 }
 
+fn info_row(key: &str, value: String, icon: Symbol) -> View {
+    ListItem(
+        l10n::text(key),
+        None,
+        None,
+        Some(Icon(icon).size(Sp(24.0))),
+        Some(
+            Text(value)
+                .size(theme().typography.body_medium)
+                .color(theme().on_surface_variant),
+        ),
+        None,
+        None,
+        Default::default(),
+    )
+}
+
+fn copy_row(key: &str, value: String, icon: Symbol) -> View {
+    let copied = value.clone();
+    ListItem(
+        l10n::text(key),
+        Some(value),
+        None,
+        Some(Icon(icon).size(Sp(24.0))),
+        Some(
+            Icon(Symbols::content_copy)
+                .size(Sp(20.0))
+                .color(theme().on_surface_variant),
+        ),
+        Some(Rc::new(move || {
+            let _ = clipawl::blocking::write(&copied);
+        })),
+        None,
+        ListItemConfig {
+            supporting_font_size: Some(theme().typography.body_small),
+            supporting_line_height: Some(Sp(16.0)),
+            supporting_max_lines: Some(1),
+            supporting_ellipsis: true,
+            ..Default::default()
+        },
+    )
+}
+
 fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
     let colors = ListItemColors {
         headline_color: theme().error,
@@ -1822,7 +1898,11 @@ fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
         None,
         None,
         Some(Icon(icon).size(Sp(24.0)).color(theme().error)),
-        None,
+        Some(
+            Icon(Symbols::keyboard_arrow_right)
+                .size(Sp(24.0))
+                .color(theme().error),
+        ),
         Some(Rc::new(click)),
         None,
         ListItemConfig {

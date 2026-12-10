@@ -172,7 +172,7 @@ pub fn action_row(
         title,
         detail,
         None,
-        Some(Icon(icon).size(Sp(24.0))),
+        Some(Icon(icon).size(Sp(24.0)).color(theme().on_surface_variant)),
         None,
         Some(Rc::new(click)),
         None,
@@ -192,7 +192,11 @@ pub fn action_row_with_title(
         supporting,
         detail,
         Some(leading),
-        Some(Icon(Symbols::chevron_right)),
+        Some(
+            Icon(Symbols::keyboard_arrow_right)
+                .size(Sp(24.0))
+                .color(theme().on_surface_variant),
+        ),
         Some(Rc::new(click)),
         None,
         ListItemConfig::default(),
