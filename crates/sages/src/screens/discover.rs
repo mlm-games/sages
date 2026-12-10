@@ -244,15 +244,36 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 ));
             }
             if result.next.is_some() {
-                let s = store.clone();
-                let d = data.clone();
-                let q = term.clone();
-                items.push(super::layout::button_with_icon(
-                    l10n::text("load_more_rooms"),
-                    Symbols::expand_more,
-                    true,
-                    move || lookup(&s, &d, q.clone(), kind, (*result).clone()),
-                ));
+                if data.pending() {
+                    items.push(
+                        Box(Modifier::new()
+                            .fill_max_width()
+                            .padding_values(PaddingValues {
+                                top: Dp(8.0),
+                                bottom: Dp(8.0),
+                                ..PaddingValues::default()
+                            })
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER))
+                        .child(LoadingIndicator(
+                            None,
+                            LoadingIndicatorConfig {
+                                modifier: Modifier::new().size(Dp(24.0), Dp(24.0)),
+                                ..Default::default()
+                            },
+                        )),
+                    );
+                } else {
+                    let s = store.clone();
+                    let d = data.clone();
+                    let q = term.clone();
+                    items.push(super::layout::button_with_icon(
+                        l10n::text("load_more_rooms"),
+                        Symbols::expand_more,
+                        true,
+                        move || lookup(&s, &d, q.clone(), kind, (*result).clone()),
+                    ));
+                }
             }
         }
         Some(Err(e)) => {
@@ -312,12 +333,29 @@ pub fn discover_screen(store: Rc<Store>) -> View {
             },
         ));
     }
-    page(
-        rows(vec![
-            toolbar(&store, l10n::text("discover"), vec![]),
-            controls,
-        ]),
-        scrolling("discover:list", rows(items)),
-        None,
+    let bar_colors = TopAppBarColors {
+        container_color: theme().surface_container_low,
+        scrolled_container_color: theme().surface_container_low,
+        ..Default::default()
+    };
+    Scaffold(
+        move |padding| {
+            Column(Modifier::new().fill_max_size().padding_values(padding)).child((
+                controls,
+                Box(Modifier::new().fill_max_width().weight(1.0))
+                    .child(scrolling("discover:list", rows(items))),
+            ))
+        },
+        ScaffoldConfig {
+            top_bar: Some(toolbar_with_colors(
+                &store,
+                l10n::text("discover"),
+                vec![],
+                bar_colors,
+            )),
+            container_color: theme().surface_container_lowest,
+            content_color: theme().on_surface,
+            ..Default::default()
+        },
     )
 }
