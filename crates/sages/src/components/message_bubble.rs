@@ -158,7 +158,7 @@ fn reply_preview_icon(kind: &ReplyPreviewKind) -> Option<repose_material::Symbol
     })
 }
 
-fn reply_preview_visual(store: &Store, preview: &ReplyPreview) -> Option<View> {
+pub(crate) fn reply_preview_visual(store: &Store, preview: &ReplyPreview) -> Option<View> {
     let th = theme();
     let (mxc, encrypted) = reply_preview_mxc(preview)?;
     let image = mxc_handle(store, &mxc, encrypted, PREVIEW_PX);

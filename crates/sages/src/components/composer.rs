@@ -58,6 +58,40 @@ fn action_banner(store: Rc<Store>) -> View {
         l10n::text_with("replying_to_named", &[&name])
     };
     let cancel_store = store.clone();
+    let preview_chip = event.reply_preview.as_ref().and_then(|preview| {
+        let visual = if preview.kind != sages_core::ReplyPreviewKind::Text {
+            crate::components::message_bubble::reply_preview_visual(&store, preview)
+        } else {
+            None
+        };
+        let text = preview.text.clone().filter(|text| !text.trim().is_empty());
+        if visual.is_none() && text.is_none() {
+            return None;
+        }
+        let mut row: Vec<View> = Vec::new();
+        if let Some(visual) = visual {
+            row.push(visual);
+            row.push(Space(Modifier::new().width(Dp(8.0))));
+        }
+        if let Some(text) = text {
+            row.push(
+                Column(Modifier::new().weight_with_fill(1.0, false)).child(
+                    Text(text)
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                ),
+            );
+        }
+        Some(
+            Box(Modifier::new()
+                .background(th.surface.with_alpha_f32(0.5))
+                .clip_rounded(Dp(8.0))
+                .padding(Dp(8.0)))
+            .child(Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(row)),
+        )
+    });
     Surface(
         SurfaceConfig {
             modifier: Modifier::new().fill_max_width(),
@@ -69,11 +103,10 @@ fn action_banner(store: Rc<Store>) -> View {
                 .fill_max_width()
                 .padding_values(repose_core::PaddingValues {
                     left: theme::spacing::LG,
-                    right: theme::spacing::SM,
+                    right: theme::spacing::LG,
                     top: theme::spacing::SM,
                     bottom: theme::spacing::SM,
                 })
-                .gap(theme::spacing::SM)
                 .align_items(AlignItems::CENTER))
             .child((
                 Box(Modifier::new()
@@ -81,27 +114,36 @@ fn action_banner(store: Rc<Store>) -> View {
                     .height(Dp(32.0))
                     .background(if is_editing { th.tertiary } else { th.primary })
                     .clip_rounded(Dp(2.0))),
+                Space(Modifier::new().width(theme::spacing::MD)),
                 Icon(if is_editing {
                     Symbols::edit
                 } else {
                     Symbols::reply
                 })
                 .size(Sp(18.0))
-                .color(content),
-                Column(Modifier::new().weight(1.0).gap(Dp(2.0))).child((
-                    Text(label.clone())
-                        .size(th.typography.label_medium)
-                        .color(content)
-                        .single_line()
-                        .overflow_ellipsize(),
-                    Text(format::display_preview_compact(&event))
-                        .size(th.typography.body_small)
-                        .color(content.with_alpha_f32(0.75))
-                        .single_line()
-                        .overflow_ellipsize(),
-                )),
+                .color(if is_editing {
+                    th.on_tertiary_container
+                } else {
+                    th.on_surface_variant
+                }),
+                Space(Modifier::new().width(theme::spacing::SM)),
+                Column(Modifier::new().weight(1.0).gap(Dp(2.0))).with_children({
+                    let mut children: Vec<View> = vec![
+                        Text(label.clone())
+                            .size(th.typography.label_medium)
+                            .color(content)
+                            .single_line()
+                            .overflow_ellipsize(),
+                    ];
+                    if let Some(chip) = preview_chip.clone() {
+                        children.push(chip);
+                    }
+                    children
+                }),
                 IconButton(
-                    Icon(Symbols::close).size(Sp(18.0)).color(content),
+                    Icon(Symbols::close)
+                        .size(Sp(18.0))
+                        .color(th.on_surface_variant),
                     move || {
                         if is_editing {
                             cancel_store.cancel_message_edit();
@@ -109,7 +151,10 @@ fn action_banner(store: Rc<Store>) -> View {
                             cancel_store.reply_to.set(None);
                         }
                     },
-                    IconButtonConfig::default(),
+                    IconButtonConfig {
+                        container_size: Some(Dp(32.0)),
+                        ..Default::default()
+                    },
                 ),
             ))
         },
