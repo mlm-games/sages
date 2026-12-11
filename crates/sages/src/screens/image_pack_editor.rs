@@ -524,9 +524,9 @@ fn pack_grid(
                     left: Dp(8.0),
                     ..PaddingValues::default()
                 }))
-                .child(CircularWavyProgressIndicator(
+                .child(CircularProgressIndicator(
                     None,
-                    CircularWavyProgressIndicatorConfig {
+                    CircularProgressIndicatorConfig {
                         size: Dp(20.0),
                         ..Default::default()
                     },

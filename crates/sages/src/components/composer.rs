@@ -1268,9 +1268,9 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     }
     controls.push(if upload_busy.is_some() {
         Center(Modifier::new().size(Dp(48.0), Dp(48.0))).child(
-            repose_material::material3::CircularWavyProgressIndicator(
+            repose_material::material3::CircularProgressIndicator(
                 None,
-                repose_material::material3::CircularWavyProgressIndicatorConfig {
+                repose_material::material3::CircularProgressIndicatorConfig {
                     size: Dp(24.0),
                     color: th.on_primary,
                     ..Default::default()

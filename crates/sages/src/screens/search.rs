@@ -5,7 +5,7 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig, ListItem, ListItemConfig,
+    CircularProgressIndicator, CircularProgressIndicatorConfig, ListItem, ListItemConfig,
     ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig, SearchBarInputField,
     SearchBarInputFieldConfig, SheetState, TextButton,
 };
@@ -214,7 +214,7 @@ pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
         let status = if let Some(error) = store.search_error.get() {
             Text(error).color(th.error)
         } else if loading {
-            CircularWavyProgressIndicator(None, Default::default())
+            CircularProgressIndicator(None, Default::default())
         } else if query.trim().chars().count() >= MIN_QUERY && *previous.borrow() == query {
             Text(l10n::text("search_no_results_found")).color(th.on_surface_variant)
         } else {
@@ -320,9 +320,9 @@ pub fn search_screen(store: Rc<Store>) -> View {
         ));
     }
     if loading {
-        trailing.push(CircularWavyProgressIndicator(
+        trailing.push(CircularProgressIndicator(
             None,
-            CircularWavyProgressIndicatorConfig {
+            CircularProgressIndicatorConfig {
                 size: Dp(24.0),
                 ..Default::default()
             },

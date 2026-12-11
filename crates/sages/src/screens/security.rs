@@ -399,9 +399,9 @@ fn devices_tab(
         None,
         None,
         Some(if key_unknown {
-            CircularWavyProgressIndicator(
+            CircularProgressIndicator(
                 None,
-                CircularWavyProgressIndicatorConfig {
+                CircularProgressIndicatorConfig {
                     size: Dp(20.0),
                     ..Default::default()
                 },
@@ -503,9 +503,9 @@ fn devices_tab(
                     .size(Dp(48.0), Dp(48.0))
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::CENTER))
-                .child(CircularWavyProgressIndicator(
+                .child(CircularProgressIndicator(
                     None,
-                    CircularWavyProgressIndicatorConfig {
+                    CircularProgressIndicatorConfig {
                         size: Dp(20.0),
                         ..Default::default()
                     },
@@ -830,7 +830,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             );
         }
         return Center(Modifier::new().fill_max_size())
-            .child(CircularWavyProgressIndicator(None, Default::default()));
+            .child(CircularProgressIndicator(None, Default::default()));
     };
     let user = profile.user_id.clone();
     let name = remember_with_key(format!("security:name:{user}"), || {

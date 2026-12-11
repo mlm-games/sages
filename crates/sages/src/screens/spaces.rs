@@ -410,9 +410,9 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
         },
         move || {
             if creating_now {
-                CircularWavyProgressIndicator(
+                CircularProgressIndicator(
                     None,
-                    CircularWavyProgressIndicatorConfig {
+                    CircularProgressIndicatorConfig {
                         size: Dp(24.0),
                         color: th.on_primary,
                         ..Default::default()
