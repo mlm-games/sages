@@ -41,13 +41,9 @@ pub fn data_dir() -> PathBuf {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub fn wake_event_loop() {
     repose_platform::wake_event_loop();
 }
-
-#[cfg(target_arch = "wasm32")]
-pub fn wake_event_loop() {}
 
 pub fn clipboard_write(text: &str) -> Result<(), String> {
     #[cfg(not(target_family = "wasm"))]
