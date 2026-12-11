@@ -1874,13 +1874,13 @@ pub fn seen_by_chip(
     let overflow = entries.len().saturating_sub(shown.len());
     let mut avatars: Vec<View> = Vec::new();
     for (index, entry) in shown.iter().enumerate() {
-        let offset = 4.0 * index as f32;
+        let offset = 12.0 * index as f32;
         let name = entry
             .display_name
             .clone()
             .unwrap_or_else(|| entry.user_id.clone());
         avatars.push(
-            Box(Modifier::new().absolute().offset_left(Dp(offset))).child(
+            Box(Modifier::new().offset_left(Dp(offset))).child(
                 crate::components::avatar::palette_avatar(
                     &store,
                     &name,
@@ -1892,8 +1892,10 @@ pub fn seen_by_chip(
         );
     }
     let mut text_children: Vec<View> = vec![
-        Row(Modifier::new().width(Dp(16.0 + 8.0 * shown.len().saturating_sub(1) as f32)))
-            .with_children(avatars),
+        ZStack(Modifier::new()
+            .width(Dp(16.0 + 12.0 * shown.len().saturating_sub(1) as f32))
+            .height(Dp(16.0)))
+        .with_children(avatars),
     ];
     if overflow > 0 {
         text_children.push(
@@ -1904,20 +1906,17 @@ pub fn seen_by_chip(
     }
 
     Box(Modifier::new()
-        .clip_rounded(Dp(10.0))
-        .padding(Dp(2.0))
         .on_click(move || on_click()))
     .child(
-        Row(Modifier::new()
-            .padding_values(repose_core::PaddingValues {
-                left: theme::spacing::LG,
-                right: theme::spacing::LG,
-                top: Dp(2.0),
-                bottom: Dp(2.0),
-            })
-            .align_items(AlignItems::CENTER)
-            .gap(Dp(4.0)))
-        .with_children(text_children),
+        Box(Modifier::new()
+            .padding(Dp(2.0))
+            .clip_rounded(Dp(10.0)))
+        .child(
+            Row(Modifier::new()
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(4.0)))
+            .with_children(text_children),
+        ),
     )
 }
 
