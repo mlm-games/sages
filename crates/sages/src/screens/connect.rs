@@ -50,7 +50,12 @@ fn login_title(busy: bool, waiting: Option<&'static str>, adding_account: bool) 
     AnimatedContent(
         (headline, subtitle),
         move |(headline, subtitle)| {
-            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .align_items(AlignItems::CENTER),
+            )
+            .child((
                 Text(crate::l10n::text(headline))
                     .size(th.typography.headline_medium)
                     .font_weight(FontWeight::BOLD)
