@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -20,6 +21,7 @@ use repose_navigation::{
 use repose_ui::overlay::SnackbarController;
 use repose_ui::{Box as UiBox, Center, Column, Row, Text, TextStyle as _, ViewExt, ZStack};
 
+use crate::accounts::StoredAccount;
 use crate::screens::{
     about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
     join_room, media_cache, media_gallery, message_menu, notification_rules, quick_reactions,
@@ -226,6 +228,20 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                             .filter(|server| !server.trim().is_empty())
                             .unwrap_or(remembered)
                     };
+                if !store.accounts.get().iter().any(|a| a.user_id == user_id) {
+                    let id = format!("session_{user_id}");
+                    let mut accounts = store.accounts.get();
+                    accounts.push(StoredAccount {
+                        id: id.clone(),
+                        user_id: user_id.clone(),
+                        homeserver: homeserver.clone(),
+                        added_at_ms: 0,
+                        share_history_on_invite: true,
+                        room_privacy: HashMap::new(),
+                    });
+                    store.accounts.set(accounts);
+                    store.active_account.set(Some(id));
+                }
                 if !homeserver.is_empty() {
                     store.homeserver.set(homeserver);
                 }
