@@ -232,86 +232,6 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
             ),
         ),
     ];
-    let (devices_list, devices_failed) = match devices.value() {
-        Some(Ok(list)) => (Some((*list).clone()), false),
-        Some(Err(_)) => (None, true),
-        None => (None, false),
-    };
-    let devices_loading = devices.pending();
-    {
-        let toggle = show_devices.clone();
-        let mut toggle_children: Vec<View> = vec![
-            Icon(Symbols::devices)
-                .size(Sp(24.0))
-                .color(th.on_surface_variant),
-            Box(Modifier::new().width(theme::spacing::MD)),
-            Text(l10n::text("devices"))
-                .size(th.typography.title_small)
-                .font_weight(FontWeight::MEDIUM)
-                .modifier(Modifier::new().weight(1.0)),
-        ];
-        if let Some(list) = &devices_list {
-            toggle_children.push(
-                Text(list.len().to_string())
-                    .size(th.typography.body_small)
-                    .color(th.on_surface_variant),
-            );
-            toggle_children.push(Box(Modifier::new().width(theme::spacing::SM)));
-        }
-        if devices_loading {
-            toggle_children.push(CircularProgressIndicator(
-                None,
-                CircularProgressIndicatorConfig {
-                    size: Dp(16.0),
-                    stroke_width: Dp(2.0),
-                    ..Default::default()
-                },
-            ));
-            toggle_children.push(Box(Modifier::new().width(theme::spacing::SM)));
-        }
-        toggle_children.push(
-            Icon(if show_devices.get() {
-                Symbols::expand_less
-            } else {
-                Symbols::expand_more
-            })
-            .size(Sp(24.0))
-            .color(th.on_surface_variant),
-        );
-        rows.push(
-            Row(super::core::ripple_clickable(th.on_surface_variant)
-                .fill_max_width()
-                .padding_values(pad_hv(Dp(16.0), Dp(12.0)))
-                .align_items(AlignItems::CENTER)
-                .on_click(move || toggle.set(!toggle.get())))
-            .with_children(toggle_children),
-        );
-    }
-    rows.push(details(
-        "devices",
-        show_devices.get() && (devices_list.is_some() || devices_failed),
-        if devices_failed {
-            Text(l10n::text("device_list_failed"))
-                .size(th.typography.body_small)
-                .color(th.error)
-                .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
-        } else if let Some(list) = &devices_list {
-            if list.is_empty() {
-                Text(l10n::text("no_devices_found"))
-                    .size(th.typography.body_small)
-                    .color(th.on_surface_variant)
-                    .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
-            } else {
-                Column(Modifier::new()
-                    .fill_max_width()
-                    .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
-                    .gap(theme::spacing::XS))
-                .with_children(list.iter().map(member_device_row).collect())
-            }
-        } else {
-            Box(Modifier::new())
-        },
-    ));
     rows.push(HorizontalDivider(Default::default()));
     if let Some(selected) = action.get() {
         let busy = pending_edit.pending();
@@ -538,6 +458,89 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
         );
     }
+    rows.push(Box(Modifier::new().height(Dp(8.0))));
+    rows.push(HorizontalDivider(Default::default()));
+    rows.push(Box(Modifier::new().height(Dp(8.0))));
+    let (devices_list, devices_failed) = match devices.value() {
+        Some(Ok(list)) => (Some((*list).clone()), false),
+        Some(Err(_)) => (None, true),
+        None => (None, false),
+    };
+    let devices_loading = devices.pending();
+    {
+        let toggle = show_devices.clone();
+        let mut toggle_children: Vec<View> = vec![
+            Icon(Symbols::devices)
+                .size(Sp(24.0))
+                .color(th.on_surface_variant),
+            Box(Modifier::new().width(theme::spacing::MD)),
+            Text(l10n::text("devices"))
+                .size(th.typography.title_small)
+                .font_weight(FontWeight::MEDIUM)
+                .modifier(Modifier::new().weight(1.0)),
+        ];
+        if let Some(list) = &devices_list {
+            toggle_children.push(
+                Text(list.len().to_string())
+                    .size(th.typography.body_small)
+                    .color(th.on_surface_variant),
+            );
+            toggle_children.push(Box(Modifier::new().width(theme::spacing::SM)));
+        }
+        if devices_loading {
+            toggle_children.push(CircularProgressIndicator(
+                None,
+                CircularProgressIndicatorConfig {
+                    size: Dp(16.0),
+                    stroke_width: Dp(2.0),
+                    ..Default::default()
+                },
+            ));
+            toggle_children.push(Box(Modifier::new().width(theme::spacing::SM)));
+        }
+        toggle_children.push(
+            Icon(if show_devices.get() {
+                Symbols::expand_less
+            } else {
+                Symbols::expand_more
+            })
+            .size(Sp(24.0))
+            .color(th.on_surface_variant),
+        );
+        rows.push(
+            Row(super::core::ripple_clickable(th.on_surface_variant)
+                .fill_max_width()
+                .padding_values(pad_hv(Dp(16.0), Dp(12.0)))
+                .align_items(AlignItems::CENTER)
+                .on_click(move || toggle.set(!toggle.get())))
+            .with_children(toggle_children),
+        );
+    }
+    rows.push(details(
+        "devices",
+        show_devices.get() && (devices_list.is_some() || devices_failed),
+        if devices_failed {
+            Text(l10n::text("device_list_failed"))
+                .size(th.typography.body_small)
+                .color(th.error)
+                .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
+        } else if let Some(list) = &devices_list {
+            if list.is_empty() {
+                Text(l10n::text("no_devices_found"))
+                    .size(th.typography.body_small)
+                    .color(th.on_surface_variant)
+                    .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
+            } else {
+                Column(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                    .gap(theme::spacing::XS))
+                .with_children(list.iter().map(member_device_row).collect())
+            }
+        } else {
+            Box(Modifier::new())
+        },
+    ));
     Column(
         Modifier::new()
             .fill_max_width()
