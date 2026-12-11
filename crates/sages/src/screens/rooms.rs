@@ -152,8 +152,11 @@ fn group_rooms(
     let sort_unread = settings.sort_by_unread || (unread_only && include_silent);
     let mut favourites: Vec<RoomListEntry> =
         list.iter().filter(|r| r.is_favourite).cloned().collect();
-    let mut low_priority: Vec<RoomListEntry> =
-        list.iter().filter(|r| r.is_low_priority).cloned().collect();
+    let mut low_priority: Vec<RoomListEntry> = list
+        .iter()
+        .filter(|r| !r.is_favourite && r.is_low_priority)
+        .cloned()
+        .collect();
     let mut normal: Vec<RoomListEntry> = list
         .iter()
         .filter(|r| !r.is_favourite && !r.is_low_priority && !r.is_invited)
