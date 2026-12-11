@@ -723,16 +723,23 @@ pub fn connect_screen(store: Rc<Store>) -> View {
 
     let insets = repose_core::locals::window_insets();
     let top_dp = Px(insets.top).to_dp();
-    let bottom_dp = Px(insets.bottom.max(insets.ime_bottom)).to_dp();
-    let viewport_h = (repose_core::locals::get_window_container_height() - top_dp.0 - bottom_dp.0)
+    let bottom_dp = Px(insets.bottom).to_dp();
+    let ime_extra_dp = Px((insets.ime_bottom - insets.bottom).max(0.0)).to_dp();
+    let viewport_h = (repose_core::locals::get_window_container_height() - top_dp.0 - bottom_dp.0 - ime_extra_dp.0)
         .max(0.0);
     let scroll_state = remember_scroll_state("login_scroll");
     let layout = ScrollArea(
-        Modifier::new().fill_max_size(),
+        Modifier::new()
+            .fill_max_size()
+            .padding_values(PaddingValues {
+                bottom: ime_extra_dp,
+                ..Default::default()
+            }),
         scroll_state,
         Column(
             Modifier::new()
                 .fill_max_width()
+                .flex_shrink(0.0)
                 .min_height(Dp(viewport_h))
                 .padding(Dp(24.0))
                 .gap(Dp(0.0))
