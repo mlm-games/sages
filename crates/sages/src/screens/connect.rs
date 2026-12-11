@@ -13,7 +13,10 @@ use repose_material::material3::{
     OutlinedTextFieldConfig, SegmentConfig, SegmentedButton, SegmentedButtonConfig, Surface,
     SurfaceConfig, TextButton, TextFieldColors, TextFieldDefaults,
 };
-use repose_ui::anim::{animate_f32, animate_f32_from};
+use repose_ui::anim_ext::{
+    AnimatedContent, AnimatedContentConfig, AnimatedVisibility, AnimatedVisibilityConfig,
+    expandVertically, fadeIn, fadeOut, shrinkVertically,
+};
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
@@ -25,72 +28,16 @@ fn spacer(height_dp: f32) -> View {
     Box(Modifier::new().height(Dp(height_dp)))
 }
 
-fn login_tween(millis: u64) -> AnimationSpec {
-    AnimationSpec::tween(Duration::from_millis(millis), Easing::FastOutSlowIn)
-}
-
 fn login_spring() -> AnimationSpec {
     AnimationSpec::spring(SpringSpec::new(0.8, 300.0))
 }
 
-fn login_section(key: u64, content: Option<View>, spring: bool, spacing: bool) -> Option<View> {
-    let snapshot = remember_with_key(format!("login-section:{key}"), || {
-        RefCell::new(None::<View>)
-    });
-    let height = remember_mutable_with_key(format!("login-height:{key}"), || 0.0f32);
-    let visible = content.is_some();
-    let target = if visible { 1.0 } else { 0.0 };
-    let tween = login_tween(if visible { 300 } else { 200 });
-    let opacity = animate_f32(format!("login-opacity:{key}"), target, tween);
-    let size = if spring {
-        animate_f32(format!("login-size:{key}"), target, login_spring())
-    } else {
-        opacity
-    };
-    let content = if let Some(content) = content {
-        snapshot.replace(Some(content.clone()));
-        content
-    } else if size <= 0.0 && opacity <= 0.0 {
-        snapshot.replace(None);
-        return None;
-    } else {
-        snapshot.borrow().clone()?
-    };
-
-    let full_height = *height.get();
-    let mut outer = Modifier::new()
-        .key(key)
-        .fill_max_width()
-        .flex_shrink(0.0)
-        .clip_to_bounds()
-        .alpha(opacity.clamp(0.0, 1.0));
-    if !visible {
-        outer = outer.hit_passthrough();
-    }
-    let mut inner = Modifier::new()
-        .fill_max_width()
-        .flex_shrink(0.0)
-        .on_size_changed(move |size| height.set_neq(size.y));
-    if spacing {
-        inner = inner.padding_values(PaddingValues {
-            left: Dp::ZERO,
-            right: Dp::ZERO,
-            top: Dp(12.0),
-            bottom: Dp::ZERO,
-        });
-    }
-    if !visible || (size - 1.0).abs() > 0.001 {
-        outer = outer.height(Dp((full_height * size).max(0.0)));
-        inner = inner
-            .absolute()
-            .inset(Some(Dp::ZERO), None, Some(Dp::ZERO), Some(Dp::ZERO));
-    }
-
-    Some(Column(outer).child(Column(inner).child(content)))
+fn tween_spec(millis: u64) -> AnimationSpec {
+    AnimationSpec::tween(Duration::from_millis(millis), Easing::FastOutSlowIn)
 }
 
 fn login_title(busy: bool, waiting: Option<&'static str>, adding_account: bool) -> View {
-    let state = if let Some(key) = waiting {
+    let (headline, subtitle) = if let Some(key) = waiting {
         (key, "complete_login_in_browser")
     } else if busy {
         ("connecting", "please_wait")
@@ -99,60 +46,29 @@ fn login_title(busy: bool, waiting: Option<&'static str>, adding_account: bool) 
     } else {
         ("welcome_to_sages", "sign_in_to_your_matrix_account")
     };
-    let previous = remember_state_with_key("login-title-state", || (state, state, 0u64));
-    let (mut old, current, mut version) = *previous.borrow();
-    if current != state {
-        old = current;
-        version += 1;
-        previous.replace((old, state, version));
-    }
-    let progress = if version == 0 {
-        1.0
-    } else {
-        animate_f32_from(
-            format!("login-title-fade:{version}"),
-            0.0,
-            1.0,
-            login_tween(300),
-        )
-    };
     let th = theme();
-    let title = |(headline, subtitle), opacity| {
-        Column(
-            Modifier::new()
-                .align_items(AlignItems::CENTER)
-                .alpha(opacity),
-        )
-        .child((
-            Text(crate::l10n::text(headline))
-                .size(th.typography.headline_medium)
-                .font_weight(FontWeight::BOLD)
-                .color(th.on_surface),
-            spacer(8.0),
-            Text(crate::l10n::text(subtitle))
-                .size(th.typography.body_large)
-                .color(th.on_surface_variant)
-                .text_align(TextAlign::Center),
-        ))
-    };
-    let mut frame = Column(
-        Modifier::new()
-            .fill_max_width()
-            .align_items(AlignItems::CENTER),
+    AnimatedContent(
+        (headline, subtitle),
+        move |(headline, subtitle)| {
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                Text(crate::l10n::text(headline))
+                    .size(th.typography.headline_medium)
+                    .font_weight(FontWeight::BOLD)
+                    .color(th.on_surface),
+                spacer(8.0),
+                Text(crate::l10n::text(subtitle))
+                    .size(th.typography.body_large)
+                    .color(th.on_surface_variant)
+                    .text_align(TextAlign::Center),
+            ))
+        },
+        AnimatedContentConfig {
+            key: "login:title".into(),
+            enter: fadeIn(tween_spec(300)),
+            exit: fadeOut(tween_spec(300)),
+            ..Default::default()
+        },
     )
-    .child(title(state, progress));
-    if progress < 1.0 {
-        frame = frame.child(
-            Box(Modifier::new()
-                .absolute()
-                .inset(Some(Dp::ZERO), Some(Dp::ZERO), Some(Dp::ZERO), None)
-                .align_items(AlignItems::CENTER)
-                .hit_passthrough()
-                .hidden_from_accessibility())
-            .child(title(old, 1.0 - progress)),
-        );
-    }
-    frame
 }
 
 fn try_password_login(store: &Store) {
@@ -293,7 +209,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     let title_block = login_title(busy, waiting, adding_account);
 
     let homeserver_field = OutlinedTextField(
-        Modifier::new().fill_max_width().key(1),
+        Modifier::new().fill_max_width(),
         homeserver.clone(),
         {
             let store = store.clone();
@@ -306,31 +222,19 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             label: Some(crate::l10n::text("homeserver")),
             placeholder: Some(crate::l10n::text("homeserver_placeholder")),
             leading_icon: Some(Icon(Symbols::home).size(Sp(24.0))),
-            trailing_icon: Some(Box(Modifier::new().size(Dp(24.0), Dp(24.0)))),
+            trailing_icon: homeserver_trailing_icon(
+                checking,
+                server_known,
+                password_available || oauth_available || sso_available,
+                th.primary,
+                th.error,
+            ),
             single_line: true,
             enabled: !busy,
             colors: Some(field_colors.clone()),
             ..Default::default()
         },
     );
-    let homeserver_field = Column(Modifier::new().fill_max_width().key(1)).child((
-        homeserver_field,
-        Box(Modifier::new()
-            .absolute()
-            .inset(None, Some(Dp::ZERO), Some(Dp(12.0)), Some(Dp::ZERO))
-            .width(Dp(24.0))
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::CENTER)
-            .hit_passthrough()
-            .key(2))
-        .child(homeserver_trailing_icon(
-            checking,
-            server_known,
-            password_available || oauth_available || sso_available,
-            th.primary,
-            th.error,
-        )),
-    ));
 
     let oauth_button = if oauth_in_progress {
         Some(OutlinedButton(
@@ -491,7 +395,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         Symbols::visibility
     };
 
-    let show_password_toggle = primary != "password" && server_known && !show_password;
+    let show_password_toggle = primary != "password" && server_known;
     let password_inputs_visible = show_password || primary == "password";
 
     let password_section = {
@@ -538,7 +442,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             ));
         }
 
-        let fields = password_inputs_visible.then(|| {
+        let fields = {
             let mut children = Vec::new();
             let segments = vec![
                 SegmentConfig {
@@ -704,10 +608,19 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                 },
             ));
             Column(Modifier::new().fill_max_width().gap(Dp(12.0))).with_children(children)
-        });
+        };
 
-        section.extend(login_section(6, fields, true, show_password_toggle));
-        Column(Modifier::new().fill_max_width()).with_children(section)
+        section.push(AnimatedVisibility(
+            password_inputs_visible,
+            fields,
+            AnimatedVisibilityConfig {
+                key: "login:password-fields".into(),
+                enter: fadeIn(tween_spec(300)) + expandVertically(login_spring()),
+                exit: fadeOut(tween_spec(200)) + shrinkVertically(login_spring()),
+                ..Default::default()
+            },
+        ));
+        Column(Modifier::new().fill_max_width().gap(Dp(12.0))).with_children(section)
     };
 
     let password_section_visible = password_available || !server_known;
@@ -738,42 +651,60 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         )
     });
 
-    let qr_button = qr_button.map(|button| {
-        Column(Modifier::new().key(2).fill_max_width()).child((spacer(12.0), button))
-    });
-    let actions = [
-        login_section(
-            1,
-            oauth_button.filter(|_| oauth_available || oauth_in_progress),
-            false,
-            true,
-        ),
-        qr_button,
-        login_section(
-            3,
-            sso_button.filter(|_| sso_available || sso_in_progress),
-            false,
-            true,
-        ),
-        login_section(
-            4,
-            password_section_visible.then_some(password_section),
-            false,
-            true,
-        ),
-        login_section(5, error_surface, false, true),
-    ];
+    let enter_tween = fadeIn(tween_spec(300)) + expandVertically(tween_spec(300));
+    let exit_tween = fadeOut(tween_spec(200)) + shrinkVertically(tween_spec(200));
+    let mut card_children = vec![homeserver_field];
+    card_children.push(AnimatedVisibility(
+        oauth_available || oauth_in_progress,
+        oauth_button.unwrap_or_else(|| Box(Modifier::new())),
+        AnimatedVisibilityConfig {
+            key: "login:oauth".into(),
+            enter: enter_tween.clone(),
+            exit: exit_tween.clone(),
+            ..Default::default()
+        },
+    ));
+    if let Some(qr) = qr_button {
+        card_children.push(qr);
+    }
+    card_children.push(AnimatedVisibility(
+        sso_available || sso_in_progress,
+        sso_button.unwrap_or_else(|| Box(Modifier::new())),
+        AnimatedVisibilityConfig {
+            key: "login:sso".into(),
+            enter: enter_tween.clone(),
+            exit: exit_tween.clone(),
+            ..Default::default()
+        },
+    ));
+    card_children.push(AnimatedVisibility(
+        password_section_visible,
+        password_section,
+        AnimatedVisibilityConfig {
+            key: "login:password".into(),
+            enter: enter_tween.clone(),
+            exit: exit_tween.clone(),
+            ..Default::default()
+        },
+    ));
+    card_children.push(AnimatedVisibility(
+        error_surface.is_some(),
+        error_surface.unwrap_or_else(|| Box(Modifier::new())),
+        AnimatedVisibilityConfig {
+            key: "login:error".into(),
+            enter: enter_tween,
+            exit: exit_tween,
+            ..Default::default()
+        },
+    ));
     let card_content = Column(
         Modifier::new()
             .fill_max_width()
             .padding(Dp(20.0))
-            .animate_content_size(login_spring()),
+            .animate_content_size(login_spring())
+            .gap(Dp(12.0)),
     )
-    .child(homeserver_field)
-    .child(
-        Column(Modifier::new().fill_max_width())
-            .with_children(actions.into_iter().flatten().collect()),
-    );
+    .with_children(card_children);
 
     let card = Card(
         CardConfig {
@@ -816,7 +747,6 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             left: Px(insets.left).to_dp(),
             right: Px(insets.right).to_dp(),
         });
-    #[cfg(not(target_os = "android"))]
     let modifier = modifier.background_brush(crate::theme::login_background());
     let mut screen = ZStack(modifier).child(layout);
     if qr_phase != QrPhase::Idle {
@@ -833,20 +763,20 @@ fn homeserver_trailing_icon(
     has_method: bool,
     primary: Color,
     error: Color,
-) -> View {
+) -> Option<View> {
     if checking {
-        CircularProgressIndicator(
+        Some(CircularProgressIndicator(
             None,
             CircularProgressIndicatorConfig {
                 modifier: Modifier::new().size(Dp(20.0), Dp(20.0)),
                 ..Default::default()
             },
-        )
+        ))
     } else if server_known && has_method {
-        Icon(Symbols::check_circle).size(Sp(24.0)).color(primary)
+        Some(Icon(Symbols::check_circle).size(Sp(24.0)).color(primary))
     } else if server_known {
-        Icon(Symbols::warning).size(Sp(24.0)).color(error)
+        Some(Icon(Symbols::warning).size(Sp(24.0)).color(error))
     } else {
-        Box(Modifier::new())
+        None
     }
 }

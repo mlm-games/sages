@@ -366,8 +366,8 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         fab,
         AnimatedVisibilityConfig {
             key: "thread:scroll-fab".into(),
-            enter: EnterTransition::FadeIn,
-            exit: ExitTransition::FadeOut,
+            enter: EnterTransition::fade_in(),
+            exit: ExitTransition::fade_out(),
             ..Default::default()
         },
     );
