@@ -721,13 +721,19 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         || card_content,
     );
 
+    let insets = repose_core::locals::window_insets();
+    let top_dp = Px(insets.top).to_dp();
+    let bottom_dp = Px(insets.bottom.max(insets.ime_bottom)).to_dp();
+    let viewport_h = (repose_core::locals::get_window_container_height() - top_dp.0 - bottom_dp.0)
+        .max(0.0);
     let scroll_state = remember_scroll_state("login_scroll");
     let layout = ScrollArea(
         Modifier::new().fill_max_size(),
         scroll_state,
         Column(
             Modifier::new()
-                .fill_max_size()
+                .fill_max_width()
+                .min_height(Dp(viewport_h))
                 .padding(Dp(24.0))
                 .gap(Dp(0.0))
                 .align_items(AlignItems::CENTER)
@@ -743,12 +749,11 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         )),
     );
 
-    let insets = repose_core::locals::window_insets();
     let modifier = Modifier::new()
         .fill_max_size()
         .padding_values(PaddingValues {
-            top: Px(insets.top).to_dp(),
-            bottom: Px(insets.bottom.max(insets.ime_bottom)).to_dp(),
+            top: top_dp,
+            bottom: bottom_dp,
             left: Px(insets.left).to_dp(),
             right: Px(insets.right).to_dp(),
         });
