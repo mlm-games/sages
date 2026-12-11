@@ -860,10 +860,11 @@ fn voice_bubble(
                     })
                     .on_click({
                         let store = store.clone();
-                        move || store.cycle_voice_speed()
+                        let event_id = event.event_id.clone();
+                        move || store.cycle_voice_speed(&event_id)
                     }))
                 .child(
-                    Text(format_voice_speed(store.voice_speed.get()))
+                    Text(format_voice_speed(store.voice_speed_for(&event.event_id)))
                         .size(th.typography.label_small)
                         .color(content.with_alpha_f32(0.75)),
                 ),

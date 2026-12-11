@@ -88,6 +88,7 @@ pub(super) struct Recorder {
     upload: Request<()>,
     commands: RefCell<Option<crossbeam_channel::Sender<Command>>>,
     permission_retry_seq: Cell<u64>,
+    pending_start: Cell<bool>,
 }
 
 pub(super) fn remember_recorder(room: &str, thread: Option<&str>) -> Rc<Recorder> {
@@ -105,7 +106,11 @@ impl Recorder {
     pub(super) fn maybe_retry_after_permission(&self, seq: u64) {
         if seq > self.permission_retry_seq.get() {
             self.permission_retry_seq.set(seq);
-            if self.capture.borrow().is_none() && self.finished.borrow().is_none() {
+            if self.pending_start.get()
+                && self.capture.borrow().is_none()
+                && self.finished.borrow().is_none()
+            {
+                self.pending_start.set(false);
                 self.start();
             }
         }
@@ -114,6 +119,7 @@ impl Recorder {
     fn start(&self) {
         #[cfg(target_os = "android")]
         if !crate::platform::record_audio_granted() {
+            self.pending_start.set(true);
             if let Some(tx) = self.commands.borrow().clone() {
                 let _ = tx.send(Command::RequestRecordAudioPermission);
             }
@@ -121,16 +127,21 @@ impl Recorder {
         }
         match Capture::start() {
             Ok(capture) => {
+                self.pending_start.set(false);
                 self.playback.borrow_mut().take();
                 self.finished.borrow_mut().take();
                 *self.capture.borrow_mut() = Some(capture);
                 repose_core::request_frame();
             }
-            Err(error) => show_snackbar(error),
+            Err(error) => {
+                self.pending_start.set(false);
+                show_snackbar(error)
+            }
         }
     }
 
     fn stop(&self) {
+        self.pending_start.set(false);
         let capture = self.capture.borrow_mut().take();
         if let Some(mut capture) = capture {
             capture.shutdown();
@@ -224,11 +235,18 @@ impl Recorder {
             )
             .repeated(repose_core::animation::RepeatableSpec::infinite().reverse()),
         );
+        let insets = repose_core::locals::window_insets();
+        let bottom_inset = Px(insets.bottom.max(insets.ime_bottom)).to_dp();
         Some(
             Row(Modifier::new()
                 .fill_max_width()
                 .background(theme().surface_container_highest)
-                .padding(Dp(8.0))
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp(8.0),
+                    right: Dp(8.0),
+                    top: Dp(8.0),
+                    bottom: Dp(8.0) + bottom_inset,
+                })
                 .gap(Dp(8.0))
                 .align_items(AlignItems::CENTER))
             .child((

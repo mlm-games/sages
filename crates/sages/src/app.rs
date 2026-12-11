@@ -884,10 +884,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     }
                     AttachmentDownload::PlayVoice => {
                         if store.take_voice_pending().as_deref() == Some(key.as_str()) {
+                            let speed = store.voice_speed_for(&key);
                             let _ = store.commands.send(crate::store::Command::PlayVoice {
                                 event_id: key,
                                 path,
-                                speed: store.voice_speed.get(),
+                                speed,
                             });
                         }
                     }

@@ -895,13 +895,20 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     use super::scheduled;
 
     let th = theme();
+    let insets = repose_core::locals::window_insets();
+    let bottom_inset = Px(insets.bottom.max(insets.ime_bottom)).to_dp();
     if let Some(permissions) = store.chat_permissions.get()
         && permissions.send_message.presentation != sages_core::ActionPresentation::Enabled
     {
         return Box(Modifier::new()
             .fill_max_width()
             .background(th.surface_container_low)
-            .padding(Dp(16.0)))
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(16.0),
+                right: Dp(16.0),
+                top: Dp(16.0),
+                bottom: Dp(16.0) + bottom_inset,
+            }))
         .child(
             Text(
                 permissions
@@ -1310,6 +1317,12 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                 th.surface_container
             } else {
                 th.surface_container_low
+            })
+            .padding_values(repose_core::PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: bottom_inset,
             }),
     )
     .child((

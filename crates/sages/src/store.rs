@@ -1580,7 +1580,7 @@ pub struct Store {
     pub report_target: Signal<Option<MessageEvent>>,
     pub voice_playing: Signal<Option<String>>,
     pub voice_position: Signal<u64>,
-    pub voice_speed: Signal<f32>,
+    pub voice_speeds: Signal<std::collections::HashMap<String, f32>>,
     pub attachments: Signal<Vec<AttachmentUi>>,
     pub attachment_busy: Signal<Option<String>>,
     pub attachment_txn: Signal<Option<(String, String)>>,
@@ -1819,7 +1819,7 @@ impl Store {
             report_target: signal(None),
             voice_playing: signal(None),
             voice_position: signal(0),
-            voice_speed: signal(1.0),
+            voice_speeds: signal(std::collections::HashMap::new()),
             attachments: signal(Vec::new()),
             attachment_busy: signal(None),
             attachment_txn: signal(None),
@@ -3136,7 +3136,7 @@ impl Store {
             let _ = self.commands.send(Command::PlayVoice {
                 event_id: event_id.to_string(),
                 path: path.to_string(),
-                speed: self.voice_speed.get(),
+                speed: self.voice_speed_for(event_id),
             });
             return;
         }
@@ -3151,16 +3151,28 @@ impl Store {
         });
     }
 
-    pub fn cycle_voice_speed(&self) {
+    pub fn voice_speed_for(&self, event_id: &str) -> f32 {
+        self.voice_speeds
+            .get()
+            .get(event_id)
+            .copied()
+            .unwrap_or(1.0)
+    }
+
+    pub fn cycle_voice_speed(&self, event_id: &str) {
         let options = [1.0_f32, 1.5, 2.0];
-        let current = self.voice_speed.get();
+        let current = self.voice_speed_for(event_id);
         let next = options
             .iter()
             .find(|value| **value > current + 0.01)
             .copied()
             .unwrap_or(options[0]);
-        self.voice_speed.set(next);
-        let _ = self.commands.send(Command::SetVoiceSpeed(next));
+        let mut speeds = self.voice_speeds.get().clone();
+        speeds.insert(event_id.to_string(), next);
+        self.voice_speeds.set(speeds);
+        if self.voice_playing.get().as_deref() == Some(event_id) {
+            let _ = self.commands.send(Command::SetVoiceSpeed(next));
+        }
     }
 
     pub fn seek_voice(&self, event_id: &str, position_ms: u64) {
@@ -3954,6 +3966,161 @@ impl VoiceControl {
             Ok(mut state) => (state.stop, state.speed, state.seek_ms.take()),
             Err(_) => (true, 1.0, None),
         }
+    }
+}
+
+fn time_stretch(samples: &[f32], channels: usize, sample_rate: u32, speed: f32) -> Vec<f32> {
+    let channels = channels.max(1);
+    let in_frames = samples.len() / channels;
+    if in_frames == 0 || speed <= 0.0 || (speed - 1.0).abs() < 1e-4 {
+        return samples.to_vec();
+    }
+    let win: usize = if sample_rate >= 44100 { 2048 } else { 1024 };
+    let synth_hop = win / 2;
+    let out_frames = ((in_frames as f32 / speed).round() as usize).max(1);
+    let mut out = vec![0.0f32; out_frames * channels];
+    let mut window_sum = vec![0.0f32; out_frames * channels];
+    let hann: Vec<f32> = (0..win)
+        .map(|i| 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / win as f32).cos())
+        .collect();
+    let mono: Vec<f32> = (0..in_frames)
+        .map(|f| {
+            samples[f * channels..(f + 1) * channels]
+                .iter()
+                .sum::<f32>()
+                / channels as f32
+        })
+        .collect();
+    let place = |out: &mut [f32], sums: &mut [f32], out_pos: usize, in_pos: usize, windowed: bool| {
+        for t in 0..win {
+            let o = out_pos + t;
+            if o >= out_frames || in_pos + t >= in_frames {
+                break;
+            }
+            let w = if windowed { hann[t] } else { 1.0 };
+            for ch in 0..channels {
+                let v = samples[(in_pos + t) * channels + ch];
+                out[o * channels + ch] += v * w;
+                sums[o * channels + ch] += w;
+            }
+        }
+    };
+    let first_win = win.min(in_frames).min(out_frames);
+    for t in 0..first_win {
+        for ch in 0..channels {
+            out[t * channels + ch] = samples[t * channels + ch];
+            window_sum[t * channels + ch] = 1.0;
+        }
+    }
+    let mut prev_start: i64 = 0;
+    let mut out_pos = synth_hop;
+    while out_pos + win <= out_frames {
+        let ideal = (out_pos as f32 * speed).round() as i64;
+        let natural = prev_start + synth_hop as i64;
+        let max_start = (in_frames - win) as i64;
+        let lo = (ideal - synth_hop as i64 / 2).clamp(0, max_start);
+        let hi = (ideal + synth_hop as i64 / 2).clamp(lo, max_start);
+        let overlap = synth_hop;
+        let mut best = ideal.clamp(0, (in_frames - win) as i64);
+        let mut best_err = f32::MAX;
+        let mut cand = lo;
+        while cand <= hi {
+            let mut err = 0.0f32;
+            for t in 0..overlap {
+                let a = mono[(cand as usize + t).min(in_frames - 1)];
+                let b = mono[(natural + t as i64).clamp(0, in_frames as i64 - 1) as usize];
+                let d = a - b;
+                err += d * d;
+            }
+            if err < best_err {
+                best_err = err;
+                best = cand;
+            }
+            cand += 1;
+        }
+        place(&mut out, &mut window_sum, out_pos, best as usize, true);
+        prev_start = best;
+        out_pos += synth_hop;
+    }
+    for f in 0..out_frames {
+        for ch in 0..channels {
+            let idx = f * channels + ch;
+            if window_sum[idx] > 1e-3 {
+                out[idx] /= window_sum[idx].max(0.3);
+            } else {
+                let src = ((f as f32 * speed) as usize).min(in_frames - 1);
+                out[idx] = samples[src * channels + ch];
+            }
+        }
+    }
+    out
+}
+
+fn stretched_buffer(
+    source: &[f32],
+    channels: usize,
+    rate: u32,
+    speed: f32,
+    offset_ms: u64,
+) -> rodio::buffer::SamplesBuffer {
+    let channels_nz = std::num::NonZeroU16::new(channels as u16).unwrap_or(std::num::NonZeroU16::MIN);
+    let rate_nz = std::num::NonZeroU32::new(rate).unwrap_or(std::num::NonZeroU32::MIN);
+    let src_frame = (offset_ms as f64 / 1000.0 * rate as f64).round() as usize;
+    let start_frame = (src_frame as f64 / speed.max(0.05) as f64).round() as usize;
+    if (speed - 1.0).abs() < 1e-4 {
+        let skip = (start_frame * channels).min(source.len());
+        return rodio::buffer::SamplesBuffer::new(
+            channels_nz,
+            rate_nz,
+            source[skip..].to_vec(),
+        );
+    }
+    let stretched = time_stretch(source, channels, rate, speed);
+    let skip = (start_frame * channels).min(stretched.len());
+    rodio::buffer::SamplesBuffer::new(channels_nz, rate_nz, stretched[skip..].to_vec())
+}
+
+#[cfg(test)]
+mod voice_stretch_tests {
+    use super::time_stretch;
+
+    fn sine(frames: usize, hz: f32, rate: u32) -> Vec<f32> {
+        (0..frames)
+            .map(|i| (2.0 * std::f32::consts::PI * hz * i as f32 / rate as f32).sin() * 0.5)
+            .collect()
+    }
+
+    fn zero_crossings(samples: &[f32]) -> usize {
+        samples.windows(2).filter(|w| w[0] * w[1] < 0.0).count()
+    }
+
+    #[test]
+    fn stretch_preserves_pitch_and_duration_ratio() {
+        let rate = 48000u32;
+        let input = sine(rate as usize, 440.0, rate);
+        let base_crossings = zero_crossings(&input);
+        for speed in [0.5f32, 1.5, 2.0] {
+            let out = time_stretch(&input, 1, rate, speed);
+            let expected_len = input.len() as f32 / speed;
+            assert!(
+                (out.len() as f32 - expected_len).abs() < expected_len * 0.02,
+                "speed {speed} len {} expected {expected_len}",
+                out.len()
+            );
+            let scaled_crossings =
+                zero_crossings(&out) as f32 * speed;
+            assert!(
+                (scaled_crossings - base_crossings as f32).abs() < base_crossings as f32 * 0.08,
+                "speed {speed} crossings {} expected ~{base_crossings}",
+                scaled_crossings
+            );
+        }
+    }
+
+    #[test]
+    fn stretch_identity_at_unity() {
+        let input = sine(4800, 220.0, 48000);
+        assert_eq!(time_stretch(&input, 1, 48000, 1.0), input);
     }
 }
 
@@ -5413,7 +5580,6 @@ async fn background(
                         ));
                         return;
                     };
-                    let player = rodio::Player::connect_new(stream.mixer());
                     let decoder = match rodio::Decoder::try_from(file) {
                         Ok(decoder) => decoder,
                         Err(_) => {
@@ -5423,9 +5589,20 @@ async fn background(
                             return;
                         }
                     };
-                    player.append(decoder);
+                    use rodio::Source as _;
+                    let channels = decoder.channels().get().max(1) as usize;
+                    let rate = decoder.sample_rate().get().max(1);
+                    let source_samples: Vec<f32> = decoder.collect();
                     let mut applied_speed = speed;
-                    player.set_speed(applied_speed);
+                    let mut base_ms: u64 = 0;
+                    let mut player = rodio::Player::connect_new(stream.mixer());
+                    player.append(stretched_buffer(
+                        &source_samples,
+                        channels,
+                        rate,
+                        applied_speed,
+                        0,
+                    ));
                     let _ = tx2.send(Event::VoiceTick {
                         event_id: event_id.clone(),
                         position_ms: 0,
@@ -5437,17 +5614,36 @@ async fn background(
                             player.stop();
                             break;
                         }
-                        if (current_speed - applied_speed).abs() > f32::EPSILON {
-                            applied_speed = current_speed;
-                            player.set_speed(applied_speed);
+                        let mut rebuild = false;
+                        if let Some(target_ms) = seek {
+                            base_ms = target_ms;
+                            rebuild = true;
                         }
-                        if let Some(position_ms) = seek {
-                            let _ = player.try_seek(std::time::Duration::from_millis(position_ms));
+                        if (current_speed - applied_speed).abs() > f32::EPSILON {
+                            if !rebuild {
+                                base_ms += (player.get_pos().as_millis() as f64
+                                    * applied_speed as f64)
+                                    as u64;
+                            }
+                            applied_speed = current_speed;
+                            rebuild = true;
+                        }
+                        if rebuild {
+                            player.stop();
+                            player = rodio::Player::connect_new(stream.mixer());
+                            player.append(stretched_buffer(
+                                &source_samples,
+                                channels,
+                                rate,
+                                applied_speed,
+                                base_ms,
+                            ));
                         }
                         if player.empty() {
                             break;
                         }
-                        let position_ms = player.get_pos().as_millis() as u64;
+                        let position_ms = base_ms
+                            + (player.get_pos().as_millis() as f64 * applied_speed as f64) as u64;
                         if tx2
                             .send(Event::VoiceTick {
                                 event_id: event_id.clone(),
