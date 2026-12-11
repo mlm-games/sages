@@ -2,3 +2,6 @@
 [target.aarch64-linux-android]
 rustflags = ["-Zhas-thread-local=yes", "-Ztls-model=global-dynamic", "-Ctarget-feature=-outline-atomics"]
 
+[target.wasm32-unknown-unknown]
+rustflags = ["-C", "link-arg=-zstack-size=16777216"]
+
