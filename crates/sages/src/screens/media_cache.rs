@@ -7,7 +7,7 @@ use repose_material::{
     material3::{
         AlertDialog, AlertDialogConfig, Button, ButtonColors, ButtonConfig, CardConfig, Checkbox,
         CheckboxConfig, CircularProgressIndicator, CircularProgressIndicatorConfig,
-        Dialog, DialogProperties, DialogState, DividerConfig,
+        CircularWavyProgressIndicator, Dialog, DialogProperties, DialogState, DividerConfig,
         DropdownMenu, DropdownMenuConfig, DropdownMenuEntry, DropdownMenuItem, ElevatedCard,
         HorizontalDivider, IconButton, IconButtonConfig, ListItem, ListItemConfig, MenuState,
         OutlinedButton, Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
@@ -321,7 +321,7 @@ fn summary_card(
             let mut children: Vec<View> = vec![if loading {
                 ZStack(Modifier::new().size(Dp(180.0), Dp(180.0))).child(
                     Center(Modifier::new().fill_max_size())
-                        .child(CircularProgressIndicator(None, Default::default())),
+                        .child(CircularWavyProgressIndicator(None, Default::default())),
                 )
             } else {
                 ZStack(Modifier::new().size(Dp(180.0), Dp(180.0))).child((
@@ -1069,7 +1069,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     if is_loading && media.is_empty() {
         body.push(
             Center(Modifier::new().fill_max_size())
-                .child(CircularProgressIndicator(None, Default::default())),
+                .child(CircularWavyProgressIndicator(None, Default::default())),
         );
     }
     if media.is_empty() && !is_loading {

@@ -3,7 +3,8 @@ use std::rc::Rc;
 use repose_core::TextAlign;
 use repose_core::prelude::*;
 use repose_material::material3::{
-    Button, ButtonConfig, CircularProgressIndicator, CircularProgressIndicatorConfig, Dialog,
+    Button, ButtonConfig, CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig,
+    Dialog,
     DialogProperties, DialogState, OutlinedTextField, OutlinedTextFieldConfig, Surface,
     SurfaceConfig, TextButton,
 };
@@ -180,10 +181,10 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
 }
 
 fn progress(size_dp: f32) -> View {
-    CircularProgressIndicator(
+    CircularWavyProgressIndicator(
         None,
-        CircularProgressIndicatorConfig {
-            modifier: Modifier::new().size(Dp(size_dp), Dp(size_dp)),
+        CircularWavyProgressIndicatorConfig {
+            size: Dp(size_dp),
             ..Default::default()
         },
     )

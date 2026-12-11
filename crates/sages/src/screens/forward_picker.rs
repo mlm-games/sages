@@ -5,7 +5,7 @@ use repose_material::{
     Icon,
     material3::{
         AssistChip, Button, ButtonConfig, Checkbox, CheckboxConfig, ChipConfig,
-        CircularProgressIndicator, CircularProgressIndicatorConfig, IconButton,
+        CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig, IconButton,
         IconButtonConfig, OutlinedTextField, OutlinedTextFieldConfig, Surface, SurfaceConfig,
         TextFieldDefaults, TopAppBar, TopAppBarConfig,
     },
@@ -195,9 +195,9 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
             None => (None, th.on_surface_variant),
         };
         let trailing: View = match status {
-            Some(entry) if entry.stage == 1 => CircularProgressIndicator(
+            Some(entry) if entry.stage == 1 => CircularWavyProgressIndicator(
                 None,
-                CircularProgressIndicatorConfig {
+                CircularWavyProgressIndicatorConfig {
                     size: Dp(22.0),
                     ..Default::default()
                 },

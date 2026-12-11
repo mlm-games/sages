@@ -750,9 +750,9 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 let invite_save = save_label.clone();
                 if invite_save.pending() {
                     Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
-                        CircularProgressIndicator(
+                        CircularWavyProgressIndicator(
                             None,
-                            CircularProgressIndicatorConfig {
+                            CircularWavyProgressIndicatorConfig {
                                 size: Dp(16.0),
                                 ..Default::default()
                             },

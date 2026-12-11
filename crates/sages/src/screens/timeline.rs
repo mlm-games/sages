@@ -8,7 +8,7 @@ use repose_core::animation::{AnimationSpec, CubicBezier};
 use repose_core::dnd::{DragDropModifierExt, DroppedFiles};
 use repose_core::prelude::*;
 use repose_material::material3::{
-    CircularProgressIndicator, CircularProgressIndicatorConfig,
+    CircularProgressIndicator, CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig,
     ExtendedFAB, FABConfig, IconButton, IconButtonConfig, OutlinedButton, SmallFAB, TopAppBar,
     TopAppBarConfig,
 };
@@ -1403,9 +1403,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         });
                     };
                     if pending {
-                        CircularProgressIndicator(
+                        CircularWavyProgressIndicator(
                             None,
-                            CircularProgressIndicatorConfig {
+                            CircularWavyProgressIndicatorConfig {
                                 size: Dp(24.0),
                                 ..Default::default()
                             },
@@ -1769,7 +1769,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 ),
             ))
         } else if context_loading || store.timeline_loading.get() {
-            CircularProgressIndicator(None, Default::default())
+            CircularWavyProgressIndicator(None, Default::default())
         } else {
             Text(l10n::text("no_messages_yet")).color(th.on_surface_variant)
         };
