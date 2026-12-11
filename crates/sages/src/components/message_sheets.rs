@@ -5,8 +5,8 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    AlertDialog, AlertDialogConfig, Button, ButtonConfig, CircularProgressIndicator,
-    CircularProgressIndicatorConfig, DialogState,
+    AlertDialog, AlertDialogConfig, Button, ButtonConfig, ButtonColors, CircularProgressIndicator,
+    CircularProgressIndicatorConfig, DialogProperties, DialogState,
     HorizontalDivider, ListItem, ListItemColors, ListItemConfig, ModalBottomSheet,
     OutlinedTextField, OutlinedTextFieldConfig, SheetState, Surface, SurfaceConfig, TextButton,
 };
@@ -99,6 +99,8 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
     let pending_dm = remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new);
     let pending_edit = remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new);
     let action = remember_with_key(format!("{key}:action"), || signal(None::<ModerationAction>));
+    let moderation_dialog =
+        remember_with_key(format!("{key}:moderation-dialog"), DialogState::new);
     let reason = remember_with_key(format!("{key}:reason"), || signal(String::new()));
     let error = remember_with_key(format!("{key}:error"), || signal(None::<String>));
     let devices = remember_with_key(
@@ -135,6 +137,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         .clone()
         .unwrap_or_else(|| format::format_display_name(&member.user_id));
     let copy = member.user_id.clone();
+    let member_name = name.clone();
     let profile = profile.value().and_then(Result::ok).unwrap_or_default();
     let shared_count = shared
         .value()
@@ -233,14 +236,18 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         ),
     ];
     rows.push(HorizontalDivider(Default::default()));
-    if let Some(selected) = action.get() {
+    let moderation_dialog_view = if let Some(selected) = action.get() {
         let busy = pending_edit.pending();
         let set_reason = reason.clone();
-        let cancel = action.clone();
+        let cancel_action = action.clone();
+        let dialog_state = moderation_dialog.clone();
+        let dismiss_action = action.clone();
+        let dismiss_dialog = moderation_dialog.clone();
         let submit = {
             let (room, user) = (member.room_id.clone(), member.user_id.clone());
             let reason = reason.clone();
             let error = error.clone();
+            let pending_edit = pending_edit.clone();
             let store = store.clone();
             move || {
                 if busy {
@@ -260,41 +267,82 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 });
             }
         };
-        if selected != ModerationAction::Ignore {
-            rows.push(OutlinedTextField(
-                Modifier::new().fill_max_width(),
-                reason.get(),
-                move |text| set_reason.set(text),
-                OutlinedTextFieldConfig {
-                    label: Some(l10n::text("reason_optional")),
-                    ..Default::default()
-                },
-            ));
-        }
-        rows.push(
-            Row(Modifier::new()
-                .fill_max_width()
-                .justify_content(JustifyContent::FLEX_END)
-                .gap(Dp(8.0)))
-            .child((
-                TextButton(
-                    Modifier::new(),
-                    move || cancel.set(None),
-                    ButtonConfig::default(),
-                    || Text(l10n::text("cancel")),
+        let (title, message) = match selected {
+            ModerationAction::Kick => (
+                l10n::text_with("remove_user_named", &[&member_name]),
+                l10n::text("they_will_be_removed_from_this_room_but_can_rejoin_if_invited"),
+            ),
+            ModerationAction::Ban => (
+                l10n::text_with("ban_user_named", &[&member_name]),
+                l10n::text(
+                    "they_will_be_removed_and_won_t_be_able_to_rejoin_unless_unbanned",
                 ),
-                Button(
-                    Modifier::new(),
-                    submit,
-                    ButtonConfig {
-                        enabled: !busy,
+            ),
+            _ => (String::new(), String::new()),
+        };
+        let confirm_store = store.clone();
+        let confirm_action = action.clone();
+        let confirm_dialog = moderation_dialog.clone();
+        AlertDialog(
+            moderation_dialog.clone(),
+            Text(title),
+            Column(Modifier::new().gap(theme::spacing::MD)).child((
+                Text(message),
+                OutlinedTextField(
+                    Modifier::new().fill_max_width(),
+                    reason.get(),
+                    move |text| set_reason.set(text),
+                    OutlinedTextFieldConfig {
+                        label: Some(l10n::text("reason_optional")),
+                        single_line: true,
                         ..Default::default()
                     },
-                    move || Text(l10n::text(selected.label())),
                 ),
             )),
-        );
-    } else if let Some(Ok(permissions)) = permissions.value() {
+            Button(
+                Modifier::new(),
+                move || {
+                    submit();
+                    confirm_dialog.dismiss();
+                    confirm_action.set(None);
+                    confirm_store.room_member_target.set(None);
+                },
+                ButtonConfig {
+                    enabled: !busy,
+                    colors: Some(ButtonColors {
+                        container_color: th.error,
+                        content_color: th.on_error,
+                        disabled_container_color: th.error,
+                        disabled_content_color: th.on_error,
+                    }),
+                    ..Default::default()
+                },
+                || Text(l10n::text("confirm")),
+            ),
+            Some(TextButton(
+                Modifier::new(),
+                move || {
+                    dismiss_dialog.dismiss();
+                    dismiss_action.set(None);
+                },
+                ButtonConfig::default(),
+                || Text(l10n::text("cancel")),
+            )),
+            AlertDialogConfig {
+                properties: DialogProperties {
+                    on_dismiss_request: Some(Rc::new(move || {
+                        dialog_state.dismiss();
+                        cancel_action.set(None);
+                    })),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+    } else {
+        Box(Modifier::new())
+    };
+    if let Some(Ok(permissions)) = permissions.value() {
         if permissions.direct_message.presentation != ActionPresentation::Hidden {
             let (room, user) = (member.room_id.clone(), member.user_id.clone());
             let dm_store = store.clone();
@@ -352,14 +400,22 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
             ));
         }
         if store.active_user_id().as_deref() != Some(member.user_id.as_str()) {
-            let ignore_action = action.clone();
+            let ignore_store = store.clone();
+            let ignore_pending = pending_edit.clone();
+            let ignore_user = member.user_id.clone();
             rows.push(action_item(
                 Symbols::block,
                 l10n::text("ignore_user"),
                 Some(l10n::text("hide_their_messages_everywhere")),
                 th.on_surface,
                 true,
-                Rc::new(move || ignore_action.set(Some(ModerationAction::Ignore))),
+                Rc::new(move || {
+                    let user = ignore_user.clone();
+                    ignore_pending.start(&ignore_store, move |client| async move {
+                        client.ignore_user(user).await
+                    });
+                    ignore_store.room_member_target.set(None);
+                }),
             ));
         }
         let is_banned = permissions.unban.presentation != ActionPresentation::Hidden
@@ -381,7 +437,10 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 if permissions.unban.presentation != ActionPresentation::Hidden {
                     let unban_enabled =
                         permissions.unban.presentation == ActionPresentation::Enabled;
-                    let unban_action = action.clone();
+                    let unban_store = store.clone();
+                    let unban_pending = pending_edit.clone();
+                    let (unban_room, unban_user) =
+                        (member.room_id.clone(), member.user_id.clone());
                     rows.push(action_item(
                         Symbols::cancel,
                         l10n::text("unban_user"),
@@ -395,7 +454,13 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                         ),
                         th.error,
                         unban_enabled,
-                        Rc::new(move || unban_action.set(Some(ModerationAction::Unban))),
+                        Rc::new(move || {
+                            let (room, user) = (unban_room.clone(), unban_user.clone());
+                            unban_pending.start(&unban_store, move |client| async move {
+                                client.unban_user(room, user, None).await
+                            });
+                            unban_store.room_member_target.set(None);
+                        }),
                     ));
                 }
             } else {
@@ -403,6 +468,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                     let kick_enabled = permissions.kick.presentation == ActionPresentation::Enabled;
                     let kick_action = action.clone();
                     let kick_reason = reason.clone();
+                    let kick_dialog = moderation_dialog.clone();
                     rows.push(action_item(
                         Symbols::exit_to_app,
                         l10n::text("remove_from_room"),
@@ -419,6 +485,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                         Rc::new(move || {
                             kick_reason.set(String::new());
                             kick_action.set(Some(ModerationAction::Kick));
+                            kick_dialog.show();
                         }),
                     ));
                 }
@@ -426,6 +493,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                     let ban_enabled = permissions.ban.presentation == ActionPresentation::Enabled;
                     let ban_action = action.clone();
                     let ban_reason = reason.clone();
+                    let ban_dialog = moderation_dialog.clone();
                     rows.push(action_item(
                         Symbols::block,
                         l10n::text("ban_from_room"),
@@ -444,6 +512,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                         Rc::new(move || {
                             ban_reason.set(String::new());
                             ban_action.set(Some(ModerationAction::Ban));
+                            ban_dialog.show();
                         }),
                     ));
                 }
@@ -541,7 +610,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
             Box(Modifier::new())
         },
     ));
-    Column(
+    let body = Column(
         Modifier::new()
             .fill_max_width()
             .padding_values(repose_core::PaddingValues {
@@ -551,7 +620,8 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 bottom: theme::spacing::XXL,
             }),
     )
-    .with_children(rows)
+    .with_children(rows);
+    ZStack(Modifier::new().fill_max_width()).child((body, moderation_dialog_view))
 }
 
 fn member_device_row(device: &sages_core::DeviceSummary) -> View {
