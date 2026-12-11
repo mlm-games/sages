@@ -3468,12 +3468,86 @@ impl CoreClient {
     }
 
     pub async fn devices(&self) -> Result<Vec<DeviceSummary>, FfiError> {
+        let user_id = self.sdk.user_id().or_ffi("no user")?.to_owned();
+        self.devices_for(&user_id).await
+    }
+
+    fn signing_key_differs(stored: Option<&str>, server: Option<&str>) -> bool {
+        matches!((stored, server), (Some(a), Some(b)) if a != b)
+    }
+
+    pub async fn changed_signing_key_devices_for(
+        &self,
+        user_id: &OwnedUserId,
+    ) -> Result<Vec<String>, FfiError> {
+        use matrix_sdk::ruma::api::client::keys::get_keys::v3::Request;
+
+        let user_id = user_id.clone();
+        let mut device_keys = std::collections::BTreeMap::new();
+        device_keys.insert(user_id.clone(), Vec::new());
+        let mut request = Request::default();
+        request.device_keys = device_keys;
+        let response = self.sdk.send(request).await.ffi()?;
+        let Some(server_devices) = response.device_keys.get(&user_id) else {
+            return Ok(Vec::new());
+        };
+
+        let Ok(stored_devices) = self.sdk.encryption().get_user_devices(&user_id).await else {
+            return Ok(Vec::new());
+        };
+        let stored_by_id: std::collections::HashMap<String, String> = stored_devices
+            .devices()
+            .map(|d| {
+                (
+                    d.device_id().to_string(),
+                    d.ed25519_key().map(|k| k.to_base64()).unwrap_or_default(),
+                )
+            })
+            .collect();
+
+        let mut changed = Vec::new();
+        for (device_id, raw) in server_devices {
+            let Ok(server_keys) = raw.deserialize() else {
+                continue;
+            };
+            let server_ed25519 =
+                server_keys
+                    .keys
+                    .iter()
+                    .find_map(|(key_id, value)| {
+                        (key_id.to_string() == format!("ed25519:{device_id}"))
+                            .then_some(value.clone())
+                    });
+            let stored = stored_by_id.get(device_id.as_str());
+            if Self::signing_key_differs(stored.map(String::as_str), server_ed25519.as_deref()) {
+                changed.push(device_id.to_string());
+            }
+        }
+        Ok(changed)
+    }
+
+    pub async fn devices_for(
+        &self,
+        user_id: &OwnedUserId,
+    ) -> Result<Vec<DeviceSummary>, FfiError> {
+        let own_device_id = self
+            .sdk
+            .device_id()
+            .map(|d| d.to_string())
+            .unwrap_or_default();
+        let is_own_user = self.sdk.user_id() == Some(user_id);
         let devices = self
             .sdk
             .encryption()
-            .get_user_devices(self.sdk.user_id().or_ffi("no user")?)
+            .get_user_devices(user_id)
             .await
             .ffi()?;
+        let changed: std::collections::HashSet<String> = self
+            .changed_signing_key_devices_for(user_id)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .collect();
         Ok(devices
             .devices()
             .map(|d| DeviceSummary {
@@ -3483,10 +3557,19 @@ impl CoreClient {
                     .unwrap_or(d.device_id().as_str())
                     .to_string(),
                 ed25519: d.ed25519_key().map(|k| k.to_base64()).unwrap_or_default(),
-                is_own: self.sdk.device_id() == Some(d.device_id()),
+                is_own: is_own_user && d.device_id().to_string() == own_device_id,
                 verified: d.is_verified(),
+                signing_key_changed: changed.contains(d.device_id().as_str()),
             })
             .collect())
+    }
+
+    pub async fn user_devices(
+        &self,
+        user_id: String,
+    ) -> Result<Vec<DeviceSummary>, FfiError> {
+        let user_id = Self::parse_uid(&user_id)?;
+        self.devices_for(&user_id).await
     }
 
     pub fn recovery_state(&self) -> RecoveryState {

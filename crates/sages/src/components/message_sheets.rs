@@ -5,7 +5,8 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    AlertDialog, AlertDialogConfig, Button, ButtonConfig, CircularProgressIndicator, DialogState,
+    AlertDialog, AlertDialogConfig, Button, ButtonConfig, CircularProgressIndicator,
+    CircularProgressIndicatorConfig, DialogState,
     HorizontalDivider, ListItem, ListItemColors, ListItemConfig, ModalBottomSheet,
     OutlinedTextField, OutlinedTextFieldConfig, SheetState, Surface, SurfaceConfig, TextButton,
 };
@@ -16,7 +17,7 @@ use repose_ui::*;
 use sages_core::{MessageEvent, SendState};
 
 use crate::components::avatar::avatar;
-use crate::components::core::pad_hv;
+use crate::components::core::{pad_hv, pad_v};
 use crate::components::format;
 use crate::components::message_menu::{parse_message_menu_order, parse_quick_reactions};
 use crate::l10n;
@@ -100,6 +101,19 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
     let action = remember_with_key(format!("{key}:action"), || signal(None::<ModerationAction>));
     let reason = remember_with_key(format!("{key}:reason"), || signal(String::new()));
     let error = remember_with_key(format!("{key}:error"), || signal(None::<String>));
+    let devices = remember_with_key(
+        format!("{key}:devices"),
+        crate::request::Request::<Vec<sages_core::DeviceSummary>>::new,
+    );
+    let devices_started =
+        remember_with_key(format!("{key}:devices-started"), || Cell::new(false));
+    let show_devices = remember_with_key(format!("{key}:devices-open"), || signal(false));
+    if show_devices.get() && !devices_started.replace(true) {
+        let user = member.user_id.clone();
+        devices.start(&store, move |client| async move {
+            client.user_devices(user).await
+        });
+    }
     if let Some(result) = pending_dm.take() {
         match result {
             Ok(room) => {
@@ -218,6 +232,87 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
             ),
         ),
     ];
+    let (devices_list, devices_failed) = match devices.value() {
+        Some(Ok(list)) => (Some((*list).clone()), false),
+        Some(Err(_)) => (None, true),
+        None => (None, false),
+    };
+    let devices_loading = devices.pending();
+    {
+        let toggle = show_devices.clone();
+        let mut toggle_children: Vec<View> = vec![
+            Icon(Symbols::devices)
+                .size(Sp(24.0))
+                .color(th.on_surface_variant),
+            Box(Modifier::new().width(theme::spacing::MD)),
+            Text(l10n::text("devices"))
+                .size(th.typography.title_small)
+                .font_weight(FontWeight::MEDIUM)
+                .modifier(Modifier::new().weight(1.0)),
+        ];
+        if let Some(list) = &devices_list {
+            toggle_children.push(
+                Text(list.len().to_string())
+                    .size(th.typography.body_small)
+                    .color(th.on_surface_variant),
+            );
+            toggle_children.push(Box(Modifier::new().width(theme::spacing::SM)));
+        }
+        if devices_loading {
+            toggle_children.push(CircularProgressIndicator(
+                None,
+                CircularProgressIndicatorConfig {
+                    size: Dp(16.0),
+                    stroke_width: Dp(2.0),
+                    ..Default::default()
+                },
+            ));
+            toggle_children.push(Box(Modifier::new().width(theme::spacing::SM)));
+        }
+        toggle_children.push(
+            Icon(if show_devices.get() {
+                Symbols::expand_less
+            } else {
+                Symbols::expand_more
+            })
+            .size(Sp(24.0))
+            .color(th.on_surface_variant),
+        );
+        rows.push(
+            Row(super::core::ripple_clickable(th.on_surface_variant)
+                .fill_max_width()
+                .padding_values(pad_hv(Dp(16.0), Dp(12.0)))
+                .align_items(AlignItems::CENTER)
+                .on_click(move || toggle.set(!toggle.get())))
+            .with_children(toggle_children),
+        );
+    }
+    rows.push(details(
+        "devices",
+        show_devices.get() && (devices_list.is_some() || devices_failed),
+        if devices_failed {
+            Text(l10n::text("device_list_failed"))
+                .size(th.typography.body_small)
+                .color(th.error)
+                .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
+        } else if let Some(list) = &devices_list {
+            if list.is_empty() {
+                Text(l10n::text("no_devices_found"))
+                    .size(th.typography.body_small)
+                    .color(th.on_surface_variant)
+                    .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
+            } else {
+                Column(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                    .gap(theme::spacing::XS))
+                .with_children(list.iter().map(member_device_row).collect())
+            }
+        } else {
+            Box(Modifier::new())
+        },
+    ));
+    rows.push(HorizontalDivider(Default::default()));
     if let Some(selected) = action.get() {
         let busy = pending_edit.pending();
         let set_reason = reason.clone();
@@ -355,6 +450,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         if can_moderate {
             rows.push(Box(Modifier::new().height(Dp(8.0))));
             rows.push(HorizontalDivider(Default::default()));
+            rows.push(Box(Modifier::new().height(Dp(8.0))));
             rows.push(
                 Text(l10n::text("moderation"))
                     .size(th.typography.label_medium)
@@ -436,15 +532,87 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
     }
 
     if let Some(error) = error.get() {
-        rows.push(Text(error).color(th.error));
+        rows.push(
+            Text(error)
+                .color(th.error)
+                .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
+        );
     }
     Column(
         Modifier::new()
             .fill_max_width()
-            .padding(Dp(12.0))
-            .gap(Dp(6.0)),
+            .padding_values(repose_core::PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: theme::spacing::XXL,
+            }),
     )
     .with_children(rows)
+}
+
+fn member_device_row(device: &sages_core::DeviceSummary) -> View {
+    let th = theme();
+    let label = if device.display_name.is_empty() {
+        device.device_id.clone()
+    } else {
+        device.display_name.clone()
+    };
+    let mut label_children = vec![
+        Text(label)
+            .size(th.typography.title_small)
+            .font_weight(FontWeight::MEDIUM)
+            .max_lines(1)
+            .overflow_ellipsize(),
+        Text(device.device_id.clone())
+            .size(th.typography.body_small)
+            .color(th.on_surface_variant)
+            .max_lines(1)
+            .overflow_ellipsize(),
+    ];
+    if device.signing_key_changed {
+        label_children.push(
+            Text(l10n::text("signing_key_changed"))
+                .size(th.typography.body_small)
+                .color(th.error),
+        );
+    }
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding_values(pad_v(Dp(4.0)))
+        .align_items(AlignItems::CENTER))
+    .child((
+        Icon(if device.verified {
+            Symbols::verified_user_filled
+        } else {
+            Symbols::mobile
+        })
+        .size(Sp(20.0))
+        .color(if device.verified {
+            theme::VERIFIED
+        } else {
+            th.on_surface_variant
+        }),
+        Box(Modifier::new().width(theme::spacing::MD)),
+        Column(Modifier::new().weight(1.0)).with_children(label_children),
+        if device.is_own {
+            Surface(
+                SurfaceConfig {
+                    color: th.primary_container,
+                    shape_radius: th.shapes.small,
+                    ..Default::default()
+                },
+                || {
+                    Text(l10n::text("this_device"))
+                        .size(th.typography.label_small)
+                        .color(th.on_primary_container)
+                        .modifier(Modifier::new().padding_values(pad_hv(Dp(4.0), Dp(2.0))))
+                },
+            )
+        } else {
+            Box(Modifier::new())
+        },
+    ))
 }
 
 fn plain_action_item(
@@ -644,7 +812,12 @@ fn reaction_picker(
         return Column(
             Modifier::new()
                 .fill_max_width()
-                .padding(Dp(12.0))
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp(12.0),
+                    right: Dp(12.0),
+                    top: Dp(12.0),
+                    bottom: theme::spacing::XXL,
+                })
                 .gap(Dp(8.0)),
         )
         .with_children(rows);
@@ -670,7 +843,16 @@ fn reaction_picker(
                 .collect(),
             Some(Err(message)) => {
                 rows.push(Text(message).color(th.error));
-                return Column(Modifier::new().fill_max_width().padding(Dp(12.0)))
+                return Column(
+            Modifier::new()
+                .fill_max_width()
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp(12.0),
+                    right: Dp(12.0),
+                    top: Dp(12.0),
+                    bottom: theme::spacing::XXL,
+                }),
+        )
                     .with_children(rows);
             }
             None => {
@@ -678,7 +860,16 @@ fn reaction_picker(
                     None,
                     Default::default(),
                 ));
-                return Column(Modifier::new().fill_max_width().padding(Dp(12.0)))
+                return Column(
+            Modifier::new()
+                .fill_max_width()
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp(12.0),
+                    right: Dp(12.0),
+                    top: Dp(12.0),
+                    bottom: theme::spacing::XXL,
+                }),
+        )
                     .with_children(rows);
             }
         }
@@ -711,7 +902,12 @@ fn reaction_picker(
     Column(
         Modifier::new()
             .fill_max_width()
-            .padding(Dp(12.0))
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(12.0),
+                right: Dp(12.0),
+                top: Dp(12.0),
+                bottom: theme::spacing::XXL,
+            })
             .gap(Dp(8.0)),
     )
     .with_children(rows)
@@ -1171,7 +1367,16 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         children.extend(actions);
     }
 
-    let sheet_content = Column(Modifier::new().fill_max_width().padding(theme::spacing::SM))
+    let sheet_content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(repose_core::PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: theme::spacing::XXL,
+            }),
+    )
         .with_children(children);
 
     ModalBottomSheet(
@@ -1558,7 +1763,16 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         }
     }
 
-    let sheet_content = Column(Modifier::new().fill_max_width().padding(theme::spacing::SM))
+    let sheet_content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(repose_core::PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: theme::spacing::XXL,
+            }),
+    )
         .with_children(children);
 
     ModalBottomSheet(
