@@ -4119,11 +4119,13 @@ pub async fn probe_homeserver(
     };
     let supports_oauth =
         has("m.login.oauth") || probe_supports_oauth(&client, &homeserver, &base).await;
+    let supports_qr_login = probe_supports_qr_login(&client, &homeserver).await;
     Ok(HomeserverLoginDetails {
         homeserver_url: homeserver,
         supports_oauth,
         supports_sso: has("m.login.sso"),
         supports_password: has("m.login.password"),
+        supports_qr_login,
     })
 }
 
@@ -4147,6 +4149,21 @@ async fn probe_get_json(
     resp.json()
         .await
         .map_err(|e| FfiError::Msg(e.to_string()))
+}
+
+#[cfg(target_family = "wasm")]
+async fn probe_supports_qr_login(client: &reqwest::Client, homeserver: &str) -> bool {
+    probe_get_json(
+        client,
+        &format!("{homeserver}/_matrix/client/unstable/io.element.msc4388/rendezvous"),
+    )
+    .await
+    .map(|v| {
+        v.get("create_available")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+    })
+    .unwrap_or(false)
 }
 
 #[cfg(target_family = "wasm")]
@@ -4213,12 +4230,22 @@ pub async fn probe_homeserver(
         }
     };
 
+    let supports_qr_login =
+        match core.sdk.oauth().msc_4388_rendezvous_server_supported().await {
+            Ok(supported) => supported,
+            Err(e) => {
+                warn!("rendezvous discovery failed, treating as unsupported: {e:?}");
+                false
+            }
+        };
+
     let homeserver = core.sdk.homeserver().to_string();
     Ok(HomeserverLoginDetails {
         homeserver_url: homeserver,
         supports_oauth,
         supports_sso,
         supports_password,
+        supports_qr_login,
     })
 }
 

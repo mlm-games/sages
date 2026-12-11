@@ -5,7 +5,8 @@ use crossbeam_channel::Sender;
 use futures_util::StreamExt;
 use matrix_sdk::authentication::oauth::qrcode::{
     CheckCodeSender, ContinuationMessageSender, GeneratedQrProgress, GrantLoginProgress,
-    LoginProgress, QrCodeData, QrProgress,
+    LoginProgress, QRCodeGrantLoginError, QRCodeLoginError, QrCodeData, QrProgress,
+    SecureChannelError,
 };
 use matrix_sdk::authentication::oauth::registration::{
     ApplicationType, ClientMetadata, Localized, OAuthGrantType,
@@ -38,6 +39,38 @@ pub enum QrGrantEvent {
     SyncingSecrets,
     Done,
     Error { message: String },
+}
+
+fn rendezvous_unsupported(error: &SecureChannelError) -> bool {
+    matches!(
+        error,
+        SecureChannelError::RendezvousChannel(http)
+            if matches!(
+                http.client_api_error_kind(),
+                Some(
+                    matrix_sdk::ruma::api::error::ErrorKind::NotFound
+                        | matrix_sdk::ruma::api::error::ErrorKind::Unrecognized
+                )
+            )
+    )
+}
+
+fn qr_login_error_message(error: &QRCodeLoginError) -> String {
+    if let QRCodeLoginError::SecureChannel(channel_error) = error {
+        if rendezvous_unsupported(channel_error) {
+            return "This server doesn't support QR code login".to_owned();
+        }
+    }
+    error.to_string()
+}
+
+fn qr_grant_error_message(error: &QRCodeGrantLoginError) -> String {
+    if let QRCodeGrantLoginError::SecureChannel(channel_error) = error {
+        if rendezvous_unsupported(channel_error) {
+            return "This server doesn't support QR code login".to_owned();
+        }
+    }
+    error.to_string()
 }
 
 fn render_qr(data: &[u8]) -> Result<QrMatrix, String> {
@@ -144,7 +177,7 @@ impl QrLoginSession {
                 }
                 Err(error) => {
                     let _ = tx.send(QrLoginEvent::Error {
-                        message: error.to_string(),
+                        message: qr_login_error_message(&error),
                     });
                 }
             }
@@ -243,7 +276,7 @@ impl QrGrantSession {
                 }
                 Err(error) => {
                     let _ = tx.send(QrGrantEvent::Error {
-                        message: error.to_string(),
+                        message: qr_grant_error_message(&error),
                     });
                 }
             }

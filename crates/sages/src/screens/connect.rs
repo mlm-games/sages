@@ -168,7 +168,8 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     let sso_available = details.as_ref().is_some_and(|d| d.supports_sso);
     let password_available = details.as_ref().is_some_and(|d| d.supports_password);
     let server_known = details.is_some();
-    let qr_available = oauth_available;
+    let qr_available =
+        oauth_available && details.as_ref().is_some_and(|d| d.supports_qr_login);
     let primary = primary_auth(oauth_available, sso_available);
 
     let can_submit_password = !busy
