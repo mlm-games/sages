@@ -3694,11 +3694,70 @@ pub async fn password_login(
 /// screen used.
 #[cfg(target_family = "wasm")]
 pub async fn probe_homeserver(
-    _homeserver_url: &str,
+    homeserver_url: &str,
     _base_store_dir: &str,
     _proxy: Option<&str>,
 ) -> Result<HomeserverLoginDetails, FfiError> {
-    Err(FfiError::Msg("homeserver probe is not available on the web".into()))
+    let entered = homeserver_url.trim().trim_end_matches('/');
+    let base = if entered.starts_with("http://") || entered.starts_with("https://") {
+        entered.to_owned()
+    } else {
+        format!("https://{entered}")
+    };
+    let client = reqwest::Client::new();
+    let mut homeserver = base.clone();
+    if let Ok(well_known) =
+        probe_get_json(&client, &format!("{base}/.well-known/matrix/client")).await
+        && let Some(delegated) = well_known
+            .get(".m.homeserver")
+            .and_then(|v| v.get("base_url"))
+            .and_then(|v| v.as_str())
+    {
+        homeserver = delegated.trim_end_matches('/').to_owned();
+    }
+    let login = probe_get_json(&client, &format!("{homeserver}/_matrix/client/v3/login")).await?;
+    let flows = login
+        .get("flows")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let has = |t: &str| {
+        flows
+            .iter()
+            .any(|f| f.get("type").and_then(|v| v.as_str()) == Some(t))
+    };
+    let supports_oauth = has("m.login.oauth")
+        || probe_get_json(&client, &format!("{homeserver}/.well-known/openid-configuration"))
+            .await
+            .is_ok();
+    Ok(HomeserverLoginDetails {
+        homeserver_url: homeserver,
+        supports_oauth,
+        supports_sso: has("m.login.sso"),
+        supports_password: has("m.login.password"),
+    })
+}
+
+#[cfg(target_family = "wasm")]
+async fn probe_get_json(
+    client: &reqwest::Client,
+    url: &str,
+) -> Result<serde_json::Value, FfiError> {
+    let resp = tokio::select! {
+        r = client.get(url).send() => r.map_err(|e| FfiError::Msg(e.to_string()))?,
+        _ = matrix_sdk::sleep::sleep(std::time::Duration::from_secs(8)) => {
+            return Err(FfiError::Msg("homeserver probe timed out".into()));
+        }
+    };
+    if !resp.status().is_success() {
+        return Err(FfiError::Msg(format!(
+            "homeserver returned {}",
+            resp.status()
+        )));
+    }
+    resp.json()
+        .await
+        .map_err(|e| FfiError::Msg(e.to_string()))
 }
 
 #[cfg(not(target_family = "wasm"))]

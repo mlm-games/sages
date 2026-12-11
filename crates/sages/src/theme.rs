@@ -305,7 +305,12 @@ fn set_android_bar_icons(dark: bool) {
 
 #[cfg(target_family = "wasm")]
 pub fn system_is_dark() -> bool {
-    true
+    js_sys::eval(
+        "window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches",
+    )
+    .ok()
+    .and_then(|v| v.as_bool())
+    .unwrap_or(true)
 }
 
 #[cfg(not(any(target_os = "android", target_family = "wasm")))]
