@@ -2,3 +2,4 @@
 **/*.rs.bk
 *.log
 /crates/sages/android/libwebrtc.jar
+*logcat*.txt
