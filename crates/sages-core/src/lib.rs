@@ -3726,10 +3726,8 @@ pub async fn probe_homeserver(
             .iter()
             .any(|f| f.get("type").and_then(|v| v.as_str()) == Some(t))
     };
-    let supports_oauth = has("m.login.oauth")
-        || probe_get_json(&client, &format!("{homeserver}/.well-known/openid-configuration"))
-            .await
-            .is_ok();
+    let supports_oauth =
+        has("m.login.oauth") || probe_supports_oauth(&client, &homeserver, &base).await;
     Ok(HomeserverLoginDetails {
         homeserver_url: homeserver,
         supports_oauth,
@@ -3758,6 +3756,34 @@ async fn probe_get_json(
     resp.json()
         .await
         .map_err(|e| FfiError::Msg(e.to_string()))
+}
+
+#[cfg(target_family = "wasm")]
+async fn probe_supports_oauth(
+    client: &reqwest::Client,
+    homeserver: &str,
+    entered: &str,
+) -> bool {
+    let mut urls = vec![
+        format!("{homeserver}/_matrix/client/v1/auth_metadata"),
+        format!("{homeserver}/_matrix/client/unstable/org.matrix.msc2965/auth_metadata"),
+        format!("{homeserver}/.well-known/openid-configuration"),
+    ];
+    if entered != homeserver {
+        urls.push(format!(
+            "{entered}/_matrix/client/v1/auth_metadata"
+        ));
+        urls.push(format!("{entered}/.well-known/openid-configuration"));
+    }
+    for url in urls {
+        if let Ok(metadata) = probe_get_json(client, &url).await
+            && metadata.get("authorization_endpoint").is_some()
+            && metadata.get("token_endpoint").is_some()
+        {
+            return true;
+        }
+    }
+    false
 }
 
 #[cfg(not(target_family = "wasm"))]
