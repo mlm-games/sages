@@ -489,10 +489,11 @@ pub(super) fn message_row(
     } else {
         message_bubble(store.clone(), m, &args)
     };
-    let bubble = if highlighted.as_deref() == Some(event_id.as_str()) {
+    let bubble = {
+        let is_highlighted = highlighted.as_deref() == Some(event_id.as_str());
         let alpha = animate_f32(
             format!("timeline:highlight:{event_id}"),
-            1.0,
+            if is_highlighted { 1.0 } else { 0.0 },
             AnimationSpec::tween(
                 Duration::from_millis(900),
                 Easing::Custom(CubicBezier::new(0.0, 0.0, 0.2, 1.0)),
@@ -502,8 +503,6 @@ pub(super) fn message_row(
             .fill_max_width()
             .background(theme().primary.with_alpha_f32(0.14 * alpha)))
         .child(bubble)
-    } else {
-        bubble
     };
     if selecting && !event_id.is_empty() {
         let selected = store.selected_messages.get().contains(&event_id);
