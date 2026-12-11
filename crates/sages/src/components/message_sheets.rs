@@ -309,7 +309,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 },
                 ButtonConfig {
                     enabled: !busy,
-                    colors: Some(ButtonColors {
+                    colors: matches!(selected, ModerationAction::Ban).then_some(ButtonColors {
                         container_color: th.error,
                         content_color: th.on_error,
                         disabled_container_color: th.error,
@@ -600,11 +600,16 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                     .color(th.on_surface_variant)
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
             } else {
-                Column(Modifier::new()
+                let rows = Column(Modifier::new()
                     .fill_max_width()
                     .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
                     .gap(theme::spacing::XS))
-                .with_children(list.iter().map(member_device_row).collect())
+                .with_children(list.iter().map(member_device_row).collect());
+                repose_ui::scroll::ScrollArea(
+                    Modifier::new().fill_max_width().max_height(Dp(300.0)),
+                    repose_ui::scroll::remember_scroll_state(format!("{key}:devices-scroll")),
+                    rows,
+                )
             }
         } else {
             Box(Modifier::new())
