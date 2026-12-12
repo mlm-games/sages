@@ -68,13 +68,13 @@ use serde_json;
 use tracing::warn;
 
 use crate::{
-    ActionAvailability, ActionPresentation, AttachmentInfo, AttachmentKind, DeviceSummary,
-    DirectoryUser, FfiError, FfiPushRule, FfiPushRuleKind, FfiRoomNotificationMode, FfiStoreSizes,
-    ForwardResult, ImagePackSummary, KnockRequestSummary, LinkPreview, MediaPreviewMode,
-    MemberActionState, MemberSummary, MessageActionState, MessageEvent, MessageSendType,
-    MutualRooms, OwnProfile, OwnReceipt, PasswordLoginKind, PollDefinition, PollKind,
-    PredecessorRoomInfo, Presence, PresenceInfo, ProfileCard, ProfileDetails, ProfileField,
-    ProgressObserver, PublicRoom, PublicRoomsPage, ReactionSummary, RecentEmojiEntry,
+    ActionAvailability, ActionPresentation, AttachmentInfo, AttachmentKind, BackupState,
+    DeviceSummary, DirectoryUser, FfiError, FfiPushRule, FfiPushRuleKind, FfiRoomNotificationMode,
+    FfiStoreSizes, ForwardResult, ImagePackSummary, KnockRequestSummary, LinkPreview,
+    MediaPreviewMode, MemberActionState, MemberSummary, MessageActionState, MessageEvent,
+    MessageSendType, MutualRooms, OwnProfile, OwnReceipt, PasswordLoginKind, PollDefinition,
+    PollKind, PredecessorRoomInfo, Presence, PresenceInfo, ProfileCard, ProfileDetails,
+    ProfileField, ProgressObserver, PublicRoom, PublicRoomsPage, ReactionSummary, RecentEmojiEntry,
     RecoveryState, RoomActionState, RoomCallState, RoomDirectoryVisibility, RoomHeroInfo,
     RoomHistoryVisibility, RoomInfoSnapshot, RoomJoinRule, RoomListEntry, RoomListMembership,
     RoomPowerLevelChanges, RoomPowerLevels, RoomPreview, RoomPreviewMembership, RoomSummary,
@@ -3510,14 +3510,9 @@ impl CoreClient {
             let Ok(server_keys) = raw.deserialize() else {
                 continue;
             };
-            let server_ed25519 =
-                server_keys
-                    .keys
-                    .iter()
-                    .find_map(|(key_id, value)| {
-                        (key_id.to_string() == format!("ed25519:{device_id}"))
-                            .then_some(value.clone())
-                    });
+            let server_ed25519 = server_keys.keys.iter().find_map(|(key_id, value)| {
+                (key_id.to_string() == format!("ed25519:{device_id}")).then_some(value.clone())
+            });
             let stored = stored_by_id.get(device_id.as_str());
             if Self::signing_key_differs(stored.map(String::as_str), server_ed25519.as_deref()) {
                 changed.push(device_id.to_string());
@@ -3526,10 +3521,7 @@ impl CoreClient {
         Ok(changed)
     }
 
-    pub async fn devices_for(
-        &self,
-        user_id: &OwnedUserId,
-    ) -> Result<Vec<DeviceSummary>, FfiError> {
+    pub async fn devices_for(&self, user_id: &OwnedUserId) -> Result<Vec<DeviceSummary>, FfiError> {
         let own_device_id = self
             .sdk
             .device_id()
@@ -3564,10 +3556,7 @@ impl CoreClient {
             .collect())
     }
 
-    pub async fn user_devices(
-        &self,
-        user_id: String,
-    ) -> Result<Vec<DeviceSummary>, FfiError> {
+    pub async fn user_devices(&self, user_id: String) -> Result<Vec<DeviceSummary>, FfiError> {
         let user_id = Self::parse_uid(&user_id)?;
         self.devices_for(&user_id).await
     }
@@ -3580,6 +3569,36 @@ impl CoreClient {
             State::Incomplete => RecoveryState::Incomplete,
             _ => RecoveryState::Unknown,
         }
+    }
+
+    pub fn backup_state(&self) -> BackupState {
+        use matrix_sdk::encryption::backups::BackupState as State;
+        match self.sdk.encryption().backups().state() {
+            State::Unknown => BackupState::Unknown,
+            State::Creating => BackupState::Creating,
+            State::Enabling => BackupState::Enabling,
+            State::Resuming => BackupState::Resuming,
+            State::Enabled => BackupState::Enabled,
+            State::Downloading => BackupState::Downloading,
+            State::Disabling => BackupState::Disabling,
+            _ => BackupState::Unknown,
+        }
+    }
+
+    pub async fn rename_own_device(&self, name: &str) -> Result<(), FfiError> {
+        use matrix_sdk::ruma::api::client::device::update_device;
+
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(FfiError::Msg("empty device name".into()));
+        }
+        let Some(device_id) = self.sdk.device_id() else {
+            return Err(FfiError::Msg("no device id".into()));
+        };
+        let mut req = update_device::v3::Request::new(device_id.to_owned());
+        req.display_name = Some(name.to_owned());
+        self.sdk.send(req).await.ffi()?;
+        Ok(())
     }
 
     pub async fn recovery_key(&self, reset: bool) -> Result<String, FfiError> {

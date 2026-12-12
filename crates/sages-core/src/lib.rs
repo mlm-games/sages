@@ -1044,6 +1044,15 @@ fn map_timeline_event(
         _ => None,
     };
     let utd = map_utd(ev);
+    let read_receipts = ev
+        .read_receipts()
+        .iter()
+        .filter(|(user_id, _)| user_id.as_str() != me)
+        .map(|(user_id, receipt)| ReadReceiptUser {
+            user_id: user_id.to_string(),
+            ts_ms: receipt.ts.map(|t| t.0.into()),
+        })
+        .collect();
 
     Some(MessageEvent {
         item_id: item_id_str,
@@ -1089,6 +1098,7 @@ fn map_timeline_event(
         shield,
         send_failure,
         utd,
+        read_receipts,
     })
 }
 
@@ -3897,6 +3907,31 @@ pub async fn open_account(
     })
 }
 
+pub fn default_device_display_name() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let nanos = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map(|d| (d.as_nanos() as u64) ^ (d.as_secs() << 32))
+        .unwrap_or(0x9E37_79B9_7F4A_7C15);
+    let mut state = nanos ^ 0xA076_1D64_78BD_642F;
+    let mut code = String::with_capacity(4);
+    for _ in 0..4 {
+        state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^= z >> 31;
+        code.push(ALPHABET[(z & 31) as usize] as char);
+    }
+    #[cfg(target_family = "wasm")]
+    let label = "Sages (Web";
+    #[cfg(target_os = "android")]
+    let label = "Sages (Android";
+    #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
+    let label = "Sages (Desktop";
+    format!("{label} - {code})")
+}
+
 /// Update the device's display name after a fresh login, when known.
 pub async fn update_device_name(core: &CoreClient, device_name: Option<String>) {
     if let Some(name) = device_name
@@ -4098,12 +4133,13 @@ pub async fn password_login(
     };
 
     let trimmed = identifier.trim();
+    let device_name = default_device_display_name();
     let builder = match kind {
         PasswordLoginKind::Username => core
             .sdk
             .matrix_auth()
             .login_username(trimmed, password)
-            .initial_device_display_name("Sages"),
+            .initial_device_display_name(&device_name),
         PasswordLoginKind::Email => core
             .sdk
             .matrix_auth()
@@ -4111,7 +4147,7 @@ pub async fn password_login(
                 UserIdentifier::Email(EmailUserIdentifier::new(trimmed.to_string())),
                 password,
             )
-            .initial_device_display_name("Sages"),
+            .initial_device_display_name(&device_name),
         PasswordLoginKind::Phone => {
             let country = country
                 .map(str::trim)
@@ -4127,7 +4163,7 @@ pub async fn password_login(
                     )),
                     password,
                 )
-                .initial_device_display_name("Sages")
+                .initial_device_display_name(&device_name)
         }
     };
     let _ = MatrixUserIdentifier::new; // keep import honest
@@ -4379,7 +4415,7 @@ pub async fn login_sso_loopback(
             open_url(sso_url).map_err(matrix_sdk::Error::from)
         })
         .server_builder(LocalServerBuilder::new().ip_address(LocalServerIpAddress::Localhostv4))
-        .initial_device_display_name("Sages")
+        .initial_device_display_name(&default_device_display_name())
         .send()
         .await
         .ffi()?;
@@ -4409,7 +4445,7 @@ pub async fn finish_oauth_browser(core: &CoreClient, callback: Url) -> Result<()
         .finish_login(matrix_sdk::utils::UrlOrQuery::Url(callback))
         .await
         .ffi()?;
-    update_device_name(core, Some("Sages".into())).await;
+    update_device_name(core, Some(default_device_display_name())).await;
     Ok(())
 }
 
@@ -4428,7 +4464,7 @@ pub async fn finish_sso_browser(core: &CoreClient, callback: Url) -> Result<(), 
         .matrix_auth()
         .login_with_sso_callback(matrix_sdk::utils::UrlOrQuery::Url(callback))
         .ffi()?
-        .initial_device_display_name("Sages")
+        .initial_device_display_name(&default_device_display_name())
         .await
         .ffi()?;
     Ok(())

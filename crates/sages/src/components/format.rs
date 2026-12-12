@@ -396,6 +396,11 @@ pub fn is_editable_by(event: &MessageEvent, my_user_id: Option<&str>) -> bool {
         || event.is_redacted
         || event.send_state == Some(sages_core::SendState::Failed)
         || event.event_id.is_empty()
+        || event.sticker.is_some()
+        || matches!(
+            event.event_type,
+            sages_core::EventType::Location | sages_core::EventType::LiveLocation
+        )
     {
         return false;
     }

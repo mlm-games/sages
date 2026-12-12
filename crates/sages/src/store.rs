@@ -3750,7 +3750,12 @@ async fn login_in_browser(
         match method {
             BrowserLogin::Sso => sages_core::login_sso_loopback(&core, open_url).await,
             BrowserLogin::OAuth => {
-                sages_core::login_oauth_loopback(&core, Some("Sages".to_owned()), open_url).await
+                sages_core::login_oauth_loopback(
+                    &core,
+                    Some(sages_core::default_device_display_name()),
+                    open_url,
+                )
+                .await
             }
         }
     };
@@ -4463,7 +4468,7 @@ async fn background(
                         match QrLoginSession::start(
                             core.clone(),
                             store_dir.clone(),
-                            Some("Sages".to_string()),
+                            Some(sages_core::default_device_display_name()),
                             qr_tx,
                         ) {
                             Ok(qr) => {

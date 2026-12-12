@@ -124,6 +124,14 @@ pub struct MessageEvent {
     pub shield: Option<MessageShield>,
     pub send_failure: Option<SendFailureReason>,
     pub utd: Option<UtdInfo>,
+    #[serde(default)]
+    pub read_receipts: Vec<ReadReceiptUser>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ReadReceiptUser {
+    pub user_id: String,
+    pub ts_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

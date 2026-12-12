@@ -1082,28 +1082,15 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 && !message.is_redacted
         })
         .map(|message| message.item_id.clone());
-    let receipt_id = messages
-        .iter()
-        .find(|message| Some(&message.item_id) == latest_outgoing.as_ref())
-        .map(|message| message.event_id.clone())
-        .filter(|id| !id.is_empty());
-    let receipts = remember_with_key(
-        format!("timeline:latest-receipts:{room_id}"),
-        crate::request::Request::<Vec<sages_core::SeenByEntry>>::new,
-    );
-    let loaded_receipt = remember_with_key(format!("timeline:receipt-id:{room_id}"), || {
-        RefCell::new(None)
-    });
-    if let Some(id) = receipt_id.clone()
-        && loaded_receipt.borrow().as_ref() != Some(&id)
-    {
-        *loaded_receipt.borrow_mut() = Some(id.clone());
-        let room = room_id.clone();
-        receipts.start(&store, move |client| async move {
-            client.seen_by_for_event(room, id, 20).await
-        });
-    }
-    let receipt_entries = receipts.value().and_then(Result::ok).unwrap_or_default();
+    let sender_profiles: std::collections::HashMap<String, (Option<String>, Option<String>)> =
+        messages
+            .iter()
+            .fold(std::collections::HashMap::new(), |mut map, m| {
+                map.entry(m.sender.clone()).or_insert_with(|| {
+                    (m.sender_display_name.clone(), m.sender_avatar_url.clone())
+                });
+                map
+            });
     let mut grouping: Vec<_> = messages
         .iter()
         .enumerate()
@@ -1500,6 +1487,53 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             Some(reply_jump.clone()),
             highlight.get(),
         ));
+        let receipt_entries: Vec<sages_core::SeenByEntry> = if is_dm || !bubble_like {
+            Vec::new()
+        } else {
+            m.read_receipts
+                .iter()
+                .map(|receipt| {
+                    let (display_name, avatar_url) = sender_profiles
+                        .get(&receipt.user_id)
+                        .cloned()
+                        .unwrap_or((None, None));
+                    sages_core::SeenByEntry {
+                        user_id: receipt.user_id.clone(),
+                        display_name,
+                        avatar_url,
+                        ts_ms: receipt.ts_ms,
+                    }
+                })
+                .collect()
+        };
+        let show_receipts =
+            !receipt_entries.is_empty() && render_store.settings.get().show_read_receipt_avatars;
+        if show_receipts {
+            nodes.push(Box(Modifier::new().height(Dp(1.0))));
+            let store = render_store.clone();
+            let event_id = m.event_id.clone();
+            let entries = receipt_entries.clone();
+            nodes.push(
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .justify_content(if mine {
+                        JustifyContent::END
+                    } else {
+                        JustifyContent::START
+                    })
+                    .padding_values(crate::components::core::pad_hv(Dp(16.0), Dp(2.0))))
+                .child(seen_by_chip(
+                    store.clone(),
+                    entries.clone(),
+                    Rc::new(move || {
+                        store.read_receipts.set(Some(crate::store::ReadReceiptsUi {
+                            event_id: event_id.clone(),
+                            entries: entries.clone(),
+                        }));
+                    }),
+                )),
+            );
+        }
         use sages_core::SendState;
         let sending = |state| matches!(state, Some(SendState::Sending | SendState::Retrying));
         let status = if sending(m.edit_send_state) {
@@ -1513,8 +1547,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         } else if matches!(m.send_state, None | Some(SendState::Sent))
             && latest_outgoing.as_ref() == Some(&m.item_id)
         {
-            if receipt_id.as_ref() == Some(&m.event_id) && !receipt_entries.is_empty() {
-                if is_dm {
+            if is_dm {
+                if !m.read_receipts.is_empty() {
                     Some(l10n::text_with(
                         "seen",
                         &[&format::format_time(
@@ -1523,27 +1557,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         )],
                     ))
                 } else {
-                    let store = render_store.clone();
-                    let event_id = m.event_id.clone();
-                    let entries = receipt_entries.as_ref().clone();
-                    nodes.push(
-                        Box(Modifier::new()
-                            .align_self(AlignSelf::END)
-                            .margin_horizontal(Dp(16.0))
-                            .margin_vertical(Dp(2.0)))
-                        .child(seen_by_chip(
-                            store.clone(),
-                            entries.clone(),
-                            Rc::new(move || {
-                                store.read_receipts.set(Some(crate::store::ReadReceiptsUi {
-                                    event_id: event_id.clone(),
-                                    entries: entries.clone(),
-                                }));
-                            }),
-                        )),
-                    );
-                    None
+                    Some(l10n::text("delivered"))
                 }
+            } else if show_receipts {
+                None
             } else {
                 Some(l10n::text("delivered"))
             }
@@ -1783,6 +1800,36 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER))
             .child(state),
+        );
+    }
+    if waiting_to_open_unread {
+        let th = theme();
+        layers.push(
+            Row(Modifier::new()
+                .fill_max_width()
+                .absolute()
+                .offset_top(Dp(12.0))
+                .padding_values(crate::components::core::pad_hv(Dp(12.0), Dp::ZERO)))
+            .child(
+                Box(Modifier::new()
+                    .clip_rounded(Dp(999.0))
+                    .elevation(Dp(3.0))
+                    .shadow(Dp(2.0), Dp(1.0))
+                    .background(th.surface_container_low)
+                    .padding_values(crate::components::core::pad_hv(Dp(12.0), Dp(8.0))))
+                .child(
+                    Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+                        CircularWavyProgressIndicator(
+                            None,
+                            CircularWavyProgressIndicatorConfig {
+                                size: Dp(16.0),
+                                ..Default::default()
+                            },
+                        ),
+                        Text(l10n::text("loading_unread")).size(th.typography.body_small),
+                    )),
+                ),
+            ),
         );
     }
     if floating_date_enabled && let Some(epoch) = label_epoch {

@@ -15,7 +15,7 @@ use repose_ui::anim_ext::{
 };
 use repose_ui::*;
 use sages_core::{
-    DeviceSummary, DirectoryUser, OwnProfile, ProfileField, RecoveryState, VerifEvent,
+    BackupState, DeviceSummary, DirectoryUser, OwnProfile, ProfileField, RecoveryState, VerifEvent,
 };
 
 use super::layout::*;
@@ -96,7 +96,20 @@ fn action_card(
     )
 }
 
-fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) -> View {
+fn key_storage_enabled(state: BackupState, exists_on_server: bool) -> bool {
+    match state {
+        BackupState::Unknown => exists_on_server,
+        BackupState::Disabling => false,
+        _ => true,
+    }
+}
+
+fn device_card(
+    s: &Rc<Store>,
+    d: &DeviceSummary,
+    verify: &Rc<dyn Fn(String)>,
+    on_rename: Option<Rc<dyn Fn()>>,
+) -> View {
     let detail = d.device_id.clone();
     let mut line = vec![
         Icon(if d.verified {
@@ -121,6 +134,13 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
             Text(detail)
                 .size(theme().typography.body_small)
                 .color(theme().on_surface_variant),
+            if d.signing_key_changed {
+                Text(l10n::text("device_key_changed_warning"))
+                    .size(theme().typography.body_small)
+                    .color(theme().error)
+            } else {
+                Box(Modifier::new())
+            },
             if d.is_own {
                 Box(Modifier::new()
                     .background(theme().primary_container)
@@ -141,6 +161,14 @@ fn device_card(s: &Rc<Store>, d: &DeviceSummary, verify: &Rc<dyn Fn(String)>) ->
             },
         )),
     ];
+    if let Some(rename) = on_rename {
+        line.push(crate::components::core::icon_button(
+            Symbols::edit,
+            move || {
+                rename();
+            },
+        ));
+    }
     if d.verified {
         line.push(
             Icon(Symbols::check_circle)
@@ -250,12 +278,35 @@ fn devices_tab(
         }
     }
 
+    let backup = remember_with_key("security:backup-state-value", || {
+        RefCell::new(None::<(BackupState, bool)>)
+    });
+    let backup_loaded = remember_with_key("security:backup-loaded", || Cell::new(false));
+    let backup_failed = remember_with_key("security:backup-failed", || Cell::new(false));
+    let backup_req = remember_with_key("security:load-backup", Request::<(BackupState, bool)>::new);
+    load_once(
+        &backup_loaded,
+        &backup_failed,
+        &backup_req,
+        s,
+        |c| async move {
+            let state = c.backup_state();
+            let exists = c.backup_exists_on_server(true).await;
+            Ok((state, exists))
+        },
+    );
+    if let Some(Ok(value)) = backup_req.take() {
+        *backup.borrow_mut() = Some((*value).clone());
+        backup_loaded.set(true);
+    }
+
     let recovery = remember_with_key("security:recovery-state", || {
         RefCell::new(None::<RecoveryState>)
     });
     let rec_loaded = remember_with_key("security:recovery-loaded", || Cell::new(false));
+    let rec_failed = remember_with_key("security:recovery-failed", || Cell::new(false));
     let rec_req = remember_with_key("security:load-recovery", Request::<RecoveryState>::new);
-    load_once(&rec_loaded, &devices_failed, &rec_req, s, |c| async move {
+    load_once(&rec_loaded, &rec_failed, &rec_req, s, |c| async move {
         Ok(c.recovery_state())
     });
     if let Some(Ok(state)) = rec_req.take() {
@@ -299,6 +350,14 @@ fn devices_tab(
             })),
     ];
     let rec = recovery.borrow().clone().unwrap_or(RecoveryState::Unknown);
+    let (backup_state, backup_exists) = backup
+        .borrow()
+        .clone()
+        .unwrap_or((BackupState::Unknown, false));
+    let key_storage: Option<bool> = backup
+        .borrow()
+        .as_ref()
+        .map(|_| key_storage_enabled(backup_state, backup_exists));
     let current_device_verified = devices
         .borrow()
         .iter()
@@ -343,27 +402,34 @@ fn devices_tab(
             .gap(Dp(12.0))
             .align_items(AlignItems::START))
         .child((
-            action_card(title, subtitle, icon, badge, true, move || {
-                if incomplete {
-                    enter_show.show();
-                    return;
-                }
-                if start_recovery.pending() || encrypted_rooms.pending() {
-                    return;
-                }
-                if reset {
-                    encrypted_rooms.start(&key_store, |core| async move {
-                        core.sdk
-                            .has_encrypted_rooms(std::time::Duration::from_secs(10))
-                            .await
-                            .map_err(|error| sages_core::FfiError::Msg(error.to_string()))
-                    });
-                } else {
-                    start_recovery.start(&key_store, |core| async move {
-                        core.recovery_key(false).await
-                    });
-                }
-            }),
+            action_card(
+                title,
+                subtitle,
+                icon,
+                badge,
+                key_storage == Some(true),
+                move || {
+                    if incomplete {
+                        enter_show.show();
+                        return;
+                    }
+                    if start_recovery.pending() || encrypted_rooms.pending() {
+                        return;
+                    }
+                    if reset {
+                        encrypted_rooms.start(&key_store, |core| async move {
+                            core.sdk
+                                .has_encrypted_rooms(std::time::Duration::from_secs(10))
+                                .await
+                                .map_err(|error| sages_core::FfiError::Msg(error.to_string()))
+                        });
+                    } else {
+                        start_recovery.start(&key_store, |core| async move {
+                            core.recovery_key(false).await
+                        });
+                    }
+                },
+            ),
             action_card(
                 l10n::text("verify_user"),
                 l10n::text("verify_another_user"),
@@ -376,21 +442,32 @@ fn devices_tab(
     );
     items.push(HorizontalDivider(Default::default()));
 
-    let checked = matches!(rec, RecoveryState::Enabled | RecoveryState::Incomplete);
-    let key_unknown = matches!(rec, RecoveryState::Unknown);
-    let key_store = s.clone();
+    let key_toggle = remember_with_key("security:toggle-key-storage", Request::<bool>::new);
+    if let Some(result) = key_toggle.take() {
+        match result {
+            Ok(ok) if *ok => {
+                backup_loaded.set(false);
+                backup_req.start(s, |c| async move {
+                    let state = c.backup_state();
+                    let exists = c.backup_exists_on_server(true).await;
+                    Ok((state, exists))
+                });
+            }
+            Ok(_) => crate::app::show_snackbar(l10n::text("failed_to_update_key_storage")),
+            Err(e) => crate::app::show_snackbar(e),
+        }
+    }
+    let key_busy = key_toggle.pending() || backup_state == BackupState::Disabling;
+    let key_enabled = !key_busy && key_storage.is_some();
+    let checked = key_storage.unwrap_or(false);
     let toggle_key_storage: Rc<dyn Fn()> = {
-        let key_store = key_store.clone();
+        let key_toggle = key_toggle.clone();
+        let key_store = s.clone();
+        let target = !checked;
         Rc::new(move || {
-            let _ = key_store
-                .commands
-                .send(Command::SessionJob(Box::new(move |c| {
-                    crate::store::spawn_detached(async move {
-                        if let Some(c) = c {
-                            let _ = c.set_key_backup_enabled(!checked).await;
-                        }
-                    });
-                })));
+            key_toggle.start(&key_store, move |core| async move {
+                Ok(core.set_key_backup_enabled(target).await)
+            });
         })
     };
     items.push(ListItem(
@@ -398,7 +475,7 @@ fn devices_tab(
         Some(l10n::text("key_storage_subtitle")),
         None,
         None,
-        Some(if key_unknown {
+        Some(if key_busy || key_storage.is_none() {
             CircularWavyProgressIndicator(
                 None,
                 CircularWavyProgressIndicatorConfig {
@@ -410,15 +487,15 @@ fn devices_tab(
             SwitchIndicator(
                 checked,
                 SwitchConfig {
-                    enabled: true,
+                    enabled: key_enabled,
                     ..Default::default()
                 },
             )
         }),
-        if key_unknown {
-            None
-        } else {
+        if key_enabled {
             Some(toggle_key_storage)
+        } else {
+            None
         },
         None,
         ListItemConfig {
@@ -427,7 +504,7 @@ fn devices_tab(
             ..Default::default()
         },
     ));
-    if !checked {
+    if key_storage == Some(false) {
         items.push(
             Text(l10n::text("key_storage_disabled_error"))
                 .size(theme().typography.body_small)
@@ -463,21 +540,23 @@ fn devices_tab(
             ..Default::default()
         },
     ));
-    items.push(HorizontalDivider(Default::default()));
-    items.push(ListItem(
-        l10n::text("qr_link_device"),
-        Some(l10n::text("qr_link_device_subtitle")),
-        None,
-        Some(Icon(Symbols::qr_code_2).size(Sp(24.0))),
-        None,
-        Some(Rc::new(move || grant.open())),
-        None,
-        ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small),
-            supporting_line_height: Some(Sp(16.0)),
-            ..Default::default()
-        },
-    ));
+    if !cfg!(target_family = "wasm") {
+        items.push(HorizontalDivider(Default::default()));
+        items.push(ListItem(
+            l10n::text("qr_link_device"),
+            Some(l10n::text("qr_link_device_subtitle")),
+            None,
+            Some(Icon(Symbols::qr_code_2).size(Sp(24.0))),
+            None,
+            Some(Rc::new(move || grant.open())),
+            None,
+            ListItemConfig {
+                supporting_font_size: Some(theme().typography.body_small),
+                supporting_line_height: Some(Sp(16.0)),
+                ..Default::default()
+            },
+        ));
+    }
     items.push(HorizontalDivider(Default::default()));
 
     let refresh_loaded = devices_loaded.clone();
@@ -540,6 +619,39 @@ fn devices_tab(
             });
         }
     });
+    let renaming = remember_with_key("security:renaming-device", || signal(None::<DeviceSummary>));
+    let rename_name = remember_with_key("security:rename-name", || signal(String::new()));
+    let rename_state = remember_with_key("security:rename-device-dialog", DialogState::new);
+    let on_rename: Rc<dyn Fn(DeviceSummary)> = Rc::new({
+        let renaming = renaming.clone();
+        let rename_name = rename_name.clone();
+        let rename_state = rename_state.clone();
+        move |d| {
+            rename_name.set(
+                if d.display_name.trim().is_empty() || d.display_name == d.device_id {
+                    String::new()
+                } else {
+                    d.display_name.clone()
+                },
+            );
+            renaming.set(Some(d));
+            rename_state.show();
+        }
+    });
+    let rename_req = remember_with_key("security:rename-device-request", Request::<()>::new);
+    if let Some(result) = rename_req.take() {
+        match result {
+            Ok(_) => {
+                renaming.set(None);
+                rename_state.dismiss();
+                devices_loaded.set(false);
+                devices_failed.set(false);
+                load.start(s, |c| async move { c.devices().await });
+            }
+            Err(e) => crate::app::show_snackbar(e),
+        }
+    }
+
     let devices_list = devices.borrow();
     if devices_list.is_empty() && !devices_failed.get() && !load.pending() {
         items.push(
@@ -566,7 +678,12 @@ fn devices_tab(
         );
     }
     for d in devices_list.iter() {
-        items.push(device_card(s, d, &on_verify));
+        let on_rename = d.is_own.then(|| {
+            let on_rename = on_rename.clone();
+            let device = d.clone();
+            Rc::new(move || on_rename(device.clone())) as Rc<dyn Fn()>
+        });
+        items.push(device_card(s, d, &on_verify, on_rename));
     }
     drop(devices_list);
     if devices_failed.get() {
@@ -768,6 +885,59 @@ fn devices_tab(
             }
         }),
     );
+    let rename_value = rename_name.get();
+    let rename_save = {
+        let st = s.clone();
+        let req = rename_req.clone();
+        let name = rename_value.clone();
+        button(
+            l10n::text("save"),
+            !name.trim().is_empty() && !rename_req.pending(),
+            move || {
+                let name = name.clone();
+                req.start(&st, move |core| async move {
+                    core.rename_own_device(&name).await
+                });
+            },
+        )
+    };
+    let rename_cancel = {
+        let state = rename_state.clone();
+        let renaming = renaming.clone();
+        TextButton(
+            Modifier::new(),
+            move || {
+                renaming.set(None);
+                state.dismiss();
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("cancel")),
+        )
+    };
+    let rename_dialog = AlertDialog(
+        rename_state.clone(),
+        Text(l10n::text("rename_device")).size(theme().typography.headline_small),
+        OutlinedTextField(
+            Modifier::new().fill_max_width(),
+            rename_value.clone(),
+            {
+                let v = rename_name.clone();
+                move |x| v.set(x)
+            },
+            OutlinedTextFieldConfig {
+                label: Some(l10n::text("device_name")),
+                single_line: true,
+                ..Default::default()
+            },
+        ),
+        rename_save,
+        Some(rename_cancel),
+        AlertDialogConfig {
+            modifier: Modifier::new().fill_max_width(),
+            container_color: theme().surface,
+            ..Default::default()
+        },
+    );
     stacked(
         scrolling(
             "security:devices-scroll",
@@ -781,7 +951,12 @@ fn devices_tab(
             )
             .with_children(items),
         ),
-        ZStack(Modifier::new().fill_max_size()).child((key_dialog, enter_dialog, warning)),
+        ZStack(Modifier::new().fill_max_size()).child((
+            key_dialog,
+            enter_dialog,
+            warning,
+            rename_dialog,
+        )),
     )
 }
 

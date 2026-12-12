@@ -738,9 +738,9 @@ fn action_item(
     .modifier(Modifier::new().alpha(if enabled { 1.0 } else { 0.6 }))
 }
 
-fn message_preview(event: &MessageEvent) -> View {
+fn message_preview(store: &Store, event: &MessageEvent) -> View {
     let th = theme();
-    let time = format::format_time(event.timestamp_ms, false);
+    let time = format::format_time(event.timestamp_ms, store.settings.get().use_24_hour_time);
     Surface(
         SurfaceConfig {
             color: th.surface_variant,
@@ -1041,7 +1041,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             }
         });
 
-        children.push(message_preview(&event));
+        children.push(message_preview(&store, &event));
 
         if can_react && !is_redacted && !event_id.is_empty() {
             children.push(Box(Modifier::new().height(theme::spacing::SM)));
@@ -1160,16 +1160,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     }
                 }
                 "Edit" => {
-                    if is_mine
-                        && !is_redacted
-                        && event.utd.is_none()
-                        && event.send_state != Some(SendState::Failed)
-                        && !event_id.is_empty()
-                        && matches!(
-                            event.event_type,
-                            sages_core::EventType::Message | sages_core::EventType::Poll
-                        )
-                    {
+                    if format::is_editable_by(&event, store.active_user_id().as_deref()) {
                         if event.poll_data.as_ref().is_some_and(|poll| !poll.is_ended) {
                             let event = event.clone();
                             let store = store.clone();
@@ -1257,7 +1248,11 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     let share = store.clone();
                     add_action(
                         Symbols::share,
-                        l10n::text("share"),
+                        l10n::text(if cfg!(target_family = "wasm") {
+                            "download"
+                        } else {
+                            "share"
+                        }),
                         th.on_surface,
                         Rc::new(move || {
                             if let Some(attachment) = &attachment {
@@ -1324,9 +1319,13 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         let bts = event.timestamp_ms;
                         let b_store = bookmark_store.clone();
                         add_action(
-                            Symbols::bookmark,
+                            if already {
+                                Symbols::bookmark_filled
+                            } else {
+                                Symbols::bookmark
+                            },
                             label,
-                            if already { th.primary } else { th.on_surface },
+                            th.on_surface,
                             Rc::new(move || {
                                 let _ = b_store.commands.send(Command::ToggleBookmark {
                                     room_id: brid.clone(),
@@ -1411,7 +1410,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             add_action(
                 Symbols::delete,
                 l10n::text("delete"),
-                th.on_surface,
+                th.error,
                 Rc::new(move || {
                     if eid.is_empty() {
                         if let Some(txn) = txn.clone().filter(|t| !t.is_empty()) {
@@ -1435,7 +1434,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             add_action(
                 Symbols::flag,
                 l10n::text("report"),
-                th.on_surface,
+                th.error,
                 Rc::new(move || {
                     r_store.report_target.set(Some(ev.clone()));
                 }),
@@ -1562,7 +1561,7 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                 Text(l10n::text("message_info")).size(th.typography.title_medium),
             )),
         );
-        children.push(message_preview(&event));
+        children.push(message_preview(&store, &event));
         let mut details = vec![
             row(
                 "sender_name",

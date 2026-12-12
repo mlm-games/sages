@@ -27,6 +27,7 @@ use crate::{
 
 struct RoomDetails {
     members: Vec<MemberSummary>,
+    banned_members: Vec<MemberSummary>,
     knocks: Vec<KnockRequestSummary>,
     mode: Option<FfiRoomNotificationMode>,
     links: Option<RoomUpgradeLinks>,
@@ -103,6 +104,17 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let report_sheet_state = remember_with_key(format!("room-info:report-sheet:{room_id}"), || {
         SheetState::new(Dp(480.0))
     });
+    let members_sheet_state =
+        remember_with_key(format!("room-info:members-sheet:{room_id}"), || {
+            SheetState::new(Dp(480.0))
+        });
+    let member_sheet_state = remember_with_key(format!("room-info:member-sheet:{room_id}"), || {
+        SheetState::new(Dp(480.0))
+    });
+    let notifications_sheet_state =
+        remember_with_key(format!("room-info:notifications-sheet:{room_id}"), || {
+            SheetState::new(Dp(480.0))
+        });
     let report_category = remember_with_key(format!("room-info:report-category:{room_id}"), || {
         signal(None::<&'static str>)
     });
@@ -180,6 +192,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let (panel, dialog, input) = (panel.clone(), dialog.clone(), input.clone());
         let sheet = permissions_sheet_state.clone();
         let report_sheet = report_sheet_state.clone();
+        let members_sheet = members_sheet_state.clone();
+        let member_sheet = member_sheet_state.clone();
+        let notifications_sheet = notifications_sheet_state.clone();
         let report_category = report_category.clone();
         move |next, initial| {
             input.set(initial);
@@ -188,11 +203,26 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             }
             let is_permissions = matches!(next, Panel::Permissions);
             let is_report = matches!(next, Panel::Report);
+            let is_members = matches!(next, Panel::Members);
+            let is_member = matches!(next, Panel::Member(_));
+            let is_notifications = matches!(next, Panel::Notifications);
             panel.set(Some(next));
+            dialog.dismiss();
+            sheet.dismiss();
+            report_sheet.dismiss();
+            members_sheet.dismiss();
+            member_sheet.dismiss();
+            notifications_sheet.dismiss();
             if is_permissions {
                 sheet.show();
             } else if is_report {
                 report_sheet.show();
+            } else if is_members {
+                members_sheet.show();
+            } else if is_member {
+                member_sheet.show();
+            } else if is_notifications {
+                notifications_sheet.show();
             } else {
                 dialog.show();
             }
@@ -941,6 +971,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let no_button = || Box(Modifier::new());
     let is_permissions = matches!(&panel_type, Panel::Permissions);
     let is_report = matches!(&panel_type, Panel::Report);
+    let is_members = matches!(&panel_type, Panel::Members);
+    let is_member = matches!(&panel_type, Panel::Member(_));
+    let is_notifications = matches!(&panel_type, Panel::Notifications);
     let panel_icon = match &panel_type {
         Panel::Invite => Some(Symbols::person_add),
         Panel::Leave => Some(Symbols::warning),
@@ -949,62 +982,29 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let (title, body, confirm) = match panel_type {
         Panel::Members => {
             let mut entries = Vec::new();
-            if can_invite {
-                let select = select.clone();
-                entries.push(nav_row("invite", None, Symbols::person_add, move || {
-                    select(Panel::Invite, String::new())
-                }));
-            }
             if let Some(data) = &data {
                 for member in &data.members {
-                    let member = member.clone();
-                    let display = member
-                        .display_name
-                        .clone()
-                        .unwrap_or_else(|| member.user_id.clone());
-                    let select = select.clone();
-                    let pic = crate::components::avatar::palette_avatar(
-                        &store,
-                        &display,
-                        member.avatar_url.as_deref(),
-                        Dp(36.0),
-                        &member.user_id,
+                    entries.push(member_entry(&store, &snapshot, &select, member));
+                }
+                if !data.banned_members.is_empty() {
+                    entries.push(
+                        Text(l10n::text_count(
+                            "banned_count",
+                            data.banned_members.len() as u64,
+                        ))
+                        .size(theme().typography.label_medium)
+                        .color(theme().error)
+                        .modifier(Modifier::new().padding_values(PaddingValues {
+                            left: Dp(16.0),
+                            right: Dp(16.0),
+                            top: Dp(8.0),
+                            bottom: Dp(8.0),
+                            ..PaddingValues::default()
+                        })),
                     );
-                    let status_text = [
-                        member.status_emoji.as_deref(),
-                        member.status_text.as_deref(),
-                    ]
-                    .into_iter()
-                    .flatten()
-                    .filter(|part| !part.trim().is_empty())
-                    .collect::<Vec<_>>()
-                    .join(" ");
-                    let member_id = member.user_id.clone();
-                    let select = select.clone();
-                    let click_member = member.clone();
-                    let level_member_id = member.user_id.clone();
-                    let click =
-                        Rc::new(move || select(Panel::Member(click_member.clone()), String::new()));
-                    let is_me = member.is_me;
-                    let membership = member.membership.clone();
-                    let in_call = member.call_joined_ts_ms.is_some();
-                    let level = snapshot
-                        .power_levels
-                        .users
-                        .get(&level_member_id)
-                        .copied()
-                        .unwrap_or(snapshot.power_levels.users_default);
-                    entries.push(member_row(
-                        display,
-                        member_id,
-                        status_text,
-                        pic,
-                        click,
-                        is_me,
-                        membership,
-                        in_call,
-                        level,
-                    ));
+                    for member in &data.banned_members {
+                        entries.push(member_entry(&store, &snapshot, &select, member));
+                    }
                 }
             }
             if details.pending() {
@@ -1012,7 +1012,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             }
             (
                 "members_room",
-                panel_list("room-info:member-list", entries),
+                panel_list_sized(
+                    "room-info:member-list",
+                    entries,
+                    (repose_core::locals::get_window_container_height() * 0.8 - 64.0).max(160.0),
+                ),
                 no_button(),
             )
         }
@@ -1025,21 +1029,29 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 format!("room-info:member-mutual:{}", member.user_id),
                 crate::request::Request::<sages_core::MutualRooms>::new,
             );
-            if !profile_request.pending() {
+            let profile_started = remember_with_key(
+                format!("room-info:member-profile-started:{}", member.user_id),
+                || std::cell::Cell::new(false),
+            );
+            let shared_started = remember_with_key(
+                format!("room-info:member-mutual-started:{}", member.user_id),
+                || std::cell::Cell::new(false),
+            );
+            if !profile_started.replace(true) {
                 let member_user = member.user_id.clone();
                 profile_request.start(&store, move |core| async move {
                     core.profile_card(member_user).await
                 });
             }
-            if !member.is_me && !shared_request.pending() {
+            if !member.is_me && !shared_started.replace(true) {
                 let member_user = member.user_id.clone();
                 shared_request.start(&store, move |core| async move {
                     core.mutual_rooms(member_user).await
                 });
             }
 
-            let card = profile_request.take().and_then(Result::ok);
-            let shared = shared_request.take().and_then(Result::ok);
+            let card = profile_request.value().and_then(Result::ok);
+            let shared = shared_request.value().and_then(Result::ok);
             let details_ready = card.is_some() || shared.is_some();
             let display = member
                 .display_name
@@ -1174,7 +1186,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
 
             if !member.is_me {
                 let verify_store = store.clone();
-                let verify_dialog = dialog.clone();
+                let verify_dialog = member_sheet_state.clone();
                 let verify_user = member.user_id.clone();
                 entries.push(nav_row(
                     "verify_user",
@@ -1319,42 +1331,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 no_button(),
             )
         }
-        Panel::Notifications => {
-            let entries = [
-                FfiRoomNotificationMode::AllMessages,
-                FfiRoomNotificationMode::MentionsAndKeywordsOnly,
-                FfiRoomNotificationMode::Mute,
-            ]
-            .into_iter()
-            .map(|option| {
-                let (store, action, dialog, room) = (
-                    store.clone(),
-                    action.clone(),
-                    dialog.clone(),
-                    room_id.clone(),
-                );
-                action_row(
-                    l10n::text(mode_key(&option)),
-                    None,
-                    if mode.map(mode_key) == Some(mode_key(&option)) {
-                        Symbols::check_circle
-                    } else {
-                        Symbols::circle
-                    },
-                    move || {
-                        let (room, option) = (room.clone(), option.clone());
-                        if perform(&store, &action, move |core| async move {
-                            core.set_room_notification_mode(room, option).await?;
-                            Ok(false)
-                        }) {
-                            dialog.dismiss();
-                        }
-                    },
-                )
-            })
-            .collect();
-            ("notifications", rows(entries), no_button())
-        }
+        Panel::Notifications => ("notifications", Box(Modifier::new()), no_button()),
         Panel::Permissions => ("", Box(Modifier::new()), no_button()),
         Panel::Addresses => {
             let room = room_id.clone();
@@ -1636,6 +1613,64 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             &report_category,
             &action,
         )
+    } else if is_members {
+        let th = theme();
+        let count = data.as_ref().map(|d| d.members.len()).unwrap_or(0) as u64;
+        let invite_select = select.clone();
+        let header = Row(Modifier::new()
+            .fill_max_width()
+            .justify_content(JustifyContent::SPACE_BETWEEN)
+            .align_items(AlignItems::CENTER)
+            .padding_values(pad_hv(Dp(16.0), Dp(12.0))))
+        .child((
+            Text(l10n::text_count("members_count", count)).size(th.typography.title_medium),
+            FilledTonalButton(
+                Modifier::new(),
+                move || invite_select(Panel::Invite, String::new()),
+                ButtonConfig::default(),
+                || {
+                    Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+                        Icon(Symbols::person_add).size(Sp(18.0)),
+                        Text(l10n::text("invite")),
+                    ))
+                },
+            ),
+        ));
+        ModalBottomSheet(
+            members_sheet_state.clone(),
+            Modifier::new(),
+            Column(Modifier::new().fill_max_width().height(Dp(
+                (repose_core::locals::get_window_container_height() * 0.8).max(0.0),
+            )))
+            .child((header, HorizontalDivider(Default::default()), body)),
+            Default::default(),
+        )
+    } else if is_member {
+        let content = Column(
+            Modifier::new()
+                .fill_max_width()
+                .padding_values(PaddingValues {
+                    bottom: crate::theme::spacing::XXL,
+                    ..PaddingValues::default()
+                }),
+        )
+        .child(body);
+        ModalBottomSheet(
+            member_sheet_state.clone(),
+            Modifier::new(),
+            crate::components::sheets::scroll_sheet_content(&member_sheet_state, content),
+            Default::default(),
+        )
+    } else if is_notifications {
+        let mode = data.as_ref().and_then(|d| d.mode.as_ref());
+        notifications_sheet(
+            &store,
+            &room_id,
+            notifications_sheet_state.clone(),
+            mode,
+            details.pending(),
+            &action,
+        )
     } else {
         form_with_icon(dialog, l10n::text(title), body, confirm, panel_icon)
     };
@@ -1678,8 +1713,9 @@ where
 
 fn load_details(store: &Store, request: &Request<RoomDetails>, room: String, can_invite: bool) {
     request.start(store, move |core| async move {
-        let (members, mode, links, directory_visibility) = tokio::join!(
+        let (members, banned_members, mode, links, directory_visibility) = tokio::join!(
             core.list_members(room.clone()),
+            core.list_banned_members(room.clone()),
             core.room_notification_mode(room.clone()),
             core.room_upgrade_links(room.clone()),
             core.room_directory_visibility(room.clone()),
@@ -1691,6 +1727,7 @@ fn load_details(store: &Store, request: &Request<RoomDetails>, room: String, can
         };
         Ok(RoomDetails {
             members: members?,
+            banned_members: banned_members.unwrap_or_default(),
             knocks,
             mode: mode.ok().flatten(),
             links,
@@ -2164,6 +2201,114 @@ fn permissions_sheet(
     ModalBottomSheet(sheet, Modifier::new(), content, Default::default())
 }
 
+fn notifications_sheet(
+    store: &Rc<Store>,
+    room_id: &str,
+    sheet: Rc<SheetState>,
+    current: Option<&FfiRoomNotificationMode>,
+    is_loading: bool,
+    action: &Rc<Request<bool>>,
+) -> View {
+    let th = theme();
+    let mut children = vec![
+        Text(l10n::text("notification_settings"))
+            .size(th.typography.title_medium)
+            .font_weight(FontWeight::SEMI_BOLD)
+            .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(12.0)))),
+    ];
+    if is_loading {
+        children.push(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding(Dp(24.0))
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(LoadingIndicator(None, Default::default())),
+        );
+    } else {
+        let options: [(FfiRoomNotificationMode, Symbol, &str, &str); 3] = [
+            (
+                FfiRoomNotificationMode::AllMessages,
+                Symbols::notifications,
+                "all_messages",
+                "get_notified_for_every_message",
+            ),
+            (
+                FfiRoomNotificationMode::MentionsAndKeywordsOnly,
+                Symbols::alternate_email,
+                "mentions_and_keywords_only",
+                "only_notify_when_mentioned_or_keywords_match",
+            ),
+            (
+                FfiRoomNotificationMode::Mute,
+                Symbols::notifications_off,
+                "mute",
+                "no_notifications_from_this_room",
+            ),
+        ];
+        for (option, icon, title_key, subtitle_key) in options {
+            let selected = current.map(mode_key) == Some(mode_key(&option));
+            let row_store = store.clone();
+            let row_action = action.clone();
+            let row_room = room_id.to_string();
+            let row_sheet = sheet.clone();
+            let mut row_children = vec![
+                Icon(icon).size(Sp(24.0)).color(if selected {
+                    th.primary
+                } else {
+                    th.on_surface_variant
+                }),
+                Box(Modifier::new().width(Dp(12.0))),
+                Column(Modifier::new().weight(1.0)).child((
+                    Text(l10n::text(title_key))
+                        .size(th.typography.body_large)
+                        .font_weight(if selected {
+                            FontWeight::BOLD
+                        } else {
+                            FontWeight::NORMAL
+                        }),
+                    Text(l10n::text(subtitle_key))
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant),
+                )),
+            ];
+            if selected {
+                row_children.push(Icon(Symbols::check).size(Sp(24.0)).color(th.primary));
+            }
+            children.push(
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .background(if selected {
+                        th.primary_container.with_alpha(51)
+                    } else {
+                        th.surface
+                    })
+                    .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                    .align_items(AlignItems::CENTER)
+                    .on_click(move || {
+                        let room = row_room.clone();
+                        let option = option.clone();
+                        let action = row_action.clone();
+                        if perform(&row_store, &action, move |core| async move {
+                            core.set_room_notification_mode(room, option).await?;
+                            Ok(false)
+                        }) {
+                            row_sheet.dismiss();
+                        }
+                    }))
+                .with_children(row_children),
+            );
+        }
+    }
+    children.push(Box(Modifier::new().height(crate::theme::spacing::XXL)));
+    ModalBottomSheet(
+        sheet,
+        Modifier::new(),
+        Column(Modifier::new().fill_max_width()).with_children(children),
+        Default::default(),
+    )
+}
+
 fn report_sheet(
     store: &Rc<Store>,
     room_id: &str,
@@ -2391,6 +2536,54 @@ fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
 ///
 /// The status comes from a separate profile lookup, so the row gains it once
 /// the lookup answers instead of every row below it jumping.
+fn member_entry<F: Fn(Panel, String) + Clone + 'static>(
+    store: &Rc<Store>,
+    snapshot: &sages_core::RoomInfoSnapshot,
+    select: &F,
+    member: &MemberSummary,
+) -> View {
+    let select = select.clone();
+    let display = member
+        .display_name
+        .clone()
+        .unwrap_or_else(|| member.user_id.clone());
+    let pic = crate::components::avatar::palette_avatar(
+        store,
+        &display,
+        member.avatar_url.as_deref(),
+        Dp(36.0),
+        &member.user_id,
+    );
+    let status_text = [
+        member.status_emoji.as_deref(),
+        member.status_text.as_deref(),
+    ]
+    .into_iter()
+    .flatten()
+    .filter(|part| !part.trim().is_empty())
+    .collect::<Vec<_>>()
+    .join(" ");
+    let click_member = member.clone();
+    let click = Rc::new(move || select(Panel::Member(click_member.clone()), String::new()));
+    let level = snapshot
+        .power_levels
+        .users
+        .get(&member.user_id)
+        .copied()
+        .unwrap_or(snapshot.power_levels.users_default);
+    member_row(
+        display,
+        member.user_id.clone(),
+        status_text,
+        pic,
+        click,
+        member.is_me,
+        member.membership.clone(),
+        member.call_joined_ts_ms.is_some(),
+        level,
+    )
+}
+
 fn member_row(
     name: String,
     user_id: String,
@@ -2531,8 +2724,14 @@ fn member_row(
 }
 
 fn panel_list(key: &str, entries: Vec<View>) -> View {
+    panel_list_sized(key, entries, 360.0)
+}
+
+fn panel_list_sized(key: &str, entries: Vec<View>, max_height: f32) -> View {
     ScrollArea(
-        Modifier::new().fill_max_width().max_height(Dp(360.0)),
+        Modifier::new()
+            .fill_max_width()
+            .max_height(Dp(max_height.max(0.0))),
         remember_scroll_state(key),
         rows(entries),
     )
