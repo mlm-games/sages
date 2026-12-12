@@ -8,7 +8,8 @@ use repose_material::material3::{
     AlertDialog, AlertDialogConfig, Button, ButtonConfig, ButtonColors, CircularProgressIndicator,
     CircularProgressIndicatorConfig, DialogProperties, DialogState,
     HorizontalDivider, ListItem, ListItemColors, ListItemConfig, ModalBottomSheet,
-    OutlinedTextField, OutlinedTextFieldConfig, SheetState, Surface, SurfaceConfig, TextButton,
+    OutlinedTextField, OutlinedTextFieldConfig, SheetAnchor, SheetState, Surface, SurfaceConfig,
+    TextButton,
 };
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::scroll::HorizontalScrollArea;
@@ -55,18 +56,29 @@ impl ModerationAction {
 pub fn room_member_sheet(store: Rc<Store>) -> View {
     let state = remember_with_key("room:member-sheet", || SheetState::new(Dp(320.0)));
     let member = store.room_member_target.get();
+    let details_ready = remember_with_key("room:member-sheet:details-ready", || Cell::new(false));
+    if member.is_none() {
+        details_ready.set(false);
+    } else if state.current_anchor() == SheetAnchor::Expanded {
+        details_ready.set(true);
+    }
     sync_sheet_request(&state, member.is_some(), || {
         store.room_member_target.set(None)
     });
+    let ready = details_ready.get();
     let content = member.map_or_else(
         || Box(Modifier::new()),
-        |member| room_member_body(store, member),
+        |member| room_member_body(store, member, ready),
     );
     let content = scroll_sheet_content(&state, content);
     ModalBottomSheet(state, Modifier::new(), content, Default::default())
 }
 
-fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
+pub(crate) fn room_member_body(
+    store: Rc<Store>,
+    member: RoomMemberTarget,
+    details_ready: bool,
+) -> View {
     use sages_core::ActionPresentation;
     let key = format!("room:member:{}:{}", member.room_id, member.user_id);
     let permissions = remember_with_key(
@@ -76,7 +88,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
     let started = remember_with_key(format!("{key}:started"), || Cell::new(false));
     let profile = remember_with_key(
         format!("{key}:profile"),
-        crate::request::Request::<sages_core::ProfileDetails>::new,
+        crate::request::Request::<sages_core::ProfileCard>::new,
     );
     let shared = remember_with_key(
         format!("{key}:shared"),
@@ -89,7 +101,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         });
         let user = member.user_id.clone();
         profile.start(&store, move |client| async move {
-            client.profile_details(user).await
+            client.profile_card(user).await
         });
         let user = member.user_id.clone();
         shared.start(&store, move |client| async move {
@@ -139,6 +151,37 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
     let copy = member.user_id.clone();
     let member_name = name.clone();
     let profile = profile.value().and_then(Result::ok).unwrap_or_default();
+    let pronouns = (!profile.pronouns.is_empty())
+        .then(|| profile.pronouns.join(", "))
+        .filter(|text| !text.trim().is_empty());
+    let bio = profile.bio.clone().filter(|text| !text.trim().is_empty());
+    let member_state = permissions.value().and_then(Result::ok);
+    let status_line = {
+        let nonblank = |value: Option<String>| value.filter(|text| !text.trim().is_empty());
+        let emoji = nonblank(profile.status_emoji.clone()).or_else(|| {
+            nonblank(
+                member_state
+                    .as_ref()
+                    .and_then(|state| state.status_emoji.clone()),
+            )
+        });
+        let text = nonblank(profile.status_text.clone()).or_else(|| {
+            nonblank(
+                member_state
+                    .as_ref()
+                    .and_then(|state| state.status_text.clone()),
+            )
+        });
+        [emoji, text]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let in_call = member_state
+        .as_ref()
+        .and_then(|state| state.call_joined_ts_ms)
+        .is_some();
     let shared_count = shared
         .value()
         .and_then(Result::ok)
@@ -182,8 +225,8 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                     .overflow_ellipsize(),
                 details(
                     "pronouns",
-                    !profile.pronouns.is_empty(),
-                    Text(profile.pronouns.join(", "))
+                    details_ready && pronouns.is_some(),
+                    Text(pronouns.clone().unwrap_or_default())
                         .size(th.typography.body_small)
                         .color(th.on_surface_variant)
                         .max_lines(1)
@@ -201,16 +244,26 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                     ),
                 details(
                     "status",
-                    profile.status.is_some(),
-                    Text(profile.status.clone().unwrap_or_default())
+                    details_ready && !status_line.is_empty(),
+                    Text(status_line.clone())
                         .size(th.typography.body_small)
                         .color(th.primary)
                         .max_lines(2)
                         .overflow_ellipsize(),
                 ),
+                if in_call {
+                    Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER)).child((
+                        Icon(Symbols::call).size(Sp(14.0)).color(th.primary),
+                        Text(l10n::text("in_call_chip"))
+                            .size(th.typography.label_small)
+                            .color(th.primary),
+                    ))
+                } else {
+                    Box(Modifier::new())
+                },
                 details(
                     "shared",
-                    shared_count > 0,
+                    details_ready && shared_count > 0,
                     Text(l10n::text_count("shared_rooms_count", shared_count))
                         .size(th.typography.body_small)
                         .color(th.on_surface_variant),
@@ -219,7 +272,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
         )),
         details(
             "bio",
-            profile.bio.is_some(),
+            details_ready && bio.is_some(),
             Box(Modifier::new()
                 .fill_max_width()
                 .margin_horizontal(Dp(16.0))
@@ -228,7 +281,7 @@ fn room_member_body(store: Rc<Store>, member: RoomMemberTarget) -> View {
                 .background(th.surface_variant.with_alpha_f32(0.35))
                 .padding(Dp(12.0)))
             .child(
-                Text(profile.bio.clone().unwrap_or_default())
+                Text(bio.clone().unwrap_or_default())
                     .size(th.typography.body_medium)
                     .max_lines(6)
                     .overflow_ellipsize(),

@@ -1086,203 +1086,27 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             )
         }
         Panel::Member(member) => {
-            let profile_request = remember_with_key(
-                format!("room-info:member-profile:{}", member.user_id),
-                crate::request::Request::<sages_core::ProfileCard>::new,
-            );
-            let shared_request = remember_with_key(
-                format!("room-info:member-mutual:{}", member.user_id),
-                crate::request::Request::<sages_core::MutualRooms>::new,
-            );
-            let profile_started = remember_with_key(
-                format!("room-info:member-profile-started:{}", member.user_id),
+            let details_ready = remember_with_key(
+                format!("room-info:member-sheet-ready:{}", member.user_id),
                 || std::cell::Cell::new(false),
             );
-            let shared_started = remember_with_key(
-                format!("room-info:member-mutual-started:{}", member.user_id),
-                || std::cell::Cell::new(false),
-            );
-            if !profile_started.replace(true) {
-                let member_user = member.user_id.clone();
-                profile_request.start(&store, move |core| async move {
-                    core.profile_card(member_user).await
-                });
+            if member_sheet_state.current_anchor() == SheetAnchor::Expanded {
+                details_ready.set(true);
             }
-            if !member.is_me && !shared_started.replace(true) {
-                let member_user = member.user_id.clone();
-                shared_request.start(&store, move |core| async move {
-                    core.mutual_rooms(member_user).await
-                });
-            }
-
-            let card = profile_request.value().and_then(Result::ok);
-            let shared = shared_request.value().and_then(Result::ok);
-            let details_ready = card.is_some() || shared.is_some();
-            let display = member
-                .display_name
-                .clone()
-                .unwrap_or_else(|| member.user_id.clone());
-            let status_parts = [
-                member.status_emoji.as_deref(),
-                member.status_text.as_deref(),
-            ]
-            .into_iter()
-            .flatten()
-            .filter(|part| !part.trim().is_empty())
-            .map(str::to_owned)
-            .collect::<Vec<_>>();
-            let card_status = card
-                .as_ref()
-                .map(|card| [card.status_emoji.clone(), card.status_text.clone()])
-                .unwrap_or([None, None]);
-            let status_parts = [card_status[0].clone(), card_status[1].clone()]
-                .into_iter()
-                .flatten()
-                .chain(status_parts)
-                .filter(|part| !part.trim().is_empty())
-                .collect::<Vec<_>>();
-            let pronouns = card
-                .as_ref()
-                .and_then(|card| (!card.pronouns.is_empty()).then(|| card.pronouns.join(", ")))
-                .filter(|text| !text.trim().is_empty());
-            let bio = card
-                .as_ref()
-                .and_then(|card| card.bio.clone())
-                .filter(|text| !text.trim().is_empty());
-            let shared_count = shared
-                .as_ref()
-                .map(|shared| shared.count)
-                .filter(|count| *count > 0);
-            let th = theme();
-
-            let view_store = store.clone();
-            let view_url = member.avatar_url.clone();
-            let view_name = display.clone();
-            let mut header = vec![
-                Box(Modifier::new().on_click(move || {
-                    if let Some(url) = &view_url {
-                        view_store
-                            .avatar_viewer
-                            .set(Some((url.clone(), view_name.clone())));
-                    }
-                }))
-                .child(crate::components::avatar::palette_avatar(
-                    &store,
-                    &display,
-                    member.avatar_url.as_deref(),
-                    Dp(56.0),
-                    &member.user_id,
-                )),
-                Text(display.clone())
-                    .size(th.typography.title_medium)
-                    .font_weight(FontWeight::MEDIUM),
-                Text(member.user_id.clone())
-                    .size(th.typography.body_small)
-                    .color(th.on_surface_variant)
-                    .max_lines(1)
-                    .overflow_ellipsize(),
-            ];
-            if let Some(pronouns) = pronouns {
-                header.push(
-                    Text(pronouns)
-                        .size(th.typography.body_small)
-                        .color(th.on_surface_variant)
-                        .max_lines(1)
-                        .overflow_ellipsize(),
-                );
-            }
-            if !status_parts.is_empty() {
-                header.push(
-                    Text(status_parts.join(" "))
-                        .size(th.typography.body_small)
-                        .color(th.primary)
-                        .max_lines(2)
-                        .overflow_ellipsize(),
-                );
-            }
-            if let Some(joined) = member.call_joined_ts_ms {
-                header.push(
-                    Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER)).child((
-                        Icon(Symbols::call).size(Sp(14.0)).color(th.primary),
-                        Text(l10n::text("in_call_chip"))
-                            .size(th.typography.label_small)
-                            .color(th.primary),
-                    )),
-                );
-            }
-            if let Some(count) = shared_count {
-                header.push(
-                    Text(l10n::text_with("shared_rooms_count", &[&count.to_string()]))
-                        .size(th.typography.body_small)
-                        .color(th.on_surface_variant),
-                );
-            }
-
-            let mut entries: Vec<View> = vec![Surface(
-                SurfaceConfig {
-                    modifier: Modifier::new().fill_max_width().padding(Dp(12.0)),
-                    color: th.surface_container_low,
-                    shape_radius: Dp(16.0),
-                    ..Default::default()
-                },
-                move || {
-                    Column(Modifier::new().fill_max_width().gap(Dp(6.0))).with_children({
-                        let mut children = header.clone();
-                        if let Some(bio) = bio.clone() {
-                            children.push(Box(Modifier::new().height(Dp(4.0))));
-                            children.push(
-                                Box(Modifier::new()
-                                    .fill_max_width()
-                                    .background(th.surface_variant.with_alpha_f32(0.35))
-                                    .clip_rounded(Dp(12.0))
-                                    .padding(Dp(10.0)))
-                                .child(
-                                    Text(bio)
-                                        .size(th.typography.body_medium)
-                                        .max_lines(6)
-                                        .overflow_ellipsize(),
-                                ),
-                            );
-                        }
-                        children
-                    })
-                },
-            )];
-
-            if !member.is_me {
-                let verify_store = store.clone();
-                let verify_dialog = member_sheet_state.clone();
-                let verify_user = member.user_id.clone();
-                entries.push(nav_row(
-                    "verify_user",
-                    Some(l10n::text("start_an_emoji_verification_with_them")),
-                    Symbols::verified_user_filled,
-                    move || {
-                        let _ = verify_store.commands.send(Command::Verify {
-                            user: verify_user.clone(),
-                            device: None,
-                            incoming: None,
-                        });
-                        verify_dialog.dismiss();
-                    },
-                ));
-                let ignore_store = store.clone();
-                let ignore_user = member.user_id.clone();
-                entries.push(action_row(
-                    l10n::text("ignore_user"),
-                    Some(l10n::text("hide_their_messages_everywhere")),
-                    Symbols::block,
-                    move || {
-                        let _ = ignore_store.commands.send(Command::IgnoreUser {
-                            user_id: ignore_user.clone(),
-                        });
-                    },
-                ));
-            }
-            let _ = details_ready;
+            let ready = details_ready.get();
+            let target = crate::components::message_sheets::RoomMemberTarget {
+                room_id: room_id.clone(),
+                user_id: member.user_id.clone(),
+                name: member.display_name.clone(),
+                avatar_url: member.avatar_url.clone(),
+            };
             (
                 "people",
-                panel_list("room-info:member-detail", entries),
+                crate::components::message_sheets::room_member_body(
+                    store.clone(),
+                    target,
+                    ready,
+                ),
                 no_button(),
             )
         }
@@ -1690,15 +1514,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             Default::default(),
         )
     } else if is_member {
-        let content = Column(
-            Modifier::new()
-                .fill_max_width()
-                .padding_values(PaddingValues {
-                    bottom: crate::theme::spacing::XXL,
-                    ..PaddingValues::default()
-                }),
-        )
-        .child(body);
+        let content = Column(Modifier::new().fill_max_width()).child(body);
         ModalBottomSheet(
             member_sheet_state.clone(),
             Modifier::new(),

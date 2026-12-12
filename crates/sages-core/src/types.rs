@@ -599,6 +599,12 @@ pub struct MemberActionState {
     pub kick: ActionAvailability,
     pub ban: ActionAvailability,
     pub unban: ActionAvailability,
+    #[serde(default)]
+    pub status_emoji: Option<String>,
+    #[serde(default)]
+    pub status_text: Option<String>,
+    #[serde(default)]
+    pub call_joined_ts_ms: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

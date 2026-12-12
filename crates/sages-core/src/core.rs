@@ -2243,6 +2243,19 @@ impl CoreClient {
             .map_err(|_| FfiError::Msg("invalid target user id".into()))?;
         let target_level: i64 = effective_user_level(room, &power_levels, target_user_id.as_ref());
 
+        let target_member = room.get_member(target_user_id.as_ref()).await.ffi()?;
+        let (status_emoji, status_text, call_joined_ts_ms) = match &target_member {
+            Some(member) => (
+                member.status().map(|s| s.emoji.clone()),
+                member.status().map(|s| s.text.clone()),
+                member
+                    .call()
+                    .and_then(|c| c.call_joined_ts)
+                    .map(|ts| i64::from(ts.get()) * 1000),
+            ),
+            None => (None, None, None),
+        };
+
         let direct_message = if me.as_str() == user_id {
             ActionAvailability::disabled("You cannot start a direct message with yourself.")
         } else if is_dm {
@@ -2272,15 +2285,6 @@ impl CoreClient {
         } else {
             let min_kick_level: i64 = power_levels.kick.into();
             let min_ban_level: i64 = power_levels.ban.into();
-
-            // Look up target membership
-            let target_member = room
-                .get_member(
-                    <&matrix_sdk::ruma::UserId>::try_from(user_id)
-                        .map_err(|_| FfiError::Msg("invalid user id".into()))?,
-                )
-                .await
-                .ffi()?;
 
             let is_banned = target_member
                 .as_ref()
@@ -2348,6 +2352,9 @@ impl CoreClient {
             kick,
             ban,
             unban,
+            status_emoji,
+            status_text,
+            call_joined_ts_ms,
         })
     }
 
