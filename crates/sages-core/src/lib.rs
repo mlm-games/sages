@@ -127,7 +127,7 @@ fn sages_client_metadata(redirect_uri: &Url) -> Raw<ClientMetadata> {
         ApplicationType::Native
     };
 
-    let fallback_client_uri = Url::parse("https://github.com/mlm-games/mages").expect("valid URL");
+    let fallback_client_uri = Url::parse("https://github.com/mlm-games/sages").expect("valid URL");
 
     let client_uri = Localized::new(
         if use_web_metadata {
@@ -4344,17 +4344,6 @@ pub async fn probe_homeserver(
 /// Spawns a localhost HTTP server for the callback, opens the browser with
 /// the authorization URL, and returns once the server receives the callback.
 /// The caller must then run [`post_login_setup`].
-#[cfg(target_family = "wasm")]
-pub async fn login_oauth_loopback(
-    _core: &CoreClient,
-    _device_name: Option<String>,
-    _open_url: impl FnOnce(String) -> std::io::Result<()> + 'static,
-) -> Result<(), FfiError> {
-    Err(FfiError::Msg(
-        "OAuth loopback sign-in is not available on the web".into(),
-    ))
-}
-
 #[cfg(not(target_family = "wasm"))]
 pub async fn login_oauth_loopback(
     core: &CoreClient,
@@ -4422,7 +4411,6 @@ pub async fn login_sso_loopback(
     Ok(())
 }
 
-#[cfg(target_os = "android")]
 pub async fn oauth_browser_url(
     core: &CoreClient,
     redirect: Url,
@@ -4438,15 +4426,23 @@ pub async fn oauth_browser_url(
     Ok((auth.url.to_string(), auth.state.secret().to_owned()))
 }
 
-#[cfg(target_os = "android")]
-pub async fn finish_oauth_browser(core: &CoreClient, callback: Url) -> Result<(), FfiError> {
+pub async fn finish_oauth_callback(
+    core: &CoreClient,
+    callback: Url,
+    device_name: Option<String>,
+) -> Result<(), FfiError> {
     core.sdk
         .oauth()
         .finish_login(matrix_sdk::utils::UrlOrQuery::Url(callback))
         .await
         .ffi()?;
-    update_device_name(core, Some(default_device_display_name())).await;
+    update_device_name(core, device_name).await;
     Ok(())
+}
+
+#[cfg(target_os = "android")]
+pub async fn finish_oauth_browser(core: &CoreClient, callback: Url) -> Result<(), FfiError> {
+    finish_oauth_callback(core, callback, Some(default_device_display_name())).await
 }
 
 #[cfg(target_os = "android")]

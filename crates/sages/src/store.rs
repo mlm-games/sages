@@ -3733,6 +3733,26 @@ async fn login_password(
     }
 }
 
+#[cfg(target_family = "wasm")]
+async fn login_oauth_web(core: &CoreClient) -> Result<(), sages_core::FfiError> {
+    let (redirect, origin) =
+        crate::platform::current_page_url().map_err(sages_core::FfiError::Msg)?;
+    let redirect_url =
+        url::Url::parse(&redirect).map_err(|error| sages_core::FfiError::Msg(error.to_string()))?;
+    let (auth_url, _state) = sages_core::oauth_browser_url(core, redirect_url).await?;
+    let callback = crate::platform::open_oauth_popup(&auth_url, &origin)
+        .await
+        .map_err(sages_core::FfiError::Msg)?;
+    let callback_url =
+        url::Url::parse(&callback).map_err(|error| sages_core::FfiError::Msg(error.to_string()))?;
+    sages_core::finish_oauth_callback(
+        core,
+        callback_url,
+        Some(sages_core::default_device_display_name()),
+    )
+    .await
+}
+
 async fn login_in_browser(
     homeserver: String,
     method: BrowserLogin,
@@ -3744,7 +3764,15 @@ async fn login_in_browser(
         .map_err(|error| format!("could not connect: {error}"))?;
     #[cfg(target_os = "android")]
     let result = crate::platform::sign_in(&core, method).await;
-    #[cfg(not(target_os = "android"))]
+    #[cfg(target_family = "wasm")]
+    let result = match method {
+        BrowserLogin::Sso => {
+            sages_core::login_sso_loopback(&core, |url: String| crate::platform::open_url(&url))
+                .await
+        }
+        BrowserLogin::OAuth => login_oauth_web(&core).await,
+    };
+    #[cfg(all(not(target_os = "android"), not(target_family = "wasm")))]
     let result = {
         let open_url = |url: String| crate::platform::open_url(&url);
         match method {

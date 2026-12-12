@@ -98,6 +98,39 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     }
 }
 
+#[cfg(target_family = "wasm")]
+pub fn current_page_url() -> Result<(String, String), String> {
+    let window = web_sys::window().ok_or_else(|| "no window".to_string())?;
+    let location = window.location();
+    let href = location.href().map_err(|_| "no location".to_string())?;
+    let origin = location.origin().map_err(|_| "no location".to_string())?;
+    let redirect = href.split(['?', '#']).next().unwrap_or(&href).to_string();
+    Ok((redirect, origin))
+}
+
+#[cfg(target_family = "wasm")]
+pub async fn open_oauth_popup(url: &str, redirect_origin: &str) -> Result<String, String> {
+    let window = web_sys::window().ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
+    let popup = window
+        .open_with_url_and_target_and_features(url, "_blank", "width=600,height=700,popup=yes")
+        .map_err(|_| "OAuth popup closed or blocked".to_string())?
+        .ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
+    loop {
+        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
+        if popup.closed().unwrap_or(false) {
+            return Err("OAuth popup closed or blocked".to_string());
+        }
+        let location = popup.location();
+        if let Ok(origin) = location.origin()
+            && origin == redirect_origin
+        {
+            let href = location.href().unwrap_or_default();
+            let _ = popup.close();
+            return Ok(href);
+        }
+    }
+}
+
 #[cfg(not(target_os = "android"))]
 pub fn viewer_cache_path(attachment: &sages_core::AttachmentInfo) -> PathBuf {
     data_dir().join("cache").join("viewer").join(format!(
