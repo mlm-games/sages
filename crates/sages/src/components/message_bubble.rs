@@ -4,7 +4,7 @@ use std::rc::Rc;
 use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
-use repose_material::material3::{IconButton, IconButtonConfig};
+use repose_material::material3::{DialogState, IconButton, IconButtonConfig};
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
@@ -272,15 +272,64 @@ fn sender_info_row(
     show_avatar: bool,
 ) -> View {
     let th = theme();
-    let show_full = remember_with_key(format!("sender-full:{}", event.item_id), || signal(false));
-    let truncated = sender_name.chars().count() > 24;
-    let mut text = Text(sender_name.to_string())
+    let role = if store.settings.get().show_sender_role
+        && let Some(info) = store.room_info.get()
+    {
+        let level = info
+            .power_levels
+            .users
+            .get(&event.sender)
+            .copied()
+            .unwrap_or(info.power_levels.users_default);
+        if level >= 150 {
+            Some(l10n::text("owner"))
+        } else if level >= 100 {
+            Some(l10n::text("admin"))
+        } else if level >= 50 {
+            Some(l10n::text("moderator"))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let measure_dp = |text: &str, font: Sp, weight: u16| {
+        let m = repose_ui::textfield::measure_text(
+            text,
+            font.to_px().0,
+            repose_ui::textfield::TextMeasureConfig {
+                font_weight: weight,
+                ..Default::default()
+            },
+        );
+        repose_core::Px(m.positions.last().copied().unwrap_or_default())
+            .to_dp()
+            .0
+    };
+    let mut avail = repose_core::locals::get_window_container_width()
+        - theme::spacing::MD.0
+        - 72.0
+        - theme::spacing::MD.0
+        - theme::spacing::MD.0;
+    if show_avatar {
+        avail -= 36.0 + theme::spacing::SM.0;
+    }
+    if let Some(role) = &role {
+        avail -= theme::spacing::XS.0
+            + measure_dp(
+                &format!("({role})"),
+                th.typography.label_small,
+                FontWeight::NORMAL.0,
+            );
+    }
+    let truncated = measure_dp(sender_name, th.typography.label_small, FontWeight::MEDIUM.0)
+        > avail.max(0.0);
+    let text = Text(sender_name.to_string())
         .size(th.typography.label_small)
         .font_weight(FontWeight::MEDIUM)
-        .color(th.primary);
-    if !show_full.get() {
-        text = text.max_lines(1).overflow_ellipsize();
-    }
+        .color(th.primary)
+        .max_lines(1)
+        .overflow_ellipsize();
     let mut row_children: Vec<View> = Vec::new();
     if show_avatar {
         let image = crate::components::avatar::palette_avatar(
@@ -300,38 +349,22 @@ fn sender_info_row(
         row_children.push(Space(Modifier::new().width(theme::spacing::SM)));
     }
     let mut label_children = vec![text];
-    if store.settings.get().show_sender_role
-        && let Some(info) = store.room_info.get()
-    {
-        let level = info
-            .power_levels
-            .users
-            .get(&event.sender)
-            .copied()
-            .unwrap_or(info.power_levels.users_default);
-        let role = if level >= 150 {
-            Some(l10n::text("owner"))
-        } else if level >= 100 {
-            Some(l10n::text("admin"))
-        } else if level >= 50 {
-            Some(l10n::text("moderator"))
-        } else {
-            None
-        };
-        if let Some(role) = role {
-            label_children.push(Space(Modifier::new().width(theme::spacing::XS)));
-            label_children.push(
-                Text(format!("({role})"))
-                    .size(th.typography.label_small)
-                    .color(th.on_surface_variant),
-            );
-        }
+    if let Some(role) = &role {
+        label_children.push(Space(Modifier::new().width(theme::spacing::XS)));
+        label_children.push(
+            Text(format!("({role})"))
+                .size(th.typography.label_small)
+                .color(th.on_surface_variant),
+        );
     }
-    let label = if truncated || on_sender_click.is_some() {
+    let name_dialog =
+        remember_with_key(format!("sender-name-dialog:{}", event.item_id), DialogState::new);
+    let can_act = truncated || on_sender_click.is_some();
+    let label = if can_act {
         let mut label = ripple_clickable(th.on_surface);
         if truncated {
-            let show_full = show_full.clone();
-            label = label.on_click(move || show_full.set(!show_full.get()));
+            let dialog = name_dialog.clone();
+            label = label.on_click(move || dialog.show());
         }
         if let Some(f) = on_sender_click.clone() {
             if truncated {
@@ -340,9 +373,12 @@ fn sender_info_row(
                 label = label.on_click(move || f());
             }
         }
-        label.semantics(
-            Semantics::new(Role::Button).with_label(l10n::text("sender_name_show_full_name")),
-        )
+        let semantics_label = if truncated {
+            l10n::text("sender_name_show_full_name")
+        } else {
+            l10n::text("profile")
+        };
+        label.semantics(Semantics::new(Role::Button).with_label(semantics_label))
     } else {
         Modifier::new()
     };
@@ -352,12 +388,34 @@ fn sender_info_row(
         top: Dp(2.0),
         bottom: Dp(2.0),
     });
-    if !show_avatar {
-        return Row(label.then(padding).align_items(AlignItems::CENTER))
-            .with_children(label_children);
+    let row = if !show_avatar {
+        Row(label.then(padding).align_items(AlignItems::CENTER)).with_children(label_children)
+    } else {
+        row_children.push(Row(label.align_items(AlignItems::CENTER)).with_children(label_children));
+        Row(padding.align_items(AlignItems::CENTER)).with_children(row_children)
+    };
+    if !truncated {
+        return row;
     }
-    row_children.push(Row(label.align_items(AlignItems::CENTER)).with_children(label_children));
-    Row(padding.align_items(AlignItems::CENTER)).with_children(row_children)
+    let dismiss_dialog = name_dialog.clone();
+    let dialog = repose_material::material3::AlertDialog(
+        name_dialog,
+        Box(Modifier::new()),
+        ScrollArea(
+            Modifier::new().fill_max_width().max_height(Dp(320.0)),
+            remember_scroll_state(format!("sender-name-scroll:{}", event.item_id)),
+            Text(sender_name.to_string()).size(th.typography.body_large),
+        ),
+        repose_material::material3::TextButton(
+            Modifier::new(),
+            move || dismiss_dialog.dismiss(),
+            Default::default(),
+            || Text(l10n::text("close")),
+        ),
+        None,
+        repose_material::material3::AlertDialogConfig::default(),
+    );
+    ZStack(Modifier::new()).child((row, dialog))
 }
 
 fn failed_indicator(text: String) -> View {

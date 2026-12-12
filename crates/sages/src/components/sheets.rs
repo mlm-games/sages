@@ -33,11 +33,8 @@ pub fn sync_sheet_request(state: &SheetState, requested: bool, clear: impl FnOnc
 }
 
 pub fn scroll_sheet_content(state: &SheetState, content: View) -> View {
-    let viewport = repose_core::locals::get_window_container_height();
     ScrollArea(
-        Modifier::new()
-            .fill_max_width()
-            .max_height(Dp((viewport - 48.0).max(0.0))),
+        Modifier::new().fill_max_width(),
         remember_scroll_state(state.key("scroll")),
         content,
     )
