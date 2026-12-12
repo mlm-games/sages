@@ -66,7 +66,20 @@ impl RoomListNode {
     fn key(&self) -> u64 {
         match self {
             RoomListNode::Header { key, .. } => stable_u64(&format!("header_{key}")),
-            RoomListNode::Room { entry, .. } => stable_u64(&format!("room_{}", entry.room_id)),
+            RoomListNode::Room {
+                entry,
+                low_priority,
+                ..
+            } => {
+                let section = if *low_priority {
+                    "low"
+                } else if entry.is_favourite {
+                    "fav"
+                } else {
+                    "room"
+                };
+                stable_u64(&format!("{section}_{}", entry.room_id))
+            }
             RoomListNode::Invite { entry, .. } => stable_u64(&format!("invite_{}", entry.room_id)),
         }
     }
