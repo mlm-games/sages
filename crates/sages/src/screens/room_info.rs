@@ -415,7 +415,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             )),
             None,
             None,
-            ListItemConfig::default(),
+            settings_row_config(),
         )]));
     }
 
@@ -524,12 +524,13 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let mode = data.as_ref().and_then(|details| details.mode.as_ref());
     let privacy = store.room_privacy(&room_id);
     let defaults = store.settings.get();
+    let members_count = data
+        .as_ref()
+        .map(|details| details.members.len())
+        .unwrap_or_else(|| profile.member_count as usize);
     let mut room_options = vec![nav_row(
         "members_room",
-        Some(l10n::text_with(
-            "members",
-            &[&profile.member_count.to_string()],
-        )),
+        Some(l10n::text_with("members", &[&members_count.to_string()])),
         Symbols::group,
         {
             let select = select.clone();
@@ -596,7 +597,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 store.update_room_privacy(&room, |privacy| *privacy = Default::default());
             })),
             None,
-            ListItemConfig::default(),
+            settings_row_config(),
         ));
     }
     for (key, icon, route) in [
@@ -633,15 +634,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         items.push(room_section("security_and_access"));
         let mut security = Vec::new();
         if profile.is_encrypted {
-            security.push(ListItem(
-                l10n::text("encryption"),
-                Some(l10n::text("enabled")),
-                None,
-                Some(Icon(Symbols::lock_filled).size(Sp(24.0))),
-                None,
-                None,
-                None,
-                Default::default(),
+            security.push(info_row(
+                "encryption",
+                l10n::text("enabled"),
+                Symbols::lock_filled,
             ));
         } else {
             security.push(ListItem(
@@ -670,7 +666,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     })
                 }),
                 None,
-                Default::default(),
+                settings_row_config(),
             ));
         }
         if can_manage {
@@ -792,7 +788,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 )),
                 None,
                 None,
-                Default::default(),
+                settings_row_config(),
             ));
         }
         items.push(group(security));
@@ -821,7 +817,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             None,
             ListItemConfig {
                 modifier: Modifier::new().fill_max_width(),
-                ..Default::default()
+                ..settings_row_config()
             },
         )];
         let select_permissions = select.clone();
@@ -1703,6 +1699,24 @@ fn load_details(store: &Store, request: &Request<RoomDetails>, room: String, can
     });
 }
 
+fn settings_list_colors() -> ListItemColors {
+    ListItemColors {
+        container_color: theme().surface_container_low,
+        ..Default::default()
+    }
+}
+
+fn settings_row_config() -> ListItemConfig {
+    ListItemConfig {
+        colors: settings_list_colors(),
+        one_line_height: Dp(48.0),
+        two_line_height: Dp(64.0),
+        horizontal_padding: Dp(12.0),
+        trailing_padding: Dp(12.0),
+        ..Default::default()
+    }
+}
+
 fn group(items: Vec<View>) -> View {
     let mut separated = Vec::new();
     for (index, item) in items.into_iter().enumerate() {
@@ -1727,22 +1741,32 @@ fn group(items: Vec<View>) -> View {
             Modifier::new()
                 .fill_max_width()
                 .clip_rounded(theme().shapes.medium)
-                .background(theme().surface_container_low),
+                .background(theme().surface_container_low)
+                .padding_values(PaddingValues {
+                    top: Dp(4.0),
+                    bottom: Dp(4.0),
+                    ..PaddingValues::default()
+                }),
         )
         .with_children(separated),
     )
 }
 
 fn room_section(key: &str) -> View {
-    Text(l10n::text(key))
-        .size(theme().typography.title_small)
-        .color(theme().primary)
-        .modifier(Modifier::new().padding_values(PaddingValues {
+    Row(Modifier::new()
+        .fill_max_width()
+        .justify_content(JustifyContent::CENTER)
+        .padding_values(PaddingValues {
             left: Dp(16.0),
             top: Dp(12.0),
             bottom: Dp(4.0),
             ..PaddingValues::default()
         }))
+    .child(
+        Text(l10n::text(key))
+            .size(theme().typography.title_small)
+            .color(theme().primary),
+    )
 }
 
 fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + 'static) -> View {
@@ -1759,7 +1783,7 @@ fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + '
             supporting_line_height: Some(Sp(16.0)),
             supporting_max_lines: Some(2),
             supporting_ellipsis: true,
-            ..Default::default()
+            ..settings_row_config()
         },
     )
 }
@@ -2308,7 +2332,7 @@ fn info_row(key: &str, value: String, icon: Symbol) -> View {
         ),
         None,
         None,
-        Default::default(),
+        settings_row_config(),
     )
 }
 
@@ -2333,7 +2357,7 @@ fn copy_row(key: &str, value: String, icon: Symbol) -> View {
             supporting_line_height: Some(Sp(16.0)),
             supporting_max_lines: Some(1),
             supporting_ellipsis: true,
-            ..Default::default()
+            ..settings_row_config()
         },
     )
 }
@@ -2342,7 +2366,7 @@ fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
     let colors = ListItemColors {
         headline_color: theme().error,
         leading_icon_color: theme().error,
-        ..Default::default()
+        ..settings_list_colors()
     };
     ListItem(
         l10n::text(key),
@@ -2358,7 +2382,7 @@ fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
         None,
         ListItemConfig {
             colors,
-            ..Default::default()
+            ..settings_row_config()
         },
     )
 }
@@ -2590,7 +2614,7 @@ fn privacy_row(
         ListItemConfig {
             supporting_font_size: Some(theme().typography.body_small),
             supporting_line_height: Some(Sp(16.0)),
-            ..Default::default()
+            ..settings_row_config()
         },
     )
 }

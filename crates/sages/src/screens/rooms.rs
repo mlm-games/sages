@@ -152,11 +152,8 @@ fn group_rooms(
     let sort_unread = settings.sort_by_unread || (unread_only && include_silent);
     let mut favourites: Vec<RoomListEntry> =
         list.iter().filter(|r| r.is_favourite).cloned().collect();
-    let mut low_priority: Vec<RoomListEntry> = list
-        .iter()
-        .filter(|r| !r.is_favourite && r.is_low_priority)
-        .cloned()
-        .collect();
+    let mut low_priority: Vec<RoomListEntry> =
+        list.iter().filter(|r| r.is_low_priority).cloned().collect();
     let mut normal: Vec<RoomListEntry> = list
         .iter()
         .filter(|r| !r.is_favourite && !r.is_low_priority && !r.is_invited)
@@ -362,13 +359,20 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         grouped.has_any
     };
     let invite_count = grouped.invites.len();
-    let selectable_ids: Vec<String> = grouped
-        .favourites
-        .iter()
-        .chain(grouped.normal.iter())
-        .chain(grouped.low_priority.iter())
-        .map(|r| r.room_id.clone())
-        .collect();
+    let selectable_ids: Vec<String> = {
+        let mut ids: Vec<String> = Vec::new();
+        for entry in grouped
+            .favourites
+            .iter()
+            .chain(grouped.normal.iter())
+            .chain(grouped.low_priority.iter())
+        {
+            if !ids.contains(&entry.room_id) {
+                ids.push(entry.room_id.clone());
+            }
+        }
+        ids
+    };
 
     let scroll = remember_with_key("rooms-list", LazyColumnState::new);
     let scroll_visible = scroll.visible_range_signal();

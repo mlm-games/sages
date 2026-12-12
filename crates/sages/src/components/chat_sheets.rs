@@ -22,8 +22,7 @@ pub fn start_chat_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let my_user_id = store.active_user_id();
     let title = Text(l10n::text("start_chat"))
         .size(th.typography.title_large)
-        .font_weight(FontWeight::NORMAL)
-        .modifier(Modifier::new().padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM)));
+        .font_weight(FontWeight::NORMAL);
 
     let new_room_store = store.clone();
     let new_room: Rc<dyn Fn()> = Rc::new(move || {
@@ -86,7 +85,7 @@ pub fn start_chat_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             .padding_values(pad_hv(theme::spacing::LG, theme::spacing::SM)),
     )
     .with_children({
-        let mut children = vec![title];
+        let mut children = vec![title, Box(Modifier::new().height(theme::spacing::MD))];
         children.extend(items);
         children.push(Box(Modifier::new().height(theme::spacing::SM)));
         children

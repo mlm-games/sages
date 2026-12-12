@@ -2724,6 +2724,7 @@ impl Store {
             self.checking_server.set(false);
             return;
         }
+        self.status.set(None);
         let _ = self.commands.send(Command::ProbeHomeserver {
             homeserver,
             generation,

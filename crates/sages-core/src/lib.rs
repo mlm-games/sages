@@ -1964,6 +1964,7 @@ pub(crate) async fn latest_room_event_for(
     use matrix_sdk_ui::timeline::{LatestEventValue, RoomExt as _};
 
     let latest = room.latest_event().await;
+    let me = room.own_user_id().to_string();
 
     match latest {
         LatestEventValue::None => {
@@ -1974,15 +1975,18 @@ pub(crate) async fn latest_room_event_for(
             timestamp,
             sender,
             is_own: _,
-            profile: _,
+            profile,
             content,
-        } => map_latest_event_from_content(content, timestamp, sender),
+        } => map_latest_event_from_content(content, timestamp, sender, &profile, &me),
         LatestEventValue::RemoteInvite {
             timestamp,
             inviter,
-            inviter_profile: _,
+            inviter_profile,
         } => Some(LatestRoomEvent {
             event_id: "".to_owned(),
+            sender_display_name: inviter
+                .as_ref()
+                .and_then(|u| map_sender_profile(u, &inviter_profile).0),
             sender: inviter.map(|u| u.to_string()).unwrap_or_default(),
             body: Some("Invited you to join".to_owned()),
             msgtype: None,
@@ -1997,10 +2001,10 @@ pub(crate) async fn latest_room_event_for(
         LatestEventValue::Local {
             timestamp,
             sender,
-            profile: _,
+            profile,
             content,
             state: _,
-        } => map_latest_event_from_content(content, timestamp, sender),
+        } => map_latest_event_from_content(content, timestamp, sender, &profile, &me),
     }
 }
 
@@ -2008,8 +2012,14 @@ fn map_latest_event_from_content(
     content: matrix_sdk_ui::timeline::TimelineItemContent,
     timestamp: ruma::MilliSecondsSinceUnixEpoch,
     sender: ruma::OwnedUserId,
+    profile: &TimelineDetails<matrix_sdk_ui::timeline::Profile>,
+    me: &str,
 ) -> Option<LatestRoomEvent> {
     use matrix_sdk_ui::timeline::TimelineItemContent;
+
+    let actor_name = profile_display_name(&sender, profile);
+    let actor_is_me = !me.is_empty() && sender.as_str() == me;
+    let sender_display_name = map_sender_profile(&sender, profile).0;
 
     let event_type: String;
     let msgtype: Option<String>;
@@ -2141,7 +2151,7 @@ fn map_latest_event_from_content(
         }
         TimelineItemContent::MembershipChange(ch) => {
             use matrix_sdk_ui::timeline::MembershipChange as MC;
-            let subject = ch.user_id().to_string();
+            let subject = display_name_or_localpart(ch.user_id(), ch.display_name());
             body = Some(match ch.change() {
                 Some(MC::Joined) => format!("{subject} joined the room"),
                 Some(MC::Left) => format!("{subject} left the room"),
@@ -2167,8 +2177,16 @@ fn map_latest_event_from_content(
         TimelineItemContent::ProfileChange(_) => {
             return None;
         }
-        TimelineItemContent::OtherState(_) => {
-            return None;
+        TimelineItemContent::OtherState(state) => {
+            let text = render_other_state_text(&actor_name, actor_is_me, state.content());
+            if text.is_empty() {
+                return None;
+            }
+            body = Some(text);
+            msgtype = None;
+            event_type = state.content().event_type().to_string();
+            is_redacted = false;
+            is_encrypted = false;
         }
         TimelineItemContent::FailedToParseMessageLike { .. } => {
             return None;
@@ -2185,6 +2203,7 @@ fn map_latest_event_from_content(
     Some(LatestRoomEvent {
         event_id: "".to_owned(),
         sender: sender.to_string(),
+        sender_display_name,
         body,
         msgtype,
         event_type,
@@ -2228,6 +2247,7 @@ fn try_map_timeline_event(
     let ts: u64 = ev.timestamp().0.into();
     let event_id = ev.event_id().map(|e| e.to_string()).unwrap_or_default();
     let sender = ev.sender().to_string();
+    let sender_display_name = map_sender_profile(ev.sender(), ev.sender_profile()).0;
 
     let mut msgtype: Option<String> = None;
     let mut event_type = "m.room.message".to_owned();
@@ -2309,7 +2329,7 @@ fn try_map_timeline_event(
         }
         TimelineItemContent::MembershipChange(ch) => {
             use matrix_sdk_ui::timeline::MembershipChange as MC;
-            let subject = ch.user_id().to_string();
+            let subject = display_name_or_localpart(ch.user_id(), ch.display_name());
             body = Some(match ch.change() {
                 Some(MC::Joined) => format!("{subject} joined the room"),
                 Some(MC::Left) => format!("{subject} left the room"),
@@ -2335,8 +2355,20 @@ fn try_map_timeline_event(
         TimelineItemContent::ProfileChange(_) => {
             return None;
         }
-        TimelineItemContent::OtherState(_) => {
-            return None;
+        TimelineItemContent::OtherState(state) => {
+            let text = render_other_state_text(
+                &profile_display_name(ev.sender(), ev.sender_profile()),
+                false,
+                state.content(),
+            );
+            if text.is_empty() {
+                return None;
+            }
+            body = Some(text);
+            msgtype = None;
+            event_type = state.content().event_type().to_string();
+            is_redacted = false;
+            is_encrypted = false;
         }
         TimelineItemContent::FailedToParseMessageLike { .. } => {
             return None;
@@ -2349,6 +2381,7 @@ fn try_map_timeline_event(
     Some(LatestRoomEvent {
         event_id,
         sender,
+        sender_display_name,
         body,
         msgtype,
         event_type,
@@ -2455,10 +2488,7 @@ fn strip_reply_fallback(body: &str) -> String {
     }
 }
 
-fn display_name_or_localpart(
-    user_id: &ruma::UserId,
-    display_name: Option<String>,
-) -> String {
+fn display_name_or_localpart(user_id: &ruma::UserId, display_name: Option<String>) -> String {
     display_name
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| user_id.localpart().to_string())
@@ -2601,24 +2631,24 @@ fn render_profile_change(
         pc.user_id().localpart().to_string()
     };
     let subject_is_me = pc.user_id().as_str() == me;
-    let name_ref = if subject_is_me { "You" } else { subject.as_str() };
+    let name_ref = if subject_is_me {
+        "You"
+    } else {
+        subject.as_str()
+    };
     let possessive = if subject_is_me { "your" } else { "their" };
 
     let mut parts: Vec<String> = Vec::new();
 
     if let Some(ch) = pc.displayname_change() {
         match (&ch.old, &ch.new) {
-            (None, Some(new)) => {
-                parts.push(format!("{name_ref} set {possessive} display name to \"{new}\""))
-            }
-            (Some(old), Some(new)) if old != new => {
-                parts.push(format!(
-                    "{name_ref} changed {possessive} display name from \"{old}\" to \"{new}\""
-                ))
-            }
-            (Some(_), None) => {
-                parts.push(format!("{name_ref} removed {possessive} display name"))
-            }
+            (None, Some(new)) => parts.push(format!(
+                "{name_ref} set {possessive} display name to \"{new}\""
+            )),
+            (Some(old), Some(new)) if old != new => parts.push(format!(
+                "{name_ref} changed {possessive} display name from \"{old}\" to \"{new}\""
+            )),
+            (Some(_), None) => parts.push(format!("{name_ref} removed {possessive} display name")),
             _ => {}
         }
     }
@@ -2689,7 +2719,11 @@ fn render_power_level_change(
 ) -> String {
     use matrix_sdk::ruma::events::StateEventContentChange;
 
-    let StateEventContentChange::Original { content, prev_content } = change else {
+    let StateEventContentChange::Original {
+        content,
+        prev_content,
+    } = change
+    else {
         return format!("{actor} changed power levels");
     };
     let Some(prev) = prev_content.as_ref() else {
@@ -2702,7 +2736,11 @@ fn render_power_level_change(
     user_ids.sort();
     user_ids.dedup();
     for user_id in user_ids {
-        let old = prev.users.get(user_id).copied().unwrap_or(prev.users_default);
+        let old = prev
+            .users
+            .get(user_id)
+            .copied()
+            .unwrap_or(prev.users_default);
         let new = content
             .users
             .get(user_id)
@@ -2731,14 +2769,16 @@ fn render_power_level_change(
             .copied()
             .unwrap_or(content.events_default);
         if old != new {
-            changes.push(format!(
-                "the {event_type} power level from {old} to {new}"
-            ));
+            changes.push(format!("the {event_type} power level from {old} to {new}"));
         }
     }
 
     let scalars: [(&str, ruma::Int, ruma::Int); 7] = [
-        ("default power level", prev.users_default, content.users_default),
+        (
+            "default power level",
+            prev.users_default,
+            content.users_default,
+        ),
         (
             "default message power level",
             prev.events_default,
@@ -2772,14 +2812,22 @@ fn render_other_state(
     s: &matrix_sdk_ui::timeline::OtherState,
     me: &str,
 ) -> String {
-    use matrix_sdk::ruma::events::room::guest_access::GuestAccess;
-    use matrix_sdk::ruma::events::StateEventContentChange;
-    use matrix_sdk_ui::timeline::AnyOtherStateEventContentChange as A;
-
     let actor = sender_display_name(ev);
     let actor_is_me = !me.is_empty() && ev.sender().as_str() == me;
-    let actor_ref = if actor_is_me { "You" } else { actor.as_str() };
-    let ty = s.content().event_type().to_string();
+    render_other_state_text(&actor, actor_is_me, s.content())
+}
+
+fn render_other_state_text(
+    actor: &str,
+    actor_is_me: bool,
+    content: &matrix_sdk_ui::timeline::AnyOtherStateEventContentChange,
+) -> String {
+    use matrix_sdk::ruma::events::StateEventContentChange;
+    use matrix_sdk::ruma::events::room::guest_access::GuestAccess;
+    use matrix_sdk_ui::timeline::AnyOtherStateEventContentChange as A;
+
+    let actor_ref = if actor_is_me { "You" } else { actor };
+    let ty = content.event_type().to_string();
 
     // Drop MatrixRTC membership state spam
     if ty == "org.matrix.msc3401.call.member" || ty == "m.call.member" || ty == "m.rtc.member" {
@@ -2791,10 +2839,13 @@ fn render_other_state(
         return String::new();
     }
 
-    match s.content() {
+    match content {
         A::RoomName(c) => {
             let (new_name, old_name) = match c {
-                StateEventContentChange::Original { content, prev_content } => (
+                StateEventContentChange::Original {
+                    content,
+                    prev_content,
+                } => (
                     content.name.clone(),
                     prev_content.as_ref().and_then(|prev| prev.name.clone()),
                 ),
@@ -2814,7 +2865,10 @@ fn render_other_state(
         }
         A::RoomTopic(c) => {
             let (new_topic, old_topic) = match c {
-                StateEventContentChange::Original { content, prev_content } => (
+                StateEventContentChange::Original {
+                    content,
+                    prev_content,
+                } => (
                     content.topic.clone(),
                     prev_content.as_ref().and_then(|prev| prev.topic.clone()),
                 ),
@@ -2894,9 +2948,7 @@ fn render_other_state(
         }
         A::RoomThirdPartyInvite(c) => {
             let display_name = match c {
-                StateEventContentChange::Original { content, .. } => {
-                    content.display_name.clone()
-                }
+                StateEventContentChange::Original { content, .. } => content.display_name.clone(),
                 _ => String::new(),
             };
             if display_name.is_empty() {
@@ -2907,7 +2959,10 @@ fn render_other_state(
         }
         A::RoomPinnedEvents(c) => {
             let (new_pinned, old_pinned) = match c {
-                StateEventContentChange::Original { content, prev_content } => (
+                StateEventContentChange::Original {
+                    content,
+                    prev_content,
+                } => (
                     content.pinned.clone(),
                     prev_content
                         .as_ref()
@@ -2928,7 +2983,10 @@ fn render_other_state(
         A::RoomPowerLevels(c) => render_power_level_change(actor_ref, c),
         A::RoomCanonicalAlias(c) => {
             let (new_alias, old_alias) = match c {
-                StateEventContentChange::Original { content, prev_content } => (
+                StateEventContentChange::Original {
+                    content,
+                    prev_content,
+                } => (
                     content.alias.clone(),
                     prev_content.as_ref().and_then(|prev| prev.alias.clone()),
                 ),
@@ -4146,9 +4204,7 @@ async fn probe_get_json(
             resp.status()
         )));
     }
-    resp.json()
-        .await
-        .map_err(|e| FfiError::Msg(e.to_string()))
+    resp.json().await.map_err(|e| FfiError::Msg(e.to_string()))
 }
 
 #[cfg(target_family = "wasm")]
@@ -4167,20 +4223,14 @@ async fn probe_supports_qr_login(client: &reqwest::Client, homeserver: &str) -> 
 }
 
 #[cfg(target_family = "wasm")]
-async fn probe_supports_oauth(
-    client: &reqwest::Client,
-    homeserver: &str,
-    entered: &str,
-) -> bool {
+async fn probe_supports_oauth(client: &reqwest::Client, homeserver: &str, entered: &str) -> bool {
     let mut urls = vec![
         format!("{homeserver}/_matrix/client/v1/auth_metadata"),
         format!("{homeserver}/_matrix/client/unstable/org.matrix.msc2965/auth_metadata"),
         format!("{homeserver}/.well-known/openid-configuration"),
     ];
     if entered != homeserver {
-        urls.push(format!(
-            "{entered}/_matrix/client/v1/auth_metadata"
-        ));
+        urls.push(format!("{entered}/_matrix/client/v1/auth_metadata"));
         urls.push(format!("{entered}/.well-known/openid-configuration"));
     }
     for url in urls {
@@ -4230,14 +4280,18 @@ pub async fn probe_homeserver(
         }
     };
 
-    let supports_qr_login =
-        match core.sdk.oauth().msc_4388_rendezvous_server_supported().await {
-            Ok(supported) => supported,
-            Err(e) => {
-                warn!("rendezvous discovery failed, treating as unsupported: {e:?}");
-                false
-            }
-        };
+    let supports_qr_login = match core
+        .sdk
+        .oauth()
+        .msc_4388_rendezvous_server_supported()
+        .await
+    {
+        Ok(supported) => supported,
+        Err(e) => {
+            warn!("rendezvous discovery failed, treating as unsupported: {e:?}");
+            false
+        }
+    };
 
     let homeserver = core.sdk.homeserver().to_string();
     Ok(HomeserverLoginDetails {

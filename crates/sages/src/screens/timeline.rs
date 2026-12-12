@@ -1478,7 +1478,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         };
         let (mine, prev, next, day, unread) = grouping[index];
         let mut nodes = Vec::new();
-        if day {
+        let bubble_like = !is_system_like(&m)
+            && !matches!(m.event_type, EventType::Location | EventType::LiveLocation);
+        if day && bubble_like {
             let epoch = m.timestamp_ms;
             let date = date_for_rows.clone();
             nodes.push(day_divider(

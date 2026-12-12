@@ -168,8 +168,9 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     let sso_available = details.as_ref().is_some_and(|d| d.supports_sso);
     let password_available = details.as_ref().is_some_and(|d| d.supports_password);
     let server_known = details.is_some();
+    let on_web = cfg!(target_family = "wasm");
     let qr_available =
-        oauth_available && details.as_ref().is_some_and(|d| d.supports_qr_login);
+        oauth_available && details.as_ref().is_some_and(|d| d.supports_qr_login) && !on_web;
     let primary = primary_auth(oauth_available, sso_available);
 
     let can_submit_password = !busy
@@ -674,7 +675,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         card_children.push(qr);
     }
     card_children.push(AnimatedVisibility(
-        sso_available || sso_in_progress,
+        !on_web && (sso_available || sso_in_progress),
         sso_button.unwrap_or_else(|| Box(Modifier::new())),
         AnimatedVisibilityConfig {
             key: "login:sso".into(),
@@ -726,7 +727,10 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     let top_dp = Px(insets.top).to_dp();
     let bottom_dp = Px(insets.bottom).to_dp();
     let ime_extra_dp = Px((insets.ime_bottom - insets.bottom).max(0.0)).to_dp();
-    let viewport_h = (repose_core::locals::get_window_container_height() - top_dp.0 - bottom_dp.0 - ime_extra_dp.0)
+    let viewport_h = (repose_core::locals::get_window_container_height()
+        - top_dp.0
+        - bottom_dp.0
+        - ime_extra_dp.0)
         .max(0.0);
     let scroll_state = remember_scroll_state("login_scroll");
     let layout = ScrollArea(

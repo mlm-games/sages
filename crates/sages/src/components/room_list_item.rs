@@ -97,7 +97,25 @@ pub fn determine_message_type(entry: &RoomListEntry) -> LastMessageKind {
     match event_type {
         "m.poll.start" => LastMessageKind::Poll,
         "m.call.invite" | "m.rtc.notification" | "m.call.notify" => LastMessageKind::Call,
-        "m.room.member" => LastMessageKind::Membership,
+        "m.room.member"
+        | "m.room.create"
+        | "m.room.name"
+        | "m.room.topic"
+        | "m.room.avatar"
+        | "m.room.canonical_alias"
+        | "m.room.encryption"
+        | "m.room.guest_access"
+        | "m.room.history_visibility"
+        | "m.room.join_rules"
+        | "m.room.power_levels"
+        | "m.room.server_acl"
+        | "m.room.third_party_invite"
+        | "m.room.pinned_events"
+        | "m.space.child"
+        | "m.space.parent"
+        | "m.policy.rule.room"
+        | "m.policy.rule.server"
+        | "m.policy.rule.user" => LastMessageKind::Membership,
         _ => {
             if latest.is_encrypted && latest.body.is_none() {
                 LastMessageKind::Encrypted
@@ -118,7 +136,12 @@ pub fn latest_preview(entry: &RoomListEntry) -> RoomPreview {
     let sender = entry
         .latest_event
         .as_ref()
-        .map(|e| e.sender.clone())
+        .map(|e| {
+            e.sender_display_name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| e.sender.clone())
+        })
         .filter(|_| !entry.is_dm);
     let prefix = sender
         .map(|s| format!("{}: ", format_sender_name(&s)))
@@ -127,10 +150,15 @@ pub fn latest_preview(entry: &RoomListEntry) -> RoomPreview {
         if kind == LastMessageKind::Call {
             return e.body.clone();
         }
-        e.body
-            .as_deref()
-            .filter(|b| !b.starts_with("mxc://"))
-            .map(str::to_string)
+        e.body.as_deref().and_then(|b| {
+            if b.starts_with("mxc://") {
+                None
+            } else if e.msgtype.as_deref() == Some("m.emote") {
+                Some(format!("* {b}"))
+            } else {
+                Some(b.to_string())
+            }
+        })
     });
     let with_prefix = |body: String| -> String { format!("{prefix}{body}") };
     let trim = |v: String| -> String {
