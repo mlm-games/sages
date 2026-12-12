@@ -3755,6 +3755,8 @@ async fn login_oauth_web(core: &CoreClient) -> Result<(), sages_core::FfiError> 
             return Err(error);
         }
     };
+    #[cfg(target_family = "wasm")]
+    crate::platform::clear_oauth_callback();
     let callback = crate::platform::oauth_popup_wait(&auth_url, &origin)
         .await
         .map_err(sages_core::FfiError::Msg)?;

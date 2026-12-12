@@ -54,6 +54,9 @@ pub fn desktop_main() {
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
 pub fn wasm_start() -> Result<(), wasm_bindgen::JsValue> {
+    if platform::publish_oauth_callback_if_present() {
+        return Ok(());
+    }
     let store = initialize();
     repose_platform::web::run_web_app(
         move |_sched, rc| app::root_view(store.clone(), rc),

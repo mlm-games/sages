@@ -149,16 +149,76 @@ fn oauth_callback_href(href: &str) -> bool {
 }
 
 #[cfg(target_family = "wasm")]
+const OAUTH_CALLBACK_KEY: &str = "sages:oauth-callback";
+
+#[cfg(target_family = "wasm")]
+fn oauth_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+#[cfg(target_family = "wasm")]
+pub fn clear_oauth_callback() {
+    if let Some(storage) = oauth_storage() {
+        let _ = storage.remove_item(OAUTH_CALLBACK_KEY);
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn take_oauth_callback() -> Option<String> {
+    let storage = oauth_storage()?;
+    let value = storage.get_item(OAUTH_CALLBACK_KEY).ok().flatten()?;
+    let _ = storage.remove_item(OAUTH_CALLBACK_KEY);
+    Some(value)
+}
+
+#[cfg(target_family = "wasm")]
+pub fn publish_oauth_callback_if_present() -> bool {
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let href = window.location().href().unwrap_or_default();
+    if !oauth_callback_href(&href) {
+        return false;
+    }
+    if let Some(storage) = oauth_storage() {
+        let _ = storage.set_item(OAUTH_CALLBACK_KEY, &href);
+    }
+    let clean = href.split('?').next().unwrap_or(&href);
+    if let Ok(history) = window.history() {
+        let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(clean));
+    }
+    let has_opener = window
+        .opener()
+        .ok()
+        .is_some_and(|opener| !opener.is_undefined() && !opener.is_null());
+    if has_opener {
+        let _ = window.close();
+        return true;
+    }
+    false
+}
+
+#[cfg(target_family = "wasm")]
 pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String, String> {
     let popup = OAUTH_POPUP
         .with(|stored| stored.borrow_mut().take())
         .ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
     popup.location().set_href(url);
+    let mut closed_polls = 0u32;
     loop {
         matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
-        if popup.closed().unwrap_or(false) {
-            return Err("OAuth popup closed or blocked".to_string());
+        if let Some(callback) = take_oauth_callback() {
+            let _ = popup.close();
+            return Ok(callback);
         }
+        if popup.closed().unwrap_or(false) {
+            closed_polls += 1;
+            if closed_polls > 900 {
+                return Err("OAuth popup closed or blocked".to_string());
+            }
+            continue;
+        }
+        closed_polls = 0;
         let location = popup.location();
         if location
             .origin()

@@ -219,6 +219,8 @@ web-sys = { version = "0.3", features = [
   "FileList",
   "File",
   "Location",
+  "Storage",
+  "History",
   "EventTarget",
   "Gamepad",
   "GamepadButton",
