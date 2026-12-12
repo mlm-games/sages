@@ -359,7 +359,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -370,7 +370,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2536,7 +2536,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2885,7 +2885,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3774,7 +3774,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.62.2",
+ "windows 0.56.0",
 ]
 
 [[package]]
@@ -4275,7 +4275,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.56.0",
 ]
 
 [[package]]
@@ -7134,7 +7134,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -7857,7 +7857,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.45.0",
 ]
 
 [[package]]
@@ -8587,7 +8587,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -8965,9 +8965,9 @@ dependencies = [
 
 [[package]]
 name = "repose-app"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "04acb79e335b761c32764ac555bad0bec130407abe3e121267eeacc98d9788f0"
+checksum = "1461d563d5eee881cf176598b036fb9c4e53f8d6e3fb6b05106925976d358dca"
 dependencies = [
  "log",
  "repose-core",
@@ -8978,9 +8978,9 @@ dependencies = [
 
 [[package]]
 name = "repose-canvas"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2942da428b2a50385c86d9aaf1a93d15704e3bea724ffd455e9f1c84cda1c19c"
+checksum = "c375616ebc8ea714bf3b47e63f1ebd81c9a480cac78ea09cb944598f7400d05d"
 dependencies = [
  "lyon_path",
  "lyon_tessellation",
@@ -8990,9 +8990,9 @@ dependencies = [
 
 [[package]]
 name = "repose-core"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0213740aea640b6c3ba44dbfac45df747bc4f909c1c0ad82d6c5195a1d127c31"
+checksum = "201cd6ec7e2d63e09582c3206c44c82856ba14d227a0ffca96b699dace663f4d"
 dependencies = [
  "accesskit",
  "log",
@@ -9005,9 +9005,9 @@ dependencies = [
 
 [[package]]
 name = "repose-devtools"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67f9b85aad06531c47ce83bedd09a175e225f14c030c2349025cf9d4d857bb8a"
+checksum = "b5d3b7e2d28ff86a3acbc2357551a8da0a179eea9e328a9dc02ac2f4be3521a7"
 dependencies = [
  "repose-core",
  "web-time",
@@ -9016,9 +9016,9 @@ dependencies = [
 
 [[package]]
 name = "repose-macros"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "441039183c55b2432c3f1213b737b012ee40ba6af66a21cca7eb104e9e92281b"
+checksum = "a2bcb6ed64f4a630cc95ad9521ca078aa573a1ee7fb5844c5dd7708a9fb1afad"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9027,9 +9027,9 @@ dependencies = [
 
 [[package]]
 name = "repose-material"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d98292d8a87c8e60aa7a3756631d1c9bcfe2a366a3827303a4a8b1769e1f8dd5"
+checksum = "dcc11ca7d4440d8b1b02d485a6fa9bdc7ab971e23b0b2a8aef42d259af46e636"
 dependencies = [
  "repose-canvas",
  "repose-core",
@@ -9041,9 +9041,9 @@ dependencies = [
 
 [[package]]
 name = "repose-navigation"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "57d92effae676ed8112340553f63a5de65ba9c0d1a4b3c673748878c6f26ea34"
+checksum = "d1222a98039ccb58f7cfa8f32410ea767c3ed4a421d62baa21780d34d2c968bb"
 dependencies = [
  "log",
  "repose-core",
@@ -9054,9 +9054,9 @@ dependencies = [
 
 [[package]]
 name = "repose-platform"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "319e29347480c84d0fe270c1c6ae6383c36780691a6c9c3180a49b92938e06b6"
+checksum = "bbe25c0f6175eff8fd72883d3316dc719f7cc119127393eef515d1d50048be51"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -9090,9 +9090,9 @@ dependencies = [
 
 [[package]]
 name = "repose-render-wgpu"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3ac32d17a9063339d2af47381e03a5934f90db98e9f3056b68d8854ceefc528"
+checksum = "2c2b47af47ba16cfb6c75370ec3b1052b789b723f91ee4f5259acbd0790d27fd"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -9112,9 +9112,9 @@ dependencies = [
 
 [[package]]
 name = "repose-text"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d7429b7b83c9fe9236db986c5b20f2fc29b6c3a4beb590e1fd4315a0dc00fc22"
+checksum = "f0df1cced3bb54877ef2556624d84753f273fabd51f3be01c5911b8d9d3c5a0d"
 dependencies = [
  "font-awl",
  "js-sys",
@@ -9132,9 +9132,9 @@ dependencies = [
 
 [[package]]
 name = "repose-tree"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bce6913a76313d460ecf86b570682353164566fd0e18d780d4d660be7025c62f"
+checksum = "b14d944798b5baf2ec2788fb6b5ca0de107d5fabed7826d7685634a52d139905"
 dependencies = [
  "log",
  "rapidhash",
@@ -9147,9 +9147,9 @@ dependencies = [
 
 [[package]]
 name = "repose-ui"
-version = "0.39.46"
+version = "0.39.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d4b6eac525552ef2ea52a9bc128e363efff7d430ce6e7ca365843d02276d1e9"
+checksum = "bd8f2ec075734d05a045640bbc438d82e7dbd670bed86f00feef3d273e33b221"
 dependencies = [
  "log",
  "repose-core",
@@ -9788,7 +9788,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -9856,7 +9856,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -10708,7 +10708,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -11272,7 +11272,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -11290,7 +11290,7 @@ version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8c27177b12a6399ffc08b98f76f7c9a1f4fe9fc967c784c5a071fa8d93cf7e1"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -11873,7 +11873,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -12872,7 +12872,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -13912,7 +13912,7 @@ dependencies = [
  "memchr",
  "nix 0.32.0",
  "typed-path 0.13.0",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "zeroize",
 ]
 
