@@ -211,7 +211,10 @@ pub fn init_tracing() {
 
     #[cfg(target_family = "wasm")]
     {
-        tracing_wasm::set_as_global_default();
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| {
+            tracing_wasm::set_as_global_default();
+        });
     }
 }
 

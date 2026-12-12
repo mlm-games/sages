@@ -2736,6 +2736,13 @@ impl Store {
         if self.busy.get() || homeserver.is_empty() {
             return;
         }
+        #[cfg(target_family = "wasm")]
+        if matches!(method, BrowserLogin::OAuth)
+            && let Err(error) = crate::platform::open_oauth_popup_blank()
+        {
+            self.status.set(Some(error));
+            return;
+        }
         self.busy.set(true);
         self.status.set(None);
         self.sso_in_progress
@@ -2762,6 +2769,8 @@ impl Store {
     }
 
     pub fn cancel_browser_login(&self) {
+        #[cfg(target_family = "wasm")]
+        crate::platform::close_oauth_popup();
         self.browser_login_generation.fetch_add(1, Ordering::SeqCst);
         if self.browser_login_cancel.take().is_some() {
             log::debug!("cleared pending browser login");
@@ -3739,8 +3748,14 @@ async fn login_oauth_web(core: &CoreClient) -> Result<(), sages_core::FfiError> 
         crate::platform::current_page_url().map_err(sages_core::FfiError::Msg)?;
     let redirect_url =
         url::Url::parse(&redirect).map_err(|error| sages_core::FfiError::Msg(error.to_string()))?;
-    let (auth_url, _state) = sages_core::oauth_browser_url(core, redirect_url).await?;
-    let callback = crate::platform::open_oauth_popup(&auth_url, &origin)
+    let (auth_url, _state) = match sages_core::oauth_browser_url(core, redirect_url).await {
+        Ok(pair) => pair,
+        Err(error) => {
+            crate::platform::close_oauth_popup();
+            return Err(error);
+        }
+    };
+    let callback = crate::platform::oauth_popup_wait(&auth_url, &origin)
         .await
         .map_err(sages_core::FfiError::Msg)?;
     let callback_url =
