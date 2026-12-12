@@ -1240,7 +1240,6 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     };
     let field = OutlinedTextFieldState(
         Modifier::new()
-            .max_height(Dp((32.0 + lines.max(1) as f32 * 24.0).max(56.0)))
             .focus_requester(focus.as_ref().clone())
             .weight(1.0)
             .min_width(Dp::ZERO)
@@ -1256,6 +1255,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         OutlinedTextFieldConfig {
             placeholder: Some(l10n::text(placeholder)),
             single_line: false,
+            max_lines: lines.max(1) as usize,
             center_content_vertically: true,
             shape_radius: Some(Dp(24.0)),
             focus_tracker: Some(focused),
