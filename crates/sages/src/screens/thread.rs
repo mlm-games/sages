@@ -299,7 +299,9 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         thread
     };
     let actions = remember_with_key("thread:actions", || SheetState::new(Dp(320.0)));
-    let receipts = remember_with_key("thread:receipts", || SheetState::new(Dp(320.0)));
+    let receipts = remember_with_key("thread:receipts", || {
+        SheetState::new(Dp(320.0)).with_partial_expansion()
+    });
     let report = remember_with_key("thread:report", DialogState::new);
     sync_sheet_request(&actions, store.message_actions.get().is_some(), || {
         store.message_actions.set(None)
@@ -307,7 +309,9 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     sync_sheet_request(&receipts, store.read_receipts.get().is_some(), || {
         store.read_receipts.set(None)
     });
-    let stickers = remember_with_key("thread:stickers", || SheetState::new(Dp(360.0)));
+    let stickers = remember_with_key("thread:stickers", || {
+        SheetState::new(Dp(360.0)).with_partial_expansion()
+    });
     sync_sheet_request(&stickers, store.sticker_picker_open.get(), || {
         store.sticker_picker_open.set(false)
     });

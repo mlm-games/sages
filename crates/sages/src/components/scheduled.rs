@@ -781,7 +781,7 @@ pub fn composer_controls(
     available: bool,
 ) -> (Rc<dyn Fn()>, Option<View>, View) {
     let sheet = remember_with_key(format!("schedule:composer:{room}"), || {
-        SheetState::new(Dp(460.0))
+        SheetState::new(Dp(460.0)).with_partial_expansion()
     });
     let capability = remember_with_key(format!("schedule:capability:{room}"), Request::<bool>::new);
     let _ = capability_sheet_result(&capability, &sheet, available);
@@ -916,7 +916,7 @@ pub fn timeline_section(store: &Rc<Store>, room: &str) -> (Option<View>, View) {
         signal(None::<Entry>)
     });
     let reschedule = remember_with_key(format!("schedule:reschedule:{room}"), || {
-        SheetState::new(Dp(460.0))
+        SheetState::new(Dp(460.0)).with_partial_expansion()
     });
     let overlay = if let Some(entry) = selected.get() {
         let (store, room) = (store.clone(), room.to_owned());

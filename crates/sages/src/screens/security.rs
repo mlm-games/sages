@@ -96,6 +96,12 @@ fn action_card(
     )
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum SecuritySheet {
+    Setup { change: bool },
+    EnterKey,
+}
+
 fn key_storage_enabled(state: BackupState, exists_on_server: bool) -> bool {
     match state {
         BackupState::Unknown => exists_on_server,
@@ -334,8 +340,39 @@ fn devices_tab(
             Err(e) => crate::app::show_snackbar(e),
         }
     }
-    let enter_state = remember_with_key("security:enter-key-dialog", DialogState::new);
     let enter_key = remember_with_key("security:enter-key-field", || signal(String::new()));
+    let security_sheet = remember_with_key("security:recovery-sheet-state", || {
+        SheetState::new(Dp(480.0))
+    });
+    let active_sheet = remember_with_key("security:active-sheet", || signal(None::<SecuritySheet>));
+    let enter_error = remember_with_key("security:enter-key-error", || signal(None::<String>));
+    let enter_req = remember_with_key("security:enter-key-request", Request::<bool>::new);
+    crate::components::sheets::sync_sheet_request(&security_sheet, active_sheet.get().is_some(), {
+        let active_sheet = active_sheet.clone();
+        let key_text = recovery_key_text.clone();
+        move || {
+            active_sheet.set(None);
+            key_text.set(String::new());
+        }
+    });
+    if let Some(result) = enter_req.take() {
+        match result {
+            Ok(ok) if *ok => {
+                enter_error.set(None);
+                active_sheet.set(None);
+                crate::app::show_snackbar(l10n::text("recovery_successful"));
+                rec_loaded.set(false);
+                backup_loaded.set(false);
+                rec_req.start(s, |c| async move { Ok(c.recovery_state()) });
+                backup_req.start(s, |c| async move {
+                    let state = c.backup_state();
+                    let exists = c.backup_exists_on_server(true).await;
+                    Ok((state, exists))
+                });
+            }
+            _ => enter_error.set(Some(l10n::text("recovery_failed"))),
+        }
+    }
 
     let mut items = vec![
         Text(l10n::text("encryption"))
@@ -385,11 +422,9 @@ fn devices_tab(
             Symbols::key,
         ),
     };
-    let key_store = s.clone();
     let reset = matches!(rec, RecoveryState::Enabled);
     let incomplete = matches!(rec, RecoveryState::Incomplete);
-    let enter_show = enter_state.clone();
-    let start_recovery = recovery_key.clone();
+    let open_sheet = active_sheet.clone();
     items.push(
         Row(Modifier::new()
             .fill_max_width()
@@ -410,23 +445,9 @@ fn devices_tab(
                 key_storage == Some(true),
                 move || {
                     if incomplete {
-                        enter_show.show();
-                        return;
-                    }
-                    if start_recovery.pending() || encrypted_rooms.pending() {
-                        return;
-                    }
-                    if reset {
-                        encrypted_rooms.start(&key_store, |core| async move {
-                            core.sdk
-                                .has_encrypted_rooms(std::time::Duration::from_secs(10))
-                                .await
-                                .map_err(|error| sages_core::FfiError::Msg(error.to_string()))
-                        });
+                        open_sheet.set(Some(SecuritySheet::EnterKey));
                     } else {
-                        start_recovery.start(&key_store, |core| async move {
-                            core.recovery_key(false).await
-                        });
+                        open_sheet.set(Some(SecuritySheet::Setup { change: reset }));
                     }
                 },
             ),
@@ -700,178 +721,297 @@ fn devices_tab(
             r.start(&st, |c| async move { c.devices().await });
         }));
     }
-    let key_state = remember_with_key("security:recovery-key-dialog", DialogState::new);
-    let key_value = recovery_key_text.get();
-    if !key_value.is_empty() {
-        key_state.show();
-    } else {
-        key_state.dismiss();
-    }
-    let copy = key_value.clone();
-    let key_dialog = AlertDialog(
-        key_state.clone(),
-        Column(Modifier::new().align_items(AlignItems::CENTER)).child((
-            Icon(Symbols::key).size(Sp(48.0)).color(theme().primary),
-            Box(Modifier::new().height(Dp(16.0))),
-            Text(l10n::text("recovery_key_created"))
-                .size(theme().typography.title_large)
-                .font_weight(FontWeight::SEMI_BOLD)
-                .text_align(TextAlign::Center),
-        )),
-        Column(Modifier::new().fill_max_width().gap(Dp(16.0))).child((
-            Text(l10n::text("save_recovery_key_warning"))
-                .size(theme().typography.body_medium)
-                .color(theme().on_surface_variant)
-                .text_align(TextAlign::Center),
-            Box(Modifier::new()
-                .fill_max_width()
-                .clip_rounded(Dp(12.0))
-                .background(theme().surface_container_highest)
-                .padding(Dp(16.0))
-                .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER))
-            .child(
-                Text(
-                    copy.chars()
-                        .collect::<Vec<_>>()
-                        .chunks(4)
-                        .map(|chunk| chunk.iter().collect::<String>())
-                        .collect::<Vec<_>>()
-                        .join(" "),
-                )
-                .size(theme().typography.body_large)
-                .font_family("monospace")
-                .text_align(TextAlign::Center)
-                .selectable(|_| {}),
-            ),
-            super::layout::button_with_icon(
-                if recovery_copied.get() {
-                    l10n::text("copied")
-                } else {
-                    l10n::text("copy")
-                },
-                if recovery_copied.get() {
-                    Symbols::check
-                } else {
-                    Symbols::content_copy
-                },
-                true,
-                {
-                    let key = key_value.clone();
-                    let copied = recovery_copied.clone();
-                    move || {
-                        if crate::platform::clipboard_write(&key).is_ok() {
-                            copied.set(true);
-                        }
-                    }
-                },
-            ),
-        )),
-        Button(
-            Modifier::new().fill_max_width(),
-            {
-                let state = key_state.clone();
-                move || state.dismiss()
-            },
-            ButtonConfig::default(),
-            || Text(l10n::text("i_have_saved_my_key")),
-        ),
-        None,
-        AlertDialogConfig {
-            modifier: Modifier::new().fill_max_width(),
-            container_color: theme().surface,
-            ..Default::default()
-        },
-    );
     let enter_focus = remember_with_key(
         "security:enter-key-focus",
         repose_core::runtime::FocusRequester::new,
     );
     repose_core::timer::scoped_delay(std::time::Duration::from_millis(300), {
         let focus = enter_focus.clone();
-        move || focus.request_focus()
+        let active = active_sheet.clone();
+        move || {
+            if matches!(active.get(), Some(SecuritySheet::EnterKey)) {
+                focus.request_focus()
+            }
+        }
     });
-    let enter_value = enter_key.get();
-    let enter_confirm = {
-        let st = s.clone();
-        let key = enter_value.clone();
-        let state = enter_state.clone();
-        button(l10n::text("recover"), !key.trim().is_empty(), move || {
-            let st = st.clone();
-            let key = key.clone();
-            let state = state.clone();
-            let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                crate::store::spawn_detached(async move {
-                    if let Some(c) = c {
-                        let _ = c.recover_with_key(key).await;
+    let generated_key = recovery_key_text.get();
+    let key_working = recovery_key.pending();
+    let sheet_th = theme();
+    let mut sheet_children: Vec<View> =
+        vec![Icon(Symbols::key).size(Sp(48.0)).color(sheet_th.primary)];
+    match active_sheet.get() {
+        Some(SecuritySheet::EnterKey) => {
+            sheet_children.push(
+                Text(l10n::text("recovery_key_prompt_title"))
+                    .size(sheet_th.typography.title_large)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .text_align(TextAlign::Center),
+            );
+            sheet_children.push(
+                Text(l10n::text("recovery_key_prompt_body"))
+                    .size(sheet_th.typography.body_medium)
+                    .color(sheet_th.on_surface_variant)
+                    .text_align(TextAlign::Center),
+            );
+            let enter_value = enter_key.get();
+            sheet_children.push(OutlinedTextField(
+                Modifier::new()
+                    .fill_max_width()
+                    .focus_requester(enter_focus.as_ref().clone()),
+                enter_value.clone(),
+                {
+                    let v = enter_key.clone();
+                    let err = enter_error.clone();
+                    move |x| {
+                        err.set(None);
+                        v.set(x)
                     }
-                });
-            })));
-            state.dismiss();
-        })
-    };
-    let enter_cancel = {
-        let state = enter_state.clone();
-        TextButton(
-            Modifier::new(),
-            move || state.dismiss(),
-            ButtonConfig::default(),
-            || Text(l10n::text("cancel")),
-        )
-    };
-    let enter_body = Column(Modifier::new().fill_max_width().gap(Dp(16.0))).child((
-        Text(l10n::text(
-            "paste_your_recovery_key_to_restore_end_to_end_encryption_and_verify_this_session",
-        ))
-        .size(theme().typography.body_medium)
-        .color(theme().on_surface_variant),
-        OutlinedTextField(
+                },
+                OutlinedTextFieldConfig {
+                    label: Some(l10n::text("recovery_key")),
+                    placeholder: Some(l10n::text("recovery_key_hint")),
+                    shape_radius: Some(sheet_th.shapes.medium),
+                    single_line: false,
+                    enabled: !enter_req.pending(),
+                    is_error: enter_error.get().is_some(),
+                    supporting_text: enter_error.get(),
+                    ..Default::default()
+                },
+            ));
+            let enter_pending = enter_req.pending();
+            sheet_children.push(Button(
+                Modifier::new().fill_max_width(),
+                {
+                    let st = s.clone();
+                    let req = enter_req.clone();
+                    move || {
+                        let key = enter_key.get().trim().to_owned();
+                        req.start(&st, move |core| async move {
+                            Ok(core.recover_with_key(key).await)
+                        });
+                    }
+                },
+                ButtonConfig {
+                    enabled: !enter_value.trim().is_empty() && !enter_pending,
+                    ..Default::default()
+                },
+                move || {
+                    if enter_pending {
+                        Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
+                            CircularWavyProgressIndicator(
+                                None,
+                                CircularWavyProgressIndicatorConfig {
+                                    size: Dp(18.0),
+                                    color: sheet_th.on_primary,
+                                    ..Default::default()
+                                },
+                            ),
+                            Text(l10n::text("recover")),
+                        ))
+                    } else {
+                        Text(l10n::text("recover"))
+                    }
+                },
+            ));
+            sheet_children.push(TextButton(
+                Modifier::new(),
+                {
+                    let active = active_sheet.clone();
+                    move || active.set(Some(SecuritySheet::Setup { change: true }))
+                },
+                ButtonConfig {
+                    enabled: !enter_pending,
+                    ..Default::default()
+                },
+                || Text(l10n::text("create_new_recovery_key")),
+            ));
+        }
+        Some(SecuritySheet::Setup { change }) => {
+            let title_key = if !generated_key.is_empty() {
+                "recovery_key_created"
+            } else if change {
+                "change_recovery_key_title"
+            } else {
+                "setup_recovery_title"
+            };
+            sheet_children.push(
+                Text(l10n::text(title_key))
+                    .size(sheet_th.typography.title_large)
+                    .font_weight(FontWeight::SEMI_BOLD)
+                    .text_align(TextAlign::Center),
+            );
+            if !generated_key.is_empty() {
+                sheet_children.push(
+                    Text(l10n::text("save_recovery_key_warning"))
+                        .size(sheet_th.typography.body_medium)
+                        .color(sheet_th.on_surface_variant)
+                        .text_align(TextAlign::Center),
+                );
+                sheet_children.push(Surface(
+                    SurfaceConfig {
+                        color: sheet_th.surface_container_highest,
+                        shape_radius: sheet_th.shapes.medium,
+                        modifier: Modifier::new().fill_max_width(),
+                        ..Default::default()
+                    },
+                    {
+                        let key = generated_key.clone();
+                        move || {
+                            Text(
+                                key.chars()
+                                    .collect::<Vec<_>>()
+                                    .chunks(4)
+                                    .map(|chunk| chunk.iter().collect::<String>())
+                                    .collect::<Vec<_>>()
+                                    .join(" "),
+                            )
+                            .size(theme().typography.body_large)
+                            .font_family("monospace")
+                            .text_align(TextAlign::Center)
+                            .modifier(Modifier::new().padding(Dp(16.0)))
+                            .selectable(|_| {})
+                        }
+                    },
+                ));
+                let copied_now = recovery_copied.get();
+                sheet_children.push(OutlinedButton(
+                    Modifier::new().fill_max_width(),
+                    {
+                        let key = generated_key.clone();
+                        let copied = recovery_copied.clone();
+                        move || {
+                            if crate::platform::clipboard_write(&key).is_ok() {
+                                copied.set(true);
+                            }
+                        }
+                    },
+                    ButtonConfig::default(),
+                    move || {
+                        Row(Modifier::new()
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER)
+                            .gap(Dp(8.0)))
+                        .child((
+                            Icon(if copied_now {
+                                Symbols::check
+                            } else {
+                                Symbols::content_copy
+                            })
+                            .size(Sp(18.0)),
+                            Text(l10n::text(if copied_now { "copied" } else { "copy" })),
+                        ))
+                    },
+                ));
+                sheet_children.push(Box(Modifier::new().height(Dp(8.0))));
+                sheet_children.push(Button(
+                    Modifier::new().fill_max_width(),
+                    {
+                        let active = active_sheet.clone();
+                        let key_text = recovery_key_text.clone();
+                        let st = s.clone();
+                        let rec_req = rec_req.clone();
+                        let backup_req = backup_req.clone();
+                        move || {
+                            active.set(None);
+                            key_text.set(String::new());
+                            rec_loaded.set(false);
+                            backup_loaded.set(false);
+                            rec_req.start(&st, |c| async move { Ok(c.recovery_state()) });
+                            backup_req.start(&st, |c| async move {
+                                let state = c.backup_state();
+                                let exists = c.backup_exists_on_server(true).await;
+                                Ok((state, exists))
+                            });
+                        }
+                    },
+                    ButtonConfig::default(),
+                    || Text(l10n::text("i_have_saved_my_key")),
+                ));
+            } else if key_working {
+                sheet_children.push(
+                    Text(l10n::text(if change {
+                        "change_recovery_key_instructions"
+                    } else {
+                        "recovery_key_instructions"
+                    }))
+                    .size(sheet_th.typography.body_medium)
+                    .color(sheet_th.on_surface_variant)
+                    .text_align(TextAlign::Center),
+                );
+                sheet_children.push(LinearProgressIndicator(
+                    None,
+                    LinearProgressIndicatorConfig {
+                        modifier: Modifier::new()
+                            .fill_max_width()
+                            .clip_rounded(sheet_th.shapes.small),
+                        ..Default::default()
+                    },
+                ));
+            } else {
+                sheet_children.push(
+                    Text(l10n::text(if change {
+                        "change_recovery_key_instructions"
+                    } else {
+                        "recovery_key_instructions"
+                    }))
+                    .size(sheet_th.typography.body_medium)
+                    .color(sheet_th.on_surface_variant)
+                    .text_align(TextAlign::Center),
+                );
+                sheet_children.push(Button(
+                    Modifier::new().fill_max_width(),
+                    {
+                        let st = s.clone();
+                        let req = recovery_key.clone();
+                        let check = encrypted_rooms.clone();
+                        move || {
+                            if change {
+                                check.start(&st, |core| async move {
+                                    core.sdk
+                                        .has_encrypted_rooms(std::time::Duration::from_secs(10))
+                                        .await
+                                        .map_err(|error| {
+                                            sages_core::FfiError::Msg(error.to_string())
+                                        })
+                                });
+                            } else {
+                                req.start(
+                                    &st,
+                                    |core| async move { core.recovery_key(false).await },
+                                );
+                            }
+                        }
+                    },
+                    ButtonConfig::default(),
+                    || {
+                        Text(l10n::text(if change {
+                            "generate_new_recovery_key"
+                        } else {
+                            "generate_recovery_key"
+                        }))
+                    },
+                ));
+            }
+        }
+        None => {}
+    }
+    let security_sheet_view = ModalBottomSheet(
+        security_sheet.clone(),
+        Modifier::new(),
+        Column(
             Modifier::new()
                 .fill_max_width()
-                .focus_requester(enter_focus.as_ref().clone()),
-            enter_value.clone(),
-            {
-                let v = enter_key.clone();
-                move |x| v.set(x)
-            },
-            OutlinedTextFieldConfig {
-                placeholder: Some(l10n::text("enter_recovery_key")),
-                supporting_text: Some(l10n::text(
-                    "recovery_keys_are_usually_48_characters_in_groups_of_4",
-                )),
-                single_line: false,
-                shape_radius: Some(Dp(12.0)),
-                ..Default::default()
-            },
-        ),
-    ));
-    let enter_dialog = AlertDialog(
-        enter_state.clone(),
-        Column(Modifier::new().align_items(AlignItems::CENTER)).child((
-            Box(Modifier::new()
-                .size(Dp(40.0), Dp(40.0))
-                .clip_rounded(Dp(20.0))
-                .background(theme().primary_container)
                 .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER))
-            .child(
-                Icon(Symbols::key)
-                    .size(Sp(24.0))
-                    .color(theme().on_primary_container),
-            ),
-            Box(Modifier::new().height(Dp(16.0))),
-            Text(l10n::text("enter_recovery_key"))
-                .size(theme().typography.headline_small)
-                .text_align(TextAlign::Center),
-        )),
-        enter_body,
-        enter_confirm,
-        Some(enter_cancel),
-        AlertDialogConfig {
-            modifier: Modifier::new().fill_max_width(),
-            container_color: theme().surface,
-            ..Default::default()
-        },
+                .gap(Dp(12.0))
+                .padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    right: Dp(16.0),
+                    bottom: Dp(24.0),
+                    ..PaddingValues::default()
+                }),
+        )
+        .with_children(sheet_children),
+        Default::default(),
     );
     let warning = form(
         recovery_warning.clone(),
@@ -952,8 +1092,7 @@ fn devices_tab(
             .with_children(items),
         ),
         ZStack(Modifier::new().fill_max_size()).child((
-            key_dialog,
-            enter_dialog,
+            security_sheet_view,
             warning,
             rename_dialog,
         )),
@@ -2146,8 +2285,9 @@ pub fn security_screen(store: Rc<Store>) -> View {
             },
         ),
     );
-    let account_switcher =
-        remember_with_key("security:account-switcher", || SheetState::new(Dp(250.0)));
+    let account_switcher = remember_with_key("security:account-switcher", || {
+        SheetState::new(Dp(250.0)).with_partial_expansion()
+    });
     crate::components::sheets::sync_sheet_request(
         &account_switcher,
         store.account_switcher_open.get(),

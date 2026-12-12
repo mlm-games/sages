@@ -239,7 +239,7 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
         }
     };
     let schedule_state = remember_with_key(format!("poll:{draft_id}:schedule-sheet"), || {
-        SheetState::new(Dp(460.0))
+        SheetState::new(Dp(460.0)).with_partial_expansion()
     });
     let schedule_open = remember_with_key("poll:editor:schedule-open", || signal(false));
     if !schedule_state.is_visible() && schedule_open.get() {

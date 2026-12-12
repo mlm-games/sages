@@ -51,7 +51,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
         remember_with_key("location-picker:pending", || signal(None::<String>));
     let schedule_state: Rc<SheetState> =
         remember_with_key("location-picker:schedule-sheet", || {
-            SheetState::new(Dp(460.0))
+            SheetState::new(Dp(460.0)).with_partial_expansion()
         });
     let capability: Rc<Request<bool>> =
         remember_with_key("location-picker:capability", Request::<bool>::new);

@@ -95,7 +95,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     });
     let create_room_sheet_state =
         remember_with_key(format!("space:create-room:{space_id}"), || {
-            SheetState::new(Dp(520.0))
+            SheetState::new(Dp(520.0)).with_partial_expansion()
         });
     let invite_state = remember_with_key(format!("space:invite:{space_id}"), DialogState::new);
     let invite_user_id = remember_with_key(format!("space:invite-user:{space_id}"), || {

@@ -113,8 +113,44 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     });
     let notifications_sheet_state =
         remember_with_key(format!("room-info:notifications-sheet:{room_id}"), || {
+            SheetState::new(Dp(480.0)).with_partial_expansion()
+        });
+    let knocks_sheet_state = remember_with_key(format!("room-info:knocks-sheet:{room_id}"), || {
+        SheetState::new(Dp(480.0))
+    });
+    let addresses_sheet_state =
+        remember_with_key(format!("room-info:addresses-sheet:{room_id}"), || {
+            SheetState::new(Dp(480.0)).with_partial_expansion()
+        });
+    let alt_edit = remember_with_key(format!("room-info:alt-edit:{room_id}"), || {
+        signal(Vec::<String>::new())
+    });
+    let new_alias = remember_with_key(format!("room-info:new-alias:{room_id}"), || {
+        signal(String::new())
+    });
+    let addresses_reset = remember_with_key(format!("room-info:addresses-reset:{room_id}"), || {
+        std::cell::Cell::new(false)
+    });
+    let join_rule_picker_state =
+        remember_with_key(format!("room-info:join-rule-picker:{room_id}"), || {
             SheetState::new(Dp(480.0))
         });
+    let pending_join_rule =
+        remember_with_key(format!("room-info:pending-join-rule:{room_id}"), || {
+            signal(None::<RoomJoinRule>)
+        });
+    let picked_spaces = remember_with_key(format!("room-info:picked-spaces:{room_id}"), || {
+        signal(Vec::<String>::new())
+    });
+    let decline_target = remember_with_key(format!("room-info:decline-target:{room_id}"), || {
+        signal(None::<(String, String)>)
+    });
+    let decline_reason = remember_with_key(format!("room-info:decline-reason:{room_id}"), || {
+        signal(String::new())
+    });
+    let decline_state = remember_with_key(format!("room-info:decline-dialog:{room_id}"), || {
+        DialogState::new()
+    });
     let report_category = remember_with_key(format!("room-info:report-category:{room_id}"), || {
         signal(None::<&'static str>)
     });
@@ -195,6 +231,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let members_sheet = members_sheet_state.clone();
         let member_sheet = member_sheet_state.clone();
         let notifications_sheet = notifications_sheet_state.clone();
+        let knocks_sheet = knocks_sheet_state.clone();
+        let addresses_sheet = addresses_sheet_state.clone();
+        let addresses_reset = addresses_reset.clone();
         let report_category = report_category.clone();
         move |next, initial| {
             input.set(initial);
@@ -206,6 +245,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let is_members = matches!(next, Panel::Members);
             let is_member = matches!(next, Panel::Member(_));
             let is_notifications = matches!(next, Panel::Notifications);
+            let is_knocks = matches!(next, Panel::Knocks);
+            let is_addresses = matches!(next, Panel::Addresses);
+            if is_addresses {
+                addresses_reset.set(true);
+            }
             panel.set(Some(next));
             dialog.dismiss();
             sheet.dismiss();
@@ -213,6 +257,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             members_sheet.dismiss();
             member_sheet.dismiss();
             notifications_sheet.dismiss();
+            knocks_sheet.dismiss();
+            addresses_sheet.dismiss();
             if is_permissions {
                 sheet.show();
             } else if is_report {
@@ -223,6 +269,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 member_sheet.show();
             } else if is_notifications {
                 notifications_sheet.show();
+            } else if is_knocks {
+                knocks_sheet.show();
+            } else if is_addresses {
+                addresses_sheet.show();
             } else {
                 dialog.show();
             }
@@ -720,6 +770,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let st = store.clone();
             let room = room_id.clone();
             let action_join = action.clone();
+            let pending_join_rule = pending_join_rule.clone();
+            let picked_spaces = picked_spaces.clone();
+            let picker_state = join_rule_picker_state.clone();
+            let allowed_spaces = allowed_spaces.clone();
             security.push(dropdown_row(
                 "who_can_join",
                 Symbols::meeting_room,
@@ -727,6 +781,15 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 join_options,
                 Rc::new(move |index| {
                     let rule = selected_rules[index].clone();
+                    if matches!(
+                        rule,
+                        RoomJoinRule::Restricted | RoomJoinRule::KnockRestricted
+                    ) {
+                        picked_spaces.set(allowed_spaces.get().clone());
+                        pending_join_rule.set(Some(rule));
+                        picker_state.show();
+                        return;
+                    }
                     let (st, room, action) = (st.clone(), room.clone(), action_join.clone());
                     perform(&st, &action, move |core| {
                         let (room, rule) = (room.clone(), rule.clone());
@@ -974,6 +1037,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let is_members = matches!(&panel_type, Panel::Members);
     let is_member = matches!(&panel_type, Panel::Member(_));
     let is_notifications = matches!(&panel_type, Panel::Notifications);
+    let is_knocks = matches!(&panel_type, Panel::Knocks);
+    let is_addresses = matches!(&panel_type, Panel::Addresses);
     let panel_icon = match &panel_type {
         Panel::Invite => Some(Symbols::person_add),
         Panel::Leave => Some(Symbols::warning),
@@ -1245,17 +1310,17 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     )
                 };
                 let decline = {
-                    let decline_store = store.clone();
-                    let decline_action = action.clone();
-                    let (room, user) = (room_id.clone(), knock.user_id.clone());
+                    let decline_target = decline_target.clone();
+                    let decline_reason = decline_reason.clone();
+                    let decline_state = decline_state.clone();
+                    let user = knock.user_id.clone();
+                    let label = display.clone();
                     OutlinedButton(
                         Modifier::new(),
                         move || {
-                            let (room, user) = (room.clone(), user.clone());
-                            perform(&decline_store, &decline_action, move |core| async move {
-                                core.decline_knock_request(room, user, None).await?;
-                                Ok(false)
-                            });
+                            decline_reason.set(String::new());
+                            decline_target.set(Some((user.clone(), label.clone())));
+                            decline_state.show();
                         },
                         ButtonConfig {
                             enabled: !action.pending(),
@@ -1322,50 +1387,29 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 );
                 entries.push(HorizontalDivider(Default::default()));
             }
-            if entries.is_empty() {
-                entries.push(Text(l10n::text("no_pending_knock_requests")));
-            }
-            (
-                "knock_requests",
-                panel_list("room-info:knock-list", entries),
-                no_button(),
-            )
+            let knocks_body = if entries.is_empty() {
+                Box(Modifier::new()
+                    .fill_max_width()
+                    .weight(1.0)
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER))
+                .child(
+                    Text(l10n::text("no_pending_knock_requests"))
+                        .size(theme().typography.body_medium)
+                        .color(theme().on_surface_variant),
+                )
+            } else {
+                panel_list_sized(
+                    "room-info:knock-list",
+                    entries,
+                    (repose_core::locals::get_window_container_height() * 0.8 - 64.0).max(160.0),
+                )
+            };
+            ("knock_requests", knocks_body, no_button())
         }
         Panel::Notifications => ("notifications", Box(Modifier::new()), no_button()),
         Panel::Permissions => ("", Box(Modifier::new()), no_button()),
-        Panel::Addresses => {
-            let room = room_id.clone();
-            let aliases = profile.alt_aliases.clone();
-            let alias = input.get().trim().to_owned();
-            let valid = alias.is_empty() || (alias.starts_with('#') && alias.contains(':'));
-            let save = submit(
-                "save",
-                can_manage && valid,
-                Arc::new(move |core| {
-                    let (room, alias, aliases) = (room.clone(), alias.clone(), aliases.clone());
-                    Box::pin(async move {
-                        core.set_room_canonical_alias(
-                            room,
-                            (!alias.is_empty()).then_some(alias),
-                            aliases,
-                        )
-                        .await?;
-                        Ok(false)
-                    })
-                }),
-            );
-            let mut entries = if can_manage {
-                vec![field("address", &input)]
-            } else {
-                vec![Text(input.get())]
-            };
-            entries.extend(profile.alt_aliases.iter().cloned().map(Text));
-            (
-                "room_addresses",
-                rows(entries),
-                if can_manage { save } else { no_button() },
-            )
-        }
+        Panel::Addresses => ("room_addresses", Box(Modifier::new()), no_button()),
         Panel::Invite => {
             let invite_value = input.get();
             if let Some(Ok(list)) = invite_suggestions.take() {
@@ -1661,6 +1705,256 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             crate::components::sheets::scroll_sheet_content(&member_sheet_state, content),
             Default::default(),
         )
+    } else if is_knocks {
+        let th = theme();
+        let count = data.as_ref().map(|d| d.knocks.len()).unwrap_or(0) as u64;
+        let header = Row(Modifier::new()
+            .fill_max_width()
+            .padding_values(pad_hv(Dp(16.0), Dp(12.0))))
+        .child(
+            Text(l10n::text_count("knock_requests_count", count)).size(th.typography.title_medium),
+        );
+        let decline_confirm = {
+            let st = store.clone();
+            let act = action.clone();
+            let dlg = decline_state.clone();
+            let target = decline_target.clone();
+            let reason = decline_reason.clone();
+            let room = room_id.clone();
+            Button(
+                Modifier::new(),
+                move || {
+                    let Some((user, _)) = target.get().clone() else {
+                        return;
+                    };
+                    let room = room.clone();
+                    let text = reason.get().trim().to_owned();
+                    let reason = (!text.is_empty()).then_some(text);
+                    if perform(&st, &act, move |core| async move {
+                        core.decline_knock_request(room, user, reason).await?;
+                        Ok(false)
+                    }) {
+                        target.set(None);
+                        dlg.dismiss();
+                    }
+                },
+                ButtonConfig {
+                    colors: Some(ButtonColors {
+                        container_color: th.error,
+                        content_color: th.on_error,
+                        disabled_container_color: th.error,
+                        disabled_content_color: th.on_error,
+                    }),
+                    enabled: !action.pending(),
+                    ..Default::default()
+                },
+                || Text(l10n::text("decline")),
+            )
+        };
+        let decline_cancel = {
+            let dlg = decline_state.clone();
+            let target = decline_target.clone();
+            TextButton(
+                Modifier::new(),
+                move || {
+                    target.set(None);
+                    dlg.dismiss();
+                },
+                ButtonConfig::default(),
+                || Text(l10n::text("cancel")),
+            )
+        };
+        let (decline_user, _) = decline_target.get().clone().unwrap_or_default();
+        let decline_body = Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
+            Text(l10n::text(
+                "their_request_to_join_this_room_will_be_declined",
+            )),
+            OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                decline_reason.get(),
+                {
+                    let f = decline_reason.clone();
+                    move |v| f.set(v)
+                },
+                OutlinedTextFieldConfig {
+                    label: Some(l10n::text("reason_optional")),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ),
+        ));
+        let decline_dialog = AlertDialog(
+            decline_state.clone(),
+            Text(l10n::text_with("decline_user_named", &[&decline_user])),
+            decline_body,
+            decline_confirm,
+            Some(decline_cancel),
+            AlertDialogConfig::default(),
+        );
+        let sheet = ModalBottomSheet(
+            knocks_sheet_state.clone(),
+            Modifier::new(),
+            Column(Modifier::new().fill_max_width().height(Dp(
+                (repose_core::locals::get_window_container_height() * 0.8).max(0.0),
+            )))
+            .child((header, HorizontalDivider(Default::default()), body)),
+            Default::default(),
+        );
+        ZStack(Modifier::new().fill_max_size()).child((sheet, decline_dialog))
+    } else if is_addresses {
+        if addresses_reset.replace(false) {
+            alt_edit.set(profile.alt_aliases.clone());
+            new_alias.set(String::new());
+        }
+        let th = theme();
+        let canonical = input.get();
+        let aliases = alt_edit.get().clone();
+        let alias_input = new_alias.get();
+        let mut alias_rows: Vec<View> = Vec::new();
+        for alias in aliases.iter() {
+            let alt_edit = alt_edit.clone();
+            let alias_value = alias.clone();
+            alias_rows.push(ElevatedCard(
+                CardConfig {
+                    modifier: Modifier::new().fill_max_width(),
+                    ..Default::default()
+                },
+                move || {
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .justify_content(JustifyContent::SPACE_BETWEEN)
+                        .align_items(AlignItems::CENTER)
+                        .padding(Dp(12.0)))
+                    .child((
+                        Text(alias_value.clone())
+                            .size(theme().typography.body_medium)
+                            .modifier(Modifier::new().weight(1.0)),
+                        crate::components::core::icon_button(Symbols::delete, move || {
+                            let mut next = alt_edit.get().clone();
+                            next.retain(|candidate| candidate != &alias_value);
+                            alt_edit.set(next);
+                        }),
+                    ))
+                },
+            ));
+        }
+        let save = {
+            let st = store.clone();
+            let act = action.clone();
+            let sheet = addresses_sheet_state.clone();
+            let room = room_id.clone();
+            let canonical = canonical.clone();
+            let aliases = aliases.clone();
+            Button(
+                Modifier::new(),
+                move || {
+                    let room = room.clone();
+                    let canonical = canonical.trim().to_owned();
+                    let aliases = aliases.clone();
+                    if perform(&st, &act, move |core| async move {
+                        core.set_room_canonical_alias(
+                            room,
+                            (!canonical.is_empty()).then_some(canonical),
+                            aliases,
+                        )
+                        .await?;
+                        Ok(false)
+                    }) {
+                        sheet.dismiss();
+                    }
+                },
+                ButtonConfig {
+                    enabled: can_manage && !action.pending(),
+                    ..Default::default()
+                },
+                || Text(l10n::text("save")),
+            )
+        };
+        let cancel = {
+            let sheet = addresses_sheet_state.clone();
+            TextButton(
+                Modifier::new(),
+                move || sheet.dismiss(),
+                ButtonConfig::default(),
+                || Text(l10n::text("cancel")),
+            )
+        };
+        let content = Column(
+            Modifier::new()
+                .fill_max_width()
+                .padding(Dp(16.0))
+                .padding_values(PaddingValues {
+                    bottom: crate::theme::spacing::XXL,
+                    ..PaddingValues::default()
+                }),
+        )
+        .with_children(vec![
+            Text(l10n::text("edit_room_addresses")).size(th.typography.title_large),
+            Box(Modifier::new().height(Dp(16.0))),
+            OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                canonical.clone(),
+                {
+                    let f = input.clone();
+                    move |v| f.set(v)
+                },
+                OutlinedTextFieldConfig {
+                    label: Some(l10n::text("primary_address_optional")),
+                    placeholder: Some("#room:server.org".to_string()),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ),
+            Box(Modifier::new().height(Dp(12.0))),
+            Text(l10n::text("alternative_addresses")).size(th.typography.title_small),
+            Box(Modifier::new().height(Dp(8.0))),
+            Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
+                OutlinedTextField(
+                    Modifier::new().weight(1.0),
+                    alias_input.clone(),
+                    {
+                        let f = new_alias.clone();
+                        move |v| f.set(v)
+                    },
+                    OutlinedTextFieldConfig {
+                        label: Some(l10n::text("add_alias")),
+                        placeholder: Some("#alias:server.org".to_string()),
+                        single_line: true,
+                        ..Default::default()
+                    },
+                ),
+                crate::components::core::icon_button(Symbols::add, {
+                    let alt_edit = alt_edit.clone();
+                    let new_alias = new_alias.clone();
+                    let value = alias_input.clone();
+                    move || {
+                        if !value.trim().is_empty() {
+                            let mut next = alt_edit.get().clone();
+                            if !next.contains(&value) {
+                                next.push(value.clone());
+                                alt_edit.set(next);
+                                new_alias.set(String::new());
+                            }
+                        }
+                    }
+                }),
+            )),
+            Box(Modifier::new().height(Dp(8.0))),
+            Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(alias_rows),
+            Box(Modifier::new().height(Dp(16.0))),
+            Row(Modifier::new()
+                .fill_max_width()
+                .justify_content(JustifyContent::END)
+                .gap(Dp(8.0)))
+            .child((cancel, save)),
+            Box(Modifier::new().height(Dp(12.0))),
+        ]);
+        ModalBottomSheet(
+            addresses_sheet_state.clone(),
+            Modifier::new(),
+            crate::components::sheets::scroll_sheet_content(&addresses_sheet_state, content),
+            Default::default(),
+        )
     } else if is_notifications {
         let mode = data.as_ref().and_then(|d| d.mode.as_ref());
         notifications_sheet(
@@ -1674,8 +1968,43 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     } else {
         form_with_icon(dialog, l10n::text(title), body, confirm, panel_icon)
     };
+    let join_rule_picker =
+        if pending_join_rule.get().is_some() || join_rule_picker_state.is_visible() {
+            let rule = pending_join_rule
+                .get()
+                .clone()
+                .unwrap_or(RoomJoinRule::Restricted);
+            let st = store.clone();
+            let act = action.clone();
+            let room = room_id.clone();
+            let picker_state = join_rule_picker_state.clone();
+            let pending = pending_join_rule.clone();
+            join_rule_space_picker_sheet(
+                join_rule_picker_state.clone(),
+                rule.clone(),
+                store.spaces.get(),
+                picked_spaces.clone(),
+                Rc::new(move |ids| {
+                    let room = room.clone();
+                    let rule = rule.clone();
+                    if perform(&st, &act, move |core| async move {
+                        core.set_room_join_rule(room, rule, ids).await?;
+                        Ok(false)
+                    }) {
+                        pending.set(None);
+                        picker_state.dismiss();
+                    }
+                }),
+                Rc::new({
+                    let pending = pending_join_rule.clone();
+                    move || pending.set(None)
+                }),
+            )
+        } else {
+            Box(Modifier::new())
+        };
     stacked(
-        stacked(frame, overlay),
+        stacked(stacked(frame, overlay), join_rule_picker),
         crate::components::avatar::avatar_viewer_overlay(store.clone()),
     )
 }
@@ -2199,6 +2528,147 @@ fn permissions_sheet(
         )),
     );
     ModalBottomSheet(sheet, Modifier::new(), content, Default::default())
+}
+
+pub(crate) fn join_rule_space_picker_sheet(
+    sheet: Rc<SheetState>,
+    rule: RoomJoinRule,
+    spaces: Vec<sages_core::SpaceInfo>,
+    selected: Rc<Signal<Vec<String>>>,
+    on_save: Rc<dyn Fn(Vec<String>)>,
+    on_cancel: Rc<dyn Fn()>,
+) -> View {
+    let th = theme();
+    let asks = rule == RoomJoinRule::KnockRestricted;
+    let selected_ids = selected.get().clone();
+    let mut rows: Vec<View> = Vec::new();
+    for space in spaces.iter() {
+        let is_selected = selected_ids.contains(&space.room_id);
+        let toggle = selected.clone();
+        let room_id = space.room_id.clone();
+        rows.push(Surface(
+            SurfaceConfig {
+                color: if is_selected {
+                    th.secondary_container
+                } else {
+                    th.surface_container_low
+                },
+                shape_radius: th.shapes.medium,
+                modifier: Modifier::new().fill_max_width().on_click(move || {
+                    let mut next = toggle.get().clone();
+                    if next.contains(&room_id) {
+                        next.retain(|id| id != &room_id);
+                    } else {
+                        next.push(room_id.clone());
+                    }
+                    toggle.set(next);
+                }),
+                ..Default::default()
+            },
+            {
+                let space = space.clone();
+                move || {
+                    let th = theme();
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .align_items(AlignItems::CENTER)
+                        .padding(Dp(12.0)))
+                    .child((
+                        Icon(Symbols::workspaces).size(Sp(24.0)).color(th.primary),
+                        Box(Modifier::new().width(Dp(12.0))),
+                        Column(Modifier::new().weight(1.0)).child((
+                            Text(space.name.clone()).size(th.typography.body_large),
+                            Text(space.topic.clone().unwrap_or_else(|| space.room_id.clone()))
+                                .size(th.typography.body_small)
+                                .color(th.on_surface_variant)
+                                .max_lines(2)
+                                .overflow_ellipsize(),
+                        )),
+                        if is_selected {
+                            Icon(Symbols::check).size(Sp(24.0)).color(th.primary)
+                        } else {
+                            Box(Modifier::new())
+                        },
+                    ))
+                }
+            },
+        ));
+    }
+    let list = if spaces.is_empty() {
+        Text(l10n::text(
+            "no_spaces_available_join_or_create_a_space_first_then_set_this_access_level",
+        ))
+        .size(th.typography.body_medium)
+        .color(th.error)
+    } else {
+        panel_list_sized("join-rule:space-list", rows, 300.0)
+    };
+    let save_enabled = !spaces.is_empty() && !selected_ids.is_empty();
+    let cancel = {
+        let sheet = sheet.clone();
+        let on_cancel = on_cancel.clone();
+        TextButton(
+            Modifier::new(),
+            move || {
+                on_cancel();
+                sheet.dismiss();
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("cancel")),
+        )
+    };
+    let save = {
+        let selected = selected.clone();
+        let on_save = on_save.clone();
+        Button(
+            Modifier::new(),
+            move || on_save(selected.get().clone()),
+            ButtonConfig {
+                enabled: save_enabled,
+                ..Default::default()
+            },
+            || Text(l10n::text("save")),
+        )
+    };
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding(Dp(16.0))
+            .padding_values(PaddingValues {
+                bottom: crate::theme::spacing::XXL,
+                ..PaddingValues::default()
+            }),
+    )
+    .with_children(vec![
+        Text(l10n::text(if asks {
+            "ask_to_join_with_space_members"
+        } else {
+            "space_members_can_join"
+        }))
+        .size(th.typography.title_large),
+        Box(Modifier::new().height(Dp(8.0))),
+        Text(l10n::text(if asks {
+            "members_of_the_selected_spaces_can_ask_to_join_a_room_admin_approves_each_request"
+        } else {
+            "members_of_the_selected_spaces_can_join_without_an_invite"
+        }))
+        .size(th.typography.body_medium)
+        .color(th.on_surface_variant),
+        Box(Modifier::new().height(Dp(16.0))),
+        list,
+        Box(Modifier::new().height(Dp(16.0))),
+        Row(Modifier::new()
+            .fill_max_width()
+            .justify_content(JustifyContent::END)
+            .gap(Dp(8.0)))
+        .child((cancel, save)),
+    ]);
+    ModalBottomSheet(
+        sheet.clone(),
+        Modifier::new(),
+        crate::components::sheets::scroll_sheet_content(&sheet, content),
+        Default::default(),
+    )
 }
 
 fn notifications_sheet(

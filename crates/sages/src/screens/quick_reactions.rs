@@ -233,8 +233,12 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
     let back = store.clone();
     let reset_store = store.clone();
     let count = reactions.len();
-    let emoji_sheet = remember_with_key("quick:emoji-sheet", || SheetState::new(Dp(480.0)));
-    let pack_sheet = remember_with_key("quick:pack-sheet", || SheetState::new(Dp(520.0)));
+    let emoji_sheet = remember_with_key("quick:emoji-sheet", || {
+        SheetState::new(Dp(480.0)).with_partial_expansion()
+    });
+    let pack_sheet = remember_with_key("quick:pack-sheet", || {
+        SheetState::new(Dp(520.0)).with_partial_expansion()
+    });
 
     let bar = TopAppBar(
         Text(l10n::text("setting_quick_reactions"))

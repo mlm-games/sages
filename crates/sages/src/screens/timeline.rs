@@ -1037,7 +1037,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let back = store.clone();
 
     let actions_state = remember_with_key("message_actions_sheet", || {
-        repose_material::material3::SheetState::new(Dp(320.0))
+        repose_material::material3::SheetState::new(Dp(320.0)).with_partial_expansion()
     });
     let receipts_state = remember_with_key("read_receipts_sheet", || {
         repose_material::material3::SheetState::new(Dp(320.0))
@@ -1046,7 +1046,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         repose_material::material3::DialogState::new
     });
     let sticker_state = remember_with_key("sticker_picker_sheet", || {
-        repose_material::material3::SheetState::new(Dp(360.0))
+        repose_material::material3::SheetState::new(Dp(360.0)).with_partial_expansion()
     });
 
     sync_sheet_request(&sticker_state, store.sticker_picker_open.get(), || {
@@ -2249,7 +2249,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     );
 
     let live_location_state = remember_with_key("room:live-location", || {
-        repose_material::material3::SheetState::new(Dp(280.0))
+        repose_material::material3::SheetState::new(Dp(280.0)).with_partial_expansion()
     });
     sync_sheet_request(
         &live_location_state,

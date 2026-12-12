@@ -80,6 +80,38 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     let selected = remember_with_key(format!("space-settings:rooms:{space_id}"), || {
         signal(Vec::<String>::new())
     });
+    let allowed_spaces = remember_with_key(format!("space-settings:allowed:{space_id}"), || {
+        signal(Vec::<String>::new())
+    });
+    let allowed_done = remember_with_key(format!("space-settings:allowed-done:{space_id}"), || {
+        std::cell::Cell::new(false)
+    });
+    let allowed_request = remember_with_key(
+        format!("space-settings:allowed-request:{space_id}"),
+        Request::<Vec<String>>::new,
+    );
+    if !allowed_done.get() && !allowed_request.pending() {
+        let room = space_id.clone();
+        allowed_request.start(&store, move |client| async move {
+            client.room_join_rule_allow_list(room).await
+        });
+    }
+    if let Some(result) = allowed_request.take() {
+        allowed_spaces.set(result.map(|value| (*value).clone()).unwrap_or_default());
+        allowed_done.set(true);
+    }
+    let join_rule_picker_state = remember_with_key(
+        format!("space-settings:join-rule-picker:{space_id}"),
+        || SheetState::new(Dp(480.0)),
+    );
+    let pending_join_rule = remember_with_key(
+        format!("space-settings:pending-join-rule:{space_id}"),
+        || signal(None::<RoomJoinRule>),
+    );
+    let picked_spaces =
+        remember_with_key(format!("space-settings:picked-spaces:{space_id}"), || {
+            signal(Vec::<String>::new())
+        });
     if data.value().is_none() && !data.pending() {
         load_data(&data, &store, &space_id);
     }
@@ -377,10 +409,23 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             let sid = space_id.clone();
             let mutation = mutation.clone();
             let expanded = expanded.clone();
+            let pending_join_rule = pending_join_rule.clone();
+            let picked_spaces = picked_spaces.clone();
+            let picker_state = join_rule_picker_state.clone();
+            let allowed_spaces = allowed_spaces.clone();
             menu_items.push(DropdownMenuEntry::Item(DropdownMenuItem::new(
                 join_rule_label(option.clone(), true),
                 move || {
                     expanded.set(false);
+                    if matches!(
+                        option,
+                        RoomJoinRule::Restricted | RoomJoinRule::KnockRestricted
+                    ) {
+                        picked_spaces.set(allowed_spaces.get().clone());
+                        pending_join_rule.set(Some(option.clone()));
+                        picker_state.show();
+                        return;
+                    }
                     let (sid, option) = (sid.clone(), option.clone());
                     mutation.start(&st, move |core| async move {
                         core.set_room_join_rule(sid, option, vec![]).await?;
@@ -482,6 +527,41 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         ));
     }
 
+    let join_rule_picker =
+        if pending_join_rule.get().is_some() || join_rule_picker_state.is_visible() {
+            let rule = pending_join_rule
+                .get()
+                .clone()
+                .unwrap_or(RoomJoinRule::Restricted);
+            let st = store.clone();
+            let mutation = mutation.clone();
+            let sid = space_id.clone();
+            let picker_state = join_rule_picker_state.clone();
+            let pending = pending_join_rule.clone();
+            super::room_info::join_rule_space_picker_sheet(
+                join_rule_picker_state.clone(),
+                rule.clone(),
+                store.spaces.get(),
+                picked_spaces.clone(),
+                Rc::new(move |ids| {
+                    let sid = sid.clone();
+                    let rule = rule.clone();
+                    mutation.start(&st, move |core| async move {
+                        core.set_room_join_rule(sid, rule, ids).await?;
+                        Ok(false)
+                    });
+                    pending.set(None);
+                    picker_state.dismiss();
+                }),
+                Rc::new({
+                    let pending = pending_join_rule.clone();
+                    move || pending.set(None)
+                }),
+            )
+        } else {
+            Box(Modifier::new())
+        };
+
     let mut content = screen_page(
         bar,
         Column(Modifier::new().fill_max_size()).child((
@@ -497,7 +577,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         None,
     );
     let Some(action) = current.get() else {
-        return content;
+        return stacked(content, join_rule_picker);
     };
     let run = |label, enabled, task: Box<dyn Fn(Arc<CoreClient>) -> JobFuture + Send + Sync>| {
         let (store, mutation, dialog) = (store.clone(), mutation.clone(), dialog.clone());
@@ -817,7 +897,10 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             )
         }
     };
-    content = stacked(content, form(dialog, l10n::text(title), body, confirm));
+    content = stacked(
+        stacked(content, form(dialog, l10n::text(title), body, confirm)),
+        join_rule_picker,
+    );
     content
 }
 

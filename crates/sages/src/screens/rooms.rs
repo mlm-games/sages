@@ -606,13 +606,18 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         },
     );
 
-    let room_actions_state = remember_with_key("room_actions_sheet", || SheetState::new(Dp(200.0)));
+    let room_actions_state = remember_with_key("room_actions_sheet", || {
+        SheetState::new(Dp(200.0)).with_partial_expansion()
+    });
     let decline_state = remember_with_key("decline_invite_dialog", DialogState::new);
     let leave_dialog_state = remember_with_key("leave_rooms_confirm", DialogState::new);
     let start_chat_state = remember_with_key("start_chat_sheet", || SheetState::new(Dp(150.0)));
-    let create_room_state = remember_with_key("create_room_sheet", || SheetState::new(Dp(300.0)));
-    let account_switcher_state =
-        remember_with_key("account_switcher_sheet", || SheetState::new(Dp(250.0)));
+    let create_room_state = remember_with_key("create_room_sheet", || {
+        SheetState::new(Dp(300.0)).with_partial_expansion()
+    });
+    let account_switcher_state = remember_with_key("account_switcher_sheet", || {
+        SheetState::new(Dp(250.0)).with_partial_expansion()
+    });
 
     sync_sheet_request(
         &room_actions_state,
