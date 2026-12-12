@@ -665,8 +665,11 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 controls.clone(),
                 Box(Modifier::new().fill_max_width().weight(1.0)).child(scrolling(
                     "discover:list",
-                    Column(Modifier::new().fill_max_width().gap(Dp(8.0)))
-                        .with_children(items.clone()),
+                    Column(Modifier::new()
+                        .fill_max_width()
+                        .padding_values(crate::components::core::pad_h(Dp(16.0)))
+                        .gap(Dp(8.0)))
+                    .with_children(items.clone()),
                 )),
                 crate::components::core::status_banner(
                     banner.clone(),

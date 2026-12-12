@@ -3292,7 +3292,7 @@ fn restore_default_homeserver(accounts_file: &accounts::AccountsFile) -> String 
                 .unwrap_or(&account.homeserver)
                 .to_owned()
         })
-        .unwrap_or_else(|| "https://matrix.org".to_string())
+        .unwrap_or_else(|| "matrix.org".to_string())
 }
 
 #[cfg(not(target_family = "wasm"))]

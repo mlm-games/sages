@@ -777,7 +777,7 @@ fn action_item(
         enabled.then_some(on_click),
         None,
         ListItemConfig {
-            enabled,
+            enabled: true,
             colors: ListItemColors {
                 headline_color: resolved,
                 leading_icon_color: resolved,

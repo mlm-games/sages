@@ -1901,10 +1901,12 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         {
             let mut actions = Vec::new();
             #[cfg(feature = "calls")]
-            actions.push(icon_button(Symbols::videocam, {
-                let store = store.clone();
-                move || store.start_call()
-            }));
+            if !is_dm || room.as_ref().is_some_and(|room| room.member_count > 1) {
+                actions.push(icon_button(Symbols::videocam, {
+                    let store = store.clone();
+                    move || store.start_call()
+                }));
+            }
             actions.push(icon_button(Symbols::info, move || {
                 info.push_route(Route::RoomInfo {
                     room_id: info_id.clone(),

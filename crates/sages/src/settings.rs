@@ -377,7 +377,7 @@ impl Default for Settings {
             message_double_tap_action: MessageDoubleTapAction::React,
             message_double_tap_reaction: "👍".to_string(),
             message_right_click_action: MessageRightClickAction::Menu,
-            split_panes: false,
+            split_panes: true,
             split_room_list_percent: 40,
             sort_by_unread: false,
             show_silent_unread_count: true,
