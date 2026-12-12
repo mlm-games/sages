@@ -241,34 +241,35 @@ fn top_chrome(event: &MessageEvent, store: Rc<Store>) -> View {
             });
         }));
     }
-    let status_inset = Px(repose_core::locals::window_insets().top).to_dp();
-    Row(Modifier::new()
-        .fill_max_width()
-        .background(Color::BLACK.with_alpha_f32(0.45))
-        .padding_values(repose_core::PaddingValues {
-            left: Dp(8.0),
-            right: Dp(8.0),
-            top: Dp(8.0 + status_inset.0),
-            bottom: Dp(8.0),
-        })
-        .align_items(AlignItems::CENTER))
-    .child((
-        icon_button(Symbols::arrow_back, {
-            let store = store.clone();
-            move || store.viewer_event_id.set(None)
-        }),
-        Column(Modifier::new().weight(1.0).gap(Dp(2.0))).child((
-            Text(name)
-                .size(theme().typography.title_small)
-                .color(Color::WHITE)
-                .single_line(),
-            Text(time)
-                .size(theme().typography.label_small)
-                .color(Color::WHITE.with_alpha_f32(0.75))
-                .single_line(),
+    Box(Modifier::new().status_bars_padding()).child(
+        Row(Modifier::new()
+            .fill_max_width()
+            .background(Color::BLACK.with_alpha_f32(0.45))
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(4.0),
+                right: Dp(4.0),
+                top: Dp(4.0),
+                bottom: Dp(4.0),
+            })
+            .align_items(AlignItems::CENTER))
+        .child((
+            icon_button(Symbols::arrow_back, {
+                let store = store.clone();
+                move || store.viewer_event_id.set(None)
+            }),
+            Column(Modifier::new().weight(1.0)).child((
+                Text(name)
+                    .size(theme().typography.title_small)
+                    .color(Color::WHITE)
+                    .single_line(),
+                Text(time)
+                    .size(theme().typography.label_small)
+                    .color(Color::WHITE.with_alpha_f32(0.75))
+                    .single_line(),
+            )),
+            Row(Modifier::new()).with_children(actions),
         )),
-        Row(Modifier::new().gap(Dp(4.0))).with_children(actions),
-    ))
+    )
 }
 
 fn bottom_chrome(event: &MessageEvent, index: usize, total: usize) -> View {
@@ -299,20 +300,21 @@ fn bottom_chrome(event: &MessageEvent, index: usize, total: usize) -> View {
             })
             .unwrap_or_else(|| Box(Modifier::new())),
     ));
-    let nav_inset = Px(repose_core::locals::window_insets().bottom).to_dp();
-    Column(
-        Modifier::new()
-            .fill_max_width()
-            .background(Color::BLACK.with_alpha_f32(0.45))
-            .padding_values(repose_core::PaddingValues {
-                left: th.spacing.sm,
-                right: th.spacing.sm,
-                top: th.spacing.sm,
-                bottom: Dp(th.spacing.sm.0 + nav_inset.0),
-            })
-            .gap(Dp(8.0)),
+    Box(Modifier::new().navigation_bars_padding()).child(
+        Column(
+            Modifier::new()
+                .fill_max_width()
+                .background(Color::BLACK.with_alpha_f32(0.45))
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp(12.0),
+                    right: Dp(12.0),
+                    top: Dp(8.0),
+                    bottom: Dp(8.0),
+                })
+                .gap(Dp(8.0)),
+        )
+        .child(info),
     )
-    .child(info)
 }
 
 fn image_page(
@@ -615,7 +617,10 @@ pub fn image_viewer(store: Rc<Store>, events: Vec<MessageEvent>) -> View {
         }
     };
     let current_zoom = zoom_for(&event.item_id);
-    let alpha = if chrome.get() { 1.0 } else { 0.0 };
+    let chrome_spec = AnimationSpec::tween(
+        std::time::Duration::from_millis(300),
+        repose_core::animation::Easing::FastOutSlowIn,
+    );
     ZStack(Modifier::new().fill_max_size().background(Color::BLACK)).child((
         HorizontalPager(
             "viewer",
@@ -631,19 +636,29 @@ pub fn image_viewer(store: Rc<Store>, events: Vec<MessageEvent>) -> View {
         Box(Modifier::new()
             .fill_max_width()
             .align_self(AlignSelf::START))
-        .child({
-            let mut chrome_view = top_chrome(&event, store.clone());
-            chrome_view.modifier.alpha = Some(alpha);
-            chrome_view
-        }),
+        .child(repose_ui::anim_ext::AnimatedVisibility(
+            chrome.get(),
+            top_chrome(&event, store.clone()),
+            repose_ui::anim_ext::AnimatedVisibilityConfig {
+                key: "viewer:top-chrome".into(),
+                enter: repose_ui::anim_ext::fadeIn(chrome_spec.clone()),
+                exit: repose_ui::anim_ext::fadeOut(chrome_spec),
+                ..Default::default()
+            },
+        )),
         Box(Modifier::new()
             .fill_max_width()
             .absolute()
             .offset_bottom(Dp::ZERO))
-        .child({
-            let mut chrome_view = bottom_chrome(&event, displayed, total);
-            chrome_view.modifier.alpha = Some(alpha);
-            chrome_view
-        }),
+        .child(repose_ui::anim_ext::AnimatedVisibility(
+            chrome.get(),
+            bottom_chrome(&event, displayed, total),
+            repose_ui::anim_ext::AnimatedVisibilityConfig {
+                key: "viewer:bottom-chrome".into(),
+                enter: repose_ui::anim_ext::fadeIn(chrome_spec.clone()),
+                exit: repose_ui::anim_ext::fadeOut(chrome_spec),
+                ..Default::default()
+            },
+        )),
     ))
 }

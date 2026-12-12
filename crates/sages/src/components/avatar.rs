@@ -276,37 +276,43 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
         .translate(0.0, anim_dismiss))
     .child(image_box);
     let close_chrome_store = store.clone();
-    let chrome_bar: View = if chrome.get() {
-        Row(Modifier::new()
-            .fill_max_width()
-            .padding(theme::spacing::SM)
-            .align_items(AlignItems::CENTER)
-            .gap(theme::spacing::SM))
-        .child((
-            FilledIconButton(
-                Icon(Symbols::arrow_back).size(Sp(24.0)).color(Color::WHITE),
-                move || close_chrome_store.avatar_viewer.set(None),
-                IconButtonConfig {
-                    colors: IconButtonColors {
-                        container_color: Color::WHITE.with_alpha_f32(0.15),
-                        content_color: Color::WHITE,
-                        disabled_container_color: Color::WHITE.with_alpha_f32(0.15),
-                        disabled_content_color: Color::WHITE,
-                    },
-                    ..Default::default()
-                },
-            ),
-            Text(name.clone())
-                .size(th.typography.title_medium)
-                .font_weight(repose_core::FontWeight::MEDIUM)
-                .color(Color::WHITE)
-                .max_lines(1)
-                .overflow_ellipsize()
-                .modifier(Modifier::new().weight(1.0)),
-        ))
-    } else {
-        Box(Modifier::new())
-    };
+    let chrome_bar: View = repose_ui::anim_ext::AnimatedVisibility(
+        chrome.get(),
+        Box(Modifier::new().status_bars_padding()).child(
+            Row(Modifier::new()
+                .fill_max_width()
+                .background(Color::BLACK.with_alpha_f32(0.45))
+                .padding_values(repose_core::PaddingValues {
+                    left: Dp(4.0),
+                    right: Dp(4.0),
+                    top: Dp(4.0),
+                    bottom: Dp(4.0),
+                })
+                .align_items(AlignItems::CENTER))
+            .child((
+                crate::components::core::icon_button(Symbols::arrow_back, move || {
+                    close_chrome_store.avatar_viewer.set(None)
+                }),
+                Text(name.clone())
+                    .size(th.typography.title_small)
+                    .color(Color::WHITE)
+                    .max_lines(1)
+                    .overflow_ellipsize(),
+            )),
+        ),
+        repose_ui::anim_ext::AnimatedVisibilityConfig {
+            key: "avatar-viewer:chrome-bar".into(),
+            enter: repose_ui::anim_ext::fadeIn(AnimationSpec::tween(
+                std::time::Duration::from_millis(300),
+                repose_core::animation::Easing::FastOutSlowIn,
+            )),
+            exit: repose_ui::anim_ext::fadeOut(AnimationSpec::tween(
+                std::time::Duration::from_millis(300),
+                repose_core::animation::Easing::FastOutSlowIn,
+            )),
+            ..Default::default()
+        },
+    );
     ZStack(
         Modifier::new()
             .fill_max_size()
