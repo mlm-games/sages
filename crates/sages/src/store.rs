@@ -1621,6 +1621,22 @@ pub fn base_store_dir() -> PathBuf {
     crate::platform::data_dir()
 }
 
+thread_local! {
+    static ACTIVE_STORE: RefCell<Option<std::rc::Weak<Store>>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn register_active_store(store: &Rc<Store>) {
+    ACTIVE_STORE.with(|slot| *slot.borrow_mut() = Some(Rc::downgrade(store)));
+}
+
+pub(crate) fn flush_persisted_state() {
+    let store = ACTIVE_STORE.with(|slot| slot.borrow().as_ref().and_then(std::rc::Weak::upgrade));
+    if let Some(store) = store {
+        store.persist_room_drafts();
+        crate::settings_file::save_settings(&store.settings.get());
+    }
+}
+
 impl Store {
     pub fn new() -> Rc<Self> {
         let (cmd_tx, cmd_rx) = crossbeam_channel::unbounded();
@@ -2463,6 +2479,22 @@ impl Store {
         if due {
             self.room_drafts_saved_at.set(Some(now));
             self.persist_room_drafts();
+        } else {
+            let room_id = room_id.to_string();
+            repose_core::timer::scoped_delay_with_key(
+                format!("drafts:trailing:{room_id}"),
+                std::time::Duration::from_secs(1),
+                move || {
+                    if let Some(store) = ACTIVE_STORE
+                        .with(|slot| slot.borrow().as_ref().and_then(std::rc::Weak::upgrade))
+                    {
+                        store
+                            .room_drafts_saved_at
+                            .set(Some(web_time::Instant::now()));
+                        store.persist_room_drafts();
+                    }
+                },
+            );
         }
     }
 
@@ -3630,7 +3662,11 @@ fn finish_login_account(
     accounts::save_accounts(base, &file);
 
     let guard = begin_session(generation);
-    sages_core::spawn_session_supervision(core.clone(), store_dir.to_path_buf());
+    sages_core::spawn_session_supervision(
+        core.clone(),
+        store_dir.to_path_buf(),
+        generation.clone(),
+    );
     let c = core.clone();
     spawn_detached(async move { c.ensure_sync_active().await });
     let _ = tx.send(Event::Connected {
@@ -3669,13 +3705,14 @@ async fn restore_active(
     generation: &Arc<AtomicU64>,
 ) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
     accounts::migrate_legacy(base);
+    accounts::adopt_orphan_sessions(base);
     let file = accounts::load_accounts(base);
     let active = file
         .active_id
         .clone()
         .or_else(|| file.accounts.first().map(|a| a.id.clone()))?;
     let store_dir = accounts::account_store_dir(base, &active);
-    if !sages_core::has_session_file(&store_dir) && !store_dir.join("session.json").exists() {
+    if !sages_core::has_session_file(&store_dir) {
         log::warn!("no session file for account {}", active);
         return None;
     }
@@ -3698,7 +3735,11 @@ async fn restore_active(
             Ok((core, store_dir)) => match sages_core::restore_session(&core, &store_dir).await {
                 sages_core::RestoreOutcome::Restored { user_id } => {
                     let guard = begin_session(generation);
-                    sages_core::spawn_session_supervision(core.clone(), store_dir.clone());
+                    sages_core::spawn_session_supervision(
+                        core.clone(),
+                        store_dir.clone(),
+                        generation.clone(),
+                    );
                     let _ = tx.send(Event::Connected {
                         user_id,
                         restored: true,
@@ -4019,10 +4060,30 @@ fn ensure_location_coordinator(
 ) -> Arc<crate::location::LocationCoordinator> {
     let stale = slot.as_ref().is_some_and(|current| !current.core_is(core));
     if slot.is_none() || stale {
+        let user = core
+            .sdk
+            .user_id()
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+        let safe: String = user
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '@') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let persist_name = if safe.is_empty() {
+            "live_location_shares.json".to_string()
+        } else {
+            format!("live_location_shares_{safe}.json")
+        };
         let coordinator = Arc::new(crate::location::LocationCoordinator::new(
             core.clone(),
             tx.clone(),
-            base.join("live_location_shares.json"),
+            base.join(persist_name),
             min_distance_m,
         ));
         *slot = Some(coordinator.clone());

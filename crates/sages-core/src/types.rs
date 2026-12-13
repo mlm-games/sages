@@ -1578,6 +1578,7 @@ pub struct SessionInfo {
     pub user_id: String,
     pub device_id: String,
     pub access_token: String,
+    #[serde(default)]
     pub refresh_token: Option<String>,
     pub homeserver: String,
     #[serde(default = "default_auth_api")]

@@ -106,6 +106,7 @@ fn preference(
             let link = s.clone();
             click = Some(Rc::new(move || {
                 if id == "block_invites" {
+                    link.update_settings(|s| s.set_bool_field(id, !checked));
                     let _ = link
                         .commands
                         .send(crate::store::Command::SetInviteBlocking(!checked));
@@ -620,6 +621,13 @@ fn settings_editor(
                     .get()
                     .and_then(|index| [On, Private, Off].get(index).copied())
                 {
+                    store.update_settings(|s| {
+                        s.media_previews = match mode {
+                            On => crate::settings::MediaPreviewsMode::On,
+                            Private => crate::settings::MediaPreviewsMode::Private,
+                            Off => crate::settings::MediaPreviewsMode::Off,
+                        };
+                    });
                     let _ = store
                         .commands
                         .send(crate::store::Command::SetMediaPreviews(mode));

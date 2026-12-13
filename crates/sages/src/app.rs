@@ -230,17 +230,24 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     };
                 if !store.accounts.get().iter().any(|a| a.user_id == user_id) {
                     let id = format!("session_{user_id}");
-                    let mut accounts = store.accounts.get();
-                    accounts.push(StoredAccount {
+                    let account = StoredAccount {
                         id: id.clone(),
                         user_id: user_id.clone(),
                         homeserver: homeserver.clone(),
                         added_at_ms: 0,
                         share_history_on_invite: true,
                         room_privacy: HashMap::new(),
-                    });
+                    };
+                    let mut accounts = store.accounts.get();
+                    accounts.push(account.clone());
                     store.accounts.set(accounts);
-                    store.active_account.set(Some(id));
+                    store.active_account.set(Some(id.clone()));
+                    let mut file = crate::accounts::load_accounts(&store.data_dir);
+                    if !file.accounts.iter().any(|a| a.id == id) {
+                        file.accounts.push(account);
+                        file.active_id = Some(id);
+                        crate::accounts::save_accounts(&store.data_dir, &file);
+                    }
                 }
                 if !homeserver.is_empty() {
                     store.homeserver.set(homeserver);

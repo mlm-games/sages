@@ -57,6 +57,7 @@ pub fn wasm_start() -> Result<(), wasm_bindgen::JsValue> {
     if platform::publish_oauth_callback_if_present() {
         return Ok(());
     }
+    platform::install_unload_flush();
     let store = initialize();
     repose_platform::web::run_web_app(
         move |_sched, rc| app::root_view(store.clone(), rc),
@@ -76,7 +77,9 @@ fn initialize() -> std::rc::Rc<store::Store> {
         matches!(settings.app_font, settings::AppFontFamily::GoogleSansFlex),
     );
     l10n::set_locale_tag(settings.language);
-    store::Store::new()
+    let store = store::Store::new();
+    store::register_active_store(&store);
+    store
 }
 
 #[cfg(target_os = "android")]

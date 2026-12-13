@@ -152,6 +152,32 @@ fn oauth_callback_href(href: &str) -> bool {
 const OAUTH_CALLBACK_KEY: &str = "sages:oauth-callback";
 
 #[cfg(target_family = "wasm")]
+pub fn install_unload_flush() {
+    use wasm_bindgen::JsCast as _;
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let pagehide =
+        wasm_bindgen::closure::Closure::wrap(
+            Box::new(|| crate::store::flush_persisted_state()) as Box<dyn FnMut()>
+        );
+    let _ = window.add_event_listener_with_callback("pagehide", pagehide.as_ref().unchecked_ref());
+    pagehide.forget();
+    let vis = wasm_bindgen::closure::Closure::wrap(Box::new(|| {
+        let hidden = web_sys::window()
+            .and_then(|w| w.document())
+            .map(|d| d.hidden())
+            .unwrap_or(false);
+        if hidden {
+            crate::store::flush_persisted_state();
+        }
+    }) as Box<dyn FnMut()>);
+    let _ =
+        window.add_event_listener_with_callback("visibilitychange", vis.as_ref().unchecked_ref());
+    vis.forget();
+}
+
+#[cfg(target_family = "wasm")]
 fn oauth_storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }

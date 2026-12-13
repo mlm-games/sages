@@ -342,41 +342,13 @@ pub(crate) async fn load_session(store_dir: &Path) -> Option<SessionInfo> {
 
     #[cfg(target_family = "wasm")]
     {
-        let storage = FsStorage;
-        let new_path = session_file(store_dir);
-        if let Ok(Some(bytes)) = storage.read(&new_path)
-            && let Ok(info) = serde_json::from_slice::<SessionInfo>(&bytes)
-        {
-            return Some(info);
-        }
-        let old_path = store_dir.join("session.json");
-        if let Ok(Some(bytes)) = storage.read(&old_path)
-            && let Ok(info) = serde_json::from_slice::<SessionInfo>(&bytes)
-        {
-            if let Some(parent) = new_path.parent() {
-                let _ = storage.create_dir_all(parent);
-            }
-            if storage.rename(&old_path, &new_path).is_err()
-                && storage.write(&new_path, &bytes).is_ok()
-            {
-                let _ = storage.remove_file(&old_path);
-            }
-            return Some(info);
-        }
-        None
+        load_session_sync(store_dir)
     }
 }
 
 pub fn remove_session_file(store_dir: &Path) {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let _ = std::fs::remove_file(session_file(store_dir));
-    }
-
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = FsStorage.remove_file(&session_file(store_dir));
-    }
+    let _ = FsStorage.remove_file(&session_file(store_dir));
+    let _ = FsStorage.remove_file(&store_dir.join("session.json"));
 }
 
 pub(crate) async fn load_room_list_cache(store_dir: &Path) -> Vec<RoomListEntry> {
@@ -391,8 +363,12 @@ pub(crate) async fn load_room_list_cache(store_dir: &Path) -> Vec<RoomListEntry>
 
     #[cfg(target_family = "wasm")]
     {
-        let _ = store_dir;
-        Vec::new()
+        match FsStorage.read(&room_list_cache_file(store_dir)) {
+            Ok(Some(bytes)) => {
+                serde_json::from_slice::<Vec<RoomListEntry>>(&bytes).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -408,8 +384,8 @@ pub(crate) async fn write_room_list_cache(
 
     #[cfg(target_family = "wasm")]
     {
-        let _ = (store_dir, entries);
-        Ok(())
+        let payload = serde_json::to_string(entries).unwrap_or_default();
+        FsStorage.write(&room_list_cache_file(store_dir), payload.as_bytes())
     }
 }
 
@@ -479,11 +455,7 @@ pub struct StoredSession {
 
 /// Read the stored session summary (sibling `<dir-name>.session.json`).
 pub fn read_stored_session(base_store_dir: &Path) -> Option<StoredSession> {
-    let bytes = FsStorage
-        .read(&session_file(base_store_dir))
-        .ok()
-        .flatten()?;
-    let info: SessionInfo = serde_json::from_slice(&bytes).ok()?;
+    let info = load_session_sync(base_store_dir)?;
     Some(StoredSession {
         homeserver: info.homeserver,
         user_id: info.user_id,
@@ -558,40 +530,49 @@ fn room_list_cache_file(store_dir: &Path) -> PathBuf {
     store_dir.join("room_list_cache.json")
 }
 
-pub(crate) async fn persist_session(store_dir: &Path, info: &SessionInfo) -> std::io::Result<()> {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let path = session_file(store_dir);
-
-        if let Some(parent) = path.parent() {
-            tokio::fs::create_dir_all(parent).await?;
-        }
-
-        let payload = serde_json::to_string(info).unwrap();
-        let tmp_path = path.with_extension("tmp");
-        tokio::fs::write(&tmp_path, payload).await?;
-        tokio::fs::rename(&tmp_path, &path).await
+pub(crate) fn persist_session_sync(store_dir: &Path, info: &SessionInfo) -> std::io::Result<()> {
+    let storage = FsStorage;
+    let path = session_file(store_dir);
+    if let Some(parent) = path.parent() {
+        storage.create_dir_all(parent)?;
     }
-
-    #[cfg(target_family = "wasm")]
-    {
-        let storage = FsStorage;
-        let path = session_file(store_dir);
-        if let Some(parent) = path.parent() {
-            storage.create_dir_all(parent)?;
-        }
-        let payload = serde_json::to_string(info).unwrap();
-        let tmp_path = path.with_extension("tmp");
-        storage.write(&tmp_path, payload.as_bytes())?;
-        storage.rename(&tmp_path, &path)
-    }
+    let payload = serde_json::to_string(info).unwrap();
+    let tmp_path = path.with_extension("tmp");
+    storage.write(&tmp_path, payload.as_bytes())?;
+    storage.rename(&tmp_path, &path)
 }
 
-pub(crate) async fn build_and_persist_session(sdk: &matrix_sdk::Client, store_dir: &Path) {
-    let homeserver = sdk.homeserver().to_string();
+pub(crate) async fn persist_session(store_dir: &Path, info: &SessionInfo) -> std::io::Result<()> {
+    persist_session_sync(store_dir, info)
+}
 
+pub(crate) fn load_session_sync(store_dir: &Path) -> Option<SessionInfo> {
+    let storage = FsStorage;
+    if let Ok(Some(bytes)) = storage.read(&session_file(store_dir))
+        && let Ok(info) = serde_json::from_slice::<SessionInfo>(&bytes)
+    {
+        return Some(info);
+    }
+    let legacy = store_dir.join("session.json");
+    if let Ok(Some(bytes)) = storage.read(&legacy)
+        && let Ok(info) = serde_json::from_slice::<SessionInfo>(&bytes)
+    {
+        let new_path = session_file(store_dir);
+        if let Some(parent) = new_path.parent() {
+            let _ = storage.create_dir_all(parent);
+        }
+        if storage.rename(&legacy, &new_path).is_err() {
+            let _ = storage.write(&new_path, &bytes);
+        }
+        return Some(info);
+    }
+    None
+}
+
+pub(crate) fn session_info_from_client(sdk: &matrix_sdk::Client) -> Option<SessionInfo> {
+    let homeserver = sdk.homeserver().to_string();
     if let Some(full) = sdk.oauth().full_session() {
-        let info = SessionInfo {
+        return Some(SessionInfo {
             user_id: full.user.meta.user_id.to_string(),
             device_id: full.user.meta.device_id.to_string(),
             access_token: full.user.tokens.access_token.clone(),
@@ -600,25 +581,27 @@ pub(crate) async fn build_and_persist_session(sdk: &matrix_sdk::Client, store_di
             auth_api: "oauth".to_string(),
             client_id: Some(full.client_id.to_string()),
             is_token_valid: true,
-        };
-        let _ = persist_session(store_dir, &info).await;
-        return;
+        });
     }
+    let matrix_sess = sdk.matrix_auth().session()?;
+    Some(SessionInfo {
+        user_id: matrix_sess.meta.user_id.to_string(),
+        device_id: matrix_sess.meta.device_id.to_string(),
+        access_token: matrix_sess.tokens.access_token.clone(),
+        refresh_token: matrix_sess.tokens.refresh_token.clone(),
+        homeserver,
+        auth_api: "matrix".to_string(),
+        client_id: None,
+        is_token_valid: true,
+    })
+}
 
-    if let Some(matrix_sess) = sdk.matrix_auth().session() {
-        let info = SessionInfo {
-            user_id: matrix_sess.meta.user_id.to_string(),
-            device_id: matrix_sess.meta.device_id.to_string(),
-            access_token: matrix_sess.tokens.access_token.clone(),
-            refresh_token: matrix_sess.tokens.refresh_token.clone(),
-            homeserver,
-            auth_api: "matrix".to_string(),
-            client_id: None,
-            is_token_valid: true,
-        };
-        let _ = persist_session(store_dir, &info).await;
+pub(crate) async fn build_and_persist_session(sdk: &matrix_sdk::Client, store_dir: &Path) {
+    let Some(info) = session_info_from_client(sdk) else {
+        warn!("No restorable session available; not updating session file");
         return;
+    };
+    if let Err(e) = persist_session_sync(store_dir, &info) {
+        warn!("failed to persist session: {e}");
     }
-
-    warn!("No restorable session available; not updating session file");
 }

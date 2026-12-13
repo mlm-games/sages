@@ -82,6 +82,44 @@ pub fn new_account_id() -> String {
     format!("acct_{t}_{}_{}", simple_uuid(), simple_uuid())
 }
 
+pub fn adopt_orphan_sessions(base: &Path) {
+    use game_utils::storage::{FsStorage, Storage};
+    let mut file = load_accounts(base);
+    if file.active_id.is_some() || !file.accounts.is_empty() {
+        return;
+    }
+    let accounts_root = base.join("accounts");
+    let Ok(entries) = FsStorage.read_dir(&accounts_root) else {
+        return;
+    };
+    for path in entries {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let Some(id) = name.strip_suffix(".session.json") else {
+            continue;
+        };
+        if id.is_empty() {
+            continue;
+        }
+        let dir = account_store_dir(base, id);
+        let Some(stored) = sages_core::read_stored_session(&dir) else {
+            continue;
+        };
+        file.accounts.push(StoredAccount {
+            id: id.to_string(),
+            user_id: stored.user_id,
+            homeserver: stored.homeserver,
+            added_at_ms: 0,
+            share_history_on_invite: true,
+            room_privacy: HashMap::new(),
+        });
+        file.active_id = Some(id.to_string());
+        save_accounts(base, &file);
+        return;
+    }
+}
+
 fn simple_uuid() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
@@ -91,19 +129,20 @@ fn simple_uuid() -> String {
 /// shows up as a regular account. Runs once; a no-op when accounts.json
 /// already exists or there is no legacy session.
 pub fn migrate_legacy(base: &Path) -> Option<()> {
+    use game_utils::storage::{FsStorage, Storage};
     let accounts_path = accounts_file_path(base);
-    if accounts_path.exists() {
+    if FsStorage.exists(&accounts_path) {
         return None;
     }
     let dir_name = base.file_name()?.to_str()?.to_owned();
     let legacy_session = base.parent()?.join(format!("{dir_name}.session.json"));
-    if !legacy_session.exists() {
+    if !FsStorage.exists(&legacy_session) {
         return None;
     }
 
     let accounts_root = base.join("accounts");
     let legacy_dir = accounts_root.join("sages_legacy");
-    if let Err(e) = std::fs::create_dir_all(&legacy_dir) {
+    if let Err(e) = FsStorage.create_dir_all(&legacy_dir) {
         log::error!(
             "legacy migration: cannot create {}: {e}",
             legacy_dir.display()
@@ -111,20 +150,22 @@ pub fn migrate_legacy(base: &Path) -> Option<()> {
         return None;
     }
 
-    let entries = match std::fs::read_dir(base) {
+    let entries = match FsStorage.read_dir(base) {
         Ok(entries) => entries,
         Err(e) => {
             log::error!("legacy migration: cannot read {}: {e}", base.display());
             return None;
         }
     };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.file_name().and_then(|n| n.to_str()) == Some("accounts") {
+    for path in entries {
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if matches!(name, "accounts" | "accounts.json" | "settings.json") {
             continue;
         }
-        let target = legacy_dir.join(entry.file_name());
-        if let Err(e) = std::fs::rename(&path, &target) {
+        let target = legacy_dir.join(path.file_name().unwrap());
+        if let Err(e) = FsStorage.rename(&path, &target) {
             log::error!(
                 "legacy migration: cannot move {} -> {}: {e}",
                 path.display(),
@@ -134,7 +175,7 @@ pub fn migrate_legacy(base: &Path) -> Option<()> {
     }
 
     let migrated_session = accounts_root.join("sages_legacy.session.json");
-    if let Err(e) = std::fs::rename(&legacy_session, &migrated_session) {
+    if let Err(e) = FsStorage.rename(&legacy_session, &migrated_session) {
         log::error!(
             "legacy migration: cannot move session file {}: {e}",
             legacy_session.display()

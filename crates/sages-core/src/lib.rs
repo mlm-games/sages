@@ -3888,17 +3888,50 @@ pub async fn open_account(
 
     #[cfg(target_arch = "wasm32")]
     let sdk = {
-        let builder = if use_direct_homeserver_url {
+        let mut builder = if use_direct_homeserver_url {
             SdkClient::builder().homeserver_url(server_name_or_url.clone())
         } else {
             SdkClient::builder().server_name_or_homeserver_url(server_name_or_url.clone())
         }
         .request_config(request_config(is_probe))
         .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::Discover)
+        .with_encryption_settings(EncryptionSettings {
+            auto_enable_cross_signing: true,
+            auto_enable_backups: true,
+            backup_download_strategy: BackupDownloadStrategy::OneShot,
+            ..Default::default()
+        })
         .dm_room_definition(matrix_sdk_base::DmRoomDefinition::TwoMembers)
         .handle_refresh_tokens();
+        if !is_probe {
+            builder = builder.indexeddb_store(&store_dir_path.to_string_lossy(), None);
+        }
         build_client(builder, is_probe).await?
     };
+
+    if !is_probe {
+        let dir_save = store_dir_path.clone();
+        let dir_reload = store_dir_path.clone();
+        let _ = sdk.set_session_callbacks(
+            Box::new(move |_client: matrix_sdk::Client| {
+                let info = platform::load_session_sync(&dir_reload).ok_or_else(|| {
+                    Box::<dyn std::error::Error + Send + Sync>::from("no stored session")
+                })?;
+                Ok(matrix_sdk::SessionTokens {
+                    access_token: info.access_token,
+                    refresh_token: info.refresh_token,
+                })
+            }),
+            Box::new(move |client: matrix_sdk::Client| {
+                let info = platform::session_info_from_client(&client).ok_or_else(|| {
+                    Box::<dyn std::error::Error + Send + Sync>::from("no session to save")
+                })?;
+                platform::persist_session_sync(&dir_save, &info)
+                    .map_err(|e| Box::new(e) as Box<dyn std::error::Error + Send + Sync>)?;
+                Ok(())
+            }),
+        );
+    }
 
     let core = Arc::new(CoreClient::new(sdk).await);
     Ok(OpenAccount {
@@ -3984,109 +4017,153 @@ pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> 
     use matrix_sdk::ruma::OwnedUserId;
     use matrix_sdk::{SessionMeta, SessionTokens};
 
-    let Some(info) = platform::load_session(store_dir).await else {
+    let Some(mut info) = platform::load_session(store_dir).await else {
         return RestoreOutcome::NoSession;
     };
-    let Ok(user_id) = info.user_id.parse::<OwnedUserId>() else {
-        platform::remove_session_file(store_dir);
-        return RestoreOutcome::Invalidated {
-            message: "stored session is corrupt; sign in again".to_string(),
+    for attempt in 0..2 {
+        let Ok(user_id) = info.user_id.parse::<OwnedUserId>() else {
+            platform::remove_session_file(store_dir);
+            return RestoreOutcome::Invalidated {
+                message: "stored session is corrupt; sign in again".to_string(),
+            };
         };
-    };
-    let meta = SessionMeta {
-        user_id,
-        device_id: info.device_id.clone().into(),
-    };
-    let tokens = SessionTokens {
-        access_token: info.access_token.clone(),
-        refresh_token: info.refresh_token.clone(),
-    };
+        let meta = SessionMeta {
+            user_id,
+            device_id: info.device_id.clone().into(),
+        };
+        let tokens = SessionTokens {
+            access_token: info.access_token.clone(),
+            refresh_token: info.refresh_token.clone(),
+        };
 
-    let result = if info.auth_api == "oauth" {
-        match info.client_id.clone() {
-            Some(cid) => {
-                core.sdk
-                    .restore_session(OAuthSession {
-                        client_id: ClientId::new(cid),
-                        user: UserSession { meta, tokens },
-                    })
-                    .await
-            }
-            None => {
-                warn!(
-                    "stored OAuth session for {} is missing client_id; removing it",
-                    info.user_id
-                );
-                platform::remove_session_file(store_dir);
-                return RestoreOutcome::Invalidated {
-                    message: "stored OAuth session is invalid; sign in again".to_string(),
+        if info.auth_api == "oauth" && info.client_id.is_none() {
+            warn!(
+                "stored OAuth session for {} is missing client_id; removing it",
+                info.user_id
+            );
+            platform::remove_session_file(store_dir);
+            return RestoreOutcome::Invalidated {
+                message: "stored OAuth session is invalid; sign in again".to_string(),
+            };
+        }
+
+        let result = if info.auth_api == "oauth" {
+            core.sdk
+                .restore_session(OAuthSession {
+                    client_id: ClientId::new(info.client_id.clone().unwrap()),
+                    user: UserSession { meta, tokens },
+                })
+                .await
+        } else {
+            core.sdk
+                .restore_session(MatrixSession { meta, tokens })
+                .await
+        };
+
+        match result {
+            Ok(()) => {
+                tracing::info!("restore_session succeeded");
+                core.finish_authenticated_setup_common().await;
+                platform::build_and_persist_session(&core.sdk, store_dir).await;
+                return RestoreOutcome::Restored {
+                    user_id: info.user_id,
                 };
             }
-        }
-    } else {
-        core.sdk
-            .restore_session(MatrixSession { meta, tokens })
-            .await
-    };
-
-    match result {
-        Ok(()) => {
-            tracing::info!("restore_session succeeded");
-            core.finish_authenticated_setup_common().await;
-            platform::build_and_persist_session(&core.sdk, store_dir).await;
-            RestoreOutcome::Restored {
-                user_id: info.user_id,
-            }
-        }
-        Err(e) => {
-            if is_hard_auth_error(&e) {
-                warn!(
-                    "restore_session failed with a hard auth error: {e:?}; removing session file"
-                );
-                platform::remove_session_file(store_dir);
-                return RestoreOutcome::Invalidated {
-                    message: format!("session expired; sign in again"),
+            Err(e) => {
+                if is_hard_auth_error(&e) {
+                    if attempt == 0
+                        && let Some(fresh) = platform::load_session_sync(store_dir)
+                        && (fresh.refresh_token != info.refresh_token
+                            || fresh.access_token != info.access_token)
+                    {
+                        warn!(
+                            "restore_session hard auth error but stored tokens changed; retrying once"
+                        );
+                        info = fresh;
+                        continue;
+                    }
+                    warn!(
+                        "restore_session failed with a hard auth error: {e:?}; removing session file"
+                    );
+                    platform::remove_session_file(store_dir);
+                    return RestoreOutcome::Invalidated {
+                        message: "session expired; sign in again".to_string(),
+                    };
+                }
+                // Network or server problem: keep the session, start sync anyway;
+                // the SDK retries and the room list fills in when reachable.
+                warn!("restore_session failed transiently: {e:?}; continuing offline");
+                core.ensure_sync_service().await;
+                return RestoreOutcome::Restored {
+                    user_id: info.user_id,
                 };
-            }
-            // Network or server problem: keep the session, start sync anyway;
-            // the SDK retries and the room list fills in when reachable.
-            warn!("restore_session failed transiently: {e:?}; continuing offline");
-            core.ensure_sync_service().await;
-            RestoreOutcome::Restored {
-                user_id: info.user_id,
             }
         }
     }
+    RestoreOutcome::NoSession
 }
 
 /// Keep the stored session file fresh: persist on token refresh, drop the
 /// session file on hard token invalidation. Runs until the SDK's session
 /// stream closes. Mirrors the old FFI supervision task.
-pub fn spawn_session_supervision(core: std::sync::Arc<CoreClient>, store_dir: std::path::PathBuf) {
+pub fn spawn_session_supervision(
+    core: std::sync::Arc<CoreClient>,
+    store_dir: std::path::PathBuf,
+    generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
+) {
     let _ = crate::task_spawn::spawn_detached(async move {
+        use std::sync::atomic::Ordering;
+        let gen_at_spawn = generation.load(Ordering::SeqCst);
         let mut rx = core.sdk.subscribe_to_session_changes();
         loop {
-            match rx.recv().await {
+            if generation.load(Ordering::SeqCst) != gen_at_spawn {
+                break;
+            }
+            let event = tokio::select! {
+                event = rx.recv() => event,
+                _ = matrix_sdk::sleep::sleep(std::time::Duration::from_secs(30)) => continue,
+            };
+            if generation.load(Ordering::SeqCst) != gen_at_spawn {
+                break;
+            }
+            match event {
                 Ok(matrix_sdk::SessionChange::TokensRefreshed) => {
                     platform::build_and_persist_session(&core.sdk, &store_dir).await;
                 }
                 Ok(matrix_sdk::SessionChange::UnknownToken(info)) => {
                     if !info.soft_logout {
-                        warn!(
-                            "hard token invalidation for {}; removing session file",
-                            core.sdk
-                                .user_id()
-                                .map(|u| u.to_string())
-                                .unwrap_or_default()
-                        );
-                        platform::remove_session_file(&store_dir);
+                        let current_refresh =
+                            core.sdk.session_tokens().and_then(|t| t.refresh_token);
+                        let stored_refresh =
+                            platform::load_session_sync(&store_dir).and_then(|i| i.refresh_token);
+                        let stale = match (&stored_refresh, &current_refresh) {
+                            (Some(stored), Some(current)) => stored == current,
+                            (None, None) => true,
+                            (Some(_), None) => false,
+                            (None, Some(_)) => true,
+                        };
+                        if stale {
+                            warn!(
+                                "hard token invalidation for {}; removing session file",
+                                core.sdk
+                                    .user_id()
+                                    .map(|u| u.to_string())
+                                    .unwrap_or_default()
+                            );
+                            platform::remove_session_file(&store_dir);
+                        } else {
+                            warn!(
+                                "hard token invalidation but stored tokens were rotated by another tab; keeping session file"
+                            );
+                        }
                     }
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
                     warn!(
                         skipped,
-                        "session-change updates lagged; a token refresh may have been missed"
+                        "session-change updates lagged; re-persisting current session"
                     );
+                    platform::build_and_persist_session(&core.sdk, &store_dir).await;
                 }
                 Err(e) => {
                     warn!("session-change subscription ended: {e:?}");
