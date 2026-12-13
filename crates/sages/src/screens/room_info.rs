@@ -374,26 +374,25 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         .with_children(header),
     ];
     if let Some(links) = data.as_ref().and_then(|data| data.links.as_ref()) {
-        for (target, title) in links
+        for (target, title, body) in links
             .successor
             .as_ref()
-            .map(|link| (&link.room_id, "go_to_new_room"))
+            .map(|link| (&link.room_id, "go_to_new_room", link.reason.clone()))
             .into_iter()
             .chain(
                 links
                     .predecessor
                     .as_ref()
-                    .map(|link| (&link.room_id, "open_previous_room")),
+                    .map(|link| (&link.room_id, "open_previous_room", None)),
             )
         {
             let (target, store) = (target.clone(), store.clone());
             let button_key = title;
-            let reason = if title == "go_to_new_room" {
+            let heading = if title == "go_to_new_room" {
                 l10n::text("this_room_has_been_upgraded")
             } else {
                 l10n::text("upgraded_from_another_room")
             };
-            let action = l10n::text(title);
             items.push(Surface(
                 SurfaceConfig {
                     modifier: Modifier::new().fill_max_width(),
@@ -402,30 +401,32 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     ..Default::default()
                 },
                 move || {
-                    Column(
-                        Modifier::new()
-                            .fill_max_width()
-                            .padding(Dp(12.0))
-                            .gap(Dp(8.0)),
-                    )
-                    .child((
-                        Text(reason.clone())
+                    let mut children = vec![
+                        Text(heading.clone())
                             .size(theme().typography.title_small)
                             .font_weight(FontWeight::MEDIUM),
-                        Text(action.clone())
-                            .size(theme().typography.body_medium)
-                            .color(theme().on_surface_variant),
-                        TextButton(
-                            Modifier::new().align_self(AlignSelf::START),
-                            {
-                                let target = target.clone();
-                                let store = store.clone();
-                                move || store.open_room(&target, None)
-                            },
-                            ButtonConfig::default(),
-                            || Text(l10n::text(button_key)),
-                        ),
-                    ))
+                    ];
+                    if let Some(body) = &body {
+                        children.push(Box(Modifier::new().height(Dp(4.0))));
+                        children.push(
+                            Text(body.clone())
+                                .size(theme().typography.body_small)
+                                .color(theme().on_surface),
+                        );
+                    }
+                    children.push(Box(Modifier::new().height(Dp(8.0))));
+                    children.push(TextButton(
+                        Modifier::new().align_self(AlignSelf::START),
+                        {
+                            let target = target.clone();
+                            let store = store.clone();
+                            move || store.open_room(&target, None)
+                        },
+                        ButtonConfig::default(),
+                        || Text(l10n::text(button_key)),
+                    ));
+                    Column(Modifier::new().fill_max_width().padding(Dp(12.0)))
+                        .with_children(children)
                 },
             ));
         }
@@ -3026,8 +3027,8 @@ fn allowed(action: &ActionAvailability) -> bool {
 fn mode_key(mode: &FfiRoomNotificationMode) -> &'static str {
     match mode {
         FfiRoomNotificationMode::AllMessages => "all_messages",
-        FfiRoomNotificationMode::MentionsAndKeywordsOnly => "mentions_and_keywords_only",
-        FfiRoomNotificationMode::Mute => "mute",
+        FfiRoomNotificationMode::MentionsAndKeywordsOnly => "mentions_only",
+        FfiRoomNotificationMode::Mute => "muted",
     }
 }
 

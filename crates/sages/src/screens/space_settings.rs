@@ -298,7 +298,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     ));
     items.push(row(
         "notifications",
-        Some(l10n::text(mode.map(mode_key).unwrap_or("default"))),
+        Some(l10n::text(mode.map(mode_display_key).unwrap_or("default"))),
         Symbols::notifications,
         !busy,
         {
@@ -1100,5 +1100,13 @@ fn mode_key(mode: &FfiRoomNotificationMode) -> &'static str {
         FfiRoomNotificationMode::AllMessages => "all_messages",
         FfiRoomNotificationMode::MentionsAndKeywordsOnly => "mentions_and_keywords_only",
         FfiRoomNotificationMode::Mute => "mute",
+    }
+}
+
+fn mode_display_key(mode: &FfiRoomNotificationMode) -> &'static str {
+    match mode {
+        FfiRoomNotificationMode::AllMessages => "all_messages",
+        FfiRoomNotificationMode::MentionsAndKeywordsOnly => "mentions_only",
+        FfiRoomNotificationMode::Mute => "muted",
     }
 }
