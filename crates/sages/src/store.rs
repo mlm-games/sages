@@ -7116,7 +7116,8 @@ async fn background(
                         .and_then(|n| n.to_str())
                         .map(|n| n.to_string());
                     if let (Some(parent), Some(name)) = (parent, name) {
-                        let _ = std::fs::remove_file(parent.join(format!("{name}.session.json")));
+                        use game_utils::storage::{FsStorage, Storage};
+                        let _ = FsStorage.remove_file(&parent.join(format!("{name}.session.json")));
                     }
                 }
                 session = None;
@@ -7127,9 +7128,10 @@ async fn background(
 }
 
 fn remove_account_data(base: &Path, account_id: &str) -> std::io::Result<()> {
+    use game_utils::storage::{FsStorage, Storage};
     let store_dir = accounts::account_store_dir(base, account_id);
-    if store_dir.exists() {
-        std::fs::remove_dir_all(&store_dir)?;
+    if FsStorage.exists(&store_dir) {
+        FsStorage.remove_dir_all(&store_dir)?;
     }
     let parent = store_dir.parent().map(|p| p.to_path_buf());
     let file_name = store_dir
@@ -7138,8 +7140,8 @@ fn remove_account_data(base: &Path, account_id: &str) -> std::io::Result<()> {
         .map(|n| n.to_string());
     if let (Some(parent), Some(name)) = (parent, file_name) {
         let session = parent.join(format!("{name}.session.json"));
-        if session.exists() {
-            std::fs::remove_file(&session)?;
+        if FsStorage.exists(&session) {
+            FsStorage.remove_file(&session)?;
         }
     }
     Ok(())
