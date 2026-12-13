@@ -1586,6 +1586,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     #[cfg(not(target_os = "android"))]
                     set_media: None,
                     audio_output: Some(session.active.audio_output()),
+                    join: None,
                 },
             );
             ZStack(Modifier::new().fill_max_size()).child((base, screen))
