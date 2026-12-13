@@ -1310,7 +1310,7 @@ fn emote_body_text(event: &MessageEvent, container: Color, content: Color, font_
             .map(|span| repose_core::text::TextSpan {
                 start: span.start + shift,
                 end: span.end + shift,
-                style: span.style,
+                style: span.style.clone(),
                 url: span.url.clone(),
             })
             .collect();

@@ -144,10 +144,11 @@ fn reaction_chip(
         children.push(Text(chip.count.to_string()).size(Sp(13.0)));
     }
 
-    let react = |store: &Store, key: &str| {
+    let ids = Rc::new((room_id.clone(), event_id.clone()));
+    let react = move |store: &Store, key: &str| {
         let _ = store.commands.send(Command::React {
-            room_id: room_id.clone(),
-            event_id: event_id.clone(),
+            room_id: ids.0.clone(),
+            event_id: ids.1.clone(),
             key: key.to_string(),
         });
     };

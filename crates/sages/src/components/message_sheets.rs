@@ -433,8 +433,7 @@ pub(crate) fn room_member_body(
             let room_profile_value = room_profile
                 .value()
                 .and_then(Result::ok)
-                .and_then(|rc| (*rc).clone())
-                .flatten();
+                .and_then(|rc| (*rc).clone());
             let is_dm_partner = room_profile_value.as_ref().is_some_and(|p| p.is_dm)
                 && store.active_user_id().as_deref() != Some(member.user_id.as_str());
             let dm_verified = partner_verified
