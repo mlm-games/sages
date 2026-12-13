@@ -1591,6 +1591,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         "https://matrix.to/#/{room_id}",
                         room_id = session.active.room_id
                     )),
+                    switch_camera: None,
                 },
             );
             ZStack(Modifier::new().fill_max_size()).child((base, screen))
