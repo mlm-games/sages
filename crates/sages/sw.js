@@ -10,6 +10,40 @@ if (typeof window === "undefined") {
     if (event.data && event.data.type === "SAGES_PING") {
       event.source.postMessage({ type: "SAGES_PONG", t: event.data.t });
     }
+    if (event.data && event.data.type === "SAGES_DIAG") {
+      const diag = { t: event.data.t, steps: [] };
+      const record = (label, value) => {
+        diag.steps.push(label + "=" + value);
+      };
+      const note = (e) => {
+        record("err", e && e.message ? e.message : String(e));
+        if (event.source) {
+          event.source.postMessage({ type: "SAGES_DIAG_RESULT", diag });
+        }
+      };
+      try {
+        record("cacheName", CACHE);
+        caches
+          .open(CACHE)
+          .then(async (cache) => {
+            const url = new URL("./diag-probe.txt", self.location.href).href;
+            const resp = await fetch(url);
+            record("fetchStatus", resp.status);
+            const wrapped = withCoiHeaders(resp.clone());
+            record("wrappedOk", !!wrapped);
+            await cache.put(url, wrapped.clone());
+            record("putOk", true);
+            const hit = await cache.match(url);
+            record("matchOk", !!hit);
+            if (event.source) {
+              event.source.postMessage({ type: "SAGES_DIAG_RESULT", diag });
+            }
+          })
+          .catch(note);
+      } catch (e) {
+        note(e);
+      }
+    }
   });
   self.addEventListener("install", () => self.skipWaiting());
   self.addEventListener("activate", (event) => {
@@ -103,15 +137,16 @@ if (typeof window === "undefined") {
               caches
                 .open(CACHE)
                 .then((c) => c.put(request, wrapped.clone()))
-                .catch(() => {}),
+                .catch((e) => console.error("sages cache put (navigate)", e)),
             );
             return wrapped;
           })
-          .catch(() =>
-            caches
+          .catch((e) => {
+            console.error("sages navigate failed, serving cache", e);
+            return caches
               .match(request)
-              .then((hit) => hit || caches.match(new URL("./", self.location.href))),
-          ),
+              .then((hit) => hit || caches.match(new URL("./", self.location.href)));
+          }),
       );
       return;
     }
@@ -128,7 +163,7 @@ if (typeof window === "undefined") {
               caches
                 .open(CACHE)
                 .then((c) => c.put(request, wrapped.clone()))
-                .catch(() => {}),
+                .catch((e) => console.error("sages cache put", e)),
             );
           }
           return wrapped;
