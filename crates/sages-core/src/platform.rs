@@ -1,4 +1,5 @@
 use crate::{RoomListEntry, SessionInfo};
+use game_utils::storage::{FsStorage, Storage};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
@@ -275,22 +276,6 @@ pub fn trash_store_dir(path: &Path) {
     }
 }
 
-#[cfg(target_family = "wasm")]
-fn wasm_storage() -> Option<web_sys::Storage> {
-    web_sys::window()?.local_storage().ok().flatten()
-}
-
-#[cfg(target_family = "wasm")]
-fn wasm_session_key(store_dir: &Path) -> Option<String> {
-    let name = store_dir.file_name()?.to_str()?;
-    Some(format!("sages:session:{name}"))
-}
-
-#[cfg(target_family = "wasm")]
-fn wasm_ls_get(key: &str) -> Option<String> {
-    wasm_storage()?.get_item(key).ok().flatten()
-}
-
 pub(crate) async fn load_session(store_dir: &Path) -> Option<SessionInfo> {
     #[cfg(not(target_family = "wasm"))]
     {
@@ -357,14 +342,28 @@ pub(crate) async fn load_session(store_dir: &Path) -> Option<SessionInfo> {
 
     #[cfg(target_family = "wasm")]
     {
-        let text = wasm_session_key(store_dir).and_then(|key| wasm_ls_get(&key))?;
-        match serde_json::from_str::<SessionInfo>(&text) {
-            Ok(info) => Some(info),
-            Err(e) => {
-                warn!("Failed to parse session file: {e}");
-                None
-            }
+        let storage = FsStorage;
+        let new_path = session_file(store_dir);
+        if let Ok(Some(bytes)) = storage.read(&new_path)
+            && let Ok(info) = serde_json::from_slice::<SessionInfo>(&bytes)
+        {
+            return Some(info);
         }
+        let old_path = store_dir.join("session.json");
+        if let Ok(Some(bytes)) = storage.read(&old_path)
+            && let Ok(info) = serde_json::from_slice::<SessionInfo>(&bytes)
+        {
+            if let Some(parent) = new_path.parent() {
+                let _ = storage.create_dir_all(parent);
+            }
+            if storage.rename(&old_path, &new_path).is_err()
+                && storage.write(&new_path, &bytes).is_ok()
+            {
+                let _ = storage.remove_file(&old_path);
+            }
+            return Some(info);
+        }
+        None
     }
 }
 
@@ -376,9 +375,7 @@ pub fn remove_session_file(store_dir: &Path) {
 
     #[cfg(target_family = "wasm")]
     {
-        if let (Some(storage), Some(key)) = (wasm_storage(), wasm_session_key(store_dir)) {
-            let _ = storage.remove_item(&key);
-        }
+        let _ = FsStorage.remove_file(&session_file(store_dir));
     }
 }
 
@@ -482,19 +479,11 @@ pub struct StoredSession {
 
 /// Read the stored session summary (sibling `<dir-name>.session.json`).
 pub fn read_stored_session(base_store_dir: &Path) -> Option<StoredSession> {
-    #[cfg(target_family = "wasm")]
-    {
-        let text = wasm_session_key(base_store_dir).and_then(|key| wasm_ls_get(&key))?;
-        let info: SessionInfo = serde_json::from_str(&text).ok()?;
-        return Some(StoredSession {
-            homeserver: info.homeserver,
-            user_id: info.user_id,
-        });
-    }
-    let name = format!("{}.session.json", base_store_dir.file_name()?.to_str()?);
-    let path = base_store_dir.parent().unwrap_or(Path::new(".")).join(name);
-    let text = std::fs::read_to_string(path).ok()?;
-    let info: SessionInfo = serde_json::from_str(&text).ok()?;
+    let bytes = FsStorage
+        .read(&session_file(base_store_dir))
+        .ok()
+        .flatten()?;
+    let info: SessionInfo = serde_json::from_slice(&bytes).ok()?;
     Some(StoredSession {
         homeserver: info.homeserver,
         user_id: info.user_id,
@@ -512,9 +501,8 @@ pub fn has_session_file(store_dir: &Path) -> bool {
 
     #[cfg(target_family = "wasm")]
     {
-        wasm_session_key(store_dir)
-            .and_then(|key| wasm_ls_get(&key))
-            .is_some()
+        FsStorage.exists(&session_file(store_dir))
+            || FsStorage.exists(&store_dir.join("session.json"))
     }
 }
 
@@ -587,20 +575,15 @@ pub(crate) async fn persist_session(store_dir: &Path, info: &SessionInfo) -> std
 
     #[cfg(target_family = "wasm")]
     {
-        let key = wasm_session_key(store_dir).ok_or_else(|| {
-            std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "store dir has no file name",
-            )
-        })?;
+        let storage = FsStorage;
+        let path = session_file(store_dir);
+        if let Some(parent) = path.parent() {
+            storage.create_dir_all(parent)?;
+        }
         let payload = serde_json::to_string(info).unwrap();
-        let storage = wasm_storage().ok_or_else(|| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, "localStorage unavailable")
-        })?;
-        storage
-            .set_item(&key, &payload)
-            .map_err(|_| std::io::Error::new(std::io::ErrorKind::StorageFull, "set_item failed"))?;
-        Ok(())
+        let tmp_path = path.with_extension("tmp");
+        storage.write(&tmp_path, payload.as_bytes())?;
+        storage.rename(&tmp_path, &path)
     }
 }
 

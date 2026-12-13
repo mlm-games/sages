@@ -8,6 +8,7 @@ repository.workspace = true
 description = "Sages Matrix client core (rewrite of mages_ffi)"
 
 [dependencies]
+game-utils = "0.4"
 matrix-sdk-base = { version = "0.20.0", default-features = false, features = ["unstable-msc4426"] }
 matrix-sdk-common = { version = "0.20.0", default-features = false }
 
@@ -97,7 +98,6 @@ tokio = { version = "1", features = ["rt", "macros", "time", "sync"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "stream"] }
 wasm-bindgen-futures = "0.4"
 tracing-wasm = "0.2"
-web-sys = { version = "0.3", features = ["Window", "Storage"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]
 robius-location = "=0.3.1"

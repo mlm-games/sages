@@ -37,51 +37,32 @@ pub fn accounts_file_path(base: &Path) -> PathBuf {
     base.join("accounts.json")
 }
 
-#[cfg(target_family = "wasm")]
-const ACCOUNTS_KEY: &str = "sages:accounts.json";
-
 pub fn load_accounts(base: &Path) -> AccountsFile {
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = base;
-        let Some(text) = crate::platform::storage_get(ACCOUNTS_KEY) else {
-            return AccountsFile::default();
-        };
-        return serde_json::from_str(&text).unwrap_or_else(|e| {
-            log::warn!("corrupt accounts.json, resetting: {e}");
-            AccountsFile::default()
-        });
-    }
-    #[cfg(not(target_family = "wasm"))]
-    {
-        let path = accounts_file_path(base);
-        let Ok(text) = std::fs::read_to_string(&path) else {
-            return AccountsFile::default();
-        };
-        serde_json::from_str(&text).unwrap_or_else(|e| {
-            log::warn!("corrupt accounts.json, resetting: {e}");
-            AccountsFile::default()
-        })
-    }
+    use game_utils::storage::{FsStorage, Storage};
+    let path = accounts_file_path(base);
+    let Some(bytes) = FsStorage.read(&path).ok().flatten() else {
+        return AccountsFile::default();
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    serde_json::from_str(&text).unwrap_or_else(|e| {
+        log::warn!("corrupt accounts.json, resetting: {e}");
+        AccountsFile::default()
+    })
 }
 
 pub fn save_accounts(base: &Path, file: &AccountsFile) {
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = base;
-        if let Ok(text) = serde_json::to_string_pretty(file) {
-            crate::platform::storage_set(ACCOUNTS_KEY, &text);
-        }
-        return;
-    }
+    use game_utils::storage::{FsStorage, Storage};
     let path = accounts_file_path(base);
     if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
+        let _ = FsStorage.create_dir_all(parent);
     }
     match serde_json::to_string_pretty(file) {
         Ok(text) => {
             let tmp = path.with_extension("tmp");
-            if let Err(e) = std::fs::write(&tmp, text).and_then(|()| std::fs::rename(&tmp, &path)) {
+            if let Err(e) = FsStorage
+                .write(&tmp, text.as_bytes())
+                .and_then(|()| FsStorage.rename(&tmp, &path))
+            {
                 log::error!("failed to write accounts.json: {e}");
             }
         }
