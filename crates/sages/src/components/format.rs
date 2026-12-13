@@ -366,9 +366,11 @@ pub fn is_media_caption(event: &MessageEvent) -> bool {
     let Some(info) = &event.attachment else {
         return false;
     };
-    let file_name = info.file_name.as_deref().map(str::trim);
+    let Some(file_name) = info.file_name.as_deref().map(str::trim) else {
+        return false;
+    };
     let body = event.body.trim();
-    !body.is_empty() && file_name.map(|n| body != n).unwrap_or(true)
+    !body.is_empty() && body != file_name
 }
 
 pub fn media_caption(event: &MessageEvent) -> Option<String> {
