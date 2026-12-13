@@ -70,8 +70,10 @@ fn render_html(source: &str) -> String {
     let parser = Parser::new_ext(source, options);
     let mut html = String::with_capacity(source.len() + 64);
     let mut link_stack: Vec<bool> = Vec::new();
+    let mut last_paragraph_end = false;
 
     for event in parser {
+        let is_paragraph_end = matches!(event, Event::End(TagEnd::Paragraph));
         match event {
             Event::Text(text) => html.push_str(&escape_text(&text)),
             Event::Code(text) => {
@@ -94,7 +96,12 @@ fn render_html(source: &str) -> String {
             }
             Event::SoftBreak | Event::HardBreak => html.push_str("<br>"),
             Event::Start(tag) => match tag {
-                Tag::Paragraph => html.push_str("<p>"),
+                Tag::Paragraph => {
+                    if last_paragraph_end {
+                        html.push_str("<p><br></p>");
+                    }
+                    html.push_str("<p>");
+                }
                 Tag::Heading { level, .. } => {
                     let n = match level {
                         HeadingLevel::H1 => 1,
@@ -140,7 +147,10 @@ fn render_html(source: &str) -> String {
                 _ => {}
             },
             Event::End(end) => match end {
-                TagEnd::Paragraph => html.push_str("</p>"),
+                TagEnd::Paragraph => {
+                    html.push_str("</p>");
+                    last_paragraph_end = true;
+                }
                 TagEnd::Heading(level) => {
                     let n = match level {
                         HeadingLevel::H1 => 1,
@@ -175,6 +185,9 @@ fn render_html(source: &str) -> String {
                 html.push_str(if checked { "☑ " } else { "☐ " });
             }
             Event::Rule => html.push_str("<hr>"),
+        }
+        if !is_paragraph_end {
+            last_paragraph_end = false;
         }
     }
     html
