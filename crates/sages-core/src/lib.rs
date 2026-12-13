@@ -3978,13 +3978,6 @@ pub enum RestoreOutcome {
 /// restore path: load the session file, activate it on the SDK, then restart
 /// e2ee/sync/event-cache. Non-auth failures (e.g. no network) keep the
 /// session and proceed so sync can recover when connectivity returns.
-#[cfg(target_family = "wasm")]
-pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> RestoreOutcome {
-    let _ = (core, store_dir);
-    RestoreOutcome::NoSession
-}
-
-#[cfg(not(target_family = "wasm"))]
 pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> RestoreOutcome {
     use matrix_sdk::authentication::matrix::MatrixSession;
     use matrix_sdk::authentication::oauth::{ClientId, OAuthSession, UserSession};
@@ -4069,14 +4062,6 @@ pub async fn restore_session(core: &CoreClient, store_dir: &std::path::Path) -> 
 /// Keep the stored session file fresh: persist on token refresh, drop the
 /// session file on hard token invalidation. Runs until the SDK's session
 /// stream closes. Mirrors the old FFI supervision task.
-#[cfg(target_family = "wasm")]
-pub fn spawn_session_supervision(
-    _core: std::sync::Arc<CoreClient>,
-    _store_dir: std::path::PathBuf,
-) {
-}
-
-#[cfg(not(target_family = "wasm"))]
 pub fn spawn_session_supervision(core: std::sync::Arc<CoreClient>, store_dir: std::path::PathBuf) {
     let _ = crate::task_spawn::spawn_detached(async move {
         let mut rx = core.sdk.subscribe_to_session_changes();

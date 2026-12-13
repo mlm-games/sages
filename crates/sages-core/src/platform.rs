@@ -588,46 +588,37 @@ pub(crate) async fn persist_session(store_dir: &Path, info: &SessionInfo) -> std
 }
 
 pub(crate) async fn build_and_persist_session(sdk: &matrix_sdk::Client, store_dir: &Path) {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        use tracing::warn;
-        let homeserver = sdk.homeserver().to_string();
+    let homeserver = sdk.homeserver().to_string();
 
-        if let Some(full) = sdk.oauth().full_session() {
-            let info = SessionInfo {
-                user_id: full.user.meta.user_id.to_string(),
-                device_id: full.user.meta.device_id.to_string(),
-                access_token: full.user.tokens.access_token.clone(),
-                refresh_token: full.user.tokens.refresh_token.clone(),
-                homeserver,
-                auth_api: "oauth".to_string(),
-                client_id: Some(full.client_id.to_string()),
-                is_token_valid: true,
-            };
-            let _ = persist_session(store_dir, &info).await;
-            return;
-        }
-
-        if let Some(matrix_sess) = sdk.matrix_auth().session() {
-            let info = SessionInfo {
-                user_id: matrix_sess.meta.user_id.to_string(),
-                device_id: matrix_sess.meta.device_id.to_string(),
-                access_token: matrix_sess.tokens.access_token.clone(),
-                refresh_token: matrix_sess.tokens.refresh_token.clone(),
-                homeserver,
-                auth_api: "matrix".to_string(),
-                client_id: None,
-                is_token_valid: true,
-            };
-            let _ = persist_session(store_dir, &info).await;
-            return;
-        }
-
-        warn!("No restorable session available; not updating session file");
+    if let Some(full) = sdk.oauth().full_session() {
+        let info = SessionInfo {
+            user_id: full.user.meta.user_id.to_string(),
+            device_id: full.user.meta.device_id.to_string(),
+            access_token: full.user.tokens.access_token.clone(),
+            refresh_token: full.user.tokens.refresh_token.clone(),
+            homeserver,
+            auth_api: "oauth".to_string(),
+            client_id: Some(full.client_id.to_string()),
+            is_token_valid: true,
+        };
+        let _ = persist_session(store_dir, &info).await;
+        return;
     }
 
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = (sdk, store_dir);
+    if let Some(matrix_sess) = sdk.matrix_auth().session() {
+        let info = SessionInfo {
+            user_id: matrix_sess.meta.user_id.to_string(),
+            device_id: matrix_sess.meta.device_id.to_string(),
+            access_token: matrix_sess.tokens.access_token.clone(),
+            refresh_token: matrix_sess.tokens.refresh_token.clone(),
+            homeserver,
+            auth_api: "matrix".to_string(),
+            client_id: None,
+            is_token_valid: true,
+        };
+        let _ = persist_session(store_dir, &info).await;
+        return;
     }
+
+    warn!("No restorable session available; not updating session file");
 }
