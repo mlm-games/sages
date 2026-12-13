@@ -31,16 +31,10 @@ jobs:
           repository: mlm-games/repame
           path: .siblings/repame
 
-      - uses: actions/checkout@v7
-        with:
-          repository: mlm-games/rlobkit
-          path: .siblings/rlobkit
-
       - name: Link sibling checkouts expected by path dependencies
         run: |
           ln -s "$GITHUB_WORKSPACE/.siblings/sages-call" "$GITHUB_WORKSPACE/../sages-call"
           ln -s "$GITHUB_WORKSPACE/.siblings/repame" "$GITHUB_WORKSPACE/../repame"
-          ln -s "$GITHUB_WORKSPACE/.siblings/rlobkit" "$GITHUB_WORKSPACE/../rlobkit"
 
       - id: pages
         uses: actions/configure-pages@v6
