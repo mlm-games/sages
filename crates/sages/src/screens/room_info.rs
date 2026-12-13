@@ -1102,11 +1102,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             };
             (
                 "people",
-                crate::components::message_sheets::room_member_body(
-                    store.clone(),
-                    target,
-                    ready,
-                ),
+                crate::components::message_sheets::room_member_body(store.clone(), target, ready),
                 no_button(),
             )
         }

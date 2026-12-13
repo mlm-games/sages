@@ -322,8 +322,8 @@ fn sender_info_row(
                 FontWeight::NORMAL.0,
             );
     }
-    let truncated = measure_dp(sender_name, th.typography.label_small, FontWeight::MEDIUM.0)
-        > avail.max(0.0);
+    let truncated =
+        measure_dp(sender_name, th.typography.label_small, FontWeight::MEDIUM.0) > avail.max(0.0);
     let text = Text(sender_name.to_string())
         .size(th.typography.label_small)
         .font_weight(FontWeight::MEDIUM)
@@ -357,8 +357,10 @@ fn sender_info_row(
                 .color(th.on_surface_variant),
         );
     }
-    let name_dialog =
-        remember_with_key(format!("sender-name-dialog:{}", event.item_id), DialogState::new);
+    let name_dialog = remember_with_key(
+        format!("sender-name-dialog:{}", event.item_id),
+        DialogState::new,
+    );
     let can_act = truncated || on_sender_click.is_some();
     let label = if can_act {
         let mut label = ripple_clickable(th.on_surface);

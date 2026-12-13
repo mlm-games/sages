@@ -67,7 +67,7 @@ class CallCaptureActivity : Activity() {
         if (granted) {
             CallCaptureEngine.enableSource(this, id, source)
         } else if (id != NO_ID) {
-            nativeMedia(id, source, false)
+            CallCaptureEngine.notify(id, source, false)
         }
         finish()
     }
@@ -83,7 +83,7 @@ class CallCaptureActivity : Activity() {
             }
             startForegroundService(service)
         } else if (id != NO_ID) {
-            nativeMedia(id, SOURCE_SCREEN_SHARE, false)
+            CallCaptureEngine.notify(id, SOURCE_SCREEN_SHARE, false)
         }
         finish()
     }
@@ -160,7 +160,7 @@ private object CallCaptureEngine {
         activeId = id
         if (!enabled) {
             stopSource(context, source)
-            CallCaptureActivity.nativeMedia(id, source, false)
+            notify(id, source, false)
             return
         }
         when (source) {
@@ -186,14 +186,14 @@ private object CallCaptureEngine {
         activeId = id
         when (source) {
             CallCaptureActivity.SOURCE_MICROPHONE -> {
-                CallCaptureActivity.nativeMedia(id, source, true)
+                notify(id, source, true)
             }
             CallCaptureActivity.SOURCE_CAMERA -> {
                 synchronized(lock) {
                     if (cameraOn) return
                     cameraOn = true
                 }
-                CallCaptureActivity.nativeMedia(id, source, true)
+                notify(id, source, true)
                 startCamera(context.applicationContext, id)
             }
         }
@@ -202,12 +202,8 @@ private object CallCaptureEngine {
     fun stopAll(context: Context, id: Long) {
         if (activeId != id) return
         activeId = CallCaptureActivity.NO_ID
-        synchronized(lock) {
-            cameraOn = false
-            cameraGeneration++
-            screenOn = false
-        }
-        closeCamera()
+        stopCamera()
+        synchronized(lock) { screenOn = false }
         context.stopService(Intent(context, CallProjectionService::class.java))
     }
 
@@ -221,20 +217,20 @@ private object CallCaptureEngine {
             screenOn = false
             was
         }
-        if (wasOn && activeId == id && CallCaptureActivity.nativeActive(id)) {
-            CallCaptureActivity.nativeMedia(id, CallCaptureActivity.SOURCE_SCREEN_SHARE, false)
+        if (wasOn) {
+            notify(id, CallCaptureActivity.SOURCE_SCREEN_SHARE, false)
+        }
+    }
+
+    fun notify(id: Long, source: Int, enabled: Boolean) {
+        if (activeId == id && CallCaptureActivity.nativeActive(id)) {
+            CallCaptureActivity.nativeMedia(id, source, enabled)
         }
     }
 
     private fun stopSource(context: Context, source: Int) {
         when (source) {
-            CallCaptureActivity.SOURCE_CAMERA -> {
-                synchronized(lock) {
-                    cameraOn = false
-                    cameraGeneration++
-                }
-                closeCamera()
-            }
+            CallCaptureActivity.SOURCE_CAMERA -> stopCamera()
             CallCaptureActivity.SOURCE_SCREEN_SHARE -> {
                 synchronized(lock) { screenOn = false }
                 context.stopService(Intent(context, CallProjectionService::class.java))
@@ -379,12 +375,17 @@ private object CallCaptureEngine {
     private fun notifyCameraFailed(id: Long, generation: Int) {
         synchronized(lock) {
             if (generation != cameraGeneration) return
+        }
+        stopCamera()
+        notify(id, CallCaptureActivity.SOURCE_CAMERA, false)
+    }
+
+    private fun stopCamera() {
+        synchronized(lock) {
             cameraOn = false
+            cameraGeneration++
         }
         closeCamera()
-        if (CallCaptureActivity.nativeActive(id)) {
-            CallCaptureActivity.nativeMedia(id, CallCaptureActivity.SOURCE_CAMERA, false)
-        }
     }
 
     private fun pickCamera(manager: CameraManager): String? {
@@ -562,7 +563,7 @@ class CallProjectionService : Service() {
             null,
         )
         CallCaptureEngine.noteScreenStarted()
-        CallCaptureActivity.nativeMedia(callId, CallCaptureActivity.SOURCE_SCREEN_SHARE, true)
+        CallCaptureEngine.notify(callId, CallCaptureActivity.SOURCE_SCREEN_SHARE, true)
         return START_NOT_STICKY
     }
 

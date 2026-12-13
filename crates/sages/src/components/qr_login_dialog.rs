@@ -4,8 +4,7 @@ use repose_core::TextAlign;
 use repose_core::prelude::*;
 use repose_material::material3::{
     Button, ButtonConfig, CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig,
-    Dialog,
-    DialogProperties, DialogState, OutlinedTextField, OutlinedTextFieldConfig, Surface,
+    Dialog, DialogProperties, DialogState, OutlinedTextField, OutlinedTextFieldConfig, Surface,
     SurfaceConfig, TextButton,
 };
 use repose_ui::{Column, Text, TextStyle as _};

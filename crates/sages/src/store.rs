@@ -4101,20 +4101,21 @@ fn time_stretch(samples: &[f32], channels: usize, sample_rate: u32, speed: f32) 
                 / channels as f32
         })
         .collect();
-    let place = |out: &mut [f32], sums: &mut [f32], out_pos: usize, in_pos: usize, windowed: bool| {
-        for t in 0..win {
-            let o = out_pos + t;
-            if o >= out_frames || in_pos + t >= in_frames {
-                break;
+    let place =
+        |out: &mut [f32], sums: &mut [f32], out_pos: usize, in_pos: usize, windowed: bool| {
+            for t in 0..win {
+                let o = out_pos + t;
+                if o >= out_frames || in_pos + t >= in_frames {
+                    break;
+                }
+                let w = if windowed { hann[t] } else { 1.0 };
+                for ch in 0..channels {
+                    let v = samples[(in_pos + t) * channels + ch];
+                    out[o * channels + ch] += v * w;
+                    sums[o * channels + ch] += w;
+                }
             }
-            let w = if windowed { hann[t] } else { 1.0 };
-            for ch in 0..channels {
-                let v = samples[(in_pos + t) * channels + ch];
-                out[o * channels + ch] += v * w;
-                sums[o * channels + ch] += w;
-            }
-        }
-    };
+        };
     let first_win = win.min(in_frames).min(out_frames);
     for t in 0..first_win {
         for ch in 0..channels {
@@ -4173,17 +4174,14 @@ fn stretched_buffer(
     speed: f32,
     offset_ms: u64,
 ) -> rodio::buffer::SamplesBuffer {
-    let channels_nz = std::num::NonZeroU16::new(channels as u16).unwrap_or(std::num::NonZeroU16::MIN);
+    let channels_nz =
+        std::num::NonZeroU16::new(channels as u16).unwrap_or(std::num::NonZeroU16::MIN);
     let rate_nz = std::num::NonZeroU32::new(rate).unwrap_or(std::num::NonZeroU32::MIN);
     let src_frame = (offset_ms as f64 / 1000.0 * rate as f64).round() as usize;
     let start_frame = (src_frame as f64 / speed.max(0.05) as f64).round() as usize;
     if (speed - 1.0).abs() < 1e-4 {
         let skip = (start_frame * channels).min(source.len());
-        return rodio::buffer::SamplesBuffer::new(
-            channels_nz,
-            rate_nz,
-            source[skip..].to_vec(),
-        );
+        return rodio::buffer::SamplesBuffer::new(channels_nz, rate_nz, source[skip..].to_vec());
     }
     let stretched = time_stretch(source, channels, rate, speed);
     let skip = (start_frame * channels).min(stretched.len());
@@ -4217,8 +4215,7 @@ mod voice_stretch_tests {
                 "speed {speed} len {} expected {expected_len}",
                 out.len()
             );
-            let scaled_crossings =
-                zero_crossings(&out) as f32 * speed;
+            let scaled_crossings = zero_crossings(&out) as f32 * speed;
             assert!(
                 (scaled_crossings - base_crossings as f32).abs() < base_crossings as f32 * 0.08,
                 "speed {speed} crossings {} expected ~{base_crossings}",

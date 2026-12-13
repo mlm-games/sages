@@ -3,9 +3,7 @@ use repose_material::material3::*;
 use repose_material::{Icon, Symbol};
 use repose_ui::scroll::{HorizontalScrollArea, remember_horizontal_scroll_state};
 use repose_ui::*;
-use sages_core::{
-    DirectoryUser, PublicRoom, RoomJoinRule, RoomPreview, RoomPreviewMembership,
-};
+use sages_core::{DirectoryUser, PublicRoom, RoomJoinRule, RoomPreview, RoomPreviewMembership};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
@@ -146,7 +144,8 @@ fn lookup(
             match &term {
                 Some(q) => {
                     let mut out: Vec<DirectoryUser> = Vec::new();
-                    if q.starts_with('@') && q.contains(':')
+                    if q.starts_with('@')
+                        && q.contains(':')
                         && let Ok(user) = core.get_user_profile(q.clone()).await
                     {
                         out.push(user);
@@ -233,9 +232,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
         Duration::from_millis(300),
     )
     .get();
-    if debounced == query.get()
-        && submitted.borrow().as_ref() != Some(&(debounced.clone(), kind))
-    {
+    if debounced == query.get() && submitted.borrow().as_ref() != Some(&(debounced.clone(), kind)) {
         *submitted.borrow_mut() = Some((debounced.clone(), kind));
         lookup(
             &store,
@@ -353,9 +350,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
             let target_text = link.target.clone();
             items.push(Card(
                 CardConfig {
-                    modifier: Modifier::new().fill_max_width().on_click(move || {
-                        s.push_route(Route::JoinRoom(link.clone()))
-                    }),
+                    modifier: Modifier::new()
+                        .fill_max_width()
+                        .on_click(move || s.push_route(Route::JoinRoom(link.clone()))),
                     container_color: theme().primary_container,
                     content_color: theme().on_primary_container,
                     ..Default::default()
@@ -462,12 +459,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                         ["rooms_and_spaces", "public_rooms", "spaces"][kind],
                     ))
                     .size(theme().typography.title_small),
-                    Text(l10n::text_with(
-                        "found",
-                        &[&found.rooms.len().to_string()],
-                    ))
-                    .size(theme().typography.body_small)
-                    .color(theme().on_surface_variant),
+                    Text(l10n::text_with("found", &[&found.rooms.len().to_string()]))
+                        .size(theme().typography.body_small)
+                        .color(theme().on_surface_variant),
                 )),
             );
             for room in &found.rooms {
@@ -609,11 +603,12 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                         },
                         ButtonConfig::default(),
                         || {
-                            Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER))
-                                .child((
+                            Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child(
+                                (
                                     Icon(Symbols::expand_more).size(Sp(18.0)),
                                     Text(l10n::text("load_more_rooms")),
-                                ))
+                                ),
+                            )
                         },
                     ))
                 };
@@ -623,8 +618,8 @@ pub fn discover_screen(store: Rc<Store>) -> View {
     } else if let Some(Err(e)) = &result {
         banner = Some(e.clone());
     }
-    let direct_missing = matches!(&result, Some(Ok(found)) if found.direct.is_none())
-        || result.is_none();
+    let direct_missing =
+        matches!(&result, Some(Ok(found)) if found.direct.is_none()) || result.is_none();
     if !busy && users_empty && rooms_empty && direct_missing {
         let blank = term.trim().is_empty();
         if !blank {
@@ -665,10 +660,12 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 controls.clone(),
                 Box(Modifier::new().fill_max_width().weight(1.0)).child(scrolling(
                     "discover:list",
-                    Column(Modifier::new()
-                        .fill_max_width()
-                        .padding_values(crate::components::core::pad_h(Dp(16.0)))
-                        .gap(Dp(8.0)))
+                    Column(
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding_values(crate::components::core::pad_h(Dp(16.0)))
+                            .gap(Dp(8.0)),
+                    )
                     .with_children(items.clone()),
                 )),
                 crate::components::core::status_banner(
@@ -708,11 +705,13 @@ fn empty_card(title: View, subtitle: Option<View>) -> View {
             if let Some(subtitle) = subtitle {
                 children.push(subtitle);
             }
-            Column(Modifier::new()
-                .fill_max_width()
-                .padding(Dp(24.0))
-                .gap(Dp(8.0))
-                .align_items(AlignItems::CENTER))
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding(Dp(24.0))
+                    .gap(Dp(8.0))
+                    .align_items(AlignItems::CENTER),
+            )
             .with_children(children)
         },
     )
@@ -743,7 +742,13 @@ fn search_hint_card() -> View {
             ..Default::default()
         },
         move || {
-            Column(Modifier::new().fill_max_width().padding(Dp(16.0)).gap(Dp(12.0))).child((
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding(Dp(16.0))
+                    .gap(Dp(12.0)),
+            )
+            .child((
                 Text(l10n::text("search_tips")).size(theme().typography.title_medium),
                 hint(
                     Symbols::tag,

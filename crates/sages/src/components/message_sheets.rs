@@ -5,11 +5,10 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    AlertDialog, AlertDialogConfig, Button, ButtonConfig, ButtonColors, CircularProgressIndicator,
-    CircularProgressIndicatorConfig, DialogProperties, DialogState,
-    HorizontalDivider, ListItem, ListItemColors, ListItemConfig, ModalBottomSheet,
-    OutlinedTextField, OutlinedTextFieldConfig, SheetAnchor, SheetState, Surface, SurfaceConfig,
-    TextButton,
+    AlertDialog, AlertDialogConfig, Button, ButtonColors, ButtonConfig, CircularProgressIndicator,
+    CircularProgressIndicatorConfig, DialogProperties, DialogState, HorizontalDivider, ListItem,
+    ListItemColors, ListItemConfig, ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig,
+    SheetAnchor, SheetState, Surface, SurfaceConfig, TextButton,
 };
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::scroll::HorizontalScrollArea;
@@ -111,16 +110,14 @@ pub(crate) fn room_member_body(
     let pending_dm = remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new);
     let pending_edit = remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new);
     let action = remember_with_key(format!("{key}:action"), || signal(None::<ModerationAction>));
-    let moderation_dialog =
-        remember_with_key(format!("{key}:moderation-dialog"), DialogState::new);
+    let moderation_dialog = remember_with_key(format!("{key}:moderation-dialog"), DialogState::new);
     let reason = remember_with_key(format!("{key}:reason"), || signal(String::new()));
     let error = remember_with_key(format!("{key}:error"), || signal(None::<String>));
     let devices = remember_with_key(
         format!("{key}:devices"),
         crate::request::Request::<Vec<sages_core::DeviceSummary>>::new,
     );
-    let devices_started =
-        remember_with_key(format!("{key}:devices-started"), || Cell::new(false));
+    let devices_started = remember_with_key(format!("{key}:devices-started"), || Cell::new(false));
     let show_devices = remember_with_key(format!("{key}:devices-open"), || signal(false));
     if show_devices.get() && !devices_started.replace(true) {
         let user = member.user_id.clone();
@@ -327,9 +324,7 @@ pub(crate) fn room_member_body(
             ),
             ModerationAction::Ban => (
                 l10n::text_with("ban_user_named", &[&member_name]),
-                l10n::text(
-                    "they_will_be_removed_and_won_t_be_able_to_rejoin_unless_unbanned",
-                ),
+                l10n::text("they_will_be_removed_and_won_t_be_able_to_rejoin_unless_unbanned"),
             ),
             _ => (String::new(), String::new()),
         };
@@ -492,8 +487,7 @@ pub(crate) fn room_member_body(
                         permissions.unban.presentation == ActionPresentation::Enabled;
                     let unban_store = store.clone();
                     let unban_pending = pending_edit.clone();
-                    let (unban_room, unban_user) =
-                        (member.room_id.clone(), member.user_id.clone());
+                    let (unban_room, unban_user) = (member.room_id.clone(), member.user_id.clone());
                     rows.push(action_item(
                         Symbols::cancel,
                         l10n::text("unban_user"),
@@ -653,10 +647,12 @@ pub(crate) fn room_member_body(
                     .color(th.on_surface_variant)
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
             } else {
-                let rows = Column(Modifier::new()
-                    .fill_max_width()
-                    .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
-                    .gap(theme::spacing::XS))
+                let rows = Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
+                        .gap(theme::spacing::XS),
+                )
                 .with_children(list.iter().map(member_device_row).collect());
                 repose_ui::scroll::ScrollArea(
                     Modifier::new().fill_max_width().max_height(Dp(300.0)),
@@ -668,16 +664,14 @@ pub(crate) fn room_member_body(
             Box(Modifier::new())
         },
     ));
-    let body = Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(repose_core::PaddingValues {
-                left: Dp::ZERO,
-                right: Dp::ZERO,
-                top: Dp::ZERO,
-                bottom: theme::spacing::XXL,
-            }),
-    )
+    let body = Column(Modifier::new().fill_max_width().padding_values(
+        repose_core::PaddingValues {
+            left: Dp::ZERO,
+            right: Dp::ZERO,
+            top: Dp::ZERO,
+            bottom: theme::spacing::XXL,
+        },
+    ))
     .with_children(rows);
     ZStack(Modifier::new().fill_max_width()).child((body, moderation_dialog_view))
 }
@@ -974,34 +968,30 @@ fn reaction_picker(
                 .collect(),
             Some(Err(message)) => {
                 rows.push(Text(message).color(th.error));
-                return Column(
-            Modifier::new()
-                .fill_max_width()
-                .padding_values(repose_core::PaddingValues {
-                    left: Dp(12.0),
-                    right: Dp(12.0),
-                    top: Dp(12.0),
-                    bottom: theme::spacing::XXL,
-                }),
-        )
-                    .with_children(rows);
+                return Column(Modifier::new().fill_max_width().padding_values(
+                    repose_core::PaddingValues {
+                        left: Dp(12.0),
+                        right: Dp(12.0),
+                        top: Dp(12.0),
+                        bottom: theme::spacing::XXL,
+                    },
+                ))
+                .with_children(rows);
             }
             None => {
                 rows.push(repose_material::material3::CircularProgressIndicator(
                     None,
                     Default::default(),
                 ));
-                return Column(
-            Modifier::new()
-                .fill_max_width()
-                .padding_values(repose_core::PaddingValues {
-                    left: Dp(12.0),
-                    right: Dp(12.0),
-                    top: Dp(12.0),
-                    bottom: theme::spacing::XXL,
-                }),
-        )
-                    .with_children(rows);
+                return Column(Modifier::new().fill_max_width().padding_values(
+                    repose_core::PaddingValues {
+                        left: Dp(12.0),
+                        right: Dp(12.0),
+                        top: Dp(12.0),
+                        bottom: theme::spacing::XXL,
+                    },
+                ))
+                .with_children(rows);
             }
         }
     };
@@ -1497,17 +1487,15 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         children.extend(actions);
     }
 
-    let sheet_content = Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(repose_core::PaddingValues {
-                left: Dp::ZERO,
-                right: Dp::ZERO,
-                top: Dp::ZERO,
-                bottom: theme::spacing::XXL,
-            }),
-    )
-        .with_children(children);
+    let sheet_content = Column(Modifier::new().fill_max_width().padding_values(
+        repose_core::PaddingValues {
+            left: Dp::ZERO,
+            right: Dp::ZERO,
+            top: Dp::ZERO,
+            bottom: theme::spacing::XXL,
+        },
+    ))
+    .with_children(children);
 
     ModalBottomSheet(
         state.clone(),
@@ -1893,17 +1881,15 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         }
     }
 
-    let sheet_content = Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(repose_core::PaddingValues {
-                left: Dp::ZERO,
-                right: Dp::ZERO,
-                top: Dp::ZERO,
-                bottom: theme::spacing::XXL,
-            }),
-    )
-        .with_children(children);
+    let sheet_content = Column(Modifier::new().fill_max_width().padding_values(
+        repose_core::PaddingValues {
+            left: Dp::ZERO,
+            right: Dp::ZERO,
+            top: Dp::ZERO,
+            bottom: theme::spacing::XXL,
+        },
+    ))
+    .with_children(children);
 
     ModalBottomSheet(
         state.clone(),
@@ -1931,22 +1917,22 @@ pub fn seen_by_chip(
             .display_name
             .clone()
             .unwrap_or_else(|| entry.user_id.clone());
-        avatars.push(
-            Box(Modifier::new().offset_left(Dp(offset))).child(
-                crate::components::avatar::palette_avatar(
-                    &store,
-                    &name,
-                    entry.avatar_url.as_deref(),
-                    Dp(16.0),
-                    &entry.user_id,
-                ),
+        avatars.push(Box(Modifier::new().offset_left(Dp(offset))).child(
+            crate::components::avatar::palette_avatar(
+                &store,
+                &name,
+                entry.avatar_url.as_deref(),
+                Dp(16.0),
+                &entry.user_id,
             ),
-        );
+        ));
     }
     let mut text_children: Vec<View> = vec![
-        ZStack(Modifier::new()
-            .width(Dp(16.0 + 12.0 * shown.len().saturating_sub(1) as f32))
-            .height(Dp(16.0)))
+        ZStack(
+            Modifier::new()
+                .width(Dp(16.0 + 12.0 * shown.len().saturating_sub(1) as f32))
+                .height(Dp(16.0)),
+        )
         .with_children(avatars),
     ];
     if overflow > 0 {
@@ -1957,17 +1943,10 @@ pub fn seen_by_chip(
         );
     }
 
-    Box(Modifier::new()
-        .on_click(move || on_click()))
-    .child(
-        Box(Modifier::new()
-            .padding(Dp(2.0))
-            .clip_rounded(Dp(10.0)))
-        .child(
-            Row(Modifier::new()
-                .align_items(AlignItems::CENTER)
-                .gap(Dp(4.0)))
-            .with_children(text_children),
+    Box(Modifier::new().on_click(move || on_click())).child(
+        Box(Modifier::new().padding(Dp(2.0)).clip_rounded(Dp(10.0))).child(
+            Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0)))
+                .with_children(text_children),
         ),
     )
 }

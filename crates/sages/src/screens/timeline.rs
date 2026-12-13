@@ -1195,10 +1195,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         format!("timeline:actions:{room_id}"),
         crate::request::Request::<sages_core::RoomActionState>::new,
     );
-    let action_started = remember_with_key(
-        format!("timeline:actions-started:{room_id}"),
-        || Cell::new(false),
-    );
+    let action_started = remember_with_key(format!("timeline:actions-started:{room_id}"), || {
+        Cell::new(false)
+    });
     if !action_started.replace(true) {
         let rid = room_id.clone();
         action_state.start(&store, move |client| async move {
@@ -1209,8 +1208,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         format!("timeline:call:{room_id}"),
         crate::request::Request::<Option<sages_core::RoomCallState>>::new,
     );
-    let call_started =
-        remember_with_key(format!("timeline:call-started:{room_id}"), || Cell::new(false));
+    let call_started = remember_with_key(format!("timeline:call-started:{room_id}"), || {
+        Cell::new(false)
+    });
     if !call_started.replace(true) {
         let rid = room_id.clone();
         call_state.start(&store, move |client| async move {
@@ -1953,8 +1953,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                             Icon(Symbols::call).size(Sp(24.0)),
                             move || voice_store.start_voice_call(),
                             repose_material::material3::IconButtonConfig {
-                                enabled: presentation
-                                    == sages_core::ActionPresentation::Enabled,
+                                enabled: presentation == sages_core::ActionPresentation::Enabled,
                                 ..Default::default()
                             },
                         ));
