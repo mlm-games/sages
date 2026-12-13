@@ -3704,6 +3704,28 @@ async fn restore_active(
     tx: &EventSender,
     generation: &Arc<AtomicU64>,
 ) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
+    #[cfg(target_family = "wasm")]
+    if let Some(callback) = crate::platform::take_oauth_callback()
+        && let Ok(url) = url::Url::parse(&callback)
+    {
+        let origin = url.origin().ascii_serialization();
+        let account_id = accounts::new_account_id();
+        if let Ok((core, store_dir)) = open_core(&origin, base, Some(&account_id)).await
+            && sages_core::finish_oauth_callback(
+                &core,
+                url,
+                Some(sages_core::default_device_display_name()),
+            )
+            .await
+            .is_ok()
+        {
+            sages_core::post_login_setup(&core, &store_dir).await;
+            let (core, guard) =
+                finish_login_account(base, &account_id, &core, &store_dir, tx, generation);
+            return Some((account_id, core, guard));
+        }
+        log::warn!("stored OAuth callback could not be adopted; continuing with saved sessions");
+    }
     accounts::migrate_legacy(base);
     accounts::adopt_orphan_sessions(base);
     let file = accounts::load_accounts(base);

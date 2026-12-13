@@ -190,7 +190,7 @@ pub fn clear_oauth_callback() {
 }
 
 #[cfg(target_family = "wasm")]
-fn take_oauth_callback() -> Option<String> {
+pub(crate) fn take_oauth_callback() -> Option<String> {
     let storage = oauth_storage()?;
     let value = storage.get_item(OAUTH_CALLBACK_KEY).ok().flatten()?;
     let _ = storage.remove_item(OAUTH_CALLBACK_KEY);
