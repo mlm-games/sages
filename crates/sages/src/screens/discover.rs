@@ -473,6 +473,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                     .clone()
                     .or_else(|| room.alias.clone())
                     .unwrap_or_else(|| id.clone());
+                if let Some(url) = room.avatar_url.as_deref() {
+                    s.request_image(url, crate::components::avatar::AVATAR_PX);
+                }
                 let leading: View = match room.avatar_url.as_deref() {
                     Some(url)
                         if s.image_handle(&format!(
