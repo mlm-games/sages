@@ -3,6 +3,14 @@
 const CACHE = "sages-assets-__SAGES_BUILD__";
 
 if (typeof window === "undefined") {
+  self.addEventListener("message", (event) => {
+    if (event.data && event.data.type === "SKIP_WAITING") {
+      self.skipWaiting();
+    }
+    if (event.data && event.data.type === "SAGES_PING") {
+      event.source.postMessage({ type: "SAGES_PONG", t: event.data.t });
+    }
+  });
   self.addEventListener("install", () => self.skipWaiting());
   self.addEventListener("activate", (event) => {
     event.waitUntil(
@@ -80,10 +88,17 @@ if (typeof window === "undefined") {
     }
 
     if (request.mode === "navigate") {
+      const preload = event.preloadResponse
+        ? event.preloadResponse.catch(() => null)
+        : Promise.resolve(null);
       event.respondWith(
-        fetch(request)
-          .then((response) => {
-            const wrapped = withCoiHeaders(response);
+        Promise.resolve(preload)
+          .then((preloaded) => preloaded || fetch(request))
+          .then(async (response) => {
+            if (!response || response.status >= 400) {
+              throw new Error("navigation failed");
+            }
+            const wrapped = withCoiHeaders(response.clone());
             event.waitUntil(
               caches
                 .open(CACHE)
@@ -107,7 +122,7 @@ if (typeof window === "undefined") {
           return hit;
         }
         return fetch(request).then((response) => {
-          const wrapped = withCoiHeaders(response);
+          const wrapped = withCoiHeaders(response.clone());
           if (response.ok) {
             event.waitUntil(
               caches
@@ -131,49 +146,45 @@ if (typeof window === "undefined") {
     };
     const scriptUrl = window.document.currentScript.src;
     const baseScope = new URL(".", scriptUrl).href;
+    const watch = (registration, shouldReload) => {
+      const onState = () => {
+        if (registration.active && !reloaded) {
+          reloadOnce();
+        }
+      };
+      registration.addEventListener("updatefound", () => {
+        const worker = registration.installing;
+        if (worker) {
+          worker.addEventListener("statechange", onState);
+        }
+      });
+      if (registration.waiting) {
+        registration.waiting.postMessage({ type: "SKIP_WAITING" });
+      }
+      if (shouldReload) {
+        onState();
+      }
+    };
     navigator.serviceWorker
       .getRegistrations()
       .then(async (registrations) => {
         const ours = registrations.find((r) => r.scope === baseScope);
-        if (ours && ours.active && !ours.active.scriptURL.endsWith("/sw.js")) {
-          await ours.unregister();
+        if (!ours) {
           navigator.serviceWorker
             .register(scriptUrl)
-            .then((registration) => {
-              const onState = () => {
-                if (registration.active && !reloaded) {
-                  reloadOnce();
-                }
-              };
-              registration.addEventListener("updatefound", () => {
-                const worker = registration.installing;
-                if (worker) {
-                  worker.addEventListener("statechange", onState);
-                }
-              });
-              onState();
-            })
+            .then((registration) => watch(registration, true))
+            .catch(() => {});
+          return;
+        }
+        if (ours.active && !ours.active.scriptURL.endsWith("/sw.js")) {
+          navigator.serviceWorker
+            .register(scriptUrl)
+            .then((registration) => watch(registration, true))
             .catch(() => {});
           return;
         }
         if (!navigator.serviceWorker.controller && !reloaded) {
-          navigator.serviceWorker
-            .register(scriptUrl)
-            .then((registration) => {
-              const onState = () => {
-                if (registration.active) {
-                  reloadOnce();
-                }
-              };
-              registration.addEventListener("updatefound", () => {
-                const worker = registration.installing;
-                if (worker) {
-                  worker.addEventListener("statechange", onState);
-                }
-              });
-              onState();
-            })
-            .catch(() => {});
+          watch(ours, true);
         }
       })
       .catch(() => {});
