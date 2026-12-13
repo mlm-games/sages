@@ -555,6 +555,12 @@ pub(crate) async fn persist_session(store_dir: &Path, info: &SessionInfo) -> std
     persist_session_sync(store_dir, info)
 }
 
+pub(crate) fn has_current_session_file(store_dir: &Path) -> bool {
+    let storage = FsStorage;
+    matches!(storage.read(&session_file(store_dir)), Ok(Some(_)))
+        || matches!(storage.read(&session_bak_file(store_dir)), Ok(Some(_)))
+}
+
 pub(crate) fn load_session_sync(store_dir: &Path) -> Option<SessionInfo> {
     let storage = FsStorage;
     if let Ok(Some(bytes)) = storage.read(&session_file(store_dir))

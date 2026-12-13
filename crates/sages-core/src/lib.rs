@@ -3809,7 +3809,7 @@ pub async fn open_account(
 
     let is_probe = account_id.is_some_and(|id| id.starts_with(PROBE_ACCOUNT_PREFIX));
 
-    let use_direct_homeserver_url = !is_probe && platform::has_session_file(&store_dir_path);
+    let use_direct_homeserver_url = !is_probe && platform::has_session_file(&store_dir_path) && platform::has_current_session_file(&store_dir_path);
 
     #[cfg(not(target_family = "wasm"))]
     if !is_probe {

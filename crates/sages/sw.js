@@ -8,12 +8,38 @@ if (typeof window === "undefined") {
     event.waitUntil(
       caches
         .keys()
-        .then((keys) =>
-          Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))),
-        )
+        .then((keys) => {
+          const stale = keys.filter((k) => k.startsWith("sages-assets-") && k !== CACHE);
+          return Promise.all(stale.map((k) => caches.delete(k)));
+        })
+        .then(() => {
+          if (caches.has("sages-assets-coi")) {
+            return caches
+              .open("sages-assets-coi")
+              .then((old) => old.keys())
+              .then((requests) =>
+                caches
+                  .open(CACHE)
+                  .then((fresh) =>
+                    Promise.all(
+                      requests.map((r) =>
+                        oldMatch(r).then((res) => (res ? fresh.put(r, res) : undefined)),
+                      ),
+                    ),
+                  )
+                  .catch(() => {}),
+              )
+              .then(() => caches.delete("sages-assets-coi"))
+              .catch(() => {});
+          }
+        })
         .then(() => self.clients.claim()),
     );
   });
+
+  function oldMatch(request) {
+    return caches.open("sages-assets-coi").then((c) => c.match(request));
+  }
 
   function withCoiHeaders(response) {
     if (response.status === 0) {
@@ -96,23 +122,58 @@ if (typeof window === "undefined") {
     );
   });
 } else {
-  const reloaded = window.sessionStorage.getItem("sagesSwReloaded");
-  window.sessionStorage.removeItem("sagesSwReloaded");
-  if (
-    navigator.serviceWorker &&
-    !navigator.serviceWorker.controller &&
-    !reloaded
-  ) {
+  if (navigator.serviceWorker) {
+    const reloaded = window.sessionStorage.getItem("sagesSwReloaded");
+    window.sessionStorage.removeItem("sagesSwReloaded");
     const reloadOnce = () => {
       window.sessionStorage.setItem("sagesSwReloaded", "1");
       window.location.reload();
     };
+    const scriptUrl = window.document.currentScript.src;
+    const baseScope = new URL(".", scriptUrl).href;
     navigator.serviceWorker
-      .register(window.document.currentScript.src)
-      .then((registration) => {
-        registration.addEventListener("updatefound", reloadOnce);
-        if (registration.active) {
-          reloadOnce();
+      .getRegistrations()
+      .then(async (registrations) => {
+        const ours = registrations.find((r) => r.scope === baseScope);
+        if (ours && ours.active && !ours.active.scriptURL.endsWith("/sw.js")) {
+          await ours.unregister();
+          navigator.serviceWorker
+            .register(scriptUrl)
+            .then((registration) => {
+              const onState = () => {
+                if (registration.active && !reloaded) {
+                  reloadOnce();
+                }
+              };
+              registration.addEventListener("updatefound", () => {
+                const worker = registration.installing;
+                if (worker) {
+                  worker.addEventListener("statechange", onState);
+                }
+              });
+              onState();
+            })
+            .catch(() => {});
+          return;
+        }
+        if (!navigator.serviceWorker.controller && !reloaded) {
+          navigator.serviceWorker
+            .register(scriptUrl)
+            .then((registration) => {
+              const onState = () => {
+                if (registration.active) {
+                  reloadOnce();
+                }
+              };
+              registration.addEventListener("updatefound", () => {
+                const worker = registration.installing;
+                if (worker) {
+                  worker.addEventListener("statechange", onState);
+                }
+              });
+              onState();
+            })
+            .catch(() => {});
         }
       })
       .catch(() => {});
