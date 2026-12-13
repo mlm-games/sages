@@ -55,6 +55,7 @@ arboard = "3"
 rfd = "0.17"
 
 [patch.crates-io]
+rlobkit-location = { path = "../rlobkit/rlobkit-location" }
 rusqlite = { path = "vendor/rusqlite" }
 android-activity = { path = "vendor/android-activity" }
 matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
