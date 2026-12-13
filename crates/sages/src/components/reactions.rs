@@ -12,25 +12,39 @@ use crate::components::core::{ripple_clickable, secondary_click};
 use crate::store::{Command, Store};
 
 const REACTION_PX: u32 = 48;
-const REACTION_DP: f32 = 20.0;
 
 fn reaction_key_view(store: Rc<Store>, key: &str) -> View {
+    let font_size = store.settings.get().font_size as f32;
+    let label_dp = font_size * 1.25;
     if key.starts_with("mxc://") {
         let cache_key = format!("{key}@{REACTION_PX}");
         if let Some(handle) = store.image_handle(&cache_key) {
-            return Image(
-                Modifier::new().size(Dp(REACTION_DP), Dp(REACTION_DP)),
-                handle,
-            )
-            .image_fit(repose_core::ImageFit::Contain);
+            return Image(Modifier::new().size(Dp(label_dp), Dp(label_dp)), handle)
+                .image_fit(repose_core::ImageFit::Contain);
         }
         store.request_image(key, REACTION_PX);
         return Box(Modifier::new()
-            .size(Dp(REACTION_DP), Dp(REACTION_DP))
+            .size(Dp(label_dp), Dp(label_dp))
             .clip_rounded(Dp(4.0))
-            .background(theme().surface_variant));
+            .background(theme().on_surface_variant.with_alpha_f32(0.15)));
     }
-    Text(key).size(Sp(20.0)).single_line()
+    Box(Modifier::new().max_width(Dp(label_dp * 6.0))).child(
+        Text(key)
+            .size(Sp(font_size))
+            .line_height(Sp(label_dp))
+            .single_line()
+            .overflow_ellipsize(),
+    )
+}
+
+fn avatar_url_for_user(store: &Store, user_id: &str) -> Option<String> {
+    store
+        .messages
+        .get()
+        .iter()
+        .chain(store.thread_messages.get().iter())
+        .find(|m| m.sender == user_id)
+        .and_then(|m| m.sender_avatar_url.clone())
 }
 
 pub fn reaction_chips_row(
@@ -104,7 +118,7 @@ fn reaction_chip(
                 Box(avatar_modifier).child(crate::components::avatar::palette_avatar(
                     &store,
                     user_id,
-                    None,
+                    avatar_url_for_user(&store, user_id).as_deref(),
                     Dp(20.0),
                     user_id,
                 )),
@@ -115,27 +129,38 @@ fn reaction_chip(
             .push(Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(avatar_row));
         if hidden > 0 {
             children.push(
-                Text(format!("+{hidden}"))
-                    .size(Sp(12.0))
-                    .color(th.on_surface_variant),
+                Box(Modifier::new().padding_values(repose_core::PaddingValues {
+                    left: Dp(2.0),
+                    ..Default::default()
+                }))
+                .child(
+                    Text(format!("+{hidden}"))
+                        .size(Sp(12.0))
+                        .color(th.on_surface_variant),
+                ),
             );
         }
     } else {
         children.push(Text(chip.count.to_string()).size(Sp(13.0)));
     }
 
+    let react = |store: &Store, key: &str| {
+        let _ = store.commands.send(Command::React {
+            room_id: room_id.clone(),
+            event_id: event_id.clone(),
+            key: key.to_string(),
+        });
+    };
+    let long_store = store.clone();
+    let long_key = key.clone();
+    let secondary_store = store.clone();
+    let secondary_key = key.clone();
     let modifier = secondary_click(
         ripple_clickable(content_color)
             .margin_horizontal(Dp(-1.0))
-            .on_long_click(|| {})
-            .on_click(move || {
-                let _ = store.commands.send(Command::React {
-                    room_id: room_id.clone(),
-                    event_id: event_id.clone(),
-                    key: key.clone(),
-                });
-            }),
-        Rc::new(|| {}),
+            .on_long_click(move || react(&long_store, &long_key))
+            .on_click(move || react(&store, &key)),
+        Rc::new(move || react(&secondary_store, &secondary_key)),
     );
     Surface(
         SurfaceConfig {

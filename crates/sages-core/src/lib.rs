@@ -903,6 +903,7 @@ fn map_timeline_event(
                             formatted_body = c.formatted.as_ref().map(|f| f.body.clone());
                         }
                         MessageType::Emote(c) => {
+                            event_type = EventType::Emote;
                             formatted_body = c.formatted.as_ref().map(|f| f.body.clone());
                         }
                         MessageType::Image(c) => {

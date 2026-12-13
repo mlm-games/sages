@@ -59,7 +59,7 @@ pub fn message_annotated(event: &MessageEvent, container: Color) -> AnnotatedStr
     }
 }
 
-pub fn body_text(event: &MessageEvent, container: Color, content: Color) -> View {
+pub fn body_text(event: &MessageEvent, container: Color, content: Color, font_size: f64) -> View {
     let annotated = message_annotated(event, container);
     let body = event.body.trim_end();
     let text = if event.formatted_body.is_none() && annotated.text.trim() == body.trim() {
@@ -67,14 +67,15 @@ pub fn body_text(event: &MessageEvent, container: Color, content: Color) -> View
     } else {
         AnnotatedText(annotated)
     };
-    text.color(content).size(theme().typography.body_large)
+    text.color(content).size(Sp(font_size as f32))
 }
 
 pub fn redacted_body(content: Color) -> View {
-    Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(6.0))).child((
-        Icon(Symbols::block).size(Sp(14.0)).color(content),
+    Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).child((
+        Icon(Symbols::delete).size(Sp(14.0)).color(content),
         Text(l10n::text("message_deleted"))
-            .size(Sp(14.0))
+            .size(theme().typography.body_medium)
+            .font_style(repose_core::FontStyle::Italic)
             .color(content),
     ))
 }

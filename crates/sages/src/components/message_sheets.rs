@@ -93,6 +93,14 @@ pub(crate) fn room_member_body(
         format!("{key}:shared"),
         crate::request::Request::<sages_core::MutualRooms>::new,
     );
+    let room_profile = remember_with_key(
+        format!("{key}:room-profile"),
+        crate::request::Request::<Option<sages_core::RoomProfile>>::new,
+    );
+    let partner_verified = remember_with_key(
+        format!("{key}:partner-verified"),
+        crate::request::Request::<bool>::new,
+    );
     if !started.replace(true) {
         let (room, user) = (member.room_id.clone(), member.user_id.clone());
         permissions.start(&store, move |client| async move {
@@ -105,6 +113,14 @@ pub(crate) fn room_member_body(
         let user = member.user_id.clone();
         shared.start(&store, move |client| async move {
             client.mutual_rooms(user).await
+        });
+        let room = member.room_id.clone();
+        room_profile.start(&store, move |client| async move {
+            client.room_profile(room).await
+        });
+        let user = member.user_id.clone();
+        partner_verified.start(&store, move |client| async move {
+            Ok(client.is_user_verified(user).await)
         });
     }
     let pending_dm = remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new);
@@ -414,22 +430,45 @@ pub(crate) fn room_member_body(
             ));
         }
         {
-            let member_user = member.user_id.clone();
-            let verify_store = store.clone();
-            rows.push(action_item(
-                Symbols::verified_user_filled,
-                l10n::text("verify_user"),
-                Some(l10n::text("start_an_emoji_verification_with_them")),
-                th.on_surface,
-                true,
-                Rc::new(move || {
-                    let _ = verify_store.commands.send(Command::Verify {
-                        user: member_user.clone(),
-                        device: None,
-                        incoming: None,
-                    });
-                }),
-            ));
+            let room_profile_value = room_profile
+                .value()
+                .and_then(Result::ok)
+                .and_then(|rc| (*rc).clone())
+                .flatten();
+            let is_dm_partner = room_profile_value.as_ref().is_some_and(|p| p.is_dm)
+                && store.active_user_id().as_deref() != Some(member.user_id.as_str());
+            let dm_verified = partner_verified
+                .value()
+                .and_then(Result::ok)
+                .map(|rc| *rc)
+                .unwrap_or(false);
+            if is_dm_partner && dm_verified {
+                rows.push(action_item(
+                    Symbols::verified_user_filled,
+                    l10n::text("verified"),
+                    None,
+                    repose_core::Color(0x4C, 0xAF, 0x50, 0xFF),
+                    false,
+                    Rc::new(|| {}),
+                ));
+            } else if is_dm_partner && room_profile_value.as_ref().is_some_and(|p| p.is_encrypted) {
+                let member_user = member.user_id.clone();
+                let verify_store = store.clone();
+                rows.push(action_item(
+                    Symbols::verified_user_filled,
+                    l10n::text("verify_user"),
+                    Some(l10n::text("start_an_emoji_verification_with_them")),
+                    th.on_surface,
+                    true,
+                    Rc::new(move || {
+                        let _ = verify_store.commands.send(Command::Verify {
+                            user: member_user.clone(),
+                            device: None,
+                            incoming: None,
+                        });
+                    }),
+                ));
+            }
         }
         {
             let user_id = member.user_id.clone();

@@ -1193,6 +1193,7 @@ pub enum EventType {
     Sticker,
     LiveLocation,
     Location,
+    Emote,
     Unsupported,
 }
 

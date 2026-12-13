@@ -58,7 +58,7 @@ fn message_kind(event: &MessageEvent) -> MessageKind {
         return MessageKind::Notice;
     }
     match event.event_type {
-        CoreEventType::Message => MessageKind::Text,
+        CoreEventType::Message | CoreEventType::Emote => MessageKind::Text,
         CoreEventType::Poll => MessageKind::Poll,
         CoreEventType::CallInvite | CoreEventType::CallNotification => MessageKind::Call,
         CoreEventType::Location | CoreEventType::LiveLocation => MessageKind::Location,

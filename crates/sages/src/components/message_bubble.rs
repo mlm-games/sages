@@ -18,7 +18,7 @@ use crate::components::core::{
     ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
 };
 use crate::components::format;
-use crate::components::message::{body_text, bubble_radii, redacted_body};
+use crate::components::message::{body_text, bubble_radii, message_annotated, redacted_body};
 use crate::components::poll::poll_bubble;
 use crate::components::reactions::reaction_chips_row;
 use crate::l10n;
@@ -255,7 +255,7 @@ fn reply_preview(
         Some(f) => ripple_clickable(content_color).on_click(move || f()),
         None => Modifier::new(),
     };
-    let bubble_max = ((pane_width(store) - 84.0) * 0.9 - 24.0).max(0.0);
+    let bubble_max = ((pane_width(store) - 24.0) * 0.9 - 24.0).max(0.0);
     Some(
         Box(Modifier::new()
             .max_width(Dp(bubble_max))
@@ -266,6 +266,28 @@ fn reply_preview(
     )
 }
 
+pub(crate) fn sender_role_text(store: &Store, sender_id: &str) -> Option<String> {
+    if !store.settings.get().show_sender_role {
+        return None;
+    }
+    let info = store.room_info.get()?;
+    let level = info
+        .power_levels
+        .users
+        .get(sender_id)
+        .copied()
+        .unwrap_or(info.power_levels.users_default);
+    if level >= 150 {
+        Some(l10n::text("owner"))
+    } else if level >= 100 {
+        Some(l10n::text("admin"))
+    } else if level >= 50 {
+        Some(l10n::text("moderator"))
+    } else {
+        None
+    }
+}
+
 fn sender_info_row(
     store: &Store,
     event: &MessageEvent,
@@ -274,27 +296,7 @@ fn sender_info_row(
     show_avatar: bool,
 ) -> View {
     let th = theme();
-    let role = if store.settings.get().show_sender_role
-        && let Some(info) = store.room_info.get()
-    {
-        let level = info
-            .power_levels
-            .users
-            .get(&event.sender)
-            .copied()
-            .unwrap_or(info.power_levels.users_default);
-        if level >= 150 {
-            Some(l10n::text("owner"))
-        } else if level >= 100 {
-            Some(l10n::text("admin"))
-        } else if level >= 50 {
-            Some(l10n::text("moderator"))
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let role = sender_role_text(store, &event.sender);
     let measure_dp = |text: &str, font: Sp, weight: u16| {
         let m = repose_ui::textfield::measure_text(
             text,
@@ -310,19 +312,15 @@ fn sender_info_row(
     };
     let mut avail = pane_width(store)
         - theme::spacing::MD.0
-        - 72.0
+        - theme::spacing::MD.0
         - theme::spacing::MD.0
         - theme::spacing::MD.0;
     if show_avatar {
-        avail -= 36.0 + theme::spacing::SM.0;
+        avail -= 24.0 + theme::spacing::SM.0;
     }
     if let Some(role) = &role {
         avail -= theme::spacing::XS.0
-            + measure_dp(
-                &format!("({role})"),
-                th.typography.label_small,
-                FontWeight::NORMAL.0,
-            );
+            + measure_dp(role, th.typography.label_small, FontWeight::NORMAL.0);
     }
     let truncated =
         measure_dp(sender_name, th.typography.label_small, FontWeight::MEDIUM.0) > avail.max(0.0);
@@ -338,12 +336,12 @@ fn sender_info_row(
             store,
             sender_name,
             event.sender_avatar_url.as_deref(),
-            Dp(36.0),
+            Dp(24.0),
             &event.sender,
         );
         row_children.push(match on_sender_click.clone() {
             Some(f) => Box(ripple_clickable(th.on_surface)
-                .clip_rounded(Dp(18.0))
+                .clip_rounded(Dp(12.0))
                 .on_click(move || f()))
             .child(image),
             None => image,
@@ -354,9 +352,11 @@ fn sender_info_row(
     if let Some(role) = &role {
         label_children.push(Space(Modifier::new().width(theme::spacing::XS)));
         label_children.push(
-            Text(format!("({role})"))
+            Text(role.clone())
                 .size(th.typography.label_small)
-                .color(th.on_surface_variant),
+                .color(th.on_surface.with_alpha_f32(0.6))
+                .max_lines(1)
+                .overflow_ellipsize(),
         );
     }
     let name_dialog = remember_with_key(
@@ -457,7 +457,12 @@ fn duration_badge(ms: u64) -> View {
     )
 }
 
-fn timestamp_badge(event: &MessageEvent, use_24_hour: bool) -> View {
+fn timestamp_badge(
+    event: &MessageEvent,
+    is_mine: bool,
+    is_pinned: bool,
+    use_24_hour: bool,
+) -> View {
     let th = theme();
     Box(Modifier::new()
         .background(th.surface.with_alpha_f32(0.75))
@@ -468,11 +473,13 @@ fn timestamp_badge(event: &MessageEvent, use_24_hour: bool) -> View {
             top: Dp(2.0),
             bottom: Dp(2.0),
         }))
-    .child(
-        Text(format::format_time(event.timestamp_ms, use_24_hour))
-            .size(Sp(11.0))
-            .color(th.on_surface),
-    )
+    .child(time_and_status(
+        event,
+        th.on_surface,
+        is_mine,
+        is_pinned,
+        use_24_hour,
+    ))
 }
 
 fn media_tile(
@@ -502,6 +509,7 @@ fn media_tile(
         on_open
     };
 
+    let (_, placeholder_content) = bubble_colors(&th, args.is_mine, event.is_redacted);
     let mut tile_children: Vec<View> = Vec::new();
     if let Some(handle) = handle {
         tile_children.push(
@@ -511,6 +519,7 @@ fn media_tile(
         tile_children.push(
             Box(Modifier::new()
                 .fill_max_size()
+                .border(Dp(1.0), placeholder_content.with_alpha_f32(0.2), Dp(8.0))
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER))
             .child(
@@ -521,10 +530,10 @@ fn media_tile(
                         Symbols::image
                     })
                     .size(Sp(24.0))
-                    .color(th.on_surface_variant),
+                    .color(placeholder_content.with_alpha_f32(0.7)),
                     Text(l10n::text(if is_video { "video" } else { "image" }))
                         .size(th.typography.body_small)
-                        .color(th.on_surface_variant),
+                        .color(placeholder_content),
                 )),
             ),
         );
@@ -544,15 +553,7 @@ fn media_tile(
                 Modifier::new(),
                 move || reveal(),
                 Default::default(),
-                || {
-                    Row(Modifier::new()
-                        .gap(repose_material::material3::ButtonDefaults::ICON_SPACING)
-                        .align_items(AlignItems::CENTER))
-                    .child((
-                        Icon(Symbols::visibility).size(Sp(18.0)),
-                        Text(l10n::text("show")).single_line(),
-                    ))
-                },
+                || Icon(Symbols::visibility).size(Sp(24.0)),
             )),
         );
     }
@@ -585,7 +586,12 @@ fn media_tile(
                 .absolute()
                 .offset_right(Dp(4.0))
                 .offset_bottom(Dp(4.0)))
-            .child(timestamp_badge(event, args.use_24_hour)),
+            .child(timestamp_badge(
+                event,
+                args.is_mine,
+                args.is_pinned,
+                args.use_24_hour,
+            )),
         );
     }
 
@@ -630,7 +636,12 @@ fn caption_view(store: &Rc<Store>, event: &MessageEvent, args: &BubbleArgs) -> V
     content_and_time(
         bubble_body(store, event, container, content),
         timestamp,
-        inline_timestamp(store, event, args.use_24_hour),
+        inline_timestamp(
+            store,
+            event,
+            args.use_24_hour,
+            bubble_available_width(store, args),
+        ),
     )
 }
 
@@ -670,15 +681,6 @@ fn file_bubble(
     }
     if let Some(mime) = att.mime.as_deref().filter(|m| !m.trim().is_empty()) {
         subtitle_parts.push(mime.to_string());
-    }
-    if att.kind == AttachmentKind::Audio {
-        if let Some(duration) = att.duration_ms.map(format::format_duration) {
-            if !subtitle_parts.is_empty() {
-                subtitle_parts.push(duration);
-            } else {
-                subtitle_parts.push(duration);
-            }
-        }
     }
     let subtitle = if subtitle_parts.is_empty() {
         None
@@ -738,6 +740,33 @@ fn file_bubble(
     )
 }
 
+fn audio_title(event: &MessageEvent, att: &AttachmentInfo) -> String {
+    if let Some(name) = att.file_name.clone().filter(|name| !name.trim().is_empty()) {
+        return name;
+    }
+    let body = event.body.trim();
+    if body.is_empty() {
+        l10n::text("audio")
+    } else {
+        body.to_string()
+    }
+}
+
+fn audio_subtitle(att: &AttachmentInfo) -> Option<String> {
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(size) = att.size_bytes {
+        parts.push(format::format_bytes(size));
+    }
+    if let Some(mime) = att.mime.as_deref().filter(|m| !m.trim().is_empty()) {
+        parts.push(mime.to_string());
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(" • "))
+    }
+}
+
 fn format_voice_speed(speed: f32) -> String {
     if (speed - 1.0).abs() < f32::EPSILON {
         "1×".to_string()
@@ -751,9 +780,11 @@ fn voice_bubble(
     event: &MessageEvent,
     att: &AttachmentInfo,
     args: &BubbleArgs,
+    title: Option<String>,
+    subtitle: Option<String>,
 ) -> View {
     let th = theme();
-    let (_, content) = bubble_colors(&th, args.is_mine, event.is_redacted);
+    let (surface_color, content) = bubble_colors(&th, args.is_mine, event.is_redacted);
     let is_playing = store.voice_playing.get().as_deref() == Some(event.event_id.as_str());
     let duration = att.duration_ms.unwrap_or(0);
     let position = if is_playing {
@@ -819,15 +850,38 @@ fn voice_bubble(
         toggle_store.toggle_voice(&event_id, None, Some(attachment.clone()));
     });
 
+    let mut heading_items: Vec<View> = Vec::new();
+    if let Some(title) = &title {
+        heading_items.push(
+            Text(title.clone())
+                .size(th.typography.body_medium)
+                .font_weight(FontWeight::MEDIUM)
+                .color(content)
+                .max_lines(1)
+                .overflow_ellipsize(),
+        );
+    }
+    if let Some(subtitle) = &subtitle {
+        heading_items.push(
+            Text(subtitle.clone())
+                .size(th.typography.label_small)
+                .color(content.with_alpha_f32(0.7))
+                .max_lines(1)
+                .overflow_ellipsize(),
+        );
+    }
+    if title.is_some() || subtitle.is_some() {
+        heading_items.push(Space(Modifier::new().height(Dp(4.0))));
+    }
+
     Row(Modifier::new()
+        .background(surface_color)
+        .clip_rounded(Dp(18.0))
+        .min_width(Dp(200.0))
+        .max_width(Dp(300.0))
+        .padding(theme::spacing::SM)
         .align_items(AlignItems::CENTER)
-        .gap(theme::spacing::SM)
-        .padding_values(repose_core::PaddingValues {
-            left: Dp(4.0),
-            right: Dp(4.0),
-            top: Dp(2.0),
-            bottom: Dp(2.0),
-        }))
+        .gap(theme::spacing::SM))
     .child((
         Box(ripple_clickable(content)
             .size(Dp(38.0), Dp(38.0))
@@ -845,101 +899,110 @@ fn voice_bubble(
             .size(Sp(24.0))
             .color(th.on_primary),
         ),
-        Column(Modifier::new().gap(Dp(2.0))).child((
-            Box(Modifier::new()
-                .height(Dp(36.0))
-                .on_globally_positioned({
-                    let origin = scrub_origin.clone();
-                    move |rect| {
-                        origin.set(repose_core::Vec2 {
-                            x: rect.x,
-                            y: rect.y,
-                        });
-                    }
-                })
-                .on_size_changed({
-                    let width = scrub_width.clone();
-                    move |size| width.set(size.x)
-                })
-                .on_pointer_down({
-                    let seek = seek_at.clone();
-                    let active = scrub_active.clone();
-                    move |event| {
-                        if matches!(
-                            event.event,
-                            repose_core::input::PointerEventKind::Down(
-                                repose_core::input::PointerButton::Primary
-                            )
-                        ) {
-                            *active.borrow_mut() = Some(event.id);
-                            seek(event.position);
-                            event.consume();
+        Column(Modifier::new().gap(Dp(2.0))).with_children({
+            let mut items = heading_items;
+            items.push(
+                Box(Modifier::new()
+                    .height(Dp(32.0))
+                    .on_globally_positioned({
+                        let origin = scrub_origin.clone();
+                        move |rect| {
+                            origin.set(repose_core::Vec2 {
+                                x: rect.x,
+                                y: rect.y,
+                            });
                         }
-                    }
-                })
-                .on_pointer_move({
-                    let seek = seek_at.clone();
-                    let active = scrub_active.clone();
-                    move |event| {
-                        if active.borrow().as_ref() == Some(&event.id) {
-                            seek(event.position);
-                            event.consume();
-                        }
-                    }
-                })
-                .on_pointer_up({
-                    let active = scrub_active.clone();
-                    move |event| {
-                        if active.borrow().as_ref() == Some(&event.id) {
-                            *active.borrow_mut() = None;
-                        }
-                    }
-                })
-                .on_pointer_cancel({
-                    let active = scrub_active.clone();
-                    move |event| {
-                        if active.borrow().as_ref() == Some(&event.id) {
-                            *active.borrow_mut() = None;
-                        }
-                    }
-                }))
-            .child(
-                Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(2.0)))
-                    .with_children(bars),
-            ),
-            Row(Modifier::new()
-                .fill_max_width()
-                .align_items(AlignItems::CENTER))
-            .child((
-                Box(ripple_clickable(content.with_alpha_f32(0.75))
-                    .clip_rounded(Dp(4.0))
-                    .background(content.with_alpha_f32(0.10))
-                    .padding_values(repose_core::PaddingValues {
-                        left: Dp(5.0),
-                        right: Dp(5.0),
-                        top: Dp(1.0),
-                        bottom: Dp(1.0),
                     })
-                    .on_click({
-                        let store = store.clone();
-                        let event_id = event.event_id.clone();
-                        move || store.cycle_voice_speed(&event_id)
+                    .on_size_changed({
+                        let width = scrub_width.clone();
+                        move |size| width.set(size.x)
+                    })
+                    .on_pointer_down({
+                        let seek = seek_at.clone();
+                        let active = scrub_active.clone();
+                        move |event| {
+                            if matches!(
+                                event.event,
+                                repose_core::input::PointerEventKind::Down(
+                                    repose_core::input::PointerButton::Primary
+                                )
+                            ) {
+                                *active.borrow_mut() = Some(event.id);
+                                seek(event.position);
+                                event.consume();
+                            }
+                        }
+                    })
+                    .on_pointer_move({
+                        let seek = seek_at.clone();
+                        let active = scrub_active.clone();
+                        move |event| {
+                            if active.borrow().as_ref() == Some(&event.id) {
+                                seek(event.position);
+                                event.consume();
+                            }
+                        }
+                    })
+                    .on_pointer_up({
+                        let active = scrub_active.clone();
+                        move |event| {
+                            if active.borrow().as_ref() == Some(&event.id) {
+                                *active.borrow_mut() = None;
+                            }
+                        }
+                    })
+                    .on_pointer_cancel({
+                        let active = scrub_active.clone();
+                        move |event| {
+                            if active.borrow().as_ref() == Some(&event.id) {
+                                *active.borrow_mut() = None;
+                            }
+                        }
                     }))
                 .child(
-                    Text(format_voice_speed(store.voice_speed_for(&event.event_id)))
-                        .size(th.typography.label_small)
-                        .color(content.with_alpha_f32(0.75)),
+                    Row(Modifier::new()
+                        .align_items(AlignItems::CENTER)
+                        .justify_content(JustifyContent::CENTER)
+                        .gap(Dp(2.0)))
+                    .with_children(bars),
                 ),
-                Box(Modifier::new().weight(1.0)),
-                Text(format::format_duration(if is_playing || position > 0 {
-                    position
-                } else {
-                    duration
-                }))
-                .size(th.typography.label_small)
-                .color(content.with_alpha_f32(0.6)),
-            )),
-        )),
+            );
+            items.push(
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Box(ripple_clickable(content.with_alpha_f32(0.75))
+                        .clip_rounded(Dp(4.0))
+                        .background(content.with_alpha_f32(0.10))
+                        .padding_values(repose_core::PaddingValues {
+                            left: Dp(5.0),
+                            right: Dp(5.0),
+                            top: Dp(1.0),
+                            bottom: Dp(1.0),
+                        })
+                        .on_click({
+                            let store = store.clone();
+                            let event_id = event.event_id.clone();
+                            move || store.cycle_voice_speed(&event_id)
+                        }))
+                    .child(
+                        Text(format_voice_speed(store.voice_speed_for(&event.event_id)))
+                            .size(th.typography.label_small)
+                            .color(content.with_alpha_f32(0.75)),
+                    ),
+                    Box(Modifier::new().weight(1.0)),
+                    Text(format::format_duration(if is_playing || position > 0 {
+                        position
+                    } else {
+                        duration
+                    }))
+                    .size(th.typography.label_small)
+                    .color(content.with_alpha_f32(0.6)),
+                )),
+            );
+            items
+        }),
     ))
 }
 
@@ -1054,7 +1117,45 @@ fn pane_width(store: &Store) -> f32 {
     }
 }
 
-fn inline_timestamp(store: &Store, event: &MessageEvent, use_24_hour: bool) -> bool {
+fn thread_badge_width(args: &BubbleArgs) -> f32 {
+    let Some(count) = args.thread_count.filter(|count| *count > 0) else {
+        return 0.0;
+    };
+    if args.on_open_thread.is_none() {
+        return 0.0;
+    }
+    if args.show_thread_count {
+        let th = theme();
+        let text_width = repose_ui::textfield::measure_text(
+            &count.to_string(),
+            th.typography.label_small.to_px().0,
+            repose_ui::textfield::TextMeasureConfig {
+                font_weight: FontWeight::BOLD.0,
+                ..Default::default()
+            },
+        )
+        .positions
+        .last()
+        .copied()
+        .unwrap_or_default();
+        let text_dp = repose_core::Px(text_width).to_dp().0;
+        7.0 + 15.0 + 4.0 + text_dp + 7.0 + theme::spacing::XS.0
+    } else {
+        24.0 + theme::spacing::XS.0
+    }
+}
+
+fn bubble_available_width(store: &Store, args: &BubbleArgs) -> f32 {
+    let allowed = (pane_width(store) - 24.0) * 0.9;
+    (allowed - thread_badge_width(args) - 24.0).max(0.0)
+}
+
+fn inline_timestamp(
+    store: &Store,
+    event: &MessageEvent,
+    use_24_hour: bool,
+    available: f32,
+) -> bool {
     let body = event.body.trim_end();
     if body.is_empty() {
         return true;
@@ -1067,16 +1168,16 @@ fn inline_timestamp(store: &Store, event: &MessageEvent, use_24_hour: bool) -> b
             .copied()
             .unwrap_or_default()
     };
+    let font_size = Sp(store.settings.get().font_size as f32);
     let widest_line = body
         .split('\n')
-        .map(|line| measure(line.trim_end(), th.typography.body_large))
+        .map(|line| measure(line.trim_end(), font_size))
         .fold(0.0f32, f32::max);
     let mut stamp = format::format_time(event.timestamp_ms, use_24_hour);
     if event.is_edited {
         stamp.push_str(&l10n::text("message_edited_suffix"));
     }
     let stamp_width = measure(&stamp, th.typography.label_small);
-    let available = ((pane_width(store) - 84.0) * 0.9 - 24.0).max(0.0);
     widest_line + Dp(8.0).to_px().0 + stamp_width <= Dp(available).to_px().0
 }
 
@@ -1187,8 +1288,49 @@ fn collapsible_body(event: &MessageEvent) -> bool {
     event.body.len() > 1200 || event.body.matches('\n').count() >= 16
 }
 
+fn emote_body_text(event: &MessageEvent, container: Color, content: Color, font_size: f64) -> View {
+    let raw_name = event
+        .sender_display_name
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(&event.sender);
+    let name = format::format_display_name(raw_name);
+    let prefix = format!("* {name} ");
+    if event.formatted_body.is_none() {
+        Text(format!("{prefix}{}", event.body.trim_end()))
+            .size(Sp(font_size as f32))
+            .font_style(repose_core::FontStyle::Italic)
+            .color(content)
+    } else {
+        let ann = message_annotated(event, container);
+        let shift = prefix.len();
+        let spans: Vec<repose_core::text::TextSpan> = ann
+            .spans
+            .iter()
+            .map(|span| repose_core::text::TextSpan {
+                start: span.start + shift,
+                end: span.end + shift,
+                style: span.style,
+                url: span.url.clone(),
+            })
+            .collect();
+        AnnotatedText(repose_core::AnnotatedString::new(
+            format!("{prefix}{}", ann.text),
+            spans,
+        ))
+        .size(Sp(font_size as f32))
+        .font_style(repose_core::FontStyle::Italic)
+        .color(content)
+    }
+}
+
 fn bubble_body(store: &Rc<Store>, event: &MessageEvent, container: Color, content: Color) -> View {
-    let body = body_text(event, container, content);
+    let font_size = store.settings.get().font_size;
+    let body = if event.event_type == sages_core::EventType::Emote && !event.is_redacted {
+        emote_body_text(event, container, content, font_size)
+    } else {
+        body_text(event, container, content, font_size)
+    };
     if !collapsible_body(event) {
         return body;
     }
@@ -1252,10 +1394,12 @@ pub fn full_message_overlay(store: Rc<Store>) -> View {
                 })
                 .align_items(AlignItems::CENTER))
             .child((
-                Box(Modifier::new().weight(1.0)).child(
+                Box(Modifier::new()
+                    .weight(1.0)
+                    .padding_values(crate::components::core::pad_h(theme::spacing::SM)))
+                .child(
                     Text(l10n::text("message"))
                         .size(th.typography.title_medium)
-                        .font_weight(FontWeight::MEDIUM)
                         .color(th.on_surface),
                 ),
                 IconButton(
@@ -1275,6 +1419,7 @@ pub fn full_message_overlay(store: Rc<Store>) -> View {
                     &event,
                     th.surface,
                     th.on_surface,
+                    store.settings.get().font_size,
                 )),
             ),
         )),
@@ -1285,11 +1430,16 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     let th = theme();
     let is_mine = args.is_mine;
     let is_redacted = event.is_redacted;
-    let (container, content) = bubble_colors(&th, is_mine, is_redacted);
-    let horizontal_alignment = if is_mine {
-        AlignItems::END
+    let is_emote = event.event_type == sages_core::EventType::Emote && !is_redacted;
+    let (container, content) = if is_emote {
+        (repose_core::Color::TRANSPARENT, th.on_surface_variant)
     } else {
+        bubble_colors(&th, is_mine, is_redacted)
+    };
+    let horizontal_alignment = if is_emote || !is_mine {
         AlignItems::START
+    } else {
+        AlignItems::END
     };
 
     let sender_name = event
@@ -1306,7 +1456,8 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             &sender_name,
         );
     }
-    let show_sender_info = !is_mine
+    let show_sender_info = !is_emote
+        && !is_mine
         && (if args.is_dm {
             args.show_username_in_dms && !args.grouped_prev
         } else {
@@ -1321,10 +1472,22 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         .zip(args.on_open_thread.clone())
         .map(|(count, on_click)| thread_badge(count, args, on_click));
 
+    let link_preview = store
+        .link_previews
+        .get()
+        .get(&event.event_id)
+        .cloned()
+        .flatten();
+    let any_send_failed = is_mine
+        && (event.send_state == Some(SendState::Failed)
+            || event.edit_send_state == Some(SendState::Failed)
+            || event.redaction_send_state == Some(SendState::Failed));
     let has_standalone_body = event.attachment.is_none()
         && event.poll_data.is_none()
+        && link_preview.is_none()
         && !is_redacted
-        && !event.body.trim().is_empty();
+        && !event.body.trim().is_empty()
+        && !any_send_failed;
 
     let mut column_children: Vec<View> = Vec::new();
     if show_sender_info {
@@ -1350,39 +1513,15 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         Some(att) if att.kind == AttachmentKind::Image || att.kind == AttachmentKind::Video => {
             let tile = media_tile(&store, event, att, args, open_attachment.clone());
             bubble_children.push(tile);
-            if let Some(_caption) = format::media_caption(event) {
-            } else {
-                bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-                bubble_children.push(time_and_status(
-                    event,
-                    content,
-                    is_mine,
-                    args.is_pinned,
-                    args.use_24_hour,
-                ));
-            }
-        }
-        Some(att) if att.kind == AttachmentKind::Audio && att.is_voice == Some(true) => {
-            bubble_children.push(voice_bubble(&store, event, att, args));
-            match format::media_caption(event) {
-                Some(_) => {
-                    bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-                    bubble_children.push(caption_view(&store, event, args));
-                }
-                None => {
-                    bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-                    bubble_children.push(time_and_status(
-                        event,
-                        content,
-                        is_mine,
-                        args.is_pinned,
-                        args.use_24_hour,
-                    ));
-                }
-            }
         }
         Some(att) if att.kind == AttachmentKind::Audio => {
-            bubble_children.push(file_bubble(event, att, args, open_attachment.clone()));
+            let is_voice = att.is_voice == Some(true);
+            let (title, subtitle) = if is_voice {
+                (None, None)
+            } else {
+                (Some(audio_title(event, att)), audio_subtitle(att))
+            };
+            bubble_children.push(voice_bubble(&store, event, att, args, title, subtitle));
             match format::media_caption(event) {
                 Some(_) => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
@@ -1442,7 +1581,26 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         bubble_children.push(content_and_time(
             bubble_body(&store, event, container, content),
             time_and_status(event, content, is_mine, args.is_pinned, args.use_24_hour),
-            inline_timestamp(&store, event, args.use_24_hour),
+            inline_timestamp(
+                &store,
+                event,
+                args.use_24_hour,
+                bubble_available_width(&store, args),
+            ),
+        ));
+    } else if event.attachment.is_none()
+        && event.poll_data.is_none()
+        && !event.body.trim().is_empty()
+    {
+        bubble_children.push(content_and_time(
+            bubble_body(&store, event, container, content),
+            time_and_status(event, content, is_mine, args.is_pinned, args.use_24_hour),
+            inline_timestamp(
+                &store,
+                event,
+                args.use_24_hour,
+                bubble_available_width(&store, args),
+            ),
         ));
     } else if event.attachment.is_none() && event.poll_data.is_none() {
         bubble_children.push(time_and_status(
@@ -1454,12 +1612,6 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         ));
     }
 
-    let link_preview = store
-        .link_previews
-        .get()
-        .get(&event.event_id)
-        .cloned()
-        .flatten();
     if let Some(preview) = link_preview {
         bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
         bubble_children.push(link_preview_card(&store, &preview, args.preview_blocked));
@@ -1484,8 +1636,16 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     } else {
         horizontal_alignment
     };
+    let badge_width = thread_badge_width(args);
     let bubble = Box(Modifier::new()
         .min_width(Dp::ZERO)
+        .then(if badge_width > 0.0 {
+            Modifier::new().max_width(Dp(
+                ((pane_width(&store) - 24.0) * 0.9 - badge_width).max(0.0)
+            ))
+        } else {
+            Modifier::new()
+        })
         .background(container)
         .clip_rounded_radii(bubble_radii(is_mine, args.grouped_prev, args.grouped_next))
         .padding(theme::spacing::MD)
@@ -1549,22 +1709,10 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             .fill_max_width()
             .align_items(horizontal_alignment)
             .padding_values(repose_core::PaddingValues {
-                left: if is_mine {
-                    Dp(72.0)
-                } else {
-                    theme::spacing::MD
-                },
-                right: if is_mine {
-                    theme::spacing::MD
-                } else {
-                    Dp(72.0)
-                },
-                top: if args.grouped_prev {
-                    Dp(2.0)
-                } else {
-                    theme::spacing::SM
-                },
-                bottom: Dp(2.0),
+                left: theme::spacing::MD,
+                right: theme::spacing::MD,
+                top: if args.grouped_prev { Dp(1.0) } else { Dp(3.0) },
+                bottom: if args.grouped_prev { Dp(1.0) } else { Dp(3.0) },
             }),
     )
     .with_children(column_children)
@@ -1589,11 +1737,26 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
 
     let mut column_children: Vec<View> = Vec::new();
     if show_sender_info {
-        let label = Text(sender_name.clone())
-            .size(th.typography.label_small)
-            .color(th.primary)
-            .max_lines(1)
-            .overflow_ellipsize();
+        let mut label_children: Vec<View> = vec![
+            Text(sender_name.clone())
+                .size(th.typography.label_small)
+                .font_weight(FontWeight::MEDIUM)
+                .color(th.primary)
+                .max_lines(1)
+                .overflow_ellipsize(),
+        ];
+        if let Some(role) = sender_role_text(&store, &event.sender) {
+            label_children.push(Space(Modifier::new().width(theme::spacing::XS)));
+            label_children.push(
+                Text(role)
+                    .size(th.typography.label_small)
+                    .color(th.on_surface.with_alpha_f32(0.6))
+                    .max_lines(1)
+                    .overflow_ellipsize(),
+            );
+        }
+        let label =
+            Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(label_children);
         let modifier = Modifier::new()
             .padding_values(repose_core::PaddingValues {
                 left: Dp::ZERO,
@@ -1634,11 +1797,18 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
         (Some(w), Some(h)) if w > 0 && h > 0 => w as f32 / h as f32,
         _ => 1.0,
     };
-    let (tile_w, tile_h) = if aspect >= 1.0 {
-        (200.0, 200.0 / aspect)
+    let avail_w = (pane_width(&store) - 84.0).max(0.0);
+    let mut tile_w = avail_w.min(200.0);
+    let mut tile_h = if aspect > 0.0 {
+        tile_w / aspect
     } else {
-        (200.0 * aspect, 200.0)
+        tile_w
     };
+    let window_h = repose_core::locals::get_window_container_height();
+    if tile_h > window_h && window_h > 0.0 {
+        tile_h = window_h;
+        tile_w = tile_h * aspect;
+    }
     let sticker_handle = mxc_handle(
         &store,
         sticker
@@ -1653,10 +1823,14 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
         STICKER_PX,
     );
 
-    let open = args
-        .on_show_preview
-        .clone()
-        .unwrap_or_else(|| args.on_open_attachment.clone());
+    let preview_blocked = args.preview_blocked && sticker_handle.is_none();
+    let open = if preview_blocked {
+        args.on_show_preview
+            .clone()
+            .unwrap_or_else(|| args.on_open_attachment.clone())
+    } else {
+        args.on_open_attachment.clone()
+    };
     let sticker_box = Box(bubble_interaction(args, th.on_surface)
         .width(Dp(tile_w))
         .height(Dp(tile_h))
@@ -1666,15 +1840,19 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
             Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
         }
         None => Box(Modifier::new()
-            .fill_max_size()
+            .size(Dp(avail_w.min(200.0)), Dp(avail_w.min(200.0)))
             .background(th.surface_variant.with_alpha_f32(0.3))
             .clip_rounded(Dp(8.0))
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::CENTER))
         .child(
-            Icon(Symbols::sentiment_satisfied)
-                .size(Sp(48.0))
-                .color(th.on_surface_variant.with_alpha_f32(0.5)),
+            Icon(if preview_blocked {
+                Symbols::visibility
+            } else {
+                Symbols::sentiment_satisfied
+            })
+            .size(Sp(48.0))
+            .color(th.on_surface_variant.with_alpha_f32(0.5)),
         ),
     });
 
@@ -1682,7 +1860,7 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
     layers.push(
         Box(Modifier::new()
             .absolute()
-            .offset_right(Dp(4.0))
+            .offset_right(Dp(2.0))
             .offset_bottom(Dp(2.0)))
         .child(
             Box(Modifier::new()
@@ -1694,11 +1872,13 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
                     top: Dp(2.0),
                     bottom: Dp(2.0),
                 }))
-            .child(
-                Text(format::format_time(event.timestamp_ms, args.use_24_hour))
-                    .size(Sp(10.0))
-                    .color(th.on_surface),
-            ),
+            .child(time_and_status(
+                event,
+                th.on_surface,
+                is_mine,
+                args.is_pinned,
+                args.use_24_hour,
+            )),
         ),
     );
     column_children

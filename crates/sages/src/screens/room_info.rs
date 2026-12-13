@@ -96,6 +96,14 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         Request::<RoomDetails>::new,
     );
     let action = remember_with_key(format!("room-info:action:{room_id}"), Request::<bool>::new);
+    let dm_verified = remember_with_key(
+        format!("room-info:dm-verified:{room_id}"),
+        Request::<bool>::new,
+    );
+    let dm_verified_started =
+        remember_with_key(format!("room-info:dm-verified-started:{room_id}"), || {
+            std::cell::Cell::new(false)
+        });
     let dialog = remember_with_key(format!("room-info:dialog:{room_id}"), DialogState::new);
     let permissions_sheet_state =
         remember_with_key(format!("room-info:permissions-sheet:{room_id}"), || {
@@ -476,28 +484,56 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             .display_name
             .clone()
             .unwrap_or_else(|| profile.name.clone());
-        let start = store.clone();
-        items.push(group(vec![ListItem(
-            l10n::text("verify_user"),
-            Some(label),
-            None,
-            Some(Icon(Symbols::verified_user_filled).size(Sp(24.0))),
-            Some(TextButton(
-                Modifier::new(),
-                move || {
-                    let _ = start.commands.send(Command::Verify {
-                        user: user.clone(),
-                        device: None,
-                        incoming: None,
-                    });
-                },
-                Default::default(),
-                || Text(l10n::text("start")),
-            )),
-            None,
-            None,
-            settings_row_config(),
-        )]));
+        if !dm_verified_started.replace(true) {
+            let verify_user = user.clone();
+            dm_verified.start(&store, move |client| async move {
+                Ok(client.is_user_verified(verify_user).await)
+            });
+        }
+        let verified = dm_verified
+            .value()
+            .and_then(Result::ok)
+            .map(|rc| *rc)
+            .unwrap_or(false);
+        if verified {
+            items.push(group(vec![ListItem(
+                l10n::text("verified"),
+                None,
+                None,
+                Some(
+                    Icon(Symbols::verified_user_filled)
+                        .size(Sp(24.0))
+                        .color(repose_core::Color(0x4C, 0xAF, 0x50, 0xFF)),
+                ),
+                None,
+                None,
+                None,
+                settings_row_config(),
+            )]));
+        } else {
+            let start = store.clone();
+            items.push(group(vec![ListItem(
+                l10n::text("verify_user"),
+                Some(label),
+                None,
+                Some(Icon(Symbols::verified_user_filled).size(Sp(24.0))),
+                Some(TextButton(
+                    Modifier::new(),
+                    move || {
+                        let _ = start.commands.send(Command::Verify {
+                            user: user.clone(),
+                            device: None,
+                            incoming: None,
+                        });
+                    },
+                    Default::default(),
+                    || Text(l10n::text("start")),
+                )),
+                None,
+                None,
+                settings_row_config(),
+            )]));
+        }
     }
 
     let mut editors = Vec::new();
