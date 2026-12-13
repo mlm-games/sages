@@ -108,6 +108,7 @@ struct Builder<'a> {
     revealed: &'a HashSet<u32>,
     spoiler_index: u32,
     at_line_start: bool,
+    pending_line_break: bool,
     quote_depth: u32,
     list_stack: Vec<ListContext>,
     in_table_cell: bool,
@@ -126,6 +127,7 @@ impl<'a> Builder<'a> {
             revealed: req.revealed,
             spoiler_index: 0,
             at_line_start: true,
+            pending_line_break: false,
             quote_depth: 0,
             list_stack: Vec::new(),
             in_table_cell: false,
@@ -147,13 +149,30 @@ impl<'a> Builder<'a> {
         self.at_line_start = text.ends_with('\n');
     }
 
+    fn append_line_break(&mut self) {
+        self.out.push("\n");
+        self.len += 1;
+        self.at_line_start = true;
+        self.pending_line_break = false;
+    }
+
     fn push_newline(&mut self) {
         if self.at_line_start {
             return;
         }
-        self.out.push("\n");
-        self.len += 1;
-        self.at_line_start = true;
+        self.append_line_break();
+    }
+
+    fn flush_pending_line_break(&mut self) {
+        if self.pending_line_break {
+            self.append_line_break();
+        }
+    }
+
+    fn defer_line_break(&mut self) {
+        if !self.at_line_start {
+            self.pending_line_break = true;
+        }
     }
 
     fn quote_prefix_pending(&mut self) {
@@ -179,6 +198,7 @@ impl<'a> Builder<'a> {
         if text.is_empty() {
             return;
         }
+        self.flush_pending_line_break();
         self.ensure_line_start();
         self.push_raw(text);
     }
@@ -187,6 +207,7 @@ impl<'a> Builder<'a> {
         if text.is_empty() {
             return;
         }
+        self.flush_pending_line_break();
         self.ensure_line_start();
         self.out.push_with_style(text, style);
         self.len += text.len();
@@ -211,9 +232,7 @@ impl<'a> Builder<'a> {
                     return;
                 }
                 if BREAK_TAGS.contains(&tag.as_str()) {
-                    self.out.push("\n");
-                    self.len += 1;
-                    self.at_line_start = true;
+                    self.append_line_break();
                     return;
                 }
                 if TABLE_CONTAINER_TAGS.contains(&tag.as_str()) || tag == "table" {
@@ -252,7 +271,7 @@ impl<'a> Builder<'a> {
                     self.quote_depth += 1;
                     self.walk_children(node);
                     self.quote_depth = self.quote_depth.saturating_sub(1);
-                    self.push_newline();
+                    self.defer_line_break();
                     return;
                 }
                 if PRE_TAGS.contains(&tag.as_str()) {
@@ -261,7 +280,7 @@ impl<'a> Builder<'a> {
                     self.in_pre = true;
                     self.walk_mono_block(node);
                     self.in_pre = was_pre;
-                    self.push_newline();
+                    self.defer_line_break();
                     return;
                 }
                 if BLOCK_TAGS.contains(&tag.as_str()) || heading_scale(&tag).is_some() {
@@ -271,7 +290,7 @@ impl<'a> Builder<'a> {
                     } else {
                         self.walk_children(node);
                     }
-                    self.push_newline();
+                    self.defer_line_break();
                     return;
                 }
                 if tag == "a" {

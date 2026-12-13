@@ -255,8 +255,10 @@ fn reply_preview(
         Some(f) => ripple_clickable(content_color).on_click(move || f()),
         None => Modifier::new(),
     };
+    let bubble_max = ((pane_width(store) - 84.0) * 0.9 - 24.0).max(0.0);
     Some(
         Box(Modifier::new()
+            .max_width(Dp(bubble_max))
             .background(th.surface.with_alpha_f32(0.5))
             .clip_rounded(Dp(8.0))
             .padding(theme::spacing::SM))
