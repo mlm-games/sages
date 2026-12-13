@@ -3857,7 +3857,11 @@ pub async fn open_account(
             SdkClient::builder().server_name_or_homeserver_url(server_name_or_url.clone())
         }
         .request_config(request_config(is_probe))
-        .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::Discover)
+        .sliding_sync_version_builder(if use_direct_homeserver_url {
+            matrix_sdk::sliding_sync::VersionBuilder::Unstable
+        } else {
+            matrix_sdk::sliding_sync::VersionBuilder::Discover
+        })
         .with_encryption_settings(EncryptionSettings {
             auto_enable_cross_signing: true,
             auto_enable_backups: true,
@@ -3894,7 +3898,11 @@ pub async fn open_account(
             SdkClient::builder().server_name_or_homeserver_url(server_name_or_url.clone())
         }
         .request_config(request_config(is_probe))
-        .sliding_sync_version_builder(matrix_sdk::sliding_sync::VersionBuilder::Discover)
+        .sliding_sync_version_builder(if use_direct_homeserver_url {
+            matrix_sdk::sliding_sync::VersionBuilder::Unstable
+        } else {
+            matrix_sdk::sliding_sync::VersionBuilder::Discover
+        })
         .with_encryption_settings(EncryptionSettings {
             auto_enable_cross_signing: true,
             auto_enable_backups: true,

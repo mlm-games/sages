@@ -64,10 +64,9 @@ jobs:
           fi
           trunk build --release --public-url "${PUBLIC_URL}"
 
-      - name: Inject coi-serviceworker for SharedArrayBuffer support
+      - name: Stamp service worker cache version
         run: |
-          curl -fsSL https://github.com/gzuidhof/coi-serviceworker/raw/master/coi-serviceworker.js > dist/coi-serviceworker.js
-          sed -i 's#</body>#<script src="coi-serviceworker.js"></script></body>#' dist/index.html
+          sed -i "s/__SAGES_BUILD__/${{ github.sha }}/g" dist/sw.js
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v5
