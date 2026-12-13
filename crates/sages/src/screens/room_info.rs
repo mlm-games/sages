@@ -1049,7 +1049,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         Panel::Members => {
             let mut entries = Vec::new();
             if let Some(data) = &data {
-                for member in &data.members {
+                let mut members: Vec<&MemberSummary> = data.members.iter().collect();
+                members.sort_by(|a, b| sages_core::member_display_order(a, b));
+                for member in members {
                     entries.push(member_entry(&store, &snapshot, &select, member));
                 }
                 if !data.banned_members.is_empty() {
@@ -1068,7 +1070,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                             ..PaddingValues::default()
                         })),
                     );
-                    for member in &data.banned_members {
+                    let mut banned: Vec<&MemberSummary> = data.banned_members.iter().collect();
+                    banned.sort_by(|a, b| sages_core::member_display_order(a, b));
+                    for member in banned {
                         entries.push(member_entry(&store, &snapshot, &select, member));
                     }
                 }

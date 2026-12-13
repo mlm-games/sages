@@ -589,7 +589,9 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     };
     let member_picker = |write: bool| {
         let mut rows = Vec::new();
-        for member in members {
+        let mut sorted: Vec<&sages_core::MemberSummary> = members.iter().collect();
+        sorted.sort_by(|a, b| sages_core::member_display_order(a, b));
+        for member in sorted {
             let id = member.user_id.clone();
             let title = member.display_name.clone().unwrap_or_else(|| id.clone());
             let pic = avatar(

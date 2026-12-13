@@ -535,6 +535,23 @@ pub struct MemberSummary {
     pub call_joined_ts_ms: Option<i64>,
 }
 
+pub fn member_display_order(a: &MemberSummary, b: &MemberSummary) -> std::cmp::Ordering {
+    b.is_me.cmp(&a.is_me).then_with(|| {
+        let key = |member: &MemberSummary| {
+            member
+                .display_name
+                .clone()
+                .unwrap_or_else(|| member.user_id.clone())
+                .to_lowercase()
+        };
+        key(a).cmp(&key(b))
+    })
+}
+
+pub fn sort_members_for_display(members: &mut [MemberSummary]) {
+    members.sort_by(member_display_order);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ActionPresentation {
     Hidden,

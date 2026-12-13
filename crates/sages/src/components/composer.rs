@@ -523,7 +523,14 @@ fn composer_suggestions(
             ));
         }
     } else if marker == '@' {
-        if "room".starts_with(&normalized)
+        let needle = query
+            .trim()
+            .strip_prefix('@')
+            .unwrap_or_else(|| query.trim())
+            .trim()
+            .to_lowercase();
+        if !needle.is_empty()
+            && "room".starts_with(&needle)
             && store.chat_permissions.get().is_some_and(|permissions| {
                 permissions.room_id == room && permissions.can_mention_room
             })
@@ -572,18 +579,56 @@ fn composer_suggestions(
             );
         }
         if let Some(Ok(members)) = request.value() {
-            for member in members
+            let mut ranked: Vec<&sages_core::MemberSummary> = members
                 .iter()
-                .filter(|member| {
-                    let id = member.user_id.trim_start_matches('@').to_lowercase();
-                    id.starts_with(&normalized)
+                .filter(|member| member.membership.eq_ignore_ascii_case("join"))
+                .collect();
+            if needle.is_empty() {
+                ranked.sort_by(|a, b| sages_core::member_display_order(a, b));
+            } else {
+                ranked.retain(|member| {
+                    member.user_id.to_lowercase().contains(&needle)
                         || member
                             .display_name
                             .as_ref()
-                            .is_some_and(|name| name.to_lowercase().contains(&normalized))
-                })
-                .take(12)
-            {
+                            .is_some_and(|name| name.to_lowercase().contains(&needle))
+                });
+                let tier = |member: &sages_core::MemberSummary| {
+                    let bare = member.user_id.strip_prefix('@').unwrap_or(&member.user_id);
+                    if bare == query {
+                        0
+                    } else if member
+                        .display_name
+                        .as_ref()
+                        .is_some_and(|name| name.trim().eq_ignore_ascii_case(&needle))
+                    {
+                        1
+                    } else if bare.to_lowercase().starts_with(&needle)
+                        || member
+                            .display_name
+                            .as_ref()
+                            .is_some_and(|name| name.to_lowercase().starts_with(&needle))
+                    {
+                        2
+                    } else {
+                        3
+                    }
+                };
+                ranked.sort_by(|a, b| {
+                    let key = |member: &sages_core::MemberSummary| {
+                        member
+                            .display_name
+                            .clone()
+                            .unwrap_or_else(|| member.user_id.clone())
+                            .to_lowercase()
+                    };
+                    tier(a)
+                        .cmp(&tier(b))
+                        .then_with(|| key(a).cmp(&key(b)))
+                        .then_with(|| a.user_id.cmp(&b.user_id))
+                });
+            }
+            for member in ranked.into_iter().take(5) {
                 let name = member.display_name.clone().unwrap_or_else(|| {
                     crate::components::format::format_display_name(&member.user_id)
                 });
