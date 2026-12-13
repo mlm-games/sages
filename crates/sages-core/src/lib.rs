@@ -4001,7 +4001,7 @@ pub async fn post_login_setup(core: &CoreClient, store_dir: &std::path::Path) {
 
 pub use platform::{
     LogLevel, StoredSession, TraceLogPacks, TracingConfiguration, has_session_file, init_logging,
-    init_tracing, read_stored_session,
+    init_tracing, read_stored_session, remove_session_file,
 };
 
 /// Outcome of a session restore attempt at startup.

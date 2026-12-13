@@ -7201,7 +7201,10 @@ async fn background(
                     if let (Some(parent), Some(name)) = (parent, name) {
                         use game_utils::storage::{FsStorage, Storage};
                         let _ = FsStorage.remove_file(&parent.join(format!("{name}.session.json")));
+                        let _ =
+                            FsStorage.remove_file(&parent.join(format!("{name}.session.json.bak")));
                     }
+                    sages_core::remove_session_file(&store_dir);
                 }
                 session = None;
                 let _ = tx.send(Event::LoggedOut);
@@ -7226,6 +7229,11 @@ fn remove_account_data(base: &Path, account_id: &str) -> std::io::Result<()> {
         if FsStorage.exists(&session) {
             FsStorage.remove_file(&session)?;
         }
+        let session_bak = parent.join(format!("{name}.session.json.bak"));
+        if FsStorage.exists(&session_bak) {
+            FsStorage.remove_file(&session_bak)?;
+        }
+        sages_core::remove_session_file(&store_dir);
     }
     Ok(())
 }

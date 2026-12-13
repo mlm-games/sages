@@ -348,6 +348,7 @@ pub(crate) async fn load_session(store_dir: &Path) -> Option<SessionInfo> {
 
 pub fn remove_session_file(store_dir: &Path) {
     let _ = FsStorage.remove_file(&session_file(store_dir));
+    let _ = FsStorage.remove_file(&session_bak_file(store_dir));
     let _ = FsStorage.remove_file(&store_dir.join("session.json"));
 }
 
