@@ -1780,7 +1780,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         },
     ));
     let fab = AnimatedVisibility(
-        has_context || (first_item.is_some() && (!near_bottom || can_return)),
+        first_item.is_some() && !near_bottom,
         Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::END))
             .with_children(fab_children),
         AnimatedVisibilityConfig {
