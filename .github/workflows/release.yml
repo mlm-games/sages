@@ -22,6 +22,10 @@ jobs:
       bin-name: "sages"
       bump-type: none
       include-android: true
+      features: "calls"
+      sibling-checkouts: |
+        ../repame=mlm-games/repame@master
+        ../sages-call=mlm-games/sages-call@master
       cargo-rapk-version: "0.26.4"
       toolchain: "1.98.0"
       env: |
