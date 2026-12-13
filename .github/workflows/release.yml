@@ -23,13 +23,16 @@ jobs:
       bump-type: none
       include-android: true
       features: "calls"
+      system-deps-linux: "libasound2-dev libudev-dev pkg-config libx11-dev libxcb1-dev libxi-dev libxinerama-dev libxrandr-dev libxcursor-dev libfontconfig-dev libwayland-dev libxkbcommon-dev libglib2.0-dev"
       sibling-checkouts: |
         ../repame=mlm-games/repame@master
         ../sages-call=mlm-games/sages-call@master
+        ../rlobkit=mlm-games/rlobkit@master
       cargo-rapk-version: "0.26.4"
       toolchain: "1.98.0"
       env: |
         RUSTC_BOOTSTRAP=1
         CARGO_UNSTABLE_BUILD_STD=std
+        CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS=-C target-feature=+crt-static
       prerelease: ${{ inputs.mark_prerelease }}
     secrets: inherit
