@@ -461,6 +461,13 @@ fn composer_suggestions(
         return Box(Modifier::new());
     }
     let normalized = query.to_lowercase();
+    let query_owned = query.to_string();
+    let needle = query_owned
+        .trim()
+        .strip_prefix('@')
+        .unwrap_or_else(|| query_owned.trim())
+        .trim()
+        .to_lowercase();
     let range = start..selection.start;
     let range_start = range.start;
     let range_end = range.end;
@@ -523,12 +530,6 @@ fn composer_suggestions(
             ));
         }
     } else if marker == '@' {
-        let needle = query
-            .trim()
-            .strip_prefix('@')
-            .unwrap_or_else(|| query.trim())
-            .trim()
-            .to_lowercase();
         if !needle.is_empty()
             && "room".starts_with(&needle)
             && store.chat_permissions.get().is_some_and(|permissions| {
@@ -595,7 +596,7 @@ fn composer_suggestions(
                 });
                 let tier = |member: &sages_core::MemberSummary| {
                     let bare = member.user_id.strip_prefix('@').unwrap_or(&member.user_id);
-                    if bare == query {
+                    if bare == query_owned.as_str() {
                         0
                     } else if member
                         .display_name
