@@ -1191,6 +1191,32 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         format!("timeline:page:{room_id}"),
         crate::request::Request::<bool>::new,
     );
+    let action_state = remember_with_key(
+        format!("timeline:actions:{room_id}"),
+        crate::request::Request::<sages_core::RoomActionState>::new,
+    );
+    let action_started = remember_with_key(
+        format!("timeline:actions-started:{room_id}"),
+        || Cell::new(false),
+    );
+    if !action_started.replace(true) {
+        let rid = room_id.clone();
+        action_state.start(&store, move |client| async move {
+            client.room_action_state(rid).await
+        });
+    }
+    let call_state = remember_with_key(
+        format!("timeline:call:{room_id}"),
+        crate::request::Request::<Option<sages_core::RoomCallState>>::new,
+    );
+    let call_started =
+        remember_with_key(format!("timeline:call-started:{room_id}"), || Cell::new(false));
+    if !call_started.replace(true) {
+        let rid = room_id.clone();
+        call_state.start(&store, move |client| async move {
+            client.room_call_state(rid).await
+        });
+    }
     let history_end = remember_with_key(format!("timeline:history-end:{room_id}"), || {
         Cell::new(false)
     });
@@ -1900,12 +1926,46 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
         {
             let mut actions = Vec::new();
+            let active_call = call_state
+                .value()
+                .and_then(Result::ok)
+                .and_then(|state| (*state).clone())
+                .filter(|state| state.has_active_call);
+            let member_count = room.as_ref().map_or(0, |room| room.member_count);
             #[cfg(feature = "calls")]
-            if !is_dm || room.as_ref().is_some_and(|room| room.member_count > 1) {
-                actions.push(icon_button(Symbols::videocam, {
-                    let store = store.clone();
-                    move || store.start_call()
+            if let Some(active) = &active_call {
+                let join_store = store.clone();
+                let voice_only = active.call_is_audio.unwrap_or(false);
+                actions.push(icon_button(Symbols::call_merge, move || {
+                    join_store.join_call(voice_only)
                 }));
+            } else {
+                if is_dm && member_count > 1 {
+                    let voice = action_state
+                        .value()
+                        .and_then(Result::ok)
+                        .map(|state| state.voice_call.presentation);
+                    if let Some(presentation) = voice
+                        && presentation != sages_core::ActionPresentation::Hidden
+                    {
+                        let voice_store = store.clone();
+                        actions.push(repose_material::material3::IconButton(
+                            Icon(Symbols::call).size(Sp(24.0)),
+                            move || voice_store.start_voice_call(),
+                            repose_material::material3::IconButtonConfig {
+                                enabled: presentation
+                                    == sages_core::ActionPresentation::Enabled,
+                                ..Default::default()
+                            },
+                        ));
+                    }
+                }
+                if !is_dm || member_count > 1 {
+                    actions.push(icon_button(Symbols::videocam, {
+                        let store = store.clone();
+                        move || store.start_call()
+                    }));
+                }
             }
             actions.push(icon_button(Symbols::info, move || {
                 info.push_route(Route::RoomInfo {

@@ -206,6 +206,7 @@ pub enum Command {
         room_id: String,
         room_name: String,
         attempt: u64,
+        intent: sages_core::ElementCallIntent,
     },
     DeclineCall {
         room_id: String,
@@ -1867,6 +1868,25 @@ impl Store {
 
     #[cfg(feature = "calls")]
     pub fn start_call(&self) {
+        self.start_call_with(sages_core::ElementCallIntent::StartCall);
+    }
+
+    #[cfg(feature = "calls")]
+    pub fn start_voice_call(&self) {
+        self.start_call_with(sages_core::ElementCallIntent::StartCallVoiceDm);
+    }
+
+    #[cfg(feature = "calls")]
+    pub fn join_call(&self, voice_only: bool) {
+        self.start_call_with(if voice_only {
+            sages_core::ElementCallIntent::JoinExistingVoiceDm
+        } else {
+            sages_core::ElementCallIntent::JoinExisting
+        });
+    }
+
+    #[cfg(feature = "calls")]
+    fn start_call_with(&self, intent: sages_core::ElementCallIntent) {
         if self.call.peek().is_some() || self.call_connecting.peek().is_some() {
             return;
         }
@@ -1882,6 +1902,7 @@ impl Store {
                 room_id,
                 room_name: room_name.clone(),
                 attempt,
+                intent,
             })
             .is_ok()
         {
@@ -1891,6 +1912,12 @@ impl Store {
 
     #[cfg(not(feature = "calls"))]
     pub fn start_call(&self) {}
+
+    #[cfg(not(feature = "calls"))]
+    pub fn start_voice_call(&self) {}
+
+    #[cfg(not(feature = "calls"))]
+    pub fn join_call(&self, _voice_only: bool) {}
 
     #[cfg(feature = "calls")]
     pub fn call_started(&self, attempt: u64, result: Result<ActiveCall, String>) {
@@ -2010,6 +2037,11 @@ impl Store {
                         room_id: call.room_id.clone(),
                         room_name: call.room_name.clone(),
                         attempt,
+                        intent: if call.is_voice_only {
+                            sages_core::ElementCallIntent::JoinExistingVoiceDm
+                        } else {
+                            sages_core::ElementCallIntent::JoinExisting
+                        },
                     })
                     .is_ok()
                 {
@@ -3904,16 +3936,31 @@ async fn open_room_call(
     core: &CoreClient,
     room_id: &str,
     room_name: String,
+    intent: sages_core::ElementCallIntent,
 ) -> Result<ActiveCall, String> {
     #[cfg(target_os = "android")]
     crate::platform::call_media::initialize()?;
     let room = core
         .require_room(room_id)
         .map_err(|error| error.to_string())?;
+    let voice_only = matches!(
+        intent,
+        sages_core::ElementCallIntent::StartCallVoiceDm
+            | sages_core::ElementCallIntent::JoinExistingVoiceDm
+    );
     let (intent, mut request) = if room.has_active_room_call() {
         (
-            sages_call::CallIntent::JoinExisting,
+            if voice_only {
+                sages_call::CallIntent::JoinExistingVoiceDm
+            } else {
+                sages_call::CallIntent::JoinExisting
+            },
             sages_call::StartRequest::join_existing(),
+        )
+    } else if voice_only {
+        (
+            sages_call::CallIntent::StartCallVoiceDm,
+            sages_call::StartRequest::start_call_voice_dm(),
         )
     } else {
         (
@@ -4218,6 +4265,7 @@ async fn background(
                 room_id,
                 room_name,
                 attempt,
+                intent,
             } => {
                 let (Some((_, core)), Some(guard)) = (&session, &session_guard) else {
                     let _ = tx.send(Event::CallStarted {
@@ -4228,7 +4276,7 @@ async fn background(
                 };
                 let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
                 spawn_detached(async move {
-                    let result = open_room_call(&core, &room_id, room_name).await;
+                    let result = open_room_call(&core, &room_id, room_name, intent).await;
                     if !guard.is_current() {
                         return;
                     }
