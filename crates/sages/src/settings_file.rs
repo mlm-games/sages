@@ -12,18 +12,25 @@ pub fn load_settings() -> Settings {
     load_settings_from(&settings_path())
 }
 
+fn bak_path(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".bak");
+    PathBuf::from(s)
+}
+
 pub fn load_settings_from(path: &Path) -> Settings {
-    let Some(bytes) = FsStorage.read(path).ok().flatten() else {
-        return Settings::default();
-    };
-    let raw = String::from_utf8_lossy(&bytes);
-    match serde_json::from_str(&raw) {
-        Ok(s) => s,
-        Err(e) => {
-            log::warn!("settings.json is corrupt ({e}); using defaults");
-            Settings::default()
-        }
+    if let Ok(Some(bytes)) = FsStorage.read(path)
+        && let Ok(s) = serde_json::from_slice::<Settings>(&bytes)
+    {
+        return s;
     }
+    if let Ok(Some(bytes)) = FsStorage.read(&bak_path(path))
+        && let Ok(s) = serde_json::from_slice::<Settings>(&bytes)
+    {
+        log::warn!("settings.json corrupt; recovered from backup");
+        return s;
+    }
+    Settings::default()
 }
 
 pub fn save_settings(settings: &Settings) {
@@ -36,6 +43,9 @@ pub fn save_settings_to(path: &Path, settings: &Settings) {
     };
     if let Some(parent) = path.parent() {
         let _ = FsStorage.create_dir_all(parent);
+    }
+    if FsStorage.exists(path) {
+        let _ = FsStorage.copy(path, &bak_path(path));
     }
     let tmp = path.with_extension("json.tmp");
     if FsStorage.write(&tmp, json.as_bytes()).is_ok() {

@@ -37,17 +37,28 @@ pub fn accounts_file_path(base: &Path) -> PathBuf {
     base.join("accounts.json")
 }
 
+fn bak_path(path: &Path) -> PathBuf {
+    let mut s = path.as_os_str().to_owned();
+    s.push(".bak");
+    PathBuf::from(s)
+}
+
 pub fn load_accounts(base: &Path) -> AccountsFile {
     use game_utils::storage::{FsStorage, Storage};
     let path = accounts_file_path(base);
-    let Some(bytes) = FsStorage.read(&path).ok().flatten() else {
-        return AccountsFile::default();
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    serde_json::from_str(&text).unwrap_or_else(|e| {
-        log::warn!("corrupt accounts.json, resetting: {e}");
-        AccountsFile::default()
-    })
+    let parse = |bytes: &[u8]| serde_json::from_slice::<AccountsFile>(bytes);
+    if let Ok(Some(bytes)) = FsStorage.read(&path)
+        && let Ok(file) = parse(&bytes)
+    {
+        return file;
+    }
+    if let Ok(Some(bytes)) = FsStorage.read(&bak_path(&path))
+        && let Ok(file) = parse(&bytes)
+    {
+        log::warn!("accounts.json corrupt; recovered from backup");
+        return file;
+    }
+    AccountsFile::default()
 }
 
 pub fn save_accounts(base: &Path, file: &AccountsFile) {
@@ -58,6 +69,9 @@ pub fn save_accounts(base: &Path, file: &AccountsFile) {
     }
     match serde_json::to_string_pretty(file) {
         Ok(text) => {
+            if FsStorage.exists(&path) {
+                let _ = FsStorage.copy(&path, &bak_path(&path));
+            }
             let tmp = path.with_extension("tmp");
             if let Err(e) = FsStorage
                 .write(&tmp, text.as_bytes())

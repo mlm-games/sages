@@ -530,11 +530,20 @@ fn room_list_cache_file(store_dir: &Path) -> PathBuf {
     store_dir.join("room_list_cache.json")
 }
 
+fn session_bak_file(store_dir: &Path) -> PathBuf {
+    let mut s = session_file(store_dir).as_os_str().to_owned();
+    s.push(".bak");
+    PathBuf::from(s)
+}
+
 pub(crate) fn persist_session_sync(store_dir: &Path, info: &SessionInfo) -> std::io::Result<()> {
     let storage = FsStorage;
     let path = session_file(store_dir);
     if let Some(parent) = path.parent() {
         storage.create_dir_all(parent)?;
+    }
+    if storage.exists(&path) {
+        let _ = storage.copy(&path, &session_bak_file(store_dir));
     }
     let payload = serde_json::to_string(info).unwrap();
     let tmp_path = path.with_extension("tmp");
@@ -551,6 +560,12 @@ pub(crate) fn load_session_sync(store_dir: &Path) -> Option<SessionInfo> {
     if let Ok(Some(bytes)) = storage.read(&session_file(store_dir))
         && let Ok(info) = serde_json::from_slice::<SessionInfo>(&bytes)
     {
+        return Some(info);
+    }
+    if let Ok(Some(bytes)) = storage.read(&session_bak_file(store_dir))
+        && let Ok(info) = serde_json::from_slice::<SessionInfo>(&bytes)
+    {
+        warn!("session file corrupt; recovered from backup");
         return Some(info);
     }
     let legacy = store_dir.join("session.json");
