@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use game_utils::storage::{FsStorage, Storage};
 use rlobkit_location::{
     LocationData, LocationError, LocationObserver, LocationSource, completion_of, location_source,
 };
@@ -153,9 +154,9 @@ impl LocationCoordinator {
     }
 
     pub async fn recover(self: &Arc<Self>) {
-        let entries: Vec<(String, u64)> = match std::fs::read(&self.persist_path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_default(),
-            Err(_) => Vec::new(),
+        let entries: Vec<(String, u64)> = match FsStorage.read(&self.persist_path) {
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_default(),
+            _ => Vec::new(),
         };
         let now = now_ms();
         let mut resumed: Vec<(String, u64)> = Vec::new();
@@ -462,11 +463,11 @@ impl LocationCoordinator {
         };
         if let Ok(bytes) = serde_json::to_vec(&entries) {
             if let Some(parent) = self.persist_path.parent() {
-                let _ = std::fs::create_dir_all(parent);
+                let _ = FsStorage.create_dir_all(parent);
             }
             let tmp = self.persist_path.with_extension("tmp");
-            if std::fs::write(&tmp, bytes).is_ok() {
-                let _ = std::fs::rename(&tmp, &self.persist_path);
+            if FsStorage.write(&tmp, &bytes).is_ok() {
+                let _ = FsStorage.rename(&tmp, &self.persist_path);
             }
         }
     }
