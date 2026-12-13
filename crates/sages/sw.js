@@ -11,38 +11,27 @@ if (typeof window === "undefined") {
       event.source.postMessage({ type: "SAGES_PONG", t: event.data.t });
     }
     if (event.data && event.data.type === "SAGES_DIAG") {
-      const diag = { t: event.data.t, steps: [] };
-      const record = (label, value) => {
-        diag.steps.push(label + "=" + value);
-      };
-      const note = (e) => {
-        record("err", e && e.message ? e.message : String(e));
-        if (event.source) {
-          event.source.postMessage({ type: "SAGES_DIAG_RESULT", diag });
-        }
-      };
-      try {
-        record("cacheName", CACHE);
-        caches
-          .open(CACHE)
-          .then(async (cache) => {
-            const url = new URL("./diag-probe.txt", self.location.href).href;
-            const resp = await fetch(url);
-            record("fetchStatus", resp.status);
-            const wrapped = withCoiHeaders(resp.clone());
-            record("wrappedOk", !!wrapped);
-            await cache.put(url, wrapped.clone());
-            record("putOk", true);
-            const hit = await cache.match(url);
-            record("matchOk", !!hit);
-            if (event.source) {
-              event.source.postMessage({ type: "SAGES_DIAG_RESULT", diag });
-            }
-          })
-          .catch(note);
-      } catch (e) {
-        note(e);
-      }
+      const report = { t: event.data.t, ok: false, error: "" };
+      caches
+        .open(CACHE)
+        .then(async (cache) => {
+          const url = new URL("./diag-probe.txt", self.location.href).href;
+          const resp = await fetch(url);
+          const wrapped = withCoiHeaders(resp.clone());
+          const forCache = wrapped.clone();
+          await cache.put(url, forCache);
+          const hit = await cache.match(url);
+          report.ok = !!hit;
+          if (event.source) {
+            event.source.postMessage({ type: "SAGES_DIAG_RESULT", report });
+          }
+        })
+        .catch((e) => {
+          report.error = e && e.message ? e.message : String(e);
+          if (event.source) {
+            event.source.postMessage({ type: "SAGES_DIAG_RESULT", report });
+          }
+        });
     }
   });
   self.addEventListener("install", () => self.skipWaiting());
@@ -133,10 +122,11 @@ if (typeof window === "undefined") {
               throw new Error("navigation failed");
             }
             const wrapped = withCoiHeaders(response.clone());
+            const forCache = wrapped.clone();
             event.waitUntil(
               caches
                 .open(CACHE)
-                .then((c) => c.put(request, wrapped.clone()))
+                .then((c) => c.put(request, forCache))
                 .catch((e) => console.error("sages cache put (navigate)", e)),
             );
             return wrapped;
@@ -159,10 +149,11 @@ if (typeof window === "undefined") {
         return fetch(request).then((response) => {
           const wrapped = withCoiHeaders(response.clone());
           if (response.ok) {
+            const forCache = wrapped.clone();
             event.waitUntil(
               caches
                 .open(CACHE)
-                .then((c) => c.put(request, wrapped.clone()))
+                .then((c) => c.put(request, forCache))
                 .catch((e) => console.error("sages cache put", e)),
             );
           }
