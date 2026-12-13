@@ -1158,7 +1158,29 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     |r| matches!(r, Route::MediaGallery { room_id: id } if id == room_id),
                 ) {
                     store.media_gallery_loading.set(false);
-                    store.media_gallery_events.set(events);
+                    let mut merged = store.media_gallery_events.get();
+                    let mut seen: std::collections::HashSet<String> = merged
+                        .iter()
+                        .map(|e| {
+                            if e.event_id.is_empty() {
+                                e.item_id.clone()
+                            } else {
+                                e.event_id.clone()
+                            }
+                        })
+                        .collect();
+                    for event in events {
+                        let key = if event.event_id.is_empty() {
+                            event.item_id.clone()
+                        } else {
+                            event.event_id.clone()
+                        };
+                        if seen.insert(key) {
+                            merged.push(event);
+                        }
+                    }
+                    merged.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
+                    store.media_gallery_events.set(merged);
                 }
             }
             Event::MediaGalleryFailed(message) => {

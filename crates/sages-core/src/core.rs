@@ -1917,9 +1917,15 @@ impl CoreClient {
             return Vec::new();
         };
         let me = self.user_id_str();
+        let has_link = |body: &str| body.contains("http://") || body.contains("https://");
         let mut out: Vec<MessageEvent> = Vec::new();
-        for round in 0..40 {
-            let (items, _) = tl.subscribe().await;
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut stagnant = 0u32;
+        let mut previous_len = 0usize;
+        for _round in 0..40 {
+            let items = tl.items().await;
+            let grew = items.len() > previous_len;
+            previous_len = items.len();
             for it in items.iter() {
                 let Some(event) = it.as_event() else { continue };
                 let Some(mapped) = map_timeline_event(
@@ -1930,13 +1936,15 @@ impl CoreClient {
                 ) else {
                     continue;
                 };
-                if mapped.attachment.is_none() {
+                if mapped.attachment.is_none() && !has_link(&mapped.body) {
                     continue;
                 }
-                if out
-                    .iter()
-                    .any(|e| e.event_id == mapped.event_id && !e.event_id.is_empty())
-                {
+                let key = if mapped.event_id.is_empty() {
+                    mapped.item_id.clone()
+                } else {
+                    mapped.event_id.clone()
+                };
+                if !seen.insert(key) {
                     continue;
                 }
                 out.push(mapped);
@@ -1947,8 +1955,15 @@ impl CoreClient {
             if out.len() >= limit {
                 break;
             }
-            let more = tl.paginate_backwards(50).await.unwrap_or(false);
-            if !more {
+            if grew {
+                stagnant = 0;
+            } else {
+                stagnant += 1;
+                if stagnant >= 2 {
+                    break;
+                }
+            }
+            if tl.paginate_backwards(50).await.unwrap_or(true) {
                 break;
             }
         }
