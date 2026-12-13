@@ -42,10 +42,12 @@ impl CallCapture {
     }
 }
 
-pub fn start(handle: CallHandle) -> Result<CallCapture, String> {
+pub fn start(handle: CallHandle, with_camera: bool) -> Result<CallCapture, String> {
     let slot = FrameSlot::new();
     let stop = Arc::new(AtomicBool::new(false));
-    start_camera(handle.clone(), slot.clone(), stop.clone())?;
+    if with_camera {
+        start_camera(handle.clone(), slot.clone(), stop.clone())?;
+    }
     let microphone = match start_microphone(handle, stop.clone()) {
         Ok(microphone) => microphone,
         Err(error) => {

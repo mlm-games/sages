@@ -1367,6 +1367,7 @@ pub struct CallSession {
 pub struct ActiveCall {
     pub handle: sages_call::CallHandle,
     pub room_name: String,
+    pub voice_only: bool,
     runtime: tokio::runtime::Handle,
     #[cfg(not(target_family = "wasm"))]
     capture: Option<crate::call_capture::CallCapture>,
@@ -1935,6 +1936,16 @@ impl Store {
                         active.handle.clone(),
                         active.runtime.clone(),
                     ));
+                    crate::platform::call_media::set_media(
+                        sages_call_repose::CallMedia::Microphone,
+                        true,
+                    );
+                    if !active.voice_only {
+                        crate::platform::call_media::set_media(
+                            sages_call_repose::CallMedia::Camera,
+                            true,
+                        );
+                    }
                 }
                 self.call.set(Some(CallSession {
                     active: Arc::new(active),
@@ -3981,7 +3992,7 @@ async fn open_room_call(
     .await
     .map_err(|error| error.to_string())?;
     #[cfg(not(target_family = "wasm"))]
-    let capture = crate::call_capture::start(handle.clone())
+    let capture = crate::call_capture::start(handle.clone(), !voice_only)
         .inspect_err(|error| log::warn!("call capture: {error}"))
         .ok();
     #[cfg(target_os = "android")]
@@ -3989,6 +4000,7 @@ async fn open_room_call(
     Ok(ActiveCall {
         handle,
         room_name,
+        voice_only,
         runtime,
         capture,
         output,
