@@ -37,18 +37,43 @@ pub fn accounts_file_path(base: &Path) -> PathBuf {
     base.join("accounts.json")
 }
 
+#[cfg(target_family = "wasm")]
+const ACCOUNTS_KEY: &str = "sages:accounts.json";
+
 pub fn load_accounts(base: &Path) -> AccountsFile {
-    let path = accounts_file_path(base);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return AccountsFile::default();
-    };
-    serde_json::from_str(&text).unwrap_or_else(|e| {
-        log::warn!("corrupt accounts.json, resetting: {e}");
-        AccountsFile::default()
-    })
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = base;
+        let Some(text) = crate::platform::storage_get(ACCOUNTS_KEY) else {
+            return AccountsFile::default();
+        };
+        return serde_json::from_str(&text).unwrap_or_else(|e| {
+            log::warn!("corrupt accounts.json, resetting: {e}");
+            AccountsFile::default()
+        });
+    }
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let path = accounts_file_path(base);
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return AccountsFile::default();
+        };
+        serde_json::from_str(&text).unwrap_or_else(|e| {
+            log::warn!("corrupt accounts.json, resetting: {e}");
+            AccountsFile::default()
+        })
+    }
 }
 
 pub fn save_accounts(base: &Path, file: &AccountsFile) {
+    #[cfg(target_family = "wasm")]
+    {
+        let _ = base;
+        if let Ok(text) = serde_json::to_string_pretty(file) {
+            crate::platform::storage_set(ACCOUNTS_KEY, &text);
+        }
+        return;
+    }
     let path = accounts_file_path(base);
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);

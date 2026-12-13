@@ -10064,6 +10064,7 @@ dependencies = [
  "tracing-wasm",
  "uuid",
  "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
 ]
 

@@ -157,6 +157,18 @@ fn oauth_storage() -> Option<web_sys::Storage> {
 }
 
 #[cfg(target_family = "wasm")]
+pub(crate) fn storage_get(key: &str) -> Option<String> {
+    oauth_storage()?.get_item(key).ok().flatten()
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn storage_set(key: &str, value: &str) {
+    if let Some(storage) = oauth_storage() {
+        let _ = storage.set_item(key, value);
+    }
+}
+
+#[cfg(target_family = "wasm")]
 pub fn clear_oauth_callback() {
     if let Some(storage) = oauth_storage() {
         let _ = storage.remove_item(OAUTH_CALLBACK_KEY);
