@@ -9,7 +9,7 @@ mod drafts;
 mod l10n;
 mod location;
 mod matrix_links;
-#[cfg(target_arch = "aarch64")]
+#[cfg(all(target_arch = "aarch64", target_os = "android"))]
 mod outline_atomics;
 mod platform;
 mod request;
