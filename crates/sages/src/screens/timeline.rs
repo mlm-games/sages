@@ -1105,6 +1105,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             let prev = index.checked_sub(1).map(|i| &messages[i]);
             let date = format::format_date(m.timestamp_ms);
             let day = prev.is_none_or(|p| format::format_date(p.timestamp_ms) != date);
+            let next_day = messages
+                .get(index + 1)
+                .is_some_and(|next| format::format_date(next.timestamp_ms) != date);
             let is_from_me = me.as_deref() == Some(m.sender.as_str());
             let prev_is_from_me = prev.is_some_and(|p| me.as_deref() == Some(p.sender.as_str()));
             let unread = !is_from_me
@@ -1114,7 +1117,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                             || prev_is_from_me
                             || prev.is_some_and(|p| p.timestamp_ms <= t))
                 });
-            (is_from_me, grouped_prev && !day, grouped_next, day, unread)
+            (
+                is_from_me,
+                grouped_prev && !day,
+                grouped_next && !next_day,
+                day,
+                unread,
+            )
         })
         .collect();
     let retained_unread = remember_with_key(

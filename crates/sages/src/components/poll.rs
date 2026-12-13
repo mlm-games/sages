@@ -522,12 +522,24 @@ fn poll_option(
         vec![option.id.clone()]
     };
 
+    let animated_pct = repose_ui::anim::animate_f32(
+        format!("poll:{poll_event_id}:{}", option.id),
+        if show_results {
+            pct.clamp(0.0, 1.0)
+        } else {
+            0.0
+        },
+        repose_core::AnimationSpec::tween(
+            std::time::Duration::from_millis(300),
+            Easing::Custom(CubicBezier::new(0.4, 0.0, 0.2, 1.0)),
+        ),
+    );
     let mut layers: Vec<View> = Vec::new();
     if show_results && pct > 0.0 {
         layers.push(
             Row(Modifier::new().fill_max_size()).child(Box(Modifier::new()
                 .fill_max_height()
-                .fill_max_width_frac(pct.clamp(0.0, 1.0))
+                .fill_max_width_frac(animated_pct)
                 .background(bar_color))),
         );
     }
