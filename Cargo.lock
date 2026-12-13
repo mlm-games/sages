@@ -9440,10 +9440,11 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-location"
-version = "0.8.31"
+version = "0.8.32"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ba5acf4d33c1c30e8bda63463170eb1029e42191f9d606c0cabded1b07a4fe6"
+checksum = "33eeb351cd9e31f8941d2a232bf1f9de9cff3adfbe8bcdf0f01ab13f080067d6"
 dependencies = [
+ "dispatch2",
  "futures-lite",
  "jni 0.22.4",
  "jni-min-helper",
