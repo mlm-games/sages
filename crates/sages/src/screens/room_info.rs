@@ -985,11 +985,16 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     items.push(group(advanced));
     items.push(Box(Modifier::new().height(Dp(24.0))));
     let mut danger = Vec::new();
-    danger.push(danger_row("report_room", Symbols::report, {
+    danger.push(danger_row("report_this_room", Symbols::report, {
         let select = select.clone();
         move || select(Panel::Report, String::new())
     }));
-    danger.push(danger_row("leave_room", Symbols::exit_to_app, {
+    let leave_key = if profile.is_dm {
+        "end_conversation"
+    } else {
+        "leave_room_action"
+    };
+    danger.push(danger_row(leave_key, Symbols::exit_to_app, {
         let select = select.clone();
         move || select(Panel::Leave, String::new())
     }));
