@@ -245,13 +245,38 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         key,
         move |m: MessageEvent, index: usize| {
             let mine = me.as_deref() == Some(m.sender.as_str());
+            let same_day = |a: u64, b: u64| {
+                crate::components::format::local_from_epoch_ms(a as i64).map(|d| d.date_naive())
+                    == crate::components::format::local_from_epoch_ms(b as i64)
+                        .map(|d| d.date_naive())
+            };
             let prev = grouped_items.get(index + 1);
             let grouped_prev = prev.is_some_and(|p| {
                 p.sender == m.sender
                     && m.timestamp_ms >= p.timestamp_ms
                     && m.timestamp_ms - p.timestamp_ms < 300_000
+                    && same_day(p.timestamp_ms, m.timestamp_ms)
             });
-            let bubble = message_row(render.clone(), &m, mine, grouped_prev, false, None, None);
+            let next = if index > 0 {
+                grouped_items.get(index - 1)
+            } else {
+                None
+            };
+            let grouped_next = next.is_some_and(|n| {
+                n.sender == m.sender
+                    && n.timestamp_ms >= m.timestamp_ms
+                    && n.timestamp_ms - m.timestamp_ms < 300_000
+                    && same_day(m.timestamp_ms, n.timestamp_ms)
+            });
+            let bubble = message_row(
+                render.clone(),
+                &m,
+                mine,
+                grouped_prev,
+                grouped_next,
+                None,
+                None,
+            );
             if root_for_rows.as_ref() == Some(&m.event_id) {
                 thread_root_card(render.clone(), &m, bubble)
             } else {
