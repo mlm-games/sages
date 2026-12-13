@@ -1587,6 +1587,10 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     set_media: None,
                     audio_output: Some(session.active.audio_output()),
                     join: None,
+                    invite_url: Some(format!(
+                        "https://matrix.to/#/{room_id}",
+                        room_id = session.active.room_id
+                    )),
                 },
             );
             ZStack(Modifier::new().fill_max_size()).child((base, screen))

@@ -1366,6 +1366,7 @@ pub struct CallSession {
 #[cfg(feature = "calls")]
 pub struct ActiveCall {
     pub handle: sages_call::CallHandle,
+    pub room_id: String,
     pub room_name: String,
     pub voice_only: bool,
     runtime: tokio::runtime::Handle,
@@ -3997,6 +3998,7 @@ async fn open_room_call(
         .ok();
     Ok(ActiveCall {
         handle,
+        room_id: room_id.to_owned(),
         room_name,
         voice_only,
         runtime,
