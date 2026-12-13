@@ -306,7 +306,7 @@ fn sender_info_row(
             .to_dp()
             .0
     };
-    let mut avail = repose_core::locals::get_window_container_width()
+    let mut avail = pane_width(store)
         - theme::spacing::MD.0
         - 72.0
         - theme::spacing::MD.0
@@ -628,7 +628,7 @@ fn caption_view(store: &Rc<Store>, event: &MessageEvent, args: &BubbleArgs) -> V
     content_and_time(
         bubble_body(store, event, container, content),
         timestamp,
-        inline_timestamp(event, args.use_24_hour),
+        inline_timestamp(store, event, args.use_24_hour),
     )
 }
 
@@ -1041,7 +1041,18 @@ fn time_and_status(
     Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).with_children(children)
 }
 
-fn inline_timestamp(event: &MessageEvent, use_24_hour: bool) -> bool {
+fn pane_width(store: &Store) -> f32 {
+    let window_width = repose_core::locals::get_window_container_width();
+    let settings = store.settings.get();
+    if settings.split_panes && repose_core::locals::window_size_class().is_expanded_width() {
+        let percent = settings.split_room_list_percent.clamp(15, 50) as f32;
+        window_width * (100.0 - percent) / 100.0
+    } else {
+        window_width
+    }
+}
+
+fn inline_timestamp(store: &Store, event: &MessageEvent, use_24_hour: bool) -> bool {
     let body = event.body.trim_end();
     if body.is_empty() {
         return true;
@@ -1063,14 +1074,16 @@ fn inline_timestamp(event: &MessageEvent, use_24_hour: bool) -> bool {
         stamp.push_str(&l10n::text("message_edited_suffix"));
     }
     let stamp_width = measure(&stamp, th.typography.label_small);
-    let window_width = repose_core::locals::get_window_container_width();
-    let available = ((window_width - 84.0) * 0.9 - 24.0).max(0.0);
+    let available = ((pane_width(store) - 84.0) * 0.9 - 24.0).max(0.0);
     widest_line + Dp(8.0).to_px().0 + stamp_width <= Dp(available).to_px().0
 }
 
 fn content_and_time(body: View, timestamp: View, inline: bool) -> View {
     if inline {
-        Row(Modifier::new().align_items(AlignItems::END).gap(Dp(8.0))).child((body, timestamp))
+        Row(Modifier::new().align_items(AlignItems::END).gap(Dp(8.0))).child((
+            body.modifier(Modifier::new().weight(1.0).min_width(Dp::ZERO)),
+            timestamp,
+        ))
     } else {
         Column(Modifier::new().align_items(AlignItems::END).gap(Dp(4.0))).child((body, timestamp))
     }
@@ -1427,7 +1440,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         bubble_children.push(content_and_time(
             bubble_body(&store, event, container, content),
             time_and_status(event, content, is_mine, args.is_pinned, args.use_24_hour),
-            inline_timestamp(event, args.use_24_hour),
+            inline_timestamp(&store, event, args.use_24_hour),
         ));
     } else if event.attachment.is_none() && event.poll_data.is_none() {
         bubble_children.push(time_and_status(

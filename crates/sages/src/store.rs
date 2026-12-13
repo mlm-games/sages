@@ -1369,7 +1369,7 @@ pub struct ActiveCall {
     pub room_name: String,
     pub voice_only: bool,
     runtime: tokio::runtime::Handle,
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     capture: Option<crate::call_capture::CallCapture>,
     #[cfg(target_os = "android")]
     capture: Option<crate::platform::call_media::CaptureLease>,
@@ -3991,18 +3991,19 @@ async fn open_room_call(
     )
     .await
     .map_err(|error| error.to_string())?;
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     let capture = crate::call_capture::start(handle.clone(), !voice_only)
         .inspect_err(|error| log::warn!("call capture: {error}"))
         .ok();
-    #[cfg(target_os = "android")]
-    let capture = None;
     Ok(ActiveCall {
         handle,
         room_name,
         voice_only,
         runtime,
+        #[cfg(not(any(target_family = "wasm", target_os = "android")))]
         capture,
+        #[cfg(target_os = "android")]
+        capture: None,
         output,
     })
 }
