@@ -1,3 +1,4 @@
+use repose_core::PaddingValues;
 use repose_core::TextAlign;
 use repose_core::prelude::*;
 use repose_material::Icon;
@@ -180,7 +181,7 @@ fn gallery_grid_items(events: Vec<MessageEvent>) -> Vec<GridBody> {
     }
     groups
         .into_iter()
-        .map(|(_, events, kind)| GridBody::MonthTiles(events, kind))
+        .map(|(_, kind, events)| GridBody::MonthTiles(events, kind))
         .collect()
 }
 
@@ -459,7 +460,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         let grid_room = grid_room.clone();
                         move |row| {
                             let tile =
-                                media_tile_size(Dp((row.max_width - 16.0).max(0.0)), Dp(110.0));
+                                media_tile_size(Dp((row.max_width.0 - 16.0).max(0.0)), Dp(110.0));
                             let mut children = Vec::new();
                             for (month, events, kind) in grouped.iter().cloned() {
                                 children.push(Surface(

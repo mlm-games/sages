@@ -839,11 +839,10 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 dialog.show();
             }));
         }
-        let section_count = groups
+        let section_count = children
             .iter()
-            .find(|(tag, _)| tag.as_ref() == Some(&entry.tag))
-            .map(|(_, list)| list.len())
-            .unwrap_or(0);
+            .filter(|child| child.section_tag.as_ref() == Some(&entry.tag))
+            .count();
         options.push(ListItem(
             entry.name.clone(),
             Some(l10n::text_with(

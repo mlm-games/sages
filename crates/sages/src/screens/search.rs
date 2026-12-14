@@ -2,7 +2,7 @@ use std::sync::atomic::Ordering;
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use repose_core::prelude::*;
-use repose_core::{FontWeight, Sp};
+use repose_core::{FontWeight, PaddingValues, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
     CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig, HorizontalDivider,
