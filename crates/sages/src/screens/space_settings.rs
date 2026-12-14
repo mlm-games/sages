@@ -659,7 +659,10 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         None,
     );
     let Some(action) = current.get() else {
-        return stacked(content, join_rule_picker);
+        return stacked(
+            stacked(content, join_rule_picker),
+            crate::components::message_sheets::room_member_sheet(store.clone()),
+        );
     };
     let run = |label,
                enabled,
@@ -711,13 +714,29 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                     current.set(Some(Action::MemberRole));
                 }) as Rc<dyn Fn()>
             });
+            let open_member = (!write).then(|| {
+                let (store, room) = (store.clone(), space_id.clone());
+                let id = id.clone();
+                let member_name = title.clone();
+                let member_avatar = member.avatar_url.clone();
+                Rc::new(move || {
+                    store.room_member_target.set(Some(
+                        crate::components::message_sheets::RoomMemberTarget {
+                            room_id: room.clone(),
+                            user_id: id.clone(),
+                            name: Some(member_name.clone()),
+                            avatar_url: member_avatar.clone(),
+                        },
+                    ));
+                }) as Rc<dyn Fn()>
+            });
             rows.push(ListItem(
                 title,
                 Some(id),
                 None,
                 Some(pic),
                 write.then(|| Text(power.to_string())),
-                edit,
+                edit.or(open_member),
                 None,
                 Default::default(),
             ));
@@ -1020,8 +1039,11 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         }
     };
     content = stacked(
-        stacked(content, form(dialog, l10n::text(title), body, confirm)),
-        join_rule_picker,
+        stacked(
+            stacked(content, form(dialog, l10n::text(title), body, confirm)),
+            join_rule_picker,
+        ),
+        crate::components::message_sheets::room_member_sheet(store.clone()),
     );
     content
 }
