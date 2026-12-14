@@ -1,40 +1,363 @@
 use std::rc::Rc;
 
-use repose_core::{FontWeight, PaddingValues, Sp, prelude::*};
+use repose_core::{PaddingValues, Sp, prelude::*};
 use repose_material::{
     Icon,
     material3::{
-        AssistChip, Button, ButtonConfig, Checkbox, CheckboxConfig, ChipConfig,
-        CircularWavyProgressIndicator, CircularWavyProgressIndicatorConfig, IconButton,
-        IconButtonConfig, OutlinedTextField, OutlinedTextFieldConfig, Surface, SurfaceConfig,
-        TextFieldDefaults, TopAppBar, TopAppBarConfig,
+        AssistChip, Checkbox, CheckboxConfig, ChipConfig, CircularWavyProgressIndicator,
+        CircularWavyProgressIndicatorConfig, FilledIconButton, HorizontalDivider, IconButton,
+        IconButtonColors, IconButtonConfig, ModalBottomSheet, OutlinedTextField,
+        OutlinedTextFieldConfig, SheetState, Surface, SurfaceConfig, TextFieldDefaults, TopAppBar,
+        TopAppBarConfig, WavyProgressIndicator, WavyProgressIndicatorConfig,
     },
 };
-use repose_ui::{scroll::HorizontalScrollArea, scroll::remember_horizontal_scroll_state, *};
+use repose_ui::{
+    scroll::{
+        HorizontalScrollArea, ScrollArea, remember_horizontal_scroll_state, remember_scroll_state,
+    },
+    *,
+};
 
 use crate::{
-    components::core::pad_hv,
+    components::{
+        composer::picker_option,
+        core::{icon_button, pad_hv},
+        sheets::{scroll_sheet_content, sync_sheet_request},
+    },
     l10n,
-    store::{Command, Store},
+    store::{AttachmentUi, Command, ForwardAttachment, Store, attachment_from_path},
     symbols::Symbols,
     theme,
 };
 
+fn add_local_attachment(store: &Rc<Store>, list: &Signal<Vec<AttachmentUi>>, att: AttachmentUi) {
+    store.request_local_thumbnail(&att);
+    let mut items = list.get();
+    items.push(att);
+    list.set(items);
+}
+
+fn paste_clipboard_image(store: &Rc<Store>, list: &Signal<Vec<AttachmentUi>>) {
+    let Some(bytes) = crate::platform::clipboard_read_image_png() else {
+        return;
+    };
+    if bytes.is_empty() {
+        return;
+    }
+    let dir = crate::platform::data_dir().join("cache").join("clipboard");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let stamp = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = dir.join(format!("paste-{stamp}.png"));
+    if std::fs::write(&path, bytes).is_err() {
+        return;
+    }
+    if let Some(attachment) = attachment_from_path(&path) {
+        add_local_attachment(store, list, attachment);
+    }
+}
+
+fn forward_tray(store: &Rc<Store>, list: &Signal<Vec<AttachmentUi>>) -> View {
+    let attachments = list.get();
+    if attachments.is_empty() {
+        return Space(Modifier::new());
+    }
+    let th = theme();
+    let mut chips = Vec::new();
+    let mut tray_height = Dp(32.0);
+    for (index, att) in attachments.iter().enumerate() {
+        let remove_list = list.clone();
+        let remove = move || {
+            let mut items = remove_list.get();
+            if index < items.len() {
+                items.remove(index);
+                remove_list.set(items);
+            }
+        };
+        let remove_label = Semantics::new(Role::Button).with_label(l10n::text("remove_attachment"));
+        let video = att.mime.starts_with("video/");
+        if !att.as_sticker && (video || att.mime.starts_with("image/")) {
+            tray_height = Dp(56.0);
+            let mut layers = Vec::new();
+            if let Some(handle) = store.image_handle(&att.preview_key) {
+                layers.push(
+                    Image(Modifier::new().fill_max_size(), handle)
+                        .image_fit(repose_core::ImageFit::Cover)
+                        .semantics(Semantics::new(Role::Image).with_label(att.file_name.clone())),
+                );
+            } else if !video {
+                layers.push(
+                    Icon(Symbols::image)
+                        .size(Sp(24.0))
+                        .color(th.on_surface_variant),
+                );
+            }
+            if video {
+                layers.push(
+                    Center(
+                        Modifier::new()
+                            .size(Dp(22.0), Dp(22.0))
+                            .clip_rounded(Dp(11.0))
+                            .background(th.surface.with_alpha_f32(0.75)),
+                    )
+                    .child(
+                        Icon(Symbols::play_arrow_filled)
+                            .size(Sp(14.0))
+                            .color(th.on_surface),
+                    ),
+                );
+            }
+            layers.push(
+                Center(
+                    Modifier::new()
+                        .size(Dp(20.0), Dp(20.0))
+                        .offset_top(Dp(3.0))
+                        .offset_right(Dp(3.0))
+                        .clip_rounded(Dp(10.0))
+                        .background(th.surface.with_alpha_f32(0.8))
+                        .on_click(remove),
+                )
+                .child(Icon(Symbols::close).size(Sp(12.0)).color(th.on_surface))
+                .semantics(remove_label),
+            );
+            chips.push(
+                ZStack(
+                    Modifier::new()
+                        .size(Dp(56.0), Dp(56.0))
+                        .flex_shrink(0.0)
+                        .clip_rounded(Dp(10.0))
+                        .background(th.surface_variant),
+                )
+                .with_children(layers),
+            );
+        } else {
+            let mut contents = Vec::new();
+            if !att.as_sticker {
+                let icon = if att.mime.starts_with("audio/") {
+                    Symbols::audio_file
+                } else if att.mime == "application/pdf" {
+                    Symbols::picture_as_pdf
+                } else {
+                    Symbols::attach_file
+                };
+                contents.push(Icon(icon).size(Sp(18.0)).color(th.on_surface_variant));
+            }
+            let label = if att.as_sticker {
+                format!("{} {}", att.file_name, l10n::text("picker_sticker"))
+            } else {
+                att.file_name.clone()
+            };
+            contents.push(
+                Box(Modifier::new().max_width(Dp(160.0))).child(
+                    Text(label)
+                        .size(th.typography.label_large)
+                        .color(th.on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                ),
+            );
+            contents.push(
+                Center(Modifier::new().size(Dp(24.0), Dp(24.0)).on_click(remove))
+                    .child(
+                        Icon(Symbols::close)
+                            .size(Sp(18.0))
+                            .color(th.on_surface_variant),
+                    )
+                    .semantics(remove_label),
+            );
+            chips.push(
+                Row(Modifier::new()
+                    .height(Dp(32.0))
+                    .flex_shrink(0.0)
+                    .clip_rounded(Dp(8.0))
+                    .background(th.surface_container_low)
+                    .padding_values(pad_hv(theme::spacing::SM, Dp::ZERO))
+                    .gap(theme::spacing::SM)
+                    .align_items(AlignItems::CENTER))
+                .with_children(contents),
+            );
+        }
+    }
+    HorizontalScrollArea(
+        Modifier::new()
+            .fill_max_width()
+            .height(Dp(tray_height.0 + theme::spacing::SM.0)),
+        remember_with_key(
+            "forward:attachments:scroll",
+            repose_core::scroll::HorizontalScrollState::new,
+        ),
+        Row(Modifier::new()
+            .padding_values(PaddingValues {
+                left: theme::spacing::LG,
+                right: theme::spacing::LG,
+                top: theme::spacing::SM,
+                bottom: Dp::ZERO,
+            })
+            .gap(theme::spacing::SM)
+            .align_items(AlignItems::START))
+        .with_children(chips),
+    )
+}
+
+fn forward_attachment_sheet(
+    store: Rc<Store>,
+    key: &str,
+    open: Signal<bool>,
+    list: Signal<Vec<AttachmentUi>>,
+) -> View {
+    let th = theme();
+    let state = remember_with_key(format!("forward:attach-sheet:{key}"), || {
+        SheetState::new(Dp(180.0)).with_partial_expansion()
+    });
+    {
+        let open = open.clone();
+        sync_sheet_request(&state, open.get(), move || open.set(false));
+    }
+    let mut rows = vec![
+        Text(l10n::text("picker_share"))
+            .size(th.typography.title_medium)
+            .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
+    ];
+    if state.is_visible() && crate::platform::clipboard_has_image_png() {
+        let (sheet, paste_store, paste_list) = (state.clone(), store.clone(), list.clone());
+        rows.push(picker_option(
+            Symbols::content_paste,
+            "picker_paste",
+            "picker_paste_sub",
+            move || {
+                sheet.dismiss();
+                paste_clipboard_image(&paste_store, &paste_list);
+            },
+        ));
+        rows.push(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(crate::components::core::pad_v(theme::spacing::SM)))
+            .child(HorizontalDivider(
+                repose_material::material3::DividerConfig {
+                    color: th.outline_variant,
+                    thickness: Dp::HAIRLINE,
+                    ..Default::default()
+                },
+            )),
+        );
+    }
+    let pick = |symbol,
+                title: &'static str,
+                detail,
+                extensions: &'static [&'static str],
+                as_sticker: bool| {
+        let (sheet, pick_store, pick_list) = (state.clone(), store.clone(), list.clone());
+        picker_option(symbol, title, detail, move || {
+            sheet.dismiss();
+            let (pick_store, pick_list) = (pick_store.clone(), pick_list.clone());
+            crate::platform::pick_files(l10n::text(title), extensions, true, move |paths| {
+                for path in paths {
+                    if let Some(mut attachment) = attachment_from_path(&path) {
+                        attachment.as_sticker = as_sticker;
+                        if as_sticker
+                            && path
+                                .to_string_lossy()
+                                .to_ascii_lowercase()
+                                .ends_with(".tgs")
+                        {
+                            attachment.mime = "application/x-tgsticker".to_string();
+                        }
+                        add_local_attachment(&pick_store, &pick_list, attachment);
+                    }
+                }
+            });
+        })
+    };
+    const IMAGES: &[&str] = &["png", "jpeg", "jpg", "gif", "webp", "avif"];
+    const STICKERS: &[&str] = &["tgs", "png", "apng", "jpg", "jpeg", "gif", "webp", "avif"];
+    rows.push(pick(
+        Symbols::image,
+        "picker_photo",
+        "picker_photo_sub",
+        IMAGES,
+        false,
+    ));
+    rows.push(pick(
+        Symbols::sentiment_satisfied,
+        "picker_image_sticker",
+        "picker_image_sticker_sub",
+        STICKERS,
+        true,
+    ));
+    rows.push(pick(
+        Symbols::video_library,
+        "picker_video",
+        "picker_video_sub",
+        &["mp4", "webm", "mov", "mkv"],
+        false,
+    ));
+    if cfg!(target_os = "android") {
+        let (sheet, cam_store, cam_list) = (state.clone(), store.clone(), list.clone());
+        rows.push(picker_option(
+            Symbols::photo_camera,
+            "picker_camera",
+            "picker_camera_sub",
+            move || {
+                sheet.dismiss();
+                let (cam_store, cam_list) = (cam_store.clone(), cam_list.clone());
+                crate::platform::capture_photo(move |paths| {
+                    for path in paths {
+                        if let Some(attachment) = attachment_from_path(&path) {
+                            add_local_attachment(&cam_store, &cam_list, attachment);
+                        }
+                    }
+                });
+            },
+        ));
+    }
+    rows.push(pick(
+        Symbols::description,
+        "picker_file",
+        "picker_file_sub",
+        &[],
+        false,
+    ));
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(PaddingValues {
+                left: Dp::ZERO,
+                right: Dp::ZERO,
+                top: Dp::ZERO,
+                bottom: theme::spacing::XXL,
+            }),
+    )
+    .with_children(rows);
+    ModalBottomSheet(
+        state.clone(),
+        Modifier::new(),
+        scroll_sheet_content(&state, content),
+        Default::default(),
+    )
+}
+
 pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<String>) -> View {
     let th = theme();
     let rooms = store.rooms.get();
-    let selected_ids = remember_with_key(format!("forward:{room_id}:{event_ids:?}"), || {
-        signal(Vec::<String>::new())
+    let rooms_loading = store.rooms_loading.get();
+    let key = format!("forward:{room_id}:{:?}", event_ids);
+    let selected_ids = remember_with_key(key.clone(), || signal(Vec::<String>::new()));
+    let query = remember_with_key(format!("forward:filter:{key}"), || signal(String::new()));
+    let comment = remember_with_key(format!("forward:comment:{key}"), || signal(String::new()));
+    let attachments = remember_with_key(format!("forward:attachments:{key}"), || {
+        signal(Vec::<AttachmentUi>::new())
     });
+    let attach_open = remember_with_key(format!("forward:attach-open:{key}"), || signal(false));
     let submitting = store.forward_submitting.clone();
-    let progress = store.forward_progress.get();
     let is_submitting = submitting.get();
-    let query = remember_with_key("forward:filter", || signal(String::new()));
+    let progress = store.forward_batch_progress.get();
     let filter = query.get().trim().to_lowercase();
     let back = store.clone();
-    let submit_store = store.clone();
-    let submit_room = room_id.clone();
-    let submit_events = event_ids.clone();
 
     let bar = TopAppBar(
         Text(l10n::text("forward"))
@@ -52,7 +375,10 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
         Some(IconButton(
             Icon(Symbols::arrow_back).size(Sp(24.0)),
             move || back.pop_route(),
-            IconButtonConfig::default(),
+            IconButtonConfig {
+                enabled: !is_submitting,
+                ..Default::default()
+            },
         )),
         vec![],
         TopAppBarConfig {
@@ -62,272 +388,399 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
     );
 
     let selected: Vec<String> = selected_ids.get();
+    let mut forwardable: Vec<sages_core::RoomListEntry> = rooms
+        .into_iter()
+        .filter(|room| {
+            room.membership == sages_core::RoomListMembership::Joined
+                && !room.is_space
+                && room.room_id != room_id
+        })
+        .collect();
+    forwardable.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
+    let filtered: Vec<&sages_core::RoomListEntry> = forwardable
+        .iter()
+        .filter(|room| filter.is_empty() || room.name.to_lowercase().contains(&filter))
+        .collect();
+
     let mut top: Vec<View> = vec![bar];
-    if !selected.is_empty() {
+    let selected_rooms: Vec<&sages_core::RoomListEntry> = forwardable
+        .iter()
+        .filter(|room| selected.contains(&room.room_id))
+        .collect();
+    if !selected_rooms.is_empty() {
         let mut chips: Vec<View> = Vec::new();
-        for rid in &selected {
-            let name = rooms
-                .iter()
-                .find(|room| &room.room_id == rid)
-                .map(|room| room.name.clone())
-                .unwrap_or_else(|| rid.clone());
+        for room in &selected_rooms {
             let remove = selected_ids.clone();
-            let remove_id = rid.clone();
+            let remove_id = room.room_id.clone();
+            let chip_submitting = submitting.clone();
             chips.push(AssistChip(
                 move || {
+                    if chip_submitting.get() {
+                        return;
+                    }
                     let mut ids = remove.get();
                     ids.retain(|value| value != &remove_id);
                     remove.set(ids);
                 },
-                Text(name).single_line(),
+                Text(room.name.clone()).single_line().overflow_ellipsize(),
                 None,
-                Some(Icon(Symbols::close).size(Sp(18.0))),
+                Some(Icon(Symbols::close).size(Sp(24.0))),
                 ChipConfig::default(),
             ));
         }
         top.push(
-            Column(Modifier::new().fill_max_width()).child((
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        bottom: theme::spacing::XS,
+                        ..Default::default()
+                    }),
+            )
+            .child((
                 Text(l10n::text("selected_rooms"))
                     .size(th.typography.label_large)
                     .modifier(Modifier::new().padding_values(PaddingValues {
-                        left: Dp(16.0),
-                        right: Dp(16.0),
-                        top: Dp(4.0),
-                        bottom: Dp(4.0),
+                        left: theme::spacing::MD,
+                        right: theme::spacing::MD,
+                        top: theme::spacing::XS,
+                        bottom: theme::spacing::XS,
                     })),
                 HorizontalScrollArea(
                     Modifier::new().fill_max_width(),
-                    remember_horizontal_scroll_state("forward:selected"),
-                    Row(Modifier::new()
-                        .gap(Dp(8.0))
-                        .padding_values(pad_hv(Dp(16.0), Dp(4.0))))
+                    remember_horizontal_scroll_state(format!("forward:selected:{key}")),
+                    Row(Modifier::new().gap(Dp(8.0)).padding_values(PaddingValues {
+                        left: theme::spacing::MD,
+                        right: theme::spacing::MD,
+                        ..Default::default()
+                    }))
                     .with_children(chips),
                 ),
             )),
         );
     }
-    top.push(
-        Box(Modifier::new().fill_max_width().padding(Dp(12.0))).child({
-            let mut colors = TextFieldDefaults::colors();
-            colors.unfocused_container_color = th.surface_container_high;
-            colors.focused_container_color = th.surface_container_high;
-            OutlinedTextField(
-                Modifier::new().fill_max_width(),
-                query.get(),
-                {
-                    let query = query.clone();
-                    move |value| query.set(value)
-                },
-                OutlinedTextFieldConfig {
-                    label: Some(l10n::text("search_rooms")),
-                    single_line: true,
-                    colors: Some(colors),
-                    ..Default::default()
-                },
-            )
-        }),
-    );
 
-    let filtered: Vec<_> = rooms
-        .iter()
-        .filter(|room| {
-            !room.is_space
-                && !room.is_invited
-                && (room.name.to_lowercase().contains(&filter)
-                    || room.room_id.to_lowercase().contains(&filter))
-        })
-        .collect();
-    let mut rows: Vec<View> = Vec::new();
-    if filtered.is_empty() {
-        let message = if !filter.is_empty() {
-            l10n::text("no_rooms_found")
-        } else {
+    let list_box: View = if rooms_loading {
+        Box(Modifier::new().fill_max_width().weight(1.0)).child(
+            Center(Modifier::new().fill_max_size()).child(CircularWavyProgressIndicator(
+                None,
+                CircularWavyProgressIndicatorConfig::default(),
+            )),
+        )
+    } else if filtered.is_empty() {
+        let message = if filter.is_empty() {
             l10n::text("no_rooms_available")
+        } else {
+            l10n::text("no_rooms_found")
         };
-        rows.push(
-            Box(Modifier::new().fill_max_width().weight(1.0)).child(
-                Column(
-                    Modifier::new()
-                        .fill_max_size()
-                        .align_items(AlignItems::CENTER)
-                        .justify_content(JustifyContent::CENTER)
-                        .gap(Dp(8.0)),
-                )
-                .child((
+        Box(Modifier::new().fill_max_width().weight(1.0)).child(
+            Center(Modifier::new().fill_max_size()).child(
+                Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                     Icon(Symbols::search_off)
                         .size(Sp(48.0))
                         .color(th.on_surface_variant),
+                    Space(Modifier::new().height(Dp(8.0))),
                     Text(message).color(th.on_surface_variant),
                 )),
             ),
-        );
-    }
-    for room in filtered {
-        let selection = selected_ids.clone();
-        let rid = room.room_id.clone();
-        let is_selected = selected.contains(&rid);
-        let name = room.name.clone();
-        let status = progress.get(&rid).copied();
-        let (supporting, supporting_color) = match status {
-            Some(entry) if entry.stage == 1 => (
-                Some(crate::l10n::text_with(
-                    "sending_n_of_m",
-                    &[&entry.current.to_string(), &entry.total.to_string()],
-                )),
-                th.on_surface_variant,
-            ),
-            Some(entry) if entry.stage == 2 => (Some(crate::l10n::text("sent")), th.primary),
-            Some(entry) if entry.stage == 3 => (
-                Some(crate::l10n::text_with(
-                    "sent_n_of_m",
-                    &[&entry.successful.to_string(), &entry.total.to_string()],
-                )),
-                th.tertiary,
-            ),
-            Some(_) => (
-                Some(crate::l10n::text("some_messages_could_not_be_forwarded")),
-                th.error,
-            ),
-            None if room.is_dm => (
-                Some(crate::l10n::text("direct_message")),
-                th.on_surface_variant,
-            ),
-            None => (None, th.on_surface_variant),
-        };
-        let trailing: View = match status {
-            Some(entry) if entry.stage == 1 => CircularWavyProgressIndicator(
-                None,
-                CircularWavyProgressIndicatorConfig {
-                    size: Dp(22.0),
+        )
+    } else {
+        let mut rows: Vec<View> = Vec::new();
+        for room in &filtered {
+            let selection = selected_ids.clone();
+            let rid = room.room_id.clone();
+            let is_selected = selected.contains(&rid);
+            let name = room.name.clone();
+            let supporting = if room.is_dm {
+                l10n::text("direct_message")
+            } else {
+                l10n::text("room")
+            };
+            let row_submitting = submitting.clone();
+            let toggle: Rc<dyn Fn()> = Rc::new({
+                let selection = selection.clone();
+                let rid = rid.clone();
+                let row_submitting = row_submitting.clone();
+                move || {
+                    if row_submitting.get() {
+                        return;
+                    }
+                    let mut ids = selection.get();
+                    if ids.contains(&rid) {
+                        ids.retain(|value| value != &rid);
+                    } else {
+                        ids.push(rid.clone());
+                    }
+                    selection.set(ids);
+                }
+            });
+            let checkbox_toggle = toggle.clone();
+            let avatar_store = store.clone();
+            let room_name = room.name.clone();
+            let avatar_url = room.avatar_url.clone();
+            let row_color = if is_selected {
+                th.secondary_container
+            } else {
+                repose_core::Color::TRANSPARENT
+            };
+            rows.push(Surface(
+                SurfaceConfig {
+                    color: row_color,
+                    modifier: Modifier::new().fill_max_width(),
                     ..Default::default()
                 },
-            ),
-            Some(entry) if entry.stage == 2 => {
-                Icon(Symbols::check_circle).size(Sp(24.0)).color(th.primary)
-            }
-            Some(entry) if entry.stage == 3 => {
-                Icon(Symbols::warning).size(Sp(24.0)).color(th.tertiary)
-            }
-            Some(_) => Icon(Symbols::error).size(Sp(24.0)).color(th.error),
-            None => Box(Modifier::new()),
-        };
-        let row_submitting = is_submitting;
-        let on_click: Rc<dyn Fn()> = Rc::new(move || {
-            if row_submitting {
-                return;
-            }
-            let mut ids = selection.get();
-            if ids.contains(&rid) {
-                ids.retain(|value| value != &rid);
-            } else {
-                ids.push(rid.clone());
-            }
-            selection.set(ids);
-        });
-        let checkbox_click = on_click.clone();
-        let avatar_store = store.clone();
-        let room_name = room.name.clone();
-        let avatar_url = room.avatar_url.clone();
-        rows.push(Surface(
-            SurfaceConfig {
-                color: if is_selected {
-                    th.secondary_container
-                } else {
-                    th.surface
-                },
-                modifier: Modifier::new().fill_max_width(),
-                ..Default::default()
-            },
-            move || {
-                let click = checkbox_click.clone();
-                Row(Modifier::new()
-                    .fill_max_width()
-                    .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
-                    .gap(Dp(12.0))
-                    .align_items(AlignItems::CENTER))
-                .child((
-                    Checkbox(
-                        is_selected,
-                        move |_| click(),
-                        CheckboxConfig {
-                            enabled: !is_submitting,
-                            ..Default::default()
-                        },
-                    ),
-                    crate::components::avatar::avatar(
-                        &avatar_store,
-                        &room_name,
-                        avatar_url.as_deref(),
-                        Dp(48.0),
-                        th.primary_container,
-                        th.on_primary_container,
-                    ),
-                    Column(Modifier::new().weight(1.0)).child({
-                        let mut lines = vec![
+                move || {
+                    let click = toggle.clone();
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .padding_values(pad_hv(theme::spacing::MD, theme::spacing::SM))
+                        .align_items(AlignItems::CENTER)
+                        .on_click(move || click()))
+                    .child((
+                        Checkbox(
+                            is_selected,
+                            move |_| checkbox_toggle(),
+                            CheckboxConfig {
+                                enabled: !row_submitting.get(),
+                                ..Default::default()
+                            },
+                        ),
+                        crate::components::avatar::avatar(
+                            &avatar_store,
+                            &room_name,
+                            avatar_url.as_deref(),
+                            Dp(40.0),
+                            th.primary_container,
+                            th.on_primary_container,
+                        ),
+                        Space(Modifier::new().width(theme::spacing::MD)),
+                        Column(Modifier::new().weight(1.0)).child((
                             Text(name.clone())
                                 .size(th.typography.body_large)
-                                .font_weight(FontWeight::MEDIUM)
-                                .single_line()
+                                .font_weight(repose_core::FontWeight::MEDIUM)
+                                .max_lines(1)
                                 .overflow_ellipsize(),
-                        ];
-                        if let Some(supporting) = supporting {
-                            lines.push(
-                                Text(supporting)
-                                    .size(th.typography.body_small)
-                                    .color(supporting_color),
-                            );
-                        }
-                        lines
-                    }),
-                    trailing,
-                ))
-            },
-        ));
-    }
+                            Text(supporting.clone())
+                                .size(th.typography.body_small)
+                                .color(th.on_surface_variant),
+                        )),
+                    ))
+                },
+            ));
+        }
+        Box(Modifier::new().fill_max_width().weight(1.0)).child(ScrollArea(
+            Modifier::new().fill_max_size(),
+            remember_scroll_state(format!("forward:rooms:{key}")),
+            Column(Modifier::new().fill_max_width().gap(Dp(2.0))).with_children(rows),
+        ))
+    };
 
-    let count = selected.len();
-    let submit_retry = store.clone();
-    let submit = Button(
+    let mut search_colors = TextFieldDefaults::colors();
+    search_colors.focused_container_color = th.surface_variant;
+    search_colors.unfocused_container_color = th.surface_variant;
+    let trailing_clear = if query.get().is_empty() {
+        None
+    } else {
+        let clear_query = query.clone();
+        Some(icon_button(Symbols::close, move || {
+            clear_query.set(String::new())
+        }))
+    };
+    let search_field = OutlinedTextField(
         Modifier::new().fill_max_width(),
+        query.get(),
+        {
+            let query = query.clone();
+            move |value| query.set(value)
+        },
+        OutlinedTextFieldConfig {
+            placeholder: Some(l10n::text("search_rooms")),
+            leading_icon: Some(Icon(Symbols::search).size(Sp(24.0))),
+            trailing_icon: trailing_clear,
+            single_line: true,
+            shape_radius: Some(th.shapes.large),
+            colors: Some(search_colors),
+            enabled: !is_submitting,
+            ..Default::default()
+        },
+    );
+    let body = Column(Modifier::new().fill_max_size()).child((
+        search_field,
+        Space(Modifier::new().height(theme::spacing::MD)),
+        list_box,
+    ));
+
+    let enabled = !is_submitting && !rooms_loading && !selected.is_empty();
+    let comment_text = comment.get();
+    let current_attachments = attachments.get();
+    let can_send = enabled && (!comment_text.trim().is_empty() || !current_attachments.is_empty());
+    let submit_store = store.clone();
+    let submit_room = room_id.clone();
+    let submit_events = event_ids.clone();
+    let submit: Rc<dyn Fn()> = Rc::new({
+        let selected_ids = selected_ids.clone();
+        let comment = comment.clone();
+        let attachments = attachments.clone();
         move || {
-            let targets = selected_ids.get();
-            if targets.is_empty() || submitting.get() {
+            if submitting.get() {
                 return;
             }
-            let _ = submit_retry.commands.send(Command::ForwardEvents {
+            let targets = selected_ids.get();
+            if targets.is_empty() {
+                return;
+            }
+            if submit_events.is_empty() {
+                crate::app::show_snackbar(l10n::text("no_messages_available_to_forward"));
+                return;
+            }
+            let trimmed = comment.get().trim().to_string();
+            let _ = submit_store.commands.send(Command::ForwardEvents {
                 source_room_id: submit_room.clone(),
                 event_ids: submit_events.clone(),
                 target_room_ids: targets,
+                comment: (!trimmed.is_empty()).then_some(trimmed),
+                attachments: attachments
+                    .get()
+                    .iter()
+                    .map(|att| ForwardAttachment {
+                        path: att.path.clone(),
+                        mime: att.mime.clone(),
+                        file_name: att.file_name.clone(),
+                    })
+                    .collect(),
             });
+            submit_store.forward_submitting.set(true);
+            submit_store.forward_batch_progress.set(None);
+        }
+    });
+    let send_button = FilledIconButton(
+        Icon(if can_send {
+            Symbols::send_filled
+        } else {
+            Symbols::mic
+        })
+        .size(Sp(24.0)),
+        {
+            let submit = submit.clone();
+            move || submit()
         },
-        ButtonConfig {
-            enabled: count > 0 && !is_submitting,
+        IconButtonConfig {
+            enabled: can_send,
+            colors: IconButtonColors {
+                container_color: th.primary,
+                content_color: repose_core::Color::TRANSPARENT,
+                disabled_container_color: repose_core::Color::TRANSPARENT,
+                disabled_content_color: repose_core::Color::TRANSPARENT,
+            },
             ..Default::default()
         },
-        move || {
-            Text(match count {
-                0 => l10n::text("select_rooms"),
-                1 => l10n::text("forward_to_1_room"),
-                _ => l10n::text_with("forward_to_n_rooms", &[&count.to_string()]),
-            })
-        },
-    );
-    let action_bar = Surface(
-        SurfaceConfig {
-            color: th.surface,
-            shadow_elevation: Dp(8.0),
-            modifier: Modifier::new().fill_max_width(),
-            ..Default::default()
-        },
-        move || Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child(submit),
-    );
-
-    super::layout::page(
-        super::layout::rows(top),
-        super::layout::scrolling(
-            "forward:rooms",
-            Column(Modifier::new().fill_max_width()).with_children(rows),
-        ),
-        Some(Box(Modifier::new().fill_max_width()).child(action_bar)),
     )
+    .semantics(
+        Semantics::new(Role::Button).with_label(l10n::text(if can_send {
+            "send"
+        } else {
+            "record_voice"
+        })),
+    );
+    let attach_open_btn = attach_open.clone();
+    let mut field_colors = TextFieldDefaults::colors();
+    field_colors.focused_container_color = th.surface;
+    field_colors.unfocused_container_color = th.surface;
+    field_colors.unfocused_indicator_color = th.outline.with_alpha_f32(0.5);
+    let input_row = Row(Modifier::new()
+        .fill_max_width()
+        .padding(Dp(8.0))
+        .align_items(AlignItems::CENTER))
+    .child((
+        IconButton(
+            Icon(Symbols::attach_file).color(th.on_surface_variant),
+            move || attach_open_btn.set(true),
+            IconButtonConfig::default(),
+        ),
+        OutlinedTextField(
+            Modifier::new().weight(1.0),
+            comment_text.clone(),
+            {
+                let comment = comment.clone();
+                move |value| comment.set(value)
+            },
+            OutlinedTextFieldConfig {
+                placeholder: Some(l10n::text("type_a_message")),
+                single_line: false,
+                max_lines: 5,
+                center_content_vertically: true,
+                shape_radius: Some(Dp(24.0)),
+                colors: Some(field_colors),
+                enabled,
+                ..Default::default()
+            },
+        ),
+        Space(Modifier::new().width(theme::spacing::SM)),
+        send_button,
+    ));
+
+    let progress_surface = progress.map_or_else(
+        || Space(Modifier::new()),
+        |progress| {
+            let per_room = progress.total_messages.max(1);
+            let total_work = (progress.total_rooms * per_room).max(1);
+            let current_work =
+                (progress.completed_rooms * per_room + progress.current_message).min(total_work);
+            Surface(
+                SurfaceConfig {
+                    shadow_elevation: Dp(8.0),
+                    modifier: Modifier::new().fill_max_width(),
+                    ..Default::default()
+                },
+                move || {
+                    Column(
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding(theme::spacing::MD)
+                            .gap(Dp(6.0)),
+                    )
+                    .child((
+                        Text(l10n::text_with(
+                            "forwarding_room_progress",
+                            &[
+                                &(progress.completed_rooms + 1).to_string(),
+                                &progress.total_rooms.to_string(),
+                            ],
+                        ))
+                        .size(th.typography.body_medium),
+                        Box(Modifier::new().fill_max_width()).child(WavyProgressIndicator(
+                            Some(current_work as f32 / total_work as f32),
+                            WavyProgressIndicatorConfig {
+                                modifier: Modifier::new().fill_max_width(),
+                                ..Default::default()
+                            },
+                        )),
+                    ))
+                },
+            )
+        },
+    );
+    let insets = repose_core::locals::window_insets();
+    let bottom_inset = Px(insets.bottom.max(insets.ime_bottom)).to_dp();
+    let bottom_bar = Column(
+        Modifier::new()
+            .fill_max_width()
+            .background(th.background)
+            .padding_values(PaddingValues {
+                bottom: bottom_inset,
+                ..Default::default()
+            }),
+    )
+    .child((
+        progress_surface,
+        forward_tray(&store, &attachments),
+        input_row,
+    ));
+    let sheet = forward_attachment_sheet(store.clone(), &key, attach_open, attachments);
+    let page_view = super::layout::page(
+        super::layout::rows(top),
+        body,
+        Some(Box(Modifier::new().fill_max_width()).child(bottom_bar)),
+    );
+    Box(Modifier::new().fill_max_size()).child((page_view, sheet))
 }

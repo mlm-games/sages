@@ -626,6 +626,8 @@ pub enum Command {
         source_room_id: String,
         event_ids: Vec<String>,
         target_room_ids: Vec<String>,
+        comment: Option<String>,
+        attachments: Vec<ForwardAttachment>,
     },
     JoinRoomById {
         room_id_or_alias: String,
@@ -896,16 +898,13 @@ pub enum Event {
     },
     MediaGalleryFailed(String),
     ForwardComplete {
-        sent: Vec<String>,
-        failed: Vec<String>,
+        results: Vec<ForwardRoomResult>,
     },
-    ForwardProgress {
-        room_id: String,
-        current: usize,
-        total: usize,
-        successful: usize,
-        done: bool,
-        failed: bool,
+    ForwardBatchProgress {
+        completed_rooms: usize,
+        total_rooms: usize,
+        current_message: usize,
+        total_messages: usize,
     },
     JoinRoomResult {
         room_id: String,
@@ -1435,15 +1434,27 @@ impl Drop for ActiveCall {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub struct ForwardRoomProgress {
-    pub current: usize,
-    pub total: usize,
+pub struct ForwardAttachment {
+    pub path: String,
+    pub mime: String,
+    pub file_name: String,
+}
+
+pub struct ForwardRoomResult {
+    pub room_id: String,
     pub successful: usize,
-    pub stage: u8,
+    pub attempted: usize,
+}
+
+pub struct ForwardBatchProgress {
+    pub completed_rooms: usize,
+    pub total_rooms: usize,
+    pub current_message: usize,
+    pub total_messages: usize,
 }
 
 pub struct Store {
-    pub forward_progress: Signal<std::collections::HashMap<String, ForwardRoomProgress>>,
+    pub forward_batch_progress: Signal<Option<ForwardBatchProgress>>,
     pub forward_submitting: Signal<bool>,
     pub verification: Signal<Option<Verification>>,
     pub call: Signal<Option<CallSession>>,
@@ -1691,7 +1702,7 @@ impl Store {
         let seeded_search_history: Vec<String> =
             serde_json::from_str(&settings.search_history_json).unwrap_or_default();
         Rc::new(Self {
-            forward_progress: signal(std::collections::HashMap::new()),
+            forward_batch_progress: signal(None),
             forward_submitting: signal(false),
             verification: signal(None),
             call: signal(None),
@@ -2393,8 +2404,7 @@ impl Store {
         self.join_room_input.set(value);
     }
 
-    pub fn add_attachment(&self, attachment: crate::store::AttachmentUi) {
-        let mut attachments = self.attachments.get();
+    pub fn request_local_thumbnail(&self, attachment: &crate::store::AttachmentUi) {
         if !attachment.as_sticker
             && (attachment.mime.starts_with("image/") || attachment.mime.starts_with("video/"))
             && self.image_handle(&attachment.preview_key).is_none()
@@ -2408,6 +2418,11 @@ impl Store {
                 path: attachment.path.clone(),
             });
         }
+    }
+
+    pub fn add_attachment(&self, attachment: crate::store::AttachmentUi) {
+        self.request_local_thumbnail(&attachment);
+        let mut attachments = self.attachments.get();
         attachments.push(attachment);
         self.attachments.set(attachments);
     }
@@ -7024,40 +7039,43 @@ async fn background(
                 source_room_id,
                 event_ids,
                 target_room_ids,
+                comment,
+                attachments,
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        let _ = tx2.send(Event::ForwardProgress {
-                            room_id: String::new(),
-                            current: 0,
-                            total: 0,
-                            successful: 0,
-                            done: false,
-                            failed: false,
-                        });
-                        let mut sent = Vec::new();
-                        let mut failed = Vec::new();
-                        let total = event_ids.len();
-                        for target in &target_room_ids {
-                            let _ = tx2.send(Event::ForwardProgress {
-                                room_id: target.clone(),
-                                current: 0,
-                                total,
-                                successful: 0,
-                                done: false,
-                                failed: false,
+                        let comment = comment.filter(|text| !text.trim().is_empty());
+                        let total_messages = event_ids.len() + attachments.len();
+                        let total_rooms = target_room_ids.len();
+                        let mut results = Vec::new();
+                        for (room_index, target) in target_room_ids.iter().enumerate() {
+                            let _ = tx2.send(Event::ForwardBatchProgress {
+                                completed_rooms: room_index,
+                                total_rooms,
+                                current_message: 0,
+                                total_messages,
                             });
                             let mut successful = 0usize;
+                            if let Some(comment) = &comment {
+                                let (body, formatted) =
+                                    match crate::components::markdown::parse_composer_markdown(
+                                        comment,
+                                    ) {
+                                        Some(parsed) => {
+                                            (parsed.plain_body, Some(parsed.formatted_body))
+                                        }
+                                        None => (comment.clone(), None),
+                                    };
+                                let _ = core.send_message(target.clone(), body, formatted).await;
+                            }
                             for (index, event_id) in event_ids.iter().enumerate() {
-                                let _ = tx2.send(Event::ForwardProgress {
-                                    room_id: target.clone(),
-                                    current: index + 1,
-                                    total,
-                                    successful,
-                                    done: false,
-                                    failed: false,
+                                let _ = tx2.send(Event::ForwardBatchProgress {
+                                    completed_rooms: room_index,
+                                    total_rooms,
+                                    current_message: index + 1,
+                                    total_messages,
                                 });
                                 match core
                                     .forward_event(
@@ -7067,27 +7085,35 @@ async fn background(
                                     )
                                     .await
                                 {
-                                    Ok(result) => {
-                                        if result.sent.iter().any(|id| id == target) {
-                                            successful += 1;
-                                            sent.push(target.clone());
-                                        } else {
-                                            failed.push(target.clone());
-                                        }
+                                    Ok(result) if result.sent.iter().any(|id| id == target) => {
+                                        successful += 1;
                                     }
-                                    Err(_) => failed.push(target.clone()),
+                                    _ => {}
                                 }
                             }
-                            let _ = tx2.send(Event::ForwardProgress {
+                            for attachment in &attachments {
+                                let request = sages_core::SendAttachmentRequest {
+                                    room_id: target.clone(),
+                                    path: attachment.path.clone(),
+                                    mime: attachment.mime.clone(),
+                                    filename: Some(attachment.file_name.clone()),
+                                    caption: None,
+                                    formatted_caption: None,
+                                    reply_to_event_id: None,
+                                    voice_duration_ms: None,
+                                    voice_waveform: None,
+                                    is_voice: None,
+                                    txn_id: None,
+                                };
+                                let _ = core.send_attachment_from_path(request, None).await;
+                            }
+                            results.push(ForwardRoomResult {
                                 room_id: target.clone(),
-                                current: total,
-                                total,
                                 successful,
-                                done: true,
-                                failed: successful == 0,
+                                attempted: total_messages,
                             });
                         }
-                        let _ = tx2.send(Event::ForwardComplete { sent, failed });
+                        let _ = tx2.send(Event::ForwardComplete { results });
                     });
                 }
             }

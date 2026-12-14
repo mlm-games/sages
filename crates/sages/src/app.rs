@@ -1076,81 +1076,68 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.public_rooms_loading.set(false);
                 show_snackbar(message);
             }
-            Event::ForwardProgress {
-                room_id,
-                current,
-                total,
-                successful,
-                done,
-                failed,
+            Event::ForwardBatchProgress {
+                completed_rooms,
+                total_rooms,
+                current_message,
+                total_messages,
             } => {
-                if room_id.is_empty() {
-                    store.forward_progress.set(std::collections::HashMap::new());
-                    store.forward_submitting.set(true);
-                } else {
-                    let stage = if !done {
-                        1
-                    } else if failed {
-                        4
-                    } else if successful >= total && total > 0 {
-                        2
-                    } else {
-                        3
-                    };
-                    let mut progress = store.forward_progress.get();
-                    progress.insert(
-                        room_id,
-                        crate::store::ForwardRoomProgress {
-                            current,
-                            total,
-                            successful,
-                            stage,
-                        },
-                    );
-                    store.forward_progress.set(progress);
-                }
+                store.forward_submitting.set(true);
+                store
+                    .forward_batch_progress
+                    .set(Some(crate::store::ForwardBatchProgress {
+                        completed_rooms,
+                        total_rooms,
+                        current_message,
+                        total_messages,
+                    }));
             }
-            Event::ForwardComplete { sent: _, failed: _ } => {
+            Event::ForwardComplete { results } => {
                 store.forward_submitting.set(false);
-                let progress = store.forward_progress.get();
-                let (mut successful, mut partial, mut failed_rooms) = (0usize, 0usize, 0usize);
-                for entry in progress.values() {
-                    match entry.stage {
-                        2 => successful += 1,
-                        3 => partial += 1,
-                        4 => failed_rooms += 1,
-                        _ => {}
-                    }
-                }
-                let total_rooms = successful + partial + failed_rooms;
-                let mut message = if total_rooms == 0 {
-                    crate::l10n::text("nothing_was_forwarded")
-                } else if total_rooms == 1 {
-                    crate::l10n::text_with(
-                        "forwarded_room_one",
-                        &[&successful.to_string(), &total_rooms.to_string()],
-                    )
+                store.forward_batch_progress.set(None);
+                let successful = results
+                    .iter()
+                    .filter(|r| r.attempted > 0 && r.successful == r.attempted)
+                    .count();
+                let partial = results
+                    .iter()
+                    .filter(|r| r.successful > 0 && r.successful < r.attempted)
+                    .count();
+                let failed_rooms = results.iter().filter(|r| r.successful == 0).count();
+                let total_rooms = results.len();
+                if total_rooms == 1 && successful == 1 {
+                    store.open_room(&results[0].room_id, None);
                 } else {
-                    crate::l10n::text_with(
-                        "forwarded_room_other",
-                        &[&successful.to_string(), &total_rooms.to_string()],
-                    )
-                };
-                if partial > 0 {
-                    message.push_str(" \u{2022} ");
-                    message.push_str(&crate::l10n::text_with(
-                        "batch_summary_partial",
-                        &[&partial.to_string()],
-                    ));
+                    store.pop_route();
+                    let mut message = if total_rooms == 0 {
+                        crate::l10n::text("nothing_was_forwarded")
+                    } else if total_rooms == 1 {
+                        crate::l10n::text_with(
+                            "forwarded_room_one",
+                            &[&successful.to_string(), &total_rooms.to_string()],
+                        )
+                    } else {
+                        crate::l10n::text_with(
+                            "forwarded_room_other",
+                            &[&successful.to_string(), &total_rooms.to_string()],
+                        )
+                    };
+                    if partial > 0 {
+                        message.push_str(" \u{2022} ");
+                        message.push_str(&crate::l10n::text_with(
+                            "batch_summary_partial",
+                            &[&partial.to_string()],
+                        ));
+                    }
+                    if failed_rooms > 0 {
+                        message.push_str(" \u{2022} ");
+                        message.push_str(&crate::l10n::text_with(
+                            "batch_summary_failed",
+                            &[&failed_rooms.to_string()],
+                        ));
+                    }
+                    show_snackbar(message);
                 }
-                if failed_rooms > 0 {
-                    message.push_str(" \u{2022} ");
-                    message.push_str(&crate::l10n::text_with(
-                        "batch_summary_failed",
-                        &[&failed_rooms.to_string()],
-                    ));
-                }
-                show_snackbar(message);
             }
             Event::JoinRoomResult {
                 room_id,

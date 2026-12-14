@@ -399,7 +399,7 @@ fn attachment_tray(store: Rc<Store>) -> View {
     )
 }
 
-fn picker_option(
+pub(crate) fn picker_option(
     symbol: repose_material::Symbol,
     title: &str,
     detail: &str,
