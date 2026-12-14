@@ -953,37 +953,57 @@ pub fn timeline_section(store: &Rc<Store>, room: &str) -> (Option<View>, View) {
     let toggle = Row(Modifier::new()
         .indication(ripple(RippleConfig::default()))
         .clickable()
-        .fill_max_width()
-        .padding_values(pad_hv(Dp(12.0), Dp(8.0)))
+        .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
         .gap(Dp(8.0))
         .align_items(AlignItems::CENTER)
         .on_click(flip))
     .child((
-        Icon(Symbols::schedule),
-        Text(l10n::text("send_later")).modifier(Modifier::new().weight(1.0)),
-        Box(Modifier::new().size(Dp(18.0), Dp(18.0)).rotate(rotation))
-            .child(Icon(Symbols::keyboard_arrow_down).size(Sp(18.0))),
+        Text(l10n::text("send_later")).color(theme().on_secondary_container),
+        Box(Modifier::new().size(Dp(18.0), Dp(18.0)).rotate(rotation)).child(
+            Icon(Symbols::keyboard_arrow_down)
+                .size(Sp(18.0))
+                .color(theme().on_secondary_container),
+        ),
     ))
     .semantics(Semantics::new(Role::Button).with_label(l10n::text("send_later")));
     let toggle = Box(Modifier::new()
         .fill_max_width()
-        .indication(ripple(RippleConfig::default()))
-        .clickable()
-        .clip_rounded(Dp(999.0))
-        .background(theme().secondary_container)
-        .on_click(flip_again))
-    .child(toggle);
+        .padding_values(pad_hv(Dp(12.0), Dp(4.0))))
+    .child(
+        Row(Modifier::new()
+            .fill_max_width()
+            .justify_content(JustifyContent::CENTER))
+        .child(
+            Box(Modifier::new()
+                .indication(ripple(RippleConfig::default()))
+                .clickable()
+                .clip_rounded(Dp(999.0))
+                .background(theme().secondary_container)
+                .on_click(flip_again))
+            .child(toggle),
+        ),
+    );
     let cards: Vec<View> = entries
         .into_iter()
         .rev()
-        .map(|entry| scheduled_card(store, entry, selected.clone(), reschedule.clone()))
+        .map(|entry| {
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(pad_hv(Dp(12.0), Dp(8.0))))
+            .child(
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .justify_content(JustifyContent::END))
+                .child(scheduled_card(
+                    store,
+                    entry,
+                    selected.clone(),
+                    reschedule.clone(),
+                )),
+            )
+        })
         .collect();
-    let mut children = vec![
-        Box(Modifier::new()
-            .fill_max_width()
-            .padding_values(pad_hv(Dp(12.0), Dp(4.0))))
-        .child(toggle),
-    ];
+    let mut children = vec![toggle];
     if visible {
         children.extend(cards);
     }
@@ -1021,18 +1041,8 @@ fn scheduled_card(
             .indication(ripple(RippleConfig::default()))
             .clickable()
             .max_width(Dp(320.0))
-            .margin_horizontal(Dp(12.0))
-            .margin_vertical(Dp(8.0))
             .clip_rounded(Dp(16.0))
-            .border_dashed(
-                Dp(1.0),
-                th.surface_container_low
-                    .with_alpha_f32(0.5)
-                    .composite_over(th.outline),
-                Dp(16.0),
-                Dp(8.0),
-                Dp(6.0),
-            )
+            .border_dashed(Dp(2.0), th.outline, Dp(16.0), Dp(8.0), Dp(6.0))
             .background(th.surface_container_low.with_alpha_f32(0.5))
             .padding_values(pad_hv(Dp(12.0), Dp(8.0)))
             .on_click({

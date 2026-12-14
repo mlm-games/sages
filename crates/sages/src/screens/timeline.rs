@@ -215,7 +215,10 @@ fn system_row(store: &Store, m: &MessageEvent) -> View {
             m.body.trim().to_owned()
         };
         let time = format::format_time(m.timestamp_ms, store.settings.get().use_24_hour_time);
-        Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+        Row(Modifier::new()
+            .gap(Dp(12.0))
+            .align_items(AlignItems::CENTER))
+        .child((
             Icon(icon).size(Sp(16.0)).color(tint),
             Text(text)
                 .size(th.typography.body_medium)
@@ -239,10 +242,10 @@ fn system_row(store: &Store, m: &MessageEvent) -> View {
         Modifier::new()
             .fill_max_width()
             .padding_values(repose_core::PaddingValues {
-                left: Dp(16.0),
-                right: Dp(16.0),
-                top: Dp(4.0),
-                bottom: Dp(4.0),
+                left: crate::theme::spacing::MD,
+                right: crate::theme::spacing::MD,
+                top: crate::theme::spacing::XS,
+                bottom: crate::theme::spacing::XS,
             }),
     )
     .child(
