@@ -51,6 +51,13 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         format!("space-settings:save:{space_id}"),
         Request::<bool>::new,
     );
+    let action_success =
+        remember_with_key(format!("space-settings:action-success:{space_id}"), || {
+            signal(None::<&'static str>)
+        });
+    let action_error = remember_with_key(format!("space-settings:action-error:{space_id}"), || {
+        signal(None::<&'static str>)
+    });
     let children_request = remember_with_key(
         format!("space-settings:children:{space_id}"),
         Request::<Vec<SpaceChildInfo>>::new,
@@ -128,9 +135,18 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                     store.pop_route();
                 }
             }
-            Ok(_) => reload(&store, &data, &children_request, &space_id),
+            Ok(_) => {
+                if let Some(key) = action_success.get() {
+                    action_success.set(None);
+                    show_snackbar(l10n::text(key));
+                }
+                reload(&store, &data, &children_request, &space_id);
+            }
             Err(message) => {
-                show_snackbar(message);
+                let shown = crate::components::core::user_message(&message, action_error.get());
+                action_success.set(None);
+                action_error.set(None);
+                show_snackbar(shown);
                 reload(&store, &data, &children_request, &space_id);
             }
         }
@@ -446,6 +462,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             let picked_spaces = picked_spaces.clone();
             let picker_state = join_rule_picker_state.clone();
             let allowed_spaces = allowed_spaces.clone();
+            let (success, error) = (action_success.clone(), action_error.clone());
+            let dialog = dialog.clone();
             menu_items.push(DropdownMenuEntry::Item(DropdownMenuItem::new(
                 join_rule_label(option.clone(), true),
                 move || {
@@ -460,10 +478,19 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                         return;
                     }
                     let (sid, option) = (sid.clone(), option.clone());
-                    mutation.start(&st, move |core| async move {
-                        core.set_room_join_rule(sid, option, vec![]).await?;
-                        Ok(false)
-                    });
+                    start_msg(
+                        &st,
+                        &mutation,
+                        &dialog,
+                        &success,
+                        &error,
+                        None,
+                        Some("could_not_update_who_can_join_try_again"),
+                        move |core| async move {
+                            core.set_room_join_rule(sid, option, vec![]).await?;
+                            Ok(false)
+                        },
+                    );
                 },
             )));
         }
@@ -536,6 +563,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         );
         let remove_store = store.clone();
         let remove_mutation = mutation.clone();
+        let (remove_success, remove_error) = (action_success.clone(), action_error.clone());
+        let remove_dialog = dialog.clone();
         let sid = space_id.clone();
         let rid = child.room_id.clone();
         items.push(ListItem(
@@ -547,10 +576,19 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 Icon(Symbols::cancel).size(Sp(24.0)).color(theme().error),
                 move || {
                     let (sid, rid) = (sid.clone(), rid.clone());
-                    remove_mutation.start(&remove_store, move |core| async move {
-                        core.space_remove_child(sid, rid).await?;
-                        Ok(false)
-                    });
+                    start_msg(
+                        &remove_store,
+                        &remove_mutation,
+                        &remove_dialog,
+                        &remove_success,
+                        &remove_error,
+                        Some("room_removed_from_space"),
+                        Some("failed_to_remove_room"),
+                        move |core| async move {
+                            core.space_remove_child(sid, rid).await?;
+                            Ok(false)
+                        },
+                    );
                 },
                 IconButtonConfig::default(),
             )),
@@ -571,6 +609,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             let sid = space_id.clone();
             let picker_state = join_rule_picker_state.clone();
             let pending = pending_join_rule.clone();
+            let (success, error) = (action_success.clone(), action_error.clone());
+            let dialog = dialog.clone();
             super::room_info::join_rule_space_picker_sheet(
                 join_rule_picker_state.clone(),
                 rule.clone(),
@@ -579,10 +619,19 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 Rc::new(move |ids| {
                     let sid = sid.clone();
                     let rule = rule.clone();
-                    mutation.start(&st, move |core| async move {
-                        core.set_room_join_rule(sid, rule, ids).await?;
-                        Ok(false)
-                    });
+                    start_msg(
+                        &st,
+                        &mutation,
+                        &dialog,
+                        &success,
+                        &error,
+                        None,
+                        Some("could_not_update_who_can_join_try_again"),
+                        move |core| async move {
+                            core.set_room_join_rule(sid, rule, ids).await?;
+                            Ok(false)
+                        },
+                    );
                     pending.set(None);
                     picker_state.dismiss();
                 }),
@@ -612,12 +661,26 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     let Some(action) = current.get() else {
         return stacked(content, join_rule_picker);
     };
-    let run = |label, enabled, task: Box<dyn Fn(Arc<CoreClient>) -> JobFuture + Send + Sync>| {
+    let run = |label,
+               enabled,
+               success_key,
+               error_key,
+               task: Box<dyn Fn(Arc<CoreClient>) -> JobFuture + Send + Sync>| {
         let (store, mutation, dialog) = (store.clone(), mutation.clone(), dialog.clone());
+        let (success, error) = (action_success.clone(), action_error.clone());
         let task: Arc<dyn Fn(Arc<CoreClient>) -> JobFuture + Send + Sync> = task.into();
         button(l10n::text(label), enabled && !busy, move || {
             let task = task.clone();
-            start(&store, &mutation, &dialog, move |core| task(core));
+            start_msg(
+                &store,
+                &mutation,
+                &dialog,
+                &success,
+                &error,
+                success_key,
+                error_key,
+                move |core| task(core),
+            );
         })
     };
     let member_picker = |write: bool| {
@@ -695,6 +758,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 run(
                     "save",
                     original.is_some() && (!edit_name || !next_name.is_empty()),
+                    Some("space_details_updated"),
+                    Some("could_not_update_the_space_try_again"),
                     Box::new(move |core| {
                         let (room, original, next_name, next_topic, next_alias) = (
                             room.clone(),
@@ -738,6 +803,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             run(
                 "remove",
                 edit_photo,
+                Some("avatar_updated"),
+                Some("failed_to_update_avatar"),
                 Box::new(move |core| {
                     let room = room.clone();
                     Box::pin(async move {
@@ -762,6 +829,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                     dialog.clone(),
                     room.clone(),
                 );
+                let (success, error) = (action_success.clone(), action_error.clone());
                 options.push(action_row(
                     l10n::text(mode_key(&option)),
                     None,
@@ -772,12 +840,21 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                     },
                     move || {
                         let (room, option) = (room.clone(), option.clone());
-                        start(&store, &mutation, &dialog, move |core| {
-                            Box::pin(async move {
-                                core.set_room_notification_mode(room, option).await?;
-                                Ok(false)
-                            })
-                        });
+                        start_msg(
+                            &store,
+                            &mutation,
+                            &dialog,
+                            &success,
+                            &error,
+                            Some("notification_updated"),
+                            Some("failed_to_update_notifications"),
+                            move |core| {
+                                Box::pin(async move {
+                                    core.set_room_notification_mode(room, option).await?;
+                                    Ok(false)
+                                })
+                            },
+                        );
                     },
                 ));
             }
@@ -794,6 +871,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 run(
                     "create",
                     add_rooms && !local_name.is_empty(),
+                    Some("room_added_to_space"),
+                    Some("could_not_create_the_room_try_again"),
                     Box::new(move |core| {
                         let (room, name, topic) =
                             (room.clone(), local_name.clone(), local_topic.clone());
@@ -863,6 +942,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 run(
                     "add",
                     add_rooms && !chosen.is_empty(),
+                    Some("room_added_to_space"),
+                    Some("failed_to_add_room"),
                     Box::new(move |core| {
                         let (room, chosen) = (room.clone(), chosen.clone());
                         Box::pin(async move {
@@ -884,6 +965,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 run(
                     "invite",
                     invite_users && id.starts_with('@') && id.contains(':'),
+                    Some("invitation_sent"),
+                    Some("failed_to_invite_user"),
                     Box::new(move |core| {
                         let (room, id) = (room.clone(), id.clone());
                         Box::pin(async move {
@@ -900,6 +983,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             run(
                 "leave",
                 true,
+                None,
+                Some("failed_to_leave_space"),
                 Box::new(move |core| {
                     let room = room.clone();
                     Box::pin(async move {
@@ -918,6 +1003,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 run(
                     "save",
                     manage && power.is_some(),
+                    None,
+                    Some("could_not_change_the_role_try_again"),
                     Box::new(move |core| {
                         let (room, member) = (room.clone(), member.clone());
                         Box::pin(async move {
@@ -968,6 +1055,26 @@ fn start(
     if request.pending() {
         return;
     }
+    request.start(store, task);
+    dialog.dismiss();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_msg(
+    store: &Store,
+    request: &Request<bool>,
+    dialog: &DialogState,
+    success: &Signal<Option<&'static str>>,
+    error: &Signal<Option<&'static str>>,
+    success_key: Option<&'static str>,
+    error_key: Option<&'static str>,
+    task: impl FnOnce(Arc<CoreClient>) -> JobFuture + Send + 'static,
+) {
+    if request.pending() {
+        return;
+    }
+    success.set(success_key);
+    error.set(error_key);
     request.start(store, task);
     dialog.dismiss();
 }
