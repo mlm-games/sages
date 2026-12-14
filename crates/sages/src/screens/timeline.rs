@@ -1086,6 +1086,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 });
                 map
             });
+    let mut unread_found = false;
     let mut grouping: Vec<_> = messages
         .iter()
         .enumerate()
@@ -1104,14 +1105,12 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 .get(index + 1)
                 .is_some_and(|next| format::format_date(next.timestamp_ms) != date);
             let is_from_me = me.as_deref() == Some(m.sender.as_str());
-            let prev_is_from_me = prev.is_some_and(|p| me.as_deref() == Some(p.sender.as_str()));
-            let unread = is_unread_candidate(m, me.as_deref())
-                && last_read.is_some_and(|t| {
-                    m.timestamp_ms > t
-                        && (prev.is_none()
-                            || prev_is_from_me
-                            || prev.is_some_and(|p| p.timestamp_ms <= t))
-                });
+            let unread = !unread_found
+                && is_unread_candidate(m, me.as_deref())
+                && last_read.is_some_and(|t| m.timestamp_ms > t);
+            if unread {
+                unread_found = true;
+            }
             (
                 is_from_me,
                 grouped_prev && !day,
@@ -1138,10 +1137,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         if retained.is_none()
             && let Some(pos) = grouping.iter().position(|g| g.4)
             && pos > 0
-            && last_read.is_some_and(|read_ts| {
-                let older = &messages[pos - 1];
-                me.as_deref() == Some(older.sender.as_str()) || older.timestamp_ms <= read_ts
-            })
         {
             *retained = Some((messages[pos].item_id.clone(), messages[pos].timestamp_ms));
         }
@@ -1680,14 +1675,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         && !restoring_position
     {
         let boundary_loaded = last_read.is_some_and(|read_ts| {
-            messages.iter().enumerate().any(|(i, m)| {
-                is_unread_candidate(m, me.as_deref())
-                    && m.timestamp_ms > read_ts
-                    && messages.get(i + 1).is_some_and(|older| {
-                        me.as_deref() == Some(older.sender.as_str())
-                            || older.timestamp_ms <= read_ts
-                    })
-            })
+            messages
+                .last()
+                .is_some_and(|oldest| oldest.timestamp_ms <= read_ts)
         });
         if boundary_loaded {
             opened_unread.set(true);
