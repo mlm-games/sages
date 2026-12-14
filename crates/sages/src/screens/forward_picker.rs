@@ -30,14 +30,18 @@ use crate::{
     theme,
 };
 
-fn add_local_attachment(store: &Rc<Store>, list: &Signal<Vec<AttachmentUi>>, att: AttachmentUi) {
+fn add_local_attachment(
+    store: &Rc<Store>,
+    list: &Rc<Signal<Vec<AttachmentUi>>>,
+    att: AttachmentUi,
+) {
     store.request_local_thumbnail(&att);
     let mut items = list.get();
     items.push(att);
     list.set(items);
 }
 
-fn paste_clipboard_image(store: &Rc<Store>, list: &Signal<Vec<AttachmentUi>>) {
+fn paste_clipboard_image(store: &Rc<Store>, list: &Rc<Signal<Vec<AttachmentUi>>>) {
     let Some(bytes) = crate::platform::clipboard_read_image_png() else {
         return;
     };
@@ -61,7 +65,7 @@ fn paste_clipboard_image(store: &Rc<Store>, list: &Signal<Vec<AttachmentUi>>) {
     }
 }
 
-fn forward_tray(store: &Rc<Store>, list: &Signal<Vec<AttachmentUi>>) -> View {
+fn forward_tray(store: &Rc<Store>, list: &Rc<Signal<Vec<AttachmentUi>>>) -> View {
     let attachments = list.get();
     if attachments.is_empty() {
         return Space(Modifier::new());
@@ -206,8 +210,8 @@ fn forward_tray(store: &Rc<Store>, list: &Signal<Vec<AttachmentUi>>) -> View {
 fn forward_attachment_sheet(
     store: Rc<Store>,
     key: &str,
-    open: Signal<bool>,
-    list: Signal<Vec<AttachmentUi>>,
+    open: Rc<Signal<bool>>,
+    list: Rc<Signal<Vec<AttachmentUi>>>,
 ) -> View {
     let th = theme();
     let state = remember_with_key(format!("forward:attach-sheet:{key}"), || {

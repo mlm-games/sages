@@ -1433,19 +1433,21 @@ impl Drop for ActiveCall {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone)]
 pub struct ForwardAttachment {
     pub path: String,
     pub mime: String,
     pub file_name: String,
 }
 
+#[derive(Clone)]
 pub struct ForwardRoomResult {
     pub room_id: String,
     pub successful: usize,
     pub attempted: usize,
 }
 
+#[derive(Clone)]
 pub struct ForwardBatchProgress {
     pub completed_rooms: usize,
     pub total_rooms: usize,

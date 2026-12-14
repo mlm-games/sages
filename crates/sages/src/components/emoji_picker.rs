@@ -1,5 +1,6 @@
 use std::{cell::Cell, rc::Rc, sync::LazyLock};
 
+use repose_core::TextAlign;
 use repose_core::prelude::*;
 use repose_material::material3::{OutlinedTextField, OutlinedTextFieldConfig, SecondaryTabRow};
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
@@ -8,6 +9,7 @@ use repose_ui::*;
 use crate::l10n;
 use crate::screens::layout::surface_tabs;
 use crate::store::Store;
+use crate::theme;
 
 pub struct Emoji {
     pub glyph: &'static str,
@@ -64,7 +66,7 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static Emoji> {
 }
 
 pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) -> View {
-    let group = remember_with_key(format!("{key}:category"), || signal("smileys"));
+    let group = remember_with_key(format!("{key}:category"), || signal("smileys".to_string()));
     let touched = remember_with_key(format!("{key}:category-touched"), || Cell::new(false));
     let query = remember_with_key(format!("{key}:query"), || signal(String::new()));
     let recents = remember_with_key(

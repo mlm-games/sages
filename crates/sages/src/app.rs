@@ -606,9 +606,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::RedactBatchFinished { ok, total } => {
                 if ok == total {
-                    show_snackbar(l10n::text_count("deleted_n_messages", ok));
+                    show_snackbar(crate::l10n::text_count("deleted_n_messages", ok));
                 } else {
-                    show_snackbar(l10n::text_with(
+                    show_snackbar(crate::l10n::text_with(
                         "deleted_n_of_m_messages",
                         &[&ok.to_string(), &total.to_string()],
                     ));

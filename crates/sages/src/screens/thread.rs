@@ -100,7 +100,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                 let mut name_row: Vec<View> = vec![
                     Text(name.clone())
                         .size(th.typography.title_small)
-                        .font_weight(FontWeight::SEMI_BOLD)
+                        .font_weight(repose_core::FontWeight::SEMI_BOLD)
                         .color(if is_mine { th.primary } else { th.on_surface })
                         .max_lines(1)
                         .overflow_ellipsize(),
@@ -108,7 +108,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                 if let Some(role) =
                     crate::components::message_bubble::sender_role_text(&store, &event.sender)
                 {
-                    name_row.push(Space(Modifier::new().width(theme::spacing::XS)));
+                    name_row.push(Space(Modifier::new().width(crate::theme::spacing::XS)));
                     name_row.push(
                         Text(role)
                             .size(th.typography.label_small)

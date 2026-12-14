@@ -1695,7 +1695,7 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
             details.push(copy_row("caption", caption));
         }
         children.push(section("message_details", details));
-        if let Some(media) = event.attachment {
+        if let Some(media) = event.attachment.clone() {
             let type_key = match media.kind {
                 sages_core::AttachmentKind::Image => "image",
                 sages_core::AttachmentKind::Video => "video",
