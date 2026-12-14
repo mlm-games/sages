@@ -20,6 +20,7 @@ jobs:
       sibling-checkouts: |
         ../repame=mlm-games/repame@master
         ../sages-call=mlm-games/sages-call@master
+        ../rlobkit=mlm-games/rlobkit@master
       env: |
         RUSTC_BOOTSTRAP=1
         CARGO_UNSTABLE_BUILD_STD=std
