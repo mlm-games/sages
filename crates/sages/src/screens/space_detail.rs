@@ -19,6 +19,7 @@ use crate::{
     request::Request,
     store::{Command, Route, Store},
     symbols::Symbols,
+    theme,
 };
 
 pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> View {
@@ -76,6 +77,26 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         .and_then(Result::ok)
         .map(|list| (*list).clone())
         .unwrap_or_default();
+    let action_state = remember_with_key(
+        format!("space:actions:{space_id}"),
+        Request::<sages_core::RoomActionState>::new,
+    );
+    if action_state.value().is_none() && !action_state.pending() {
+        let room = space_id.clone();
+        action_state.start(&store, move |core| async move {
+            core.room_action_state(room).await
+        });
+    }
+    let (can_manage_children, space_child_reason, can_invite, invite_reason) =
+        match action_state.value().and_then(Result::ok) {
+            Some(state) => (
+                state.space_child.presentation == sages_core::ActionPresentation::Enabled,
+                state.space_child.reason.clone(),
+                state.invite.presentation == sages_core::ActionPresentation::Enabled,
+                state.invite.reason.clone(),
+            ),
+            None => (false, None, false, None),
+        };
     let children = store.space_children.get();
     let is_loading = store.space_hierarchy_loading.get();
     let add_request =
@@ -140,24 +161,34 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         None,
         Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
         vec![
-            icon_button(Symbols::refresh, {
-                let sections = sections.clone();
-                move || {
-                    refresh_hierarchy(&reload, &id);
-                    if !sections.pending() {
-                        reload_sections(&sections, &reload);
+            IconButton(
+                Icon(Symbols::refresh).size(Sp(24.0)),
+                {
+                    let sections = sections.clone();
+                    move || {
+                        refresh_hierarchy(&reload, &id);
+                        if !sections.pending() {
+                            reload_sections(&sections, &reload);
+                        }
                     }
-                }
-            }),
+                },
+                IconButtonConfig {
+                    enabled: !is_loading,
+                    ..Default::default()
+                },
+            )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("refresh"))),
             icon_button(Symbols::tune, {
                 let sheet = sections_sheet.clone();
                 move || sheet.show()
-            }),
+            })
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("sections"))),
             icon_button(Symbols::settings, move || {
                 settings.push_route(Route::SpaceSettings {
                     space_id: settings_id.clone(),
                 })
-            }),
+            })
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("settings"))),
         ],
         TopAppBarConfig {
             colors: screen_app_bar_colors(),
@@ -185,15 +216,13 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 let mut name_row: Vec<View> = vec![
                     Text(space.name.clone())
                         .size(theme().typography.title_large)
-                        .font_weight(FontWeight::BOLD)
-                        .max_lines(2)
-                        .overflow_ellipsize(),
+                        .font_weight(FontWeight::BOLD),
                 ];
                 if space.is_public {
                     name_row.push(
                         Box(Modifier::new()
                             .background(theme().secondary_container)
-                            .clip_rounded(Dp(4.0))
+                            .clip_rounded(theme().shapes.small)
                             .padding_values(PaddingValues {
                                 left: Dp(8.0),
                                 right: Dp(8.0),
@@ -227,13 +256,32 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                         .gap(Dp(12.0)),
                 )
                 .child(identity);
-                if let Some(topic) = space
+                if let Some(html) = space
+                    .topic_html
+                    .as_ref()
+                    .filter(|html| !html.trim().is_empty())
+                {
+                    content = content.child(
+                        AnnotatedText(crate::components::formatted_body::parse_formatted_body(
+                            &crate::components::message::body_request(
+                                html,
+                                theme().surface,
+                                theme().on_surface_variant,
+                            ),
+                        ))
+                        .size(theme().typography.body_medium)
+                        .color(theme().on_surface_variant),
+                    );
+                } else if let Some(topic) = space
                     .topic
                     .as_ref()
                     .filter(|topic| !topic.trim().is_empty())
                 {
-                    content =
-                        content.child(Text(topic.clone()).size(theme().typography.body_medium));
+                    content = content.child(
+                        Text(topic.clone())
+                            .size(theme().typography.body_medium)
+                            .color(theme().on_surface_variant),
+                    );
                 }
                 content
             },
@@ -269,7 +317,9 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     });
     if groups.is_empty() && !is_loading {
         items.push(crate::components::core::empty_state(
-            Icon(Symbols::folder_open).size(Sp(48.0)),
+            Icon(Symbols::folder_open)
+                .size(Sp(64.0))
+                .color(theme().on_surface_variant.with_alpha_f32(0.6)),
             l10n::text("this_space_is_empty"),
             Some(l10n::text(
                 "add_rooms_or_subspaces_to_organize_your_conversations",
@@ -283,23 +333,34 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             .and_then(|tag| known.iter().find(|section| &section.tag == tag))
             .map(|section| section.name.clone())
             .unwrap_or_else(|| l10n::text("rooms_and_spaces"));
-        items.push(
-            Row(Modifier::new()
-                .fill_max_width()
-                .gap(Dp(8.0))
-                .align_items(AlignItems::CENTER)
-                .padding(Dp(16.0)))
-            .child((
-                Text(title)
-                    .color(theme().primary)
-                    .size(theme().typography.title_small)
-                    .font_weight(FontWeight::MEDIUM),
-                Text(format!("({})", list.len()))
-                    .size(theme().typography.label_small)
-                    .color(theme().on_surface_variant),
-            )),
-        );
+        let section_count = list.len();
+        items.push(crate::components::core::section_header(
+            title,
+            Some(section_count),
+            None,
+        ));
+        let mut subspaces: Vec<sages_core::SpaceChildInfo> = Vec::new();
+        let mut rooms_only: Vec<sages_core::SpaceChildInfo> = Vec::new();
         for child in list {
+            if child.is_space {
+                subspaces.push(child);
+            } else {
+                rooms_only.push(child);
+            }
+        }
+        let show_rooms_header = !subspaces.is_empty() && !rooms_only.is_empty();
+        let rooms_count = rooms_only.len();
+        let room_start = subspaces.len();
+        let mut all_children = subspaces;
+        all_children.extend(rooms_only);
+        for (child_index, child) in all_children.into_iter().enumerate() {
+            if show_rooms_header && child_index == room_start {
+                items.push(crate::components::core::section_header(
+                    l10n::text("rooms"),
+                    Some(rooms_count),
+                    None,
+                ));
+            }
             let child_id = child.room_id;
             let child_name = child
                 .name
@@ -379,54 +440,140 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             let more = icon_button(Symbols::more_vert, move || {
                 move_room.set(move_target.clone());
                 move_state.show();
-            });
+            })
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("move_to_section")));
             let trailing = Row(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(child.member_count.to_string())
                     .size(theme().typography.label_medium)
                     .color(theme().on_surface_variant),
                 more,
             ));
-            items.push(ListItem(
-                child_name.clone(),
-                topic,
-                None,
-                Some(pic),
-                Some(trailing),
-                Some(Rc::new(move || {
-                    if child_id == current {
-                        return;
-                    }
-                    if !matches!(
-                        child.membership,
-                        Some(sages_core::RoomListMembership::Joined)
-                    ) {
-                        nav.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
-                            child_id.clone(),
-                        )));
-                    } else if is_space {
-                        nav.push_route(Route::SpaceDetail {
-                            space_id: child_id.clone(),
-                            name: child_name.clone(),
-                        });
+            let row_topic = topic;
+            let mut text_lines: Vec<View> = vec![
+                Text(child_name.clone())
+                    .size(theme().typography.body_large)
+                    .color(theme().on_surface)
+                    .font_weight(if has_unread {
+                        FontWeight::BOLD
                     } else {
-                        nav.open_room(&child_id, None);
-                    }
-                })),
-                None,
-                ListItemConfig::default(),
-            ));
+                        FontWeight::NORMAL
+                    })
+                    .max_lines(1)
+                    .overflow_ellipsize(),
+            ];
+            if let Some(topic_text) = &row_topic {
+                text_lines.push(
+                    Text(topic_text.clone())
+                        .size(theme().typography.body_medium)
+                        .color(theme().on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                );
+            }
+            let (row_min_h, row_v_pad) = if row_topic.is_some() {
+                (Dp(72.0), Dp(8.0))
+            } else {
+                (Dp(56.0), Dp(8.0))
+            };
+            items.push(
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .min_height(row_min_h)
+                    .padding_values(PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(16.0),
+                        top: row_v_pad,
+                        bottom: row_v_pad,
+                    })
+                    .align_items(AlignItems::CENTER)
+                    .indication(repose_material::ripple::ripple(
+                        repose_material::ripple::RippleConfig::default(),
+                    ))
+                    .clickable()
+                    .on_click({
+                        let nav = nav.clone();
+                        let current = current.clone();
+                        move || {
+                            if child_id == current {
+                                return;
+                            }
+                            if !matches!(
+                                child.membership,
+                                Some(sages_core::RoomListMembership::Joined)
+                            ) {
+                                nav.push_route(Route::JoinRoom(
+                                    crate::matrix_links::RoomLink::room(child_id.clone()),
+                                ));
+                            } else if is_space {
+                                nav.push_route(Route::SpaceDetail {
+                                    space_id: child_id.clone(),
+                                    name: child_name.clone(),
+                                });
+                            } else {
+                                nav.open_room(&child_id, None);
+                            }
+                        }
+                    }))
+                .child((
+                    Box(Modifier::new().padding_values(PaddingValues {
+                        right: Dp(12.0),
+                        ..Default::default()
+                    }))
+                    .child(pic.clone()),
+                    Column(
+                        Modifier::new()
+                            .weight(1.0)
+                            .justify_content(JustifyContent::CENTER),
+                    )
+                    .with_children(text_lines),
+                    Box(Modifier::new().padding_values(PaddingValues {
+                        left: Dp(12.0),
+                        ..Default::default()
+                    }))
+                    .child(trailing),
+                )),
+            );
         }
     }
     if let Some(next) = store.space_hierarchy_next.get() {
         let store = store.clone();
         let space = space_id.clone();
-        items.push(button(
-            l10n::text("load_more_rooms"),
-            !is_loading,
-            move || {
-                store.load_space_hierarchy(&space, Some(next.clone()));
-            },
-        ));
+        items.push(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding(Dp(16.0))
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(OutlinedButton(
+                Modifier::new(),
+                move || {
+                    store.load_space_hierarchy(&space, Some(next.clone()));
+                },
+                ButtonConfig {
+                    enabled: !is_loading,
+                    ..Default::default()
+                },
+                move || {
+                    let mut content: Vec<View> = Vec::new();
+                    if is_loading {
+                        content.push(LoadingIndicator(
+                            None,
+                            LoadingIndicatorConfig {
+                                modifier: Modifier::new().size(Dp(16.0), Dp(16.0)),
+                                ..Default::default()
+                            },
+                        ));
+                        content.push(Space(Modifier::new().width(Dp(8.0))));
+                    }
+                    content.push(Text(l10n::text(if is_loading {
+                        "loading"
+                    } else {
+                        "load_more"
+                    })));
+                    Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(content)
+                },
+            )),
+        );
     }
     let add_open = add_sheet.clone();
     let add = ExtendedFAB(
@@ -452,34 +599,81 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         let create = create_room_sheet_state.clone();
         let add_dialog = add_state.clone();
         let invite = invite_state.clone();
+        let dismiss = add_sheet.clone();
         ModalBottomSheet(
-            add_sheet,
+            add_sheet.clone(),
             Modifier::new(),
-            Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child((
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        left: theme::spacing::LG,
+                        right: theme::spacing::LG,
+                        ..Default::default()
+                    })
+                    .gap(theme::spacing::XS),
+            )
+            .child((
                 Text(l10n::text("actions"))
                     .size(theme().typography.title_large)
-                    .font_weight(FontWeight::SEMI_BOLD),
+                    .modifier(Modifier::new().padding_values(PaddingValues {
+                        top: theme::spacing::SM,
+                        bottom: theme::spacing::SM,
+                        ..Default::default()
+                    })),
                 add_action_item(
                     Symbols::add_comment,
                     "new_room_in_this_space",
-                    "create_a_room_inside_this_space",
+                    if can_manage_children {
+                        Some(l10n::text("create_a_room_inside_this_space"))
+                    } else {
+                        space_child_reason.clone()
+                    },
+                    can_manage_children,
                     {
                         let create = create.clone();
-                        move || create.show()
+                        let dismiss = dismiss.clone();
+                        move || {
+                            dismiss.dismiss();
+                            create.show()
+                        }
                     },
                 ),
                 add_action_item(
                     Symbols::add,
                     "add_rooms",
-                    "add_existing_rooms_to_this_space",
-                    move || add_dialog.show(),
+                    if can_manage_children {
+                        Some(l10n::text("add_existing_rooms_to_this_space"))
+                    } else {
+                        space_child_reason.clone()
+                    },
+                    can_manage_children,
+                    {
+                        let dismiss = dismiss.clone();
+                        move || {
+                            dismiss.dismiss();
+                            add_dialog.show()
+                        }
+                    },
                 ),
                 add_action_item(
                     Symbols::person_add,
                     "invite_users",
-                    "invite_users_to_this_space",
-                    move || invite.show(),
+                    if can_invite {
+                        Some(l10n::text("invite_users_to_this_space"))
+                    } else {
+                        invite_reason.clone()
+                    },
+                    can_invite,
+                    {
+                        let dismiss = dismiss.clone();
+                        move || {
+                            dismiss.dismiss();
+                            invite.show()
+                        }
+                    },
                 ),
+                Space(Modifier::new().height(theme::spacing::XXL)),
             )),
             Default::default(),
         )
@@ -488,7 +682,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         move |padding| screen_content(padding, false, body.clone()),
         ScaffoldConfig {
             top_bar: Some(bar),
-            floating_action_button: Some(add),
+            floating_action_button: (can_manage_children || can_invite).then_some(add),
             container_color: theme().surface_container,
             content_color: theme().on_surface,
             ..Default::default()
@@ -645,9 +839,17 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 dialog.show();
             }));
         }
+        let section_count = groups
+            .iter()
+            .find(|(tag, _)| tag.as_ref() == Some(&entry.tag))
+            .map(|(_, list)| list.len())
+            .unwrap_or(0);
         options.push(ListItem(
             entry.name.clone(),
-            None,
+            Some(l10n::text_with(
+                "rooms_in_count_n",
+                &[&section_count.to_string()],
+            )),
             None,
             None,
             Some(Row(Modifier::new()).with_children(actions)),
@@ -658,11 +860,25 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     }
     let sheet_title = Text(l10n::text("sections"))
         .size(theme().typography.title_large)
-        .font_weight(FontWeight::SEMI_BOLD);
+        .modifier(Modifier::new().padding_values(PaddingValues {
+            top: theme::spacing::SM,
+            bottom: theme::spacing::SM,
+            ..Default::default()
+        }));
     let sheet = ModalBottomSheet(
         sections_sheet,
         Modifier::new(),
-        Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child((
+        Column(
+            Modifier::new()
+                .fill_max_width()
+                .padding_values(PaddingValues {
+                    left: theme::spacing::LG,
+                    right: theme::spacing::LG,
+                    ..Default::default()
+                })
+                .gap(theme::spacing::XS),
+        )
+        .child((
             sheet_title,
             ScrollArea(
                 Modifier::new().fill_max_width().max_height(Dp(320.0)),
@@ -671,6 +887,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 )),
                 rows(options),
             ),
+            Space(Modifier::new().height(theme::spacing::XXL)),
         )),
         Default::default(),
     );
@@ -919,19 +1136,38 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
 fn add_action_item(
     icon: repose_material::Symbol,
     title: &str,
-    description: &str,
+    description: Option<String>,
+    enabled: bool,
     click: impl Fn() + 'static,
 ) -> View {
+    let th = theme();
+    let tile = Surface(
+        SurfaceConfig {
+            modifier: Modifier::new().size(Dp(40.0), Dp(40.0)),
+            shape_radius: th.shapes.small,
+            color: th.secondary_container,
+            ..Default::default()
+        },
+        move || {
+            Center(Modifier::new().fill_max_size())
+                .child(Icon(icon).size(Sp(24.0)).color(th.on_secondary_container))
+        },
+    );
     ListItem(
         l10n::text(title),
-        Some(l10n::text(description)),
+        description,
         None,
-        Some(Icon(icon).size(Sp(24.0)).color(theme().primary)),
+        Some(tile),
         None,
         Some(Rc::new(click)),
         None,
-        ListItemConfig::default(),
+        ListItemConfig {
+            enabled,
+            supporting_font_size: Some(th.typography.body_small),
+            ..Default::default()
+        },
     )
+    .modifier(Modifier::new().alpha(if enabled { 1.0 } else { 0.5 }))
 }
 
 fn reload_sections(request: &Request<Vec<SpaceSection>>, store: &Store) {
