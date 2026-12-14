@@ -927,25 +927,27 @@ pub fn attachment_sheet(
         &["mp4", "webm", "mov", "mkv"],
         false,
     ));
-    attachment_actions.push(picker_option(
-        Symbols::photo_camera,
-        "picker_camera",
-        "picker_camera_sub",
-        {
-            let (store, sheet) = (store.clone(), attach_state.clone());
-            move || {
-                sheet.dismiss();
-                let store = store.clone();
-                crate::platform::capture_photo(move |paths| {
-                    for path in paths {
-                        if let Some(attachment) = attachment_from_path(&path) {
-                            store.add_attachment(attachment);
+    if cfg!(target_os = "android") {
+        attachment_actions.push(picker_option(
+            Symbols::photo_camera,
+            "picker_camera",
+            "picker_camera_sub",
+            {
+                let (store, sheet) = (store.clone(), attach_state.clone());
+                move || {
+                    sheet.dismiss();
+                    let store = store.clone();
+                    crate::platform::capture_photo(move |paths| {
+                        for path in paths {
+                            if let Some(attachment) = attachment_from_path(&path) {
+                                store.add_attachment(attachment);
+                            }
                         }
-                    }
-                });
-            }
-        },
-    ));
+                    });
+                }
+            },
+        ));
+    }
     attachment_actions.push(attachment_option(
         Symbols::description,
         "picker_file",
