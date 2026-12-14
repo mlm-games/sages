@@ -277,25 +277,25 @@ pub fn sticker_picker(
         )
         .with_children(pack_views),
     );
-    let mut content_children = vec![Row(Modifier::new()
-        .fill_max_width()
-        .align_items(AlignItems::CENTER)
-        .justify_content(JustifyContent::SPACE_BETWEEN))
-    .with_children(actions)];
+    let mut content_children = vec![
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .justify_content(JustifyContent::SPACE_BETWEEN))
+        .with_children(actions),
+    ];
     if !in_discovery && has_any_image {
         let query_field = query.clone();
-        content_children.push(
-            OutlinedTextField(
-                Modifier::new().fill_max_width().margin_horizontal(Dp(16.0)),
-                query.get(),
-                move |value| query_field.set(value),
-                OutlinedTextFieldConfig {
-                    placeholder: Some(l10n::text("picker_search_images")),
-                    shape_radius: Some(Dp(16.0)),
-                    ..Default::default()
-                },
-            ),
-        );
+        content_children.push(OutlinedTextField(
+            Modifier::new().fill_max_width().margin_horizontal(Dp(16.0)),
+            query.get(),
+            move |value| query_field.set(value),
+            OutlinedTextFieldConfig {
+                placeholder: Some(l10n::text("picker_search_images")),
+                shape_radius: Some(Dp(16.0)),
+                ..Default::default()
+            },
+        ));
     }
     content_children.push(packs);
     let content = Column(Modifier::new().fill_max_width()).with_children(content_children);
