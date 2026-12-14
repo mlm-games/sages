@@ -321,6 +321,7 @@ fn devices_tab(
     }
 
     let recovery_key = remember_with_key("security:recovery-key", Request::<String>::new);
+    let recovery_changing = remember_with_key("security:recovery-changing", || signal(false));
     let encrypted_rooms = remember_with_key("security:encrypted-rooms", Request::<bool>::new);
     let recovery_warning = remember_with_key("security:recovery-warning", DialogState::new);
     if let Some(result) = encrypted_rooms.take() {
@@ -334,7 +335,6 @@ fn devices_tab(
     }
     let recovery_key_text =
         remember_with_key("security:recovery-key-text", || signal(String::new()));
-    let recovery_changing = remember_with_key("security:recovery-changing", || signal(false));
     let recovery_copied = remember_with_key("security:recovery-copied", || signal(false));
     if let Some(result) = recovery_key.take() {
         match result {
