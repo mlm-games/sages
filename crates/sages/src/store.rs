@@ -4844,6 +4844,14 @@ async fn background(
                                                 let _ = tx2.send(Event::QrSyncingSecrets);
                                             }
                                             QrLoginEvent::Done => {
+                                                if core2.sdk.user_id().is_none() {
+                                                    let _ = tx2.send(Event::QrFailed(
+                                                        crate::l10n::text(
+                                                            "qr_login_failed_no_user_id",
+                                                        ),
+                                                    ));
+                                                    continue;
+                                                }
                                                 let (core, guard) = finish_login_account(
                                                     &base2,
                                                     &account_id2,
@@ -4886,6 +4894,14 @@ async fn background(
                                                         let _ = tx2.send(Event::QrSyncingSecrets);
                                                     }
                                                     QrLoginEvent::Done => {
+                                                        if core2.sdk.user_id().is_none() {
+                                                            let _ = tx2.send(Event::QrFailed(
+                                                                crate::l10n::text(
+                                                                    "qr_login_failed_no_user_id",
+                                                                ),
+                                                            ));
+                                                            continue;
+                                                        }
                                                         let (core, guard) = finish_login_account(
                                                             &base2,
                                                             &account_id2,

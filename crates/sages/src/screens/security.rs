@@ -669,7 +669,11 @@ fn devices_tab(
                 devices_failed.set(false);
                 load.start(s, |c| async move { c.devices().await });
             }
-            Err(e) => crate::app::show_snackbar(e),
+            Err(e) => crate::app::show_snackbar(if e.trim().is_empty() {
+                l10n::text("device_rename_failed")
+            } else {
+                l10n::text_with("failed_to_rename_device", &[&e])
+            }),
         }
     }
 

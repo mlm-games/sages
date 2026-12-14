@@ -275,7 +275,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 clear_splash_gate();
                 clear_login_flow(&store);
                 store.reload_accounts();
-                store.status.set(Some(msg));
+                store.status.set(Some(if msg.trim().is_empty() {
+                    crate::l10n::text("login_failed")
+                } else {
+                    msg
+                }));
             }
             Event::BrowserLoginFailed { attempt, message } => {
                 if store.is_current_browser_login(attempt) {
@@ -594,7 +598,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::QrFailed(msg) => {
                 clear_login_flow(&store);
-                store.status.set(Some(msg));
+                store.status.set(Some(if msg.trim().is_empty() {
+                    crate::l10n::text("qr_login_failed")
+                } else {
+                    msg
+                }));
             }
             Event::SyncStateChanged(state) => {
                 let banner = connection_banner(&state);

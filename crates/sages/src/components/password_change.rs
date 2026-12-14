@@ -61,7 +61,7 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             other => error.set(Some(l10n::text(match other {
                 Ok(PasswordChange::WrongPassword) => "password_is_incorrect",
                 Ok(PasswordChange::Unsupported) => "password_change_not_supported",
-                Ok(PasswordChange::Rejected) => "password_rejected",
+                Ok(PasswordChange::Rejected) => "password_rejected_by_server",
                 _ => "password_change_failed",
             }))),
         }
