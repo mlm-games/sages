@@ -1042,12 +1042,13 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         let dialog = invite_state.clone();
         let save = invite_save.clone();
         let save_label = invite_save.clone();
+        let (success, error) = (action_success.clone(), action_error.clone());
         Button(
             Modifier::new(),
             move || {
                 let (sid, user) = (sid.clone(), user.clone());
-                action_success.set(Some(("invitation_sent", String::new())));
-                action_error.set(Some("failed_to_invite_user"));
+                success.set(Some(("invitation_sent", String::new())));
+                error.set(Some("failed_to_invite_user"));
                 save.start(&st, move |core| async move {
                     core.invite_user(sid, user).await?;
                     Ok(true)
