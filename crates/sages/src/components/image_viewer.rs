@@ -207,9 +207,11 @@ fn top_chrome(event: &MessageEvent, store: Rc<Store>) -> View {
     let name = event
         .sender_display_name
         .clone()
-        .filter(|name| !name.is_empty())
         .unwrap_or_else(|| event.sender.clone());
-    let time = crate::components::format::format_pinned_timestamp(event.timestamp_ms, true);
+    let time = crate::components::format::format_pinned_timestamp(
+        event.timestamp_ms,
+        store.settings.get().use_24_hour_time,
+    );
     let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
     let mut actions: Vec<View> = Vec::new();
     let media = event
@@ -224,22 +226,28 @@ fn top_chrome(event: &MessageEvent, store: Rc<Store>) -> View {
         let share_store = store.clone();
         let share = attachment.clone();
         let share_mime = mime.clone();
-        actions.push(icon_button(Symbols::share, move || {
-            let _ = share_store.commands.send(Command::DownloadAttachment {
-                key: share.mxc_uri.clone(),
-                attachment: share.clone(),
-                destination: crate::store::AttachmentDownload::Share(share_mime.clone()),
-            });
-        }));
+        actions.push(
+            icon_button(Symbols::share, move || {
+                let _ = share_store.commands.send(Command::DownloadAttachment {
+                    key: share.mxc_uri.clone(),
+                    attachment: share.clone(),
+                    destination: crate::store::AttachmentDownload::Share(share_mime.clone()),
+                });
+            })
+            .semantics(Semantics::new(Role::Button).with_label(crate::l10n::text("share"))),
+        );
         let open_store = store.clone();
         let open = attachment.clone();
-        actions.push(icon_button(Symbols::open_in_new, move || {
-            let _ = open_store.commands.send(Command::DownloadAttachment {
-                key: open.mxc_uri.clone(),
-                attachment: open.clone(),
-                destination: crate::store::AttachmentDownload::OpenFile(mime.clone()),
-            });
-        }));
+        actions.push(
+            icon_button(Symbols::open_in_new, move || {
+                let _ = open_store.commands.send(Command::DownloadAttachment {
+                    key: open.mxc_uri.clone(),
+                    attachment: open.clone(),
+                    destination: crate::store::AttachmentDownload::OpenFile(mime.clone()),
+                });
+            })
+            .semantics(Semantics::new(Role::Button).with_label(crate::l10n::text("open_in"))),
+        );
     }
     Box(Modifier::new().status_bars_padding()).child(
         Row(Modifier::new()
@@ -256,16 +264,19 @@ fn top_chrome(event: &MessageEvent, store: Rc<Store>) -> View {
             icon_button(Symbols::arrow_back, {
                 let store = store.clone();
                 move || store.viewer_event_id.set(None)
-            }),
+            })
+            .semantics(Semantics::new(Role::Button).with_label(crate::l10n::text("back"))),
             Column(Modifier::new().weight(1.0)).child((
                 Text(name)
                     .size(theme().typography.title_small)
                     .color(Color::WHITE)
-                    .single_line(),
+                    .max_lines(1)
+                    .overflow_ellipsize(),
                 Text(time)
                     .size(theme().typography.label_small)
                     .color(Color::WHITE.with_alpha_f32(0.75))
-                    .single_line(),
+                    .max_lines(1)
+                    .overflow_ellipsize(),
             )),
             Row(Modifier::new()).with_children(actions),
         )),
