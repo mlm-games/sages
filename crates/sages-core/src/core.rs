@@ -6423,7 +6423,11 @@ impl CoreClient {
             .await
             .ffi()?
             .events;
-        let me = self.sdk.user_id().map(|u| u.to_string()).unwrap_or_default();
+        let me = self
+            .sdk
+            .user_id()
+            .map(|u| u.to_string())
+            .unwrap_or_default();
         let mut slots: Vec<Option<SearchHit>> = vec![None; event_ids.len()];
         let mut pending: Vec<(usize, OwnedEventId)> = Vec::new();
         for (index, (_score, eid)) in event_ids.iter().enumerate() {
