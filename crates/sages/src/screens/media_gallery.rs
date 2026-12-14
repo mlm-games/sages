@@ -1,3 +1,4 @@
+use repose_core::TextAlign;
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::*;
@@ -14,6 +15,7 @@ use crate::{
     l10n,
     store::{Command, Store},
     symbols::Symbols,
+    theme,
 };
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -28,11 +30,116 @@ fn media_kind(e: &MessageEvent) -> Option<AttachmentKind> {
     e.attachment.as_ref().map(|a| a.kind)
 }
 
-fn thumb(store: &Store, event: &MessageEvent) -> Option<repose_core::ImageHandle> {
+fn thumb(store: &Store, event: &MessageEvent, blocked: bool) -> Option<repose_core::ImageHandle> {
+    if blocked {
+        return None;
+    }
     event
         .attachment
         .as_ref()
         .and_then(|attachment| store.attachment_image(attachment, 320, true))
+}
+
+fn sender_localpart(sender: &str) -> String {
+    sender
+        .trim()
+        .strip_prefix('@')
+        .unwrap_or(sender.trim())
+        .split(':')
+        .next()
+        .unwrap_or(sender.trim())
+        .to_string()
+}
+
+fn clean_url(raw: &str) -> &str {
+    let mut url = raw;
+    loop {
+        match url.chars().last() {
+            Some(c) if matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '\'') => {
+                url = &url[..url.len() - 1];
+            }
+            Some(')') if url.matches(')').count() > url.matches('(').count() => {
+                url = &url[..url.len() - 1];
+            }
+            Some(']') if url.matches(']').count() > url.matches('[').count() => {
+                url = &url[..url.len() - 1];
+            }
+            _ => break,
+        }
+    }
+    url
+}
+
+fn find_urls(body: &str) -> Vec<String> {
+    let mut urls = Vec::new();
+    let mut index = 0;
+    while index < body.len() {
+        let rest = &body[index..];
+        let start = if rest.starts_with("https://") || rest.starts_with("http://") {
+            Some(index)
+        } else {
+            None
+        };
+        if let Some(start) = start {
+            let mut end = start;
+            while end < body.len() {
+                let c = body[end..].chars().next().unwrap();
+                if c.is_whitespace()
+                    || matches!(
+                        c,
+                        '<' | '>' | '"' | '\'' | '{' | '}' | '|' | '\\' | '^' | '`' | '[' | ']'
+                    )
+                {
+                    break;
+                }
+                end += c.len_utf8();
+            }
+            let cleaned = clean_url(&body[start..end]);
+            if cleaned.len() > "https://".len() {
+                urls.push(cleaned.to_string());
+            }
+            index = end.max(start + 1);
+        } else {
+            index += rest.chars().next().unwrap().len_utf8();
+        }
+    }
+    urls
+}
+
+struct ExtractedLink {
+    url: String,
+    sender: String,
+}
+
+fn extract_links(events: &[MessageEvent]) -> Vec<ExtractedLink> {
+    let mut out: Vec<ExtractedLink> = Vec::new();
+    for event in events.iter().rev() {
+        if event.attachment.is_some() {
+            continue;
+        }
+        for url in find_urls(&event.body) {
+            if !out.iter().any(|link| link.url == url) {
+                out.push(ExtractedLink {
+                    url,
+                    sender: event.sender.clone(),
+                });
+            }
+        }
+    }
+    out
+}
+
+fn empty_tab(icon: repose_material::Symbol, text: String) -> View {
+    Center(Modifier::new().fill_max_size()).child(
+        Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+            Icon(icon).size(Sp(48.0)).color(theme().on_surface_variant),
+            Space(Modifier::new().height(Dp(12.0))),
+            Text(text)
+                .size(theme().typography.body_medium)
+                .color(theme().on_surface_variant)
+                .text_align(TextAlign::Center),
+        )),
+    )
 }
 
 /// The grid a tab renders: adaptive square tiles for media, rows for files.
@@ -49,42 +156,38 @@ fn month_label(timestamp_ms: u64) -> String {
 }
 
 fn gallery_grid_items(events: Vec<MessageEvent>) -> Vec<GridBody> {
-    use std::collections::BTreeMap;
-
-    let mut images: BTreeMap<String, Vec<MessageEvent>> = BTreeMap::new();
-    let mut videos: BTreeMap<String, Vec<MessageEvent>> = BTreeMap::new();
-    for event in events {
+    let mut sorted = events;
+    sorted.sort_by_key(|event| std::cmp::Reverse(event.timestamp_ms));
+    let mut groups: Vec<(String, AttachmentKind, Vec<MessageEvent>)> = Vec::new();
+    for event in sorted {
         let Some(kind) = media_kind(&event) else {
             continue;
         };
+        let kind = match kind {
+            AttachmentKind::Image => AttachmentKind::Image,
+            AttachmentKind::Video | AttachmentKind::Audio => AttachmentKind::Video,
+            _ => continue,
+        };
         let month = month_label(event.timestamp_ms);
-        match kind {
-            AttachmentKind::Image => images.entry(month).or_default().push(event),
-            AttachmentKind::Video | AttachmentKind::Audio => {
-                videos.entry(month).or_default().push(event)
-            }
-            _ => {}
+        if let Some((_, _, list)) = groups
+            .iter_mut()
+            .find(|(label, k, _)| *label == month && *k == kind)
+        {
+            list.push(event);
+        } else {
+            groups.push((month, kind, vec![event]));
         }
     }
-    let mut items = Vec::new();
-    for (_, events) in images {
-        let mut events = events;
-        events.sort_by_key(|event| std::cmp::Reverse(event.timestamp_ms));
-        items.push(GridBody::MonthTiles(events, AttachmentKind::Image));
-    }
-    for (_, events) in videos {
-        let mut events = events;
-        events.sort_by_key(|event| std::cmp::Reverse(event.timestamp_ms));
-        items.push(GridBody::MonthTiles(events, AttachmentKind::Video));
-    }
-    items
+    groups
+        .into_iter()
+        .map(|(_, events, kind)| GridBody::MonthTiles(events, kind))
+        .collect()
 }
 
 fn media_tile_size(width: Dp, min: Dp) -> Dp {
-    let gutter = Dp(2.0).0.max(0.0);
-    let usable = (width.0 - gutter * 4.0).max(min.0);
-    let tile = ((usable / 3.0).floor()).clamp(min.0, width.0);
-    Dp(tile)
+    let spacing = 2.0;
+    let cols = ((width.0 + spacing) / (min.0 + spacing)).floor().max(1.0);
+    Dp(((width.0 - spacing * (cols - 1.0)) / cols).max(0.0))
 }
 
 fn month_tiles(
@@ -92,10 +195,12 @@ fn month_tiles(
     selected: &Rc<Signal<Vec<String>>>,
     events: Vec<MessageEvent>,
     kind: Option<AttachmentKind>,
-    width: Dp,
+    tile: Dp,
+    blocked: bool,
 ) -> View {
-    let tile = media_tile_size(width, Dp(110.0));
-    let shape = Dp(8.0);
+    let th = theme();
+    let shape = Dp(4.0);
+    let selection_mode = !selected.get().is_empty();
     let mut children = Vec::new();
     for event in events {
         let is_sel = selected.get().contains(&event.item_id);
@@ -103,15 +208,25 @@ fn month_tiles(
         let viewer_store = store.clone();
         let id = event.item_id.clone();
         let is_image = kind.is_some_and(|k| k == AttachmentKind::Image);
-        let handle = thumb(store, &event);
+        let handle = thumb(store, &event, blocked);
         let image = match handle {
             Some(h) => {
                 Image(Modifier::new().fill_max_size(), h).image_fit(repose_core::ImageFit::Cover)
             }
             None => Box(Modifier::new()
                 .fill_max_size()
-                .background(theme().surface_container))
-            .child(Icon(Symbols::image).size(Sp(24.0))),
+                .background(th.surface_container_low)
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER))
+            .child(
+                Icon(if kind == Some(AttachmentKind::Video) {
+                    Symbols::video_file
+                } else {
+                    Symbols::image
+                })
+                .size(Sp(32.0))
+                .color(th.on_surface_variant),
+            ),
         };
         let mut cell = Vec::new();
         if kind == Some(AttachmentKind::Video) {
@@ -124,19 +239,18 @@ fn month_tiles(
                 .child(
                     Center(
                         Modifier::new()
-                            .size(Dp(20.0), Dp(20.0))
-                            .clip_rounded(Dp(10.0))
-                            .background(theme().on_surface.with_alpha_f32(0.6)),
+                            .size(Dp(32.0), Dp(32.0))
+                            .clip_rounded(Dp(16.0))
+                            .background(th.on_surface.with_alpha_f32(0.6)),
                     )
                     .child(
                         Icon(Symbols::play_arrow_filled)
-                            .size(Sp(12.0))
-                            .color(theme().surface),
+                            .size(Sp(20.0))
+                            .color(th.surface),
                     ),
                 ),
             );
             if let Some(duration) = event.attachment.as_ref().and_then(|a| a.duration_ms) {
-                let th = theme();
                 cell.push(
                     Box(Modifier::new()
                         .absolute()
@@ -146,7 +260,7 @@ fn month_tiles(
                         Box(Modifier::new()
                             .clip_rounded(Dp(4.0))
                             .background(th.on_surface.with_alpha_f32(0.7))
-                            .padding_values(repose_core::PaddingValues {
+                            .padding_values(PaddingValues {
                                 left: Dp(4.0),
                                 right: Dp(4.0),
                                 top: Dp(2.0),
@@ -161,23 +275,50 @@ fn month_tiles(
                 );
             }
         }
+        if selection_mode {
+            let badge_bg = if is_sel {
+                th.primary
+            } else {
+                th.surface_container_low
+            };
+            cell.push(Surface(
+                SurfaceConfig {
+                    modifier: Modifier::new()
+                        .absolute()
+                        .offset_right(Dp(6.0))
+                        .offset_top(Dp(6.0))
+                        .size(Dp(24.0), Dp(24.0)),
+                    shape_radius: Dp(12.0),
+                    color: badge_bg,
+                    shadow_elevation: Dp(2.0),
+                    ..Default::default()
+                },
+                move || {
+                    Center(Modifier::new().fill_max_size()).child(if is_sel {
+                        Icon(Symbols::check).size(Sp(16.0)).color(th.on_primary)
+                    } else {
+                        Box(Modifier::new())
+                    })
+                },
+            ));
+        }
         if is_sel {
             cell.push(Box(Modifier::new()
                 .fill_max_size()
-                .background(theme().primary.with_alpha_f32(0.28))
-                .border(Dp(2.0), theme().primary, shape)));
+                .background(th.primary_container)));
         }
+        let download_store = store.clone();
+        let attachment = event.attachment.clone();
+        let long_selected = selected.clone();
+        let long_id = id.clone();
         children.push(
             Box(Modifier::new()
                 .width(tile)
                 .height(tile)
                 .clip_rounded(shape)
-                .background(theme().surface_container_low)
+                .background(th.surface_container_low)
                 .on_click(move || {
-                    if is_image {
-                        selected2.set(Vec::new());
-                        viewer_store.viewer_event_id.set(Some(id.clone()));
-                    } else {
+                    if selection_mode {
                         let mut ids = selected2.get();
                         if ids.contains(&id) {
                             ids.retain(|x| x != &id)
@@ -185,12 +326,31 @@ fn month_tiles(
                             ids.push(id.clone())
                         }
                         selected2.set(ids);
+                    } else if is_image {
+                        selected2.set(Vec::new());
+                        viewer_store.viewer_event_id.set(Some(id.clone()));
+                    } else if let Some(att) = &attachment {
+                        let _ = download_store.commands.send(Command::DownloadAttachment {
+                            key: att.mxc_uri.clone(),
+                            attachment: att.clone(),
+                            destination: crate::store::AttachmentDownload::reveal(att),
+                        });
                     }
+                })
+                .on_long_click(move || {
+                    long_selected.set(vec![long_id.clone()]);
                 }))
             .child(ZStack(Modifier::new().fill_max_size()).child((image, cell))),
         );
     }
-    Row(Modifier::new().fill_max_width().gap(Dp(2.0))).with_children(children)
+    FlowRow(
+        Modifier::new()
+            .fill_max_width()
+            .gap(Dp(2.0))
+            .row_gap(Dp(2.0)),
+        Default::default(),
+    )
+    .with_children(children)
 }
 
 pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
@@ -203,6 +363,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
     let tab_values = [Tab::Images, Tab::Videos, Tab::Files, Tab::Links];
     let chosen = tab_values[current];
     let selection = selected.get();
+    let links = extract_links(&events);
     let counts = [
         events
             .iter()
@@ -216,14 +377,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             .iter()
             .filter(|e| media_kind(e) == Some(AttachmentKind::File))
             .count(),
-        events
-            .iter()
-            .filter(|e| {
-                !e.body.trim().is_empty()
-                    && e.attachment.is_none()
-                    && (e.body.contains("http://") || e.body.contains("https://"))
-            })
-            .count(),
+        links.len(),
     ];
     let tab_view = surface_tabs(
         current,
@@ -259,6 +413,12 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         })
         .collect();
     let shows_thumbnails = matches!(chosen, Tab::Images | Tab::Videos);
+    let previews_enabled =
+        remember_with_key(format!("gallery:previews-on:{room_id}"), || signal(false));
+    let previews_blocked = store.settings.get().media_previews
+        == crate::settings::MediaPreviewsMode::Off
+        && !previews_enabled.get();
+    let gallery_loading = store.media_gallery_loading.get();
     let grouped: Rc<Vec<(String, Vec<MessageEvent>, AttachmentKind)>> = Rc::new(
         gallery_grid_items(filtered.clone())
             .into_iter()
@@ -279,97 +439,312 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
     );
     let grid_store = store.clone();
     let grid_selected = selected.clone();
-    let body: View = if shows_thumbnails && grouped.is_empty() {
-        crate::components::core::empty_state(
-            Icon(Symbols::image).size(Sp(48.0)),
-            l10n::text("no_media_found"),
-            None,
-            None,
-        )
-    } else if shows_thumbnails {
-        let grid_room = room_id.clone();
-        BoxWithConstraints(Modifier::new().fill_max_size(), move |bounds| {
-            let grid = BoxWithConstraints(
-                Modifier::new().fill_max_width().max_width(bounds.max_width),
-                {
-                    let grouped = grouped.clone();
-                    let grid_store = grid_store.clone();
-                    let grid_selected = grid_selected.clone();
-                    let grid_room = grid_room.clone();
-                    move |row| {
-                        let tile = media_tile_size(row.max_width, Dp(110.0));
-                        let mut children = Vec::new();
-                        for (month, events, kind) in grouped.iter().cloned() {
-                            children.push(
-                                Box(Modifier::new()
-                                    .fill_max_width()
-                                    .padding_values(crate::components::core::pad_v(Dp(8.0))))
-                                .child(
-                                    Text(month.clone())
-                                        .size(theme().typography.title_small)
-                                        .color(theme().on_surface_variant),
-                                ),
-                            );
-                            children.push(month_tiles(
-                                &grid_store,
-                                &grid_selected,
-                                events,
-                                Some(kind),
-                                tile,
+    let body: View = if shows_thumbnails {
+        if grouped.is_empty() {
+            if gallery_loading {
+                Center(Modifier::new().fill_max_size())
+                    .child(LoadingIndicator(None, Default::default()))
+            } else {
+                empty_tab(Symbols::image, l10n::text("no_media_found"))
+            }
+        } else {
+            let grid_room = room_id.clone();
+            BoxWithConstraints(Modifier::new().fill_max_size(), move |bounds| {
+                let grid = BoxWithConstraints(
+                    Modifier::new().fill_max_width().max_width(bounds.max_width),
+                    {
+                        let grouped = grouped.clone();
+                        let grid_store = grid_store.clone();
+                        let grid_selected = grid_selected.clone();
+                        let grid_room = grid_room.clone();
+                        move |row| {
+                            let tile =
+                                media_tile_size(Dp((row.max_width - 16.0).max(0.0)), Dp(110.0));
+                            let mut children = Vec::new();
+                            for (month, events, kind) in grouped.iter().cloned() {
+                                children.push(Surface(
+                                    SurfaceConfig {
+                                        color: theme().surface,
+                                        modifier: Modifier::new().fill_max_width().padding_values(
+                                            crate::components::core::pad_v(theme::spacing::SM),
+                                        ),
+                                        ..Default::default()
+                                    },
+                                    move || {
+                                        Text(month.clone())
+                                            .size(theme().typography.title_small)
+                                            .color(theme().on_surface_variant)
+                                            .modifier(Modifier::new().padding_values(
+                                                crate::components::core::pad_hv(
+                                                    theme::spacing::SM,
+                                                    theme::spacing::XS,
+                                                ),
+                                            ))
+                                    },
+                                ));
+                                children.push(month_tiles(
+                                    &grid_store,
+                                    &grid_selected,
+                                    events,
+                                    Some(kind),
+                                    tile,
+                                    previews_blocked,
+                                ));
+                            }
+                            scrolling(
+                                &format!("gallery:grid:{grid_room}"),
+                                Column(
+                                    Modifier::new()
+                                        .fill_max_width()
+                                        .padding(Dp(8.0))
+                                        .gap(Dp(2.0)),
+                                )
+                                .with_children(children),
+                            )
+                        }
+                    },
+                );
+                Box(Modifier::new().fill_max_size()).child(grid)
+            })
+        }
+    } else if chosen == Tab::Links {
+        if links.is_empty() {
+            if gallery_loading {
+                Center(Modifier::new().fill_max_size())
+                    .child(CircularProgressIndicator(None, Default::default()))
+            } else {
+                empty_tab(Symbols::link, l10n::text("no_links_found"))
+            }
+        } else {
+            let mut items = Vec::new();
+            for link in &links {
+                let url = link.url.clone();
+                items.push(ElevatedCard(
+                    CardConfig {
+                        modifier: Modifier::new().fill_max_width(),
+                        ..Default::default()
+                    },
+                    move || {
+                        let th = theme();
+                        Row(Modifier::new()
+                            .fill_max_width()
+                            .padding(Dp(12.0))
+                            .gap(Dp(12.0))
+                            .align_items(AlignItems::CENTER)
+                            .indication(repose_material::ripple::ripple(
+                                repose_material::ripple::RippleConfig::default(),
+                            ))
+                            .clickable()
+                            .on_click({
+                                let url = url.clone();
+                                move || {
+                                    let _ = crate::platform::open_url(&url);
+                                }
+                            }))
+                        .child((
+                            Surface(
+                                SurfaceConfig {
+                                    modifier: Modifier::new().size(Dp(44.0), Dp(44.0)),
+                                    shape_radius: th.shapes.small,
+                                    color: th.tertiary_container,
+                                    ..Default::default()
+                                },
+                                move || {
+                                    Center(Modifier::new().fill_max_size()).child(
+                                        Icon(Symbols::link)
+                                            .size(Sp(24.0))
+                                            .color(th.on_tertiary_container),
+                                    )
+                                },
+                            ),
+                            Column(Modifier::new().weight(1.0).min_width(Dp::ZERO)).child((
+                                Text(link.url.clone())
+                                    .size(th.typography.body_medium)
+                                    .color(th.primary)
+                                    .max_lines(2)
+                                    .overflow_ellipsize(),
+                                Text(sender_localpart(&link.sender))
+                                    .size(th.typography.body_small)
+                                    .color(th.on_surface_variant)
+                                    .max_lines(1)
+                                    .overflow_ellipsize(),
+                            )),
+                            Icon(Symbols::open_in_new)
+                                .size(Sp(18.0))
+                                .color(th.on_surface_variant),
+                        ))
+                    },
+                ));
+            }
+            scrolling(
+                "gallery:links",
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding(Dp(12.0))
+                        .gap(theme::spacing::SM),
+                )
+                .with_children(items),
+            )
+        }
+    } else {
+        if filtered.is_empty() {
+            if gallery_loading {
+                Center(Modifier::new().fill_max_size())
+                    .child(CircularWavyProgressIndicator(None, Default::default()))
+            } else {
+                empty_tab(Symbols::folder, l10n::text("no_files_found"))
+            }
+        } else {
+            let selection_mode = !selection.is_empty();
+            let mut items = Vec::new();
+            for e in filtered.iter().rev() {
+                let Some(att) = e.attachment.clone() else {
+                    continue;
+                };
+                let is_sel = selection.contains(&e.item_id);
+                let headline = if e.body.trim().is_empty() {
+                    l10n::text("file")
+                } else {
+                    e.body.clone()
+                };
+                let sender = sender_localpart(&e.sender);
+                let size_text = att.size_bytes.map(format::format_bytes);
+                let selected_list = selected.clone();
+                let id = e.item_id.clone();
+                let open_store = store.clone();
+                let long_selected = selected.clone();
+                let long_id = e.item_id.clone();
+                let row_att = att.clone();
+                let th = theme();
+                items.push(ElevatedCard(
+                    CardConfig {
+                        modifier: Modifier::new().fill_max_width(),
+                        shape_radius: th.shapes.medium,
+                        border: is_sel.then_some((Dp(2.0), th.primary)),
+                        ..Default::default()
+                    },
+                    move || {
+                        let th = theme();
+                        let mut row_children: Vec<View> = Vec::new();
+                        if selection_mode {
+                            let toggle = selected_list.clone();
+                            let toggle_id = id.clone();
+                            row_children.push(Checkbox(
+                                is_sel,
+                                move |_| {
+                                    let mut ids = toggle.get();
+                                    if ids.contains(&toggle_id) {
+                                        ids.retain(|x| x != &toggle_id)
+                                    } else {
+                                        ids.push(toggle_id.clone())
+                                    }
+                                    toggle.set(ids);
+                                },
+                                CheckboxConfig::default(),
                             ));
                         }
-                        scrolling(
-                            &format!("gallery:grid:{grid_room}"),
-                            Column(Modifier::new().fill_max_width().gap(Dp(2.0)))
-                                .with_children(children),
-                        )
-                    }
-                },
-            );
-            Box(Modifier::new().fill_max_size()).child(grid)
-        })
-    } else {
-        let mut items = Vec::new();
-        for e in &filtered {
-            let label = e
-                .attachment
-                .as_ref()
-                .and_then(|a| a.file_name.clone())
-                .filter(|n| !n.is_empty())
-                .unwrap_or_else(|| e.body.clone());
-            let selected_list = selected.clone();
-            let id = e.item_id.clone();
-            let selected_here = selection.contains(&id);
-            items.push(action_row(
-                label,
-                Some(format::format_pinned_timestamp(
-                    e.timestamp_ms,
-                    store.settings.get().use_24_hour_time,
-                )),
-                if selected_here {
-                    Symbols::check_circle
-                } else {
-                    Symbols::description
-                },
-                move || {
-                    let mut ids = selected_list.get();
-                    if ids.contains(&id) {
-                        ids.retain(|x| x != &id)
-                    } else {
-                        ids.push(id.clone())
-                    }
-                    selected_list.set(ids);
-                },
-            ));
+                        row_children.push(Surface(
+                            SurfaceConfig {
+                                modifier: Modifier::new().size(Dp(44.0), Dp(44.0)).flex_shrink(0.0),
+                                shape_radius: th.shapes.small,
+                                color: th.primary_container,
+                                ..Default::default()
+                            },
+                            move || {
+                                Center(Modifier::new().fill_max_size()).child(
+                                    Icon(Symbols::description)
+                                        .size(Sp(24.0))
+                                        .color(th.on_primary_container),
+                                )
+                            },
+                        ));
+                        let mut texts: Vec<View> = vec![
+                            Text(headline.clone())
+                                .size(th.typography.body_medium)
+                                .max_lines(1)
+                                .overflow_ellipsize(),
+                        ];
+                        let mut sub: Vec<View> = vec![
+                            Text(sender.clone())
+                                .size(th.typography.body_small)
+                                .color(th.on_surface_variant)
+                                .max_lines(1)
+                                .overflow_ellipsize(),
+                        ];
+                        if let Some(size) = &size_text {
+                            sub.push(
+                                Text(size.clone())
+                                    .size(th.typography.body_small)
+                                    .color(th.on_surface_variant),
+                            );
+                        }
+                        texts.push(
+                            Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER))
+                                .with_children(sub),
+                        );
+                        row_children.push(
+                            Column(Modifier::new().weight(1.0).min_width(Dp::ZERO))
+                                .with_children(texts),
+                        );
+                        if !selection_mode {
+                            row_children
+                                .push(Icon(Symbols::download).size(Sp(20.0)).color(th.primary));
+                        }
+                        Row(Modifier::new()
+                            .fill_max_width()
+                            .padding(Dp(12.0))
+                            .gap(Dp(12.0))
+                            .align_items(AlignItems::CENTER)
+                            .indication(repose_material::ripple::ripple(
+                                repose_material::ripple::RippleConfig::default(),
+                            ))
+                            .clickable()
+                            .on_click({
+                                let selected_list = selected_list.clone();
+                                let id = id.clone();
+                                let open_store = open_store.clone();
+                                let row_att = row_att.clone();
+                                move || {
+                                    if selection_mode {
+                                        let mut ids = selected_list.get();
+                                        if ids.contains(&id) {
+                                            ids.retain(|x| x != &id)
+                                        } else {
+                                            ids.push(id.clone())
+                                        }
+                                        selected_list.set(ids);
+                                    } else {
+                                        let _ =
+                                            open_store.commands.send(Command::DownloadAttachment {
+                                                key: row_att.mxc_uri.clone(),
+                                                attachment: row_att.clone(),
+                                                destination:
+                                                    crate::store::AttachmentDownload::reveal(
+                                                        &row_att,
+                                                    ),
+                                            });
+                                    }
+                                }
+                            })
+                            .on_long_click(move || {
+                                long_selected.set(vec![long_id.clone()]);
+                            }))
+                        .with_children(row_children)
+                    },
+                ));
+            }
+            scrolling(
+                "gallery:files",
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding(Dp(12.0))
+                        .gap(theme::spacing::SM),
+                )
+                .with_children(items),
+            )
         }
-        if items.is_empty() {
-            items.push(Text(l10n::text(if chosen == Tab::Links {
-                "no_links_found"
-            } else {
-                "no_files_found"
-            })));
-        }
-        scrolling("gallery:list", rows(items))
     };
     let action_button = |icon, label: String, click: Rc<dyn Fn()>| {
         TextButton(
@@ -531,10 +906,48 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
     ZStack(Modifier::new().fill_max_size()).with_children(vec![
         screen_page(
             bar,
-            Column(Modifier::new().fill_max_size()).child((
-                tab_view,
-                Box(Modifier::new().fill_max_width().weight(1.0)).child(body),
-            )),
+            Column(Modifier::new().fill_max_size()).with_children({
+                let mut parts = vec![tab_view];
+                if previews_blocked && shows_thumbnails && !gallery_loading {
+                    let enable = previews_enabled.clone();
+                    parts.push(Surface(
+                        SurfaceConfig {
+                            color: theme().secondary_container,
+                            content_color: theme().on_secondary_container,
+                            modifier: Modifier::new().fill_max_width(),
+                            ..Default::default()
+                        },
+                        move || {
+                            let th = theme();
+                            Row(Modifier::new()
+                                .fill_max_width()
+                                .padding_values(crate::components::core::pad_hv(
+                                    theme::spacing::MD,
+                                    theme::spacing::SM,
+                                ))
+                                .gap(theme::spacing::MD)
+                                .align_items(AlignItems::CENTER))
+                            .child((
+                                Icon(Symbols::visibility_off).size(Sp(24.0)),
+                                Column(Modifier::new().weight(1.0).min_width(Dp::ZERO)).child((
+                                    Text(l10n::text("media_previews_blocked"))
+                                        .size(th.typography.body_medium),
+                                    Text(l10n::text("media_previews_blocked_description"))
+                                        .size(th.typography.body_small),
+                                )),
+                                TextButton(
+                                    Modifier::new(),
+                                    move || enable.set(true),
+                                    Default::default(),
+                                    || Text(l10n::text("load_previews")),
+                                ),
+                            ))
+                        },
+                    ));
+                }
+                parts.push(Box(Modifier::new().fill_max_width().weight(1.0)).child(body));
+                parts
+            }),
             Some(action_bar),
         ),
         crate::components::image_viewer::image_viewer(store.clone(), filtered.clone()),
