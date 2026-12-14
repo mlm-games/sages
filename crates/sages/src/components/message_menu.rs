@@ -77,7 +77,13 @@ pub fn action_label_key(action: &str) -> String {
         "Edit" => "edit",
         "Copy" => "copy",
         "Forward" => "forward",
-        "Share" => "share",
+        "Share" => {
+            if cfg!(target_family = "wasm") {
+                "download"
+            } else {
+                "share"
+            }
+        }
         "Pin" => "pin",
         "Bookmark" => "bookmark",
         "MarkRead" => "mark_as_read_here",
