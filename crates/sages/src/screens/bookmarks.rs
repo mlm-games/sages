@@ -103,7 +103,9 @@ fn bookmark_row(store: Rc<Store>, bookmark: &Bookmark, use_24_hour: bool) -> Vie
         .clickable()
         .on_click(move || open.focus_room_event(&room, Some(event.clone()))))
     .child((
-        Icon(Symbols::bookmark).size(Sp(24.0)).color(th.primary),
+        Icon(Symbols::bookmark_filled)
+            .size(Sp(24.0))
+            .color(th.primary),
         Box(Modifier::new().width(Dp(12.0))),
         Column(
             Modifier::new()
@@ -122,6 +124,7 @@ fn bookmark_row(store: Rc<Store>, bookmark: &Bookmark, use_24_hour: bool) -> Vie
                 });
             },
             IconButtonConfig::default(),
-        ),
+        )
+        .semantics(Semantics::new(Role::Button).with_label(l10n::text("remove_bookmark"))),
     ))
 }
