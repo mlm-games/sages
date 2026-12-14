@@ -688,6 +688,19 @@ pub fn list_item_divider() -> View {
     })
 }
 
+pub fn user_message(error: &str, fallback_key: Option<&str>) -> String {
+    if error == "The invite was blocked" {
+        return crate::l10n::text("invite_blocked");
+    }
+    if error == "The homeserver reported that an account limit was exceeded" {
+        return crate::l10n::text("user_limit_exceeded");
+    }
+    if error.trim().is_empty() {
+        return fallback_key.map(crate::l10n::text).unwrap_or_default();
+    }
+    error.to_owned()
+}
+
 pub fn icon_button(symbol: repose_material::Symbol, on_click: impl Fn() + 'static) -> View {
     repose_material::material3::IconButton(
         Icon(symbol).size(Sp(24.0)),

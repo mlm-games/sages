@@ -106,6 +106,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         Request::<RoomDetails>::new,
     );
     let action = remember_with_key(format!("room-info:action:{room_id}"), Request::<bool>::new);
+    let action_success = remember_with_key(format!("room-info:action-success:{room_id}"), || {
+        signal(None::<&'static str>)
+    });
+    let action_error = remember_with_key(format!("room-info:action-error:{room_id}"), || {
+        signal(None::<&'static str>)
+    });
     let dm_verified = remember_with_key(
         format!("room-info:dm-verified:{room_id}"),
         Request::<bool>::new,
@@ -178,10 +184,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let invite_error = remember_with_key(format!("room-info:invite-error:{room_id}"), || {
         signal(None::<String>)
     });
-    let encryption_feedback =
-        remember_with_key(format!("room-info:encryption-feedback:{room_id}"), || {
-            signal(false)
-        });
     let panel = remember_with_key(format!("room-info:panel:{room_id}"), || {
         signal(None::<Panel>)
     });
@@ -232,9 +234,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 }
             }
             Ok(_) => {
-                if encryption_feedback.get() {
-                    encryption_feedback.set(false);
-                    show_snackbar(l10n::text("encryption_enabled"));
+                if let Some(key) = action_success.get() {
+                    action_success.set(None);
+                    show_snackbar(l10n::text(key));
                 }
                 if matches!(panel.get(), Some(Panel::Invite)) {
                     invite_error.set(None);
@@ -244,11 +246,13 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 load_details(&store, &details, room_id.clone(), can_invite);
             }
             Err(message) => {
-                encryption_feedback.set(false);
+                let shown = crate::components::core::user_message(&message, action_error.get());
+                action_success.set(None);
+                action_error.set(None);
                 if matches!(panel.get(), Some(Panel::Invite)) {
-                    invite_error.set(Some(message));
+                    invite_error.set(Some(shown));
                 } else {
-                    show_snackbar(message);
+                    show_snackbar(shown);
                 }
             }
         }
@@ -337,7 +341,15 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .background(theme().primary)
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER)
-                .on_click(move || pick_avatar(store.clone(), action.clone(), room.clone())))
+                .on_click(move || {
+                    pick_avatar(
+                        store.clone(),
+                        action.clone(),
+                        room.clone(),
+                        action_success.clone(),
+                        action_error.clone(),
+                    )
+                }))
             .child(
                 Icon(Symbols::photo_camera)
                     .size(Sp(15.0))
@@ -581,6 +593,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         if enabled {
             let value = field_state.get();
             let (room, action, store) = (room_id.clone(), action.clone(), store.clone());
+            let (success, error) = (action_success.clone(), action_error.clone());
             let save = value.trim().to_owned();
             let can_save = (!save.is_empty()
                 || !is_name
@@ -602,14 +615,30 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         Modifier::new().fill_max_width(),
                         move || {
                             let (room, value) = (room.clone(), save.clone());
-                            perform(&store, &action, move |core| async move {
-                                if is_name {
-                                    core.set_room_name(room, value).await?;
+                            perform_msg(
+                                &store,
+                                &action,
+                                &success,
+                                &error,
+                                Some(if is_name {
+                                    "room_name_updated"
                                 } else {
-                                    core.set_room_topic(room, value).await?;
-                                }
-                                Ok(false)
-                            });
+                                    "topic_updated"
+                                }),
+                                Some(if is_name {
+                                    "failed_to_update_name"
+                                } else {
+                                    "failed_to_update_topic"
+                                }),
+                                move |core| async move {
+                                    if is_name {
+                                        core.set_room_name(room, value).await?;
+                                    } else {
+                                        core.set_room_topic(room, value).await?;
+                                    }
+                                    Ok(false)
+                                },
+                            );
                         },
                         ButtonConfig {
                             enabled: can_save,
@@ -626,16 +655,25 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     }
     if can_edit_avatar && profile.avatar_url.is_some() {
         let (store, action, room) = (store.clone(), action.clone(), room_id.clone());
+        let (success, error) = (action_success.clone(), action_error.clone());
         items.push(group(vec![nav_row(
             "profile_remove_photo",
             None,
             Symbols::delete,
             move || {
                 let room = room.clone();
-                perform(&store, &action, move |core| async move {
-                    core.remove_room_avatar(room).await?;
-                    Ok(false)
-                });
+                perform_msg(
+                    &store,
+                    &action,
+                    &success,
+                    &error,
+                    Some("avatar_updated"),
+                    Some("failed_to_update_avatar"),
+                    move |core| async move {
+                        core.remove_room_avatar(room).await?;
+                        Ok(false)
+                    },
+                );
             },
         )]));
     }
@@ -798,15 +836,23 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Some({
                     let st = store.clone();
                     let act = action.clone();
-                    let feedback = encryption_feedback.clone();
+                    let success = action_success.clone();
+                    let error = action_error.clone();
                     let room_click = room_id.clone();
                     Rc::new(move || {
-                        feedback.set(true);
                         let room = room_click.clone();
-                        perform(&st, &act, move |core| async move {
-                            core.enable_room_encryption(room).await?;
-                            Ok(false)
-                        });
+                        perform_msg(
+                            &st,
+                            &act,
+                            &success,
+                            &error,
+                            Some("encryption_enabled"),
+                            Some("failed_to_enable_encryption"),
+                            move |core| async move {
+                                core.enable_room_encryption(room).await?;
+                                Ok(false)
+                            },
+                        );
                     })
                 }),
                 None,
@@ -834,6 +880,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let st = store.clone();
             let room = room_id.clone();
             let action_join = action.clone();
+            let (success, error) = (action_success.clone(), action_error.clone());
             let pending_join_rule = pending_join_rule.clone();
             let picked_spaces = picked_spaces.clone();
             let picker_state = join_rule_picker_state.clone();
@@ -855,13 +902,22 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         return;
                     }
                     let (st, room, action) = (st.clone(), room.clone(), action_join.clone());
-                    perform(&st, &action, move |core| {
-                        let (room, rule) = (room.clone(), rule.clone());
-                        Box::pin(async move {
-                            core.set_room_join_rule(room, rule, vec![]).await?;
-                            Ok(false)
-                        })
-                    });
+                    let (success, error) = (success.clone(), error.clone());
+                    perform_msg(
+                        &st,
+                        &action,
+                        &success,
+                        &error,
+                        Some("join_rule_updated"),
+                        Some("failed_to_update_join_rule"),
+                        move |core| {
+                            let (room, rule) = (room.clone(), rule.clone());
+                            Box::pin(async move {
+                                core.set_room_join_rule(room, rule, vec![]).await?;
+                                Ok(false)
+                            })
+                        },
+                    );
                 }),
             ));
 
@@ -889,6 +945,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let st = store.clone();
             let room = room_id.clone();
             let action_history = action.clone();
+            let (success, error) = (action_success.clone(), action_error.clone());
             security.push(dropdown_row(
                 "message_history",
                 Symbols::history,
@@ -897,13 +954,22 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Rc::new(move |index| {
                     let visibility = selected_visibilities[index].clone();
                     let (st, room, action) = (st.clone(), room.clone(), action_history.clone());
-                    perform(&st, &action, move |core| {
-                        let (room, visibility) = (room.clone(), visibility.clone());
-                        Box::pin(async move {
-                            core.set_room_history_visibility(room, visibility).await?;
-                            Ok(false)
-                        })
-                    });
+                    let (success, error) = (success.clone(), error.clone());
+                    perform_msg(
+                        &st,
+                        &action,
+                        &success,
+                        &error,
+                        Some("history_visibility_updated"),
+                        Some("failed_to_update_history_visibility"),
+                        move |core| {
+                            let (room, visibility) = (room.clone(), visibility.clone());
+                            Box::pin(async move {
+                                core.set_room_history_visibility(room, visibility).await?;
+                                Ok(false)
+                            })
+                        },
+                    );
                 }),
             ));
 
@@ -914,6 +980,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let st = store.clone();
             let room = room_id.clone();
             let action_directory = action.clone();
+            let (success, error) = (action_success.clone(), action_error.clone());
             security.push(ListItem(
                 l10n::text("listed_in_room_directory"),
                 None,
@@ -933,13 +1000,22 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         };
                         let (st, room, action) =
                             (st.clone(), room.clone(), action_directory.clone());
-                        perform(&st, &action, move |core| {
-                            let (room, visibility) = (room.clone(), visibility.clone());
-                            Box::pin(async move {
-                                core.set_room_directory_visibility(room, visibility).await?;
-                                Ok(false)
-                            })
-                        });
+                        let (success, error) = (success.clone(), error.clone());
+                        perform_msg(
+                            &st,
+                            &action,
+                            &success,
+                            &error,
+                            Some("visibility_updated"),
+                            Some("failed_to_update_visibility"),
+                            move |core| {
+                                let (room, visibility) = (room.clone(), visibility.clone());
+                                Box::pin(async move {
+                                    core.set_room_directory_visibility(room, visibility).await?;
+                                    Ok(false)
+                                })
+                            },
+                        );
                     },
                     SwitchConfig::default(),
                 )),
@@ -1118,25 +1194,52 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             crate::components::avatar::avatar_viewer_overlay(store.clone()),
         );
     };
-    let submit = |label: &str, enabled, task: Arc<dyn Fn(Arc<CoreClient>) -> Job + Send + Sync>| {
+    let submit = |label: &str,
+                  enabled,
+                  success_key,
+                  error_key,
+                  task: Arc<dyn Fn(Arc<CoreClient>) -> Job + Send + Sync>| {
         let (store, action, dialog) = (store.clone(), action.clone(), dialog.clone());
+        let (success, error) = (action_success.clone(), action_error.clone());
         button(l10n::text(label), enabled && !action.pending(), move || {
             let task = task.clone();
-            if perform(&store, &action, move |core| task(core)) {
+            if perform_msg(
+                &store,
+                &action,
+                &success,
+                &error,
+                success_key,
+                error_key,
+                move |core| task(core),
+            ) {
                 dialog.dismiss();
             }
         })
     };
     let submit_with_icon =
-        |label: &str, icon, enabled, task: Arc<dyn Fn(Arc<CoreClient>) -> Job + Send + Sync>| {
+        |label: &str,
+         icon,
+         enabled,
+         success_key,
+         error_key,
+         task: Arc<dyn Fn(Arc<CoreClient>) -> Job + Send + Sync>| {
             let (store, action, dialog) = (store.clone(), action.clone(), dialog.clone());
+            let (success, error) = (action_success.clone(), action_error.clone());
             super::layout::button_with_icon(
                 l10n::text(label),
                 icon,
                 enabled && !action.pending(),
                 move || {
                     let task = task.clone();
-                    if perform(&store, &action, move |core| task(core)) {
+                    if perform_msg(
+                        &store,
+                        &action,
+                        &success,
+                        &error,
+                        success_key,
+                        error_key,
+                        move |core| task(core),
+                    ) {
                         dialog.dismiss();
                     }
                 },
@@ -1235,6 +1338,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         "accept",
                         Symbols::check,
                         true,
+                        Some("knock_request_accepted"),
+                        Some("failed_to_accept_knock_request"),
                         Arc::new(move |core| {
                             let (room, user) = (room.clone(), user.clone());
                             Box::pin(async move {
@@ -1440,16 +1545,25 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 let st = store.clone();
                 let act = action.clone();
                 let act_content = action.clone();
+                let (success, error) = (action_success.clone(), action_error.clone());
                 let (room, user) = (room.clone(), user.clone());
                 let invite_enabled = can_invite && invite_valid && !action.pending();
                 Button(
                     Modifier::new(),
                     move || {
                         let (room, user) = (room.clone(), user.clone());
-                        perform(&st, &act, move |core| async move {
-                            core.invite_user(room, user).await?;
-                            Ok(false)
-                        });
+                        perform_msg(
+                            &st,
+                            &act,
+                            &success,
+                            &error,
+                            Some("invitation_sent"),
+                            Some("failed_to_send_invitation"),
+                            move |core| async move {
+                                core.invite_user(room, user).await?;
+                                Ok(false)
+                            },
+                        );
                     },
                     ButtonConfig {
                         enabled: invite_enabled,
@@ -1585,16 +1699,25 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 let st = store.clone();
                 let act_click = action.clone();
                 let act_content = action.clone();
+                let (success, error) = (action_success.clone(), action_error.clone());
                 let dlg = dialog.clone();
                 let th = theme();
                 Button(
                     Modifier::new(),
                     move || {
                         let room = leave_room.clone();
-                        if perform(&st, &act_click, move |core| async move {
-                            core.leave_room(room).await?;
-                            Ok(true)
-                        }) {
+                        if perform_msg(
+                            &st,
+                            &act_click,
+                            &success,
+                            &error,
+                            None,
+                            Some("failed_to_leave_room"),
+                            move |core| async move {
+                                core.leave_room(room).await?;
+                                Ok(true)
+                            },
+                        ) {
                             dlg.dismiss();
                         }
                     },
@@ -1650,6 +1773,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             permissions_sheet_state.clone(),
             permissions_tab.clone(),
             &action,
+            &action_success,
+            &action_error,
         )
     } else if is_report {
         report_sheet(
@@ -1659,6 +1784,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             &input,
             &report_category,
             &action,
+            &action_success,
+            &action_error,
         )
     } else if is_members {
         let th = theme();
@@ -1712,6 +1839,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let decline_confirm = {
             let st = store.clone();
             let act = action.clone();
+            let (success, error) = (action_success.clone(), action_error.clone());
             let dlg = decline_state.clone();
             let target = decline_target.clone();
             let reason = decline_reason.clone();
@@ -1725,10 +1853,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     let room = room.clone();
                     let text = reason.get().trim().to_owned();
                     let reason = (!text.is_empty()).then_some(text);
-                    if perform(&st, &act, move |core| async move {
-                        core.decline_knock_request(room, user, reason).await?;
-                        Ok(false)
-                    }) {
+                    if perform_msg(
+                        &st,
+                        &act,
+                        &success,
+                        &error,
+                        Some("knock_request_declined"),
+                        Some("failed_to_decline_knock_request"),
+                        move |core| async move {
+                            core.decline_knock_request(room, user, reason).await?;
+                            Ok(false)
+                        },
+                    ) {
                         target.set(None);
                         dlg.dismiss();
                     }
@@ -1836,6 +1972,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let save = {
             let st = store.clone();
             let act = action.clone();
+            let (success, error) = (action_success.clone(), action_error.clone());
             let sheet = addresses_sheet_state.clone();
             let room = room_id.clone();
             let canonical = canonical.clone();
@@ -1846,15 +1983,23 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     let room = room.clone();
                     let canonical = canonical.trim().to_owned();
                     let aliases = aliases.clone();
-                    if perform(&st, &act, move |core| async move {
-                        core.set_room_canonical_alias(
-                            room,
-                            (!canonical.is_empty()).then_some(canonical),
-                            aliases,
-                        )
-                        .await?;
-                        Ok(false)
-                    }) {
+                    if perform_msg(
+                        &st,
+                        &act,
+                        &success,
+                        &error,
+                        Some("room_aliases_updated"),
+                        Some("failed_to_update_room_aliases"),
+                        move |core| async move {
+                            core.set_room_canonical_alias(
+                                room,
+                                (!canonical.is_empty()).then_some(canonical),
+                                aliases,
+                            )
+                            .await?;
+                            Ok(false)
+                        },
+                    ) {
                         sheet.dismiss();
                     }
                 },
@@ -1959,6 +2104,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             mode,
             details.pending(),
             &action,
+            &action_success,
+            &action_error,
         )
     } else {
         form_with_icon(dialog, l10n::text(title), body, confirm, panel_icon)
@@ -1971,6 +2118,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .unwrap_or(RoomJoinRule::Restricted);
             let st = store.clone();
             let act = action.clone();
+            let (success, error) = (action_success.clone(), action_error.clone());
             let room = room_id.clone();
             let picker_state = join_rule_picker_state.clone();
             let pending = pending_join_rule.clone();
@@ -1982,10 +2130,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Rc::new(move |ids| {
                     let room = room.clone();
                     let rule = rule.clone();
-                    if perform(&st, &act, move |core| async move {
-                        core.set_room_join_rule(room, rule, ids).await?;
-                        Ok(false)
-                    }) {
+                    if perform_msg(
+                        &st,
+                        &act,
+                        &success,
+                        &error,
+                        Some("join_rule_updated"),
+                        Some("failed_to_update_join_rule"),
+                        move |core| async move {
+                            core.set_room_join_rule(room, rule, ids).await?;
+                            Ok(false)
+                        },
+                    ) {
                         pending.set(None);
                         picker_state.dismiss();
                     }
@@ -2010,6 +2166,30 @@ type Job = std::pin::Pin<Box<dyn Future<Output = Result<bool, FfiError>> + Send>
 type Job = std::pin::Pin<Box<dyn Future<Output = Result<bool, FfiError>>>>;
 
 #[cfg(not(target_family = "wasm"))]
+#[allow(clippy::too_many_arguments)]
+fn perform_msg<F, Fut>(
+    store: &Store,
+    request: &Request<bool>,
+    success: &Signal<Option<&'static str>>,
+    error: &Signal<Option<&'static str>>,
+    success_key: Option<&'static str>,
+    error_key: Option<&'static str>,
+    work: F,
+) -> bool
+where
+    F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<bool, FfiError>> + Send + 'static,
+{
+    if request.pending() {
+        return false;
+    }
+    success.set(success_key);
+    error.set(error_key);
+    request.start(store, work);
+    true
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn perform<F, Fut>(store: &Store, request: &Request<bool>, work: F) -> bool
 where
     F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
@@ -2018,6 +2198,30 @@ where
     if request.pending() {
         return false;
     }
+    request.start(store, work);
+    true
+}
+
+#[cfg(target_family = "wasm")]
+#[allow(clippy::too_many_arguments)]
+fn perform_msg<F, Fut>(
+    store: &Store,
+    request: &Request<bool>,
+    success: &Signal<Option<&'static str>>,
+    error: &Signal<Option<&'static str>>,
+    success_key: Option<&'static str>,
+    error_key: Option<&'static str>,
+    work: F,
+) -> bool
+where
+    F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<bool, FfiError>> + 'static,
+{
+    if request.pending() {
+        return false;
+    }
+    success.set(success_key);
+    error.set(error_key);
     request.start(store, work);
     true
 }
@@ -2342,6 +2546,8 @@ fn apply_permission_change(
     store: &Rc<Store>,
     room_id: &str,
     action: &Rc<Request<bool>>,
+    success: &Rc<Signal<Option<&'static str>>>,
+    error: &Rc<Signal<Option<&'static str>>>,
     key: &str,
     value: i64,
 ) {
@@ -2363,13 +2569,22 @@ fn apply_permission_change(
         _ => return,
     }
     let (st, room, request) = (store.clone(), room_id.to_owned(), action.clone());
-    perform(&st, &request, move |core| {
-        let (room, changes) = (room.clone(), changes.clone());
-        Box::pin(async move {
-            core.apply_power_level_changes(room, changes).await?;
-            Ok(false)
-        })
-    });
+    let (success, error) = (success.clone(), error.clone());
+    perform_msg(
+        &st,
+        &request,
+        &success,
+        &error,
+        Some("permissions_updated"),
+        Some("failed_to_update_permissions"),
+        move |core| {
+            let (room, changes) = (room.clone(), changes.clone());
+            Box::pin(async move {
+                core.apply_power_level_changes(room, changes).await?;
+                Ok(false)
+            })
+        },
+    );
 }
 
 fn permission_slider_row(
@@ -2464,6 +2679,8 @@ fn permissions_sheet(
     sheet: Rc<SheetState>,
     tab: Rc<Signal<usize>>,
     action: &Rc<Request<bool>>,
+    success: &Rc<Signal<Option<&'static str>>>,
+    error: &Rc<Signal<Option<&'static str>>>,
 ) -> View {
     let can_edit = my_level >= levels.state_default;
     let tabs = ["general", "messages", "room_settings", "advanced"];
@@ -2512,6 +2729,7 @@ fn permissions_sheet(
     let mut sliders = Vec::new();
     for (key, icon, value) in rows {
         let (st, room, request) = (store.clone(), room_id.to_owned(), action.clone());
+        let (success, error) = (success.clone(), error.clone());
         let commit_key = key;
         sliders.push(permission_slider_row(
             key,
@@ -2519,7 +2737,7 @@ fn permissions_sheet(
             value,
             can_edit,
             Rc::new(move |value| {
-                apply_permission_change(&st, &room, &request, commit_key, value);
+                apply_permission_change(&st, &room, &request, &success, &error, commit_key, value);
             }),
         ));
     }
@@ -2715,6 +2933,8 @@ fn notifications_sheet(
     current: Option<&FfiRoomNotificationMode>,
     is_loading: bool,
     action: &Rc<Request<bool>>,
+    success: &Rc<Signal<Option<&'static str>>>,
+    error: &Rc<Signal<Option<&'static str>>>,
 ) -> View {
     let th = theme();
     let mut children = vec![
@@ -2757,6 +2977,8 @@ fn notifications_sheet(
             let selected = current.map(mode_key) == Some(mode_key(&option));
             let row_store = store.clone();
             let row_action = action.clone();
+            let row_success = success.clone();
+            let row_error = error.clone();
             let row_room = room_id.to_string();
             let row_sheet = sheet.clone();
             let mut row_children = vec![
@@ -2796,10 +3018,18 @@ fn notifications_sheet(
                         let room = row_room.clone();
                         let option = option.clone();
                         let action = row_action.clone();
-                        if perform(&row_store, &action, move |core| async move {
-                            core.set_room_notification_mode(room, option).await?;
-                            Ok(false)
-                        }) {
+                        if perform_msg(
+                            &row_store,
+                            &action,
+                            &row_success,
+                            &row_error,
+                            Some("notification_updated"),
+                            Some("failed_to_update_notifications"),
+                            move |core| async move {
+                                core.set_room_notification_mode(room, option).await?;
+                                Ok(false)
+                            },
+                        ) {
                             row_sheet.dismiss();
                         }
                     }))
@@ -2823,6 +3053,8 @@ fn report_sheet(
     reason: &Rc<Signal<String>>,
     category: &Rc<Signal<Option<&'static str>>>,
     action: &Rc<Request<bool>>,
+    success: &Rc<Signal<Option<&'static str>>>,
+    error: &Rc<Signal<Option<&'static str>>>,
 ) -> View {
     let th = theme();
     let selected = category.get();
@@ -2858,6 +3090,8 @@ fn report_sheet(
     );
     let submit_store = store.clone();
     let submit_action = action.clone();
+    let submit_success = success.clone();
+    let submit_error = error.clone();
     let submit_sheet = sheet.clone();
     let submit_room = room_id.to_owned();
     let submit_reason = reason.clone();
@@ -2928,10 +3162,18 @@ fn report_sheet(
                     };
                     let full = format!("[{selected}] {}", submit_reason.get());
                     let room = submit_room.clone();
-                    if perform(&submit_store, &submit_action, move |core| async move {
-                        core.report_room(room, Some(full)).await?;
-                        Ok(false)
-                    }) {
+                    if perform_msg(
+                        &submit_store,
+                        &submit_action,
+                        &submit_success,
+                        &submit_error,
+                        Some("room_reported"),
+                        Some("failed_to_report_room"),
+                        move |core| async move {
+                            core.report_room(room, Some(full)).await?;
+                            Ok(false)
+                        },
+                    ) {
                         submit_sheet.dismiss();
                     }
                 },
@@ -3337,7 +3579,13 @@ fn privacy_row(
     )
 }
 
-fn pick_avatar(store: Rc<Store>, request: Rc<Request<bool>>, room: String) {
+fn pick_avatar(
+    store: Rc<Store>,
+    request: Rc<Request<bool>>,
+    room: String,
+    success: Rc<Signal<Option<&'static str>>>,
+    error: Rc<Signal<Option<&'static str>>>,
+) {
     crate::platform::pick_file(
         "Images".into(),
         &["png", "jpg", "jpeg", "webp", "gif"],
@@ -3354,17 +3602,25 @@ fn pick_avatar(store: Rc<Store>, request: Rc<Request<bool>>, room: String) {
                 "gif" => "image/gif",
                 _ => "image/png",
             };
-            perform(&store, &request, move |core| async move {
-                #[cfg(not(target_family = "wasm"))]
-                let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
-                    .await
-                    .map_err(|error| FfiError::Msg(error.to_string()))?
-                    .map_err(FfiError::from)?;
-                #[cfg(target_family = "wasm")]
-                let bytes = std::fs::read(&path).map_err(FfiError::from)?;
-                core.set_room_avatar(room, bytes, mime.to_owned()).await?;
-                Ok(false)
-            });
+            perform_msg(
+                &store,
+                &request,
+                &success,
+                &error,
+                Some("avatar_updated"),
+                Some("failed_to_update_avatar"),
+                move |core| async move {
+                    #[cfg(not(target_family = "wasm"))]
+                    let bytes = tokio::task::spawn_blocking(move || std::fs::read(path))
+                        .await
+                        .map_err(|error| FfiError::Msg(error.to_string()))?
+                        .map_err(FfiError::from)?;
+                    #[cfg(target_family = "wasm")]
+                    let bytes = std::fs::read(&path).map_err(FfiError::from)?;
+                    core.set_room_avatar(room, bytes, mime.to_owned()).await?;
+                    Ok(false)
+                },
+            );
         },
     );
 }
