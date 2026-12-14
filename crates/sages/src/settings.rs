@@ -160,6 +160,73 @@ pub const CATEGORIES: &[(&str, &str)] = &[
     ("advanced", "Advanced"),
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SettingPlatform {
+    Android,
+    Jvm,
+    Web,
+}
+
+pub fn current_setting_platform() -> SettingPlatform {
+    if cfg!(target_family = "wasm") {
+        SettingPlatform::Web
+    } else if cfg!(target_os = "android") {
+        SettingPlatform::Android
+    } else {
+        SettingPlatform::Jvm
+    }
+}
+
+pub const PLATFORM_GATED_ROWS: &[(&str, &[SettingPlatform])] = &[
+    ("dynamic_colors", &[SettingPlatform::Android]),
+    ("ui_scale_index", &[SettingPlatform::Jvm]),
+    ("drag_to_scroll", &[SettingPlatform::Jvm]),
+    (
+        "message_right_click_action",
+        &[SettingPlatform::Jvm, SettingPlatform::Web],
+    ),
+    ("skiko_vsync", &[SettingPlatform::Jvm]),
+    ("hide_window_decoration", &[SettingPlatform::Jvm]),
+    ("window_background_alpha", &[SettingPlatform::Jvm]),
+    ("open_bubble_settings", &[SettingPlatform::Android]),
+    ("request_notification_permission", &[SettingPlatform::Web]),
+    ("test_notification", &[SettingPlatform::Web]),
+    ("notification_vibrate", &[SettingPlatform::Android]),
+    ("app_lock_enabled", &[SettingPlatform::Android]),
+    ("app_lock_timeout", &[SettingPlatform::Android]),
+    ("screen_security_enabled", &[SettingPlatform::Android]),
+    ("show_incoming_call_screen", &[SettingPlatform::Android]),
+    ("answer_calls_when_locked", &[SettingPlatform::Android]),
+    ("call_notifications_enabled", &[SettingPlatform::Android]),
+    (
+        "select_unified_push_distributor",
+        &[SettingPlatform::Android],
+    ),
+    ("re_register_unified_push", &[SettingPlatform::Android]),
+    ("copy_unified_push_endpoint", &[SettingPlatform::Android]),
+    ("start_in_tray", &[SettingPlatform::Jvm]),
+    ("enable_tray", &[SettingPlatform::Jvm]),
+    (
+        "proxy_enabled",
+        &[SettingPlatform::Android, SettingPlatform::Jvm],
+    ),
+    (
+        "proxy_url",
+        &[SettingPlatform::Android, SettingPlatform::Jvm],
+    ),
+    (
+        "live_location_min_distance_meters",
+        &[SettingPlatform::Android],
+    ),
+];
+
+pub fn row_platform_visible(id: &str) -> bool {
+    match PLATFORM_GATED_ROWS.iter().find(|(row_id, _)| *row_id == id) {
+        Some((_, platforms)) => platforms.contains(&current_setting_platform()),
+        None => true,
+    }
+}
+
 fn de_developer_log_level<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -1178,21 +1245,6 @@ pub const ROWS: &[SettingRow] = &[
         category: CATEGORY_TIMELINE,
         title_key: "setting_include_silent_unread_in_filter",
         description_key: Some("setting_include_silent_unread_in_filter_description"),
-        control: SettingControl::Toggle,
-        options_key: None,
-        inline_options: None,
-        options_count: 0,
-        min: 0.0,
-        max: 1.0,
-        step: 1.0,
-        depends_on: None,
-        action: None,
-    },
-    SettingRow {
-        id: "show_room_list_heroes",
-        category: CATEGORY_TIMELINE,
-        title_key: "setting_show_room_list_heroes",
-        description_key: Some("setting_show_room_list_heroes_description"),
         control: SettingControl::Toggle,
         options_key: None,
         inline_options: None,

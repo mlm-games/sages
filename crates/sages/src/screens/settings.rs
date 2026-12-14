@@ -301,7 +301,10 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
     let mut groups = Vec::new();
     for &(id, _) in CATEGORIES {
         let mut group = Vec::new();
-        for row in ROWS.iter().filter(|r| r.category == id) {
+        for row in ROWS
+            .iter()
+            .filter(|r| r.category == id && crate::settings::row_platform_visible(r.id))
+        {
             if search.is_empty()
                 || [Some(row.title_key), row.description_key, Some(id)]
                     .into_iter()
