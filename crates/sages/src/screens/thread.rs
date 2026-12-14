@@ -46,6 +46,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
         .clone()
         .unwrap_or_else(|| crate::components::format::format_display_name(&event.sender));
     let reply = event.clone();
+    let is_mine = store.active_user_id().as_deref() == Some(event.sender.as_str());
     let image = crate::components::avatar::palette_avatar(
         &store,
         &name,
@@ -73,32 +74,80 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                     .background(th.primary)),
                 Text(l10n::text("thread_started"))
                     .size(th.typography.label_small)
+                    .font_weight(repose_core::FontWeight::MEDIUM)
                     .color(th.primary),
             )),
             Row(Modifier::new()
                 .gap(Dp(12.0))
-                .align_items(AlignItems::CENTER))
-            .child((
-                image,
-                Text(name)
-                    .size(th.typography.title_small)
-                    .font_weight(repose_core::FontWeight::BOLD)
-                    .color(th.primary),
-            )),
+                .align_items(AlignItems::CENTER)
+                .then(if is_mine {
+                    Modifier::new()
+                } else {
+                    let sender_store = store.clone();
+                    let sender_target = crate::components::message_sheets::RoomMemberTarget {
+                        room_id: event.room_id.clone(),
+                        user_id: event.sender.clone(),
+                        name: event.sender_display_name.clone(),
+                        avatar_url: event.sender_avatar_url.clone(),
+                    };
+                    crate::components::core::ripple_clickable(th.on_surface).on_click(move || {
+                        sender_store
+                            .room_member_target
+                            .set(Some(sender_target.clone()));
+                    })
+                }))
+            .child((image, {
+                let mut name_row: Vec<View> = vec![
+                    Text(name.clone())
+                        .size(th.typography.title_small)
+                        .font_weight(FontWeight::SEMI_BOLD)
+                        .color(if is_mine { th.primary } else { th.on_surface })
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                ];
+                if let Some(role) =
+                    crate::components::message_bubble::sender_role_text(&store, &event.sender)
+                {
+                    name_row.push(Space(Modifier::new().width(theme::spacing::XS)));
+                    name_row.push(
+                        Text(role)
+                            .size(th.typography.label_small)
+                            .color(th.on_surface.with_alpha_f32(0.6))
+                            .max_lines(1),
+                    );
+                }
+                Row(Modifier::new().align_items(AlignItems::CENTER)).with_children(name_row)
+            })),
             bubble,
-            TextButton(
-                Modifier::new().align_self(AlignSelf::END),
-                move || {
-                    store.cancel_message_edit();
-                    store.reply_to.set(Some(reply.clone()));
+            Box(Modifier::new().align_self(AlignSelf::END).padding_values(
+                repose_core::PaddingValues {
+                    right: Dp(12.0),
+                    bottom: Dp(8.0),
+                    ..Default::default()
                 },
-                Default::default(),
-                || {
-                    Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER)).child((
-                        Icon(Symbols::reply).size(Sp(16.0)),
-                        Text(l10n::text("reply_action")),
-                    ))
-                },
+            ))
+            .child(
+                Box(crate::components::core::ripple_clickable(th.on_surface)
+                    .clip_rounded(Dp(20.0))
+                    .background(th.surface)
+                    .padding_values(repose_core::PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(16.0),
+                        top: Dp(6.0),
+                        bottom: Dp(6.0),
+                    })
+                    .on_click(move || {
+                        store.cancel_message_edit();
+                        store.reply_to.set(Some(reply.clone()));
+                    }))
+                .child(
+                    Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).child((
+                        Icon(Symbols::reply).size(Sp(16.0)).color(th.primary),
+                        Text(l10n::text("reply_action"))
+                            .size(th.typography.label_medium)
+                            .color(th.primary),
+                    )),
+                ),
             ),
         )),
     )
