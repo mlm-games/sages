@@ -720,13 +720,9 @@ fn map_reply_preview(
                 attachment: None,
                 sticker: None,
             }),
-            MsgLikeKind::UnableToDecrypt(encrypted) => Some(ReplyPreview {
+            MsgLikeKind::UnableToDecrypt(_) => Some(ReplyPreview {
                 kind: ReplyPreviewKind::Encrypted,
-                text: (!matches!(
-                    encrypted,
-                    matrix_sdk_ui::timeline::EncryptedMessage::Unknown
-                ))
-                .then(|| "Unable to decrypt this message".to_owned()),
+                text: Some("Unable to decrypt this message".to_owned()),
                 attachment: None,
                 sticker: None,
             }),
@@ -1921,20 +1917,14 @@ fn render_timeline_text(ev: &EventTimelineItem, me: &str) -> String {
     }
 }
 
-fn render_msg_like(ev: &EventTimelineItem, ml: &MsgLikeContent) -> String {
+fn render_msg_like(_ev: &EventTimelineItem, ml: &MsgLikeContent) -> String {
     use MsgLikeKind::*;
     match &ml.kind {
         Message(m) => render_message_text(m, ml.in_reply_to.is_some()),
         Sticker(_s) => "sent a sticker".to_string(),
         Poll(_p) => "started a poll".to_string(),
         Redacted => "Message deleted".to_string(),
-        UnableToDecrypt(_e) => {
-            if map_utd(ev).as_ref().is_some_and(|utd| utd.algorithm_known) {
-                "Unable to decrypt this message".to_string()
-            } else {
-                String::new()
-            }
-        }
+        UnableToDecrypt(_e) => "Unable to decrypt this message".to_string(),
         Other(_) => "Custom message".to_string(),
         LiveLocation(_) => "shared live location".to_string(),
     }

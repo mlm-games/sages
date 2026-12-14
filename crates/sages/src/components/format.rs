@@ -416,7 +416,7 @@ pub fn display_preview(event: &MessageEvent) -> String {
     if event.is_redacted {
         return l10n::text("message_deleted");
     }
-    if event.utd.as_ref().is_some_and(|utd| utd.algorithm_known) {
+    if event.utd.is_some() {
         return l10n::text("unable_to_decrypt_this_message");
     }
     if let Some(caption) = media_caption(event) {
