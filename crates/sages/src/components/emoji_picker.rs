@@ -2,7 +2,7 @@ use std::{cell::Cell, rc::Rc, sync::LazyLock};
 
 use repose_core::TextAlign;
 use repose_core::prelude::*;
-use repose_material::material3::{OutlinedTextField, OutlinedTextFieldConfig, SecondaryTabRow};
+use repose_material::material3::{SecondaryTabRow, TextField, TextFieldConfig};
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
@@ -93,16 +93,16 @@ pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) ->
         .unwrap_or_default();
     let th = theme();
     let value = query.get();
-    let field = OutlinedTextField(
+    let field = TextField(
         Modifier::new().fill_max_width(),
         value.clone(),
         {
             let query = query.clone();
             move |value| query.set(value)
         },
-        OutlinedTextFieldConfig {
+        TextFieldConfig {
             placeholder: Some(l10n::text("search_emoji")),
-            shape_radius: Some(Dp(16.0)),
+            single_line: true,
             ..Default::default()
         },
     );

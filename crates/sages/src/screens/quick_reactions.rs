@@ -199,7 +199,8 @@ fn reaction_row(
                 move || menu.open()
             },
             IconButtonConfig::default(),
-        ),
+        )
+        .semantics(Semantics::new(Role::Button).with_label(l10n::text("more_options"))),
         entries,
         DropdownMenuConfig::default(),
     );
