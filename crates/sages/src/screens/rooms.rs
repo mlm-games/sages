@@ -418,7 +418,11 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         first > 2 && unread_first && scroll.can_scroll_backward()
     };
     let fab: View = ExtendedFAB(
-        Some(Icon(Symbols::keyboard_arrow_up).size(Sp(24.0))),
+        Some(
+            Icon(Symbols::keyboard_arrow_up)
+                .size(Sp(24.0))
+                .semantics(Semantics::new(Role::Image).with_label(l10n::text("scroll_to_top"))),
+        ),
         l10n::text("new_activity"),
         {
             let scroll = scroll.clone();

@@ -732,7 +732,10 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                             }));
                     }
                     if let Some(msg) = message {
-                        show_snackbar(msg);
+                        show_snackbar(crate::components::core::user_message(
+                            &msg,
+                            Some("could_not_decline_the_invite_try_again"),
+                        ));
                     }
                 }
             }

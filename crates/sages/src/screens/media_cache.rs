@@ -742,6 +742,9 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                         dialog.show();
                     },
                     IconButtonConfig::default(),
+                )
+                .semantics(
+                    Semantics::new(Role::Button).with_label(l10n::text("media_cache_clear")),
                 ),
             ));
         }
@@ -788,6 +791,9 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                         dialog.show();
                     },
                     IconButtonConfig::default(),
+                )
+                .semantics(
+                    Semantics::new(Role::Button).with_label(l10n::text("media_cache_clear")),
                 ),
             ));
         }
