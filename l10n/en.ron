@@ -342,6 +342,8 @@
         "enter_a_full_room_alias_like_room_server_or_room_id_like_id_server": "Enter a full room alias like #room:server or room ID like !id:server",
         "enter_a_recovery_key": "Enter a recovery key",
         "enter_a_shortcode": "Enter a shortcode",
+        "enter_current_password": "Enter your current password",
+        "enter_new_password": "Enter your new password",
         "enter_homeserver_domain": "Enter the homeserver domain to search its public room directory.",
         "enter_recovery_key": "Enter recovery key",
         "enter_the_matrix_id_of_the_user_you_want_to_invite": "Enter the Matrix ID of the user you want to invite",
