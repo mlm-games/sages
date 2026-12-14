@@ -621,16 +621,27 @@ fn voice_button(
 
 fn waveform(samples: &[f32], on_seek: impl Fn(f64) + 'static) -> View {
     let on_seek = Rc::new(on_seek);
-    let peaks = samples.iter().step_by(samples.len().div_ceil(28).max(1));
-    let count = peaks.clone().count().max(1);
+    let peaks: Vec<f32> = samples.to_vec();
+    let count = peaks.len().max(1);
+    let peak = peaks.iter().copied().fold(0.0f32, f32::max).clamp(0.0, 1.0);
+    let alpha = 0.4 + peak * 0.6;
     let mut seek_bars: Vec<View> = Vec::new();
-    for (index, value) in peaks.enumerate() {
+    for (index, value) in peaks.into_iter().enumerate() {
         let seek = on_seek.clone();
+        let target_h = (3.0 + 29.0 * value.clamp(0.0, 1.0)).clamp(3.0, 32.0);
+        let h = repose_ui::anim::animate_f32(
+            format!("voice-live-bar:{index}"),
+            target_h,
+            repose_core::AnimationSpec::tween(
+                Duration::from_millis(80),
+                repose_core::Easing::EaseOut,
+            ),
+        );
         seek_bars.push(Box(Modifier::new()
             .width(Dp(3.0))
-            .height(Dp(3.0 + 29.0 * value.clamp(0.0, 1.0)))
-            .clip_rounded(Dp(1.5))
-            .background(theme().primary)
+            .height(Dp(h))
+            .clip_rounded(Dp(2.0))
+            .background(theme().primary.with_alpha_f32(alpha))
             .on_click(move || seek(index as f64 / count as f64))));
     }
     Row(Modifier::new()
