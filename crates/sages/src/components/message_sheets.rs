@@ -1592,22 +1592,39 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
     let readers_state = readers.value();
     let th = theme();
     let section = |title, children| {
-        let mut rows = vec![Text(l10n::text(title)).size(th.typography.title_medium)];
-        rows.extend(children);
         Column(
             Modifier::new()
                 .fill_max_width()
                 .clip_rounded(Dp(16.0))
-                .background(th.surface_container_high)
-                .padding(theme::spacing::LG)
-                .gap(theme::spacing::SM),
+                .background(th.surface_container_low),
         )
-        .with_children(rows)
+        .child((
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(repose_core::PaddingValues {
+                    left: theme::spacing::MD,
+                    right: theme::spacing::MD,
+                    top: theme::spacing::MD,
+                    bottom: theme::spacing::MD,
+                }))
+            .child(Text(l10n::text(title)).size(th.typography.title_small)),
+            Box(Modifier::new()
+                .fill_max_width()
+                .height(Dp(1.0))
+                .background(th.outline_variant)),
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding(theme::spacing::MD)
+                    .gap(theme::spacing::SM),
+            )
+            .with_children(children),
+        ))
     };
     let row = |label, value: String| {
-        Column(Modifier::new().fill_max_width().gap(Dp(2.0))).child((
+        Column(Modifier::new().fill_max_width().gap(theme::spacing::XS)).child((
             Text(l10n::text(label))
-                .size(th.typography.label_medium)
+                .size(th.typography.label_small)
                 .color(th.on_surface_variant),
             Text(value).size(th.typography.body_medium),
         ))
@@ -1618,9 +1635,9 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
             .fill_max_width()
             .align_items(AlignItems::CENTER))
         .child((
-            Column(Modifier::new().weight(1.0).gap(Dp(2.0))).child((
+            Column(Modifier::new().weight(1.0).gap(theme::spacing::XS)).child((
                 Text(l10n::text(label))
-                    .size(th.typography.label_medium)
+                    .size(th.typography.label_small)
                     .color(th.on_surface_variant),
                 Text(value).size(th.typography.body_medium),
             )),
@@ -1681,19 +1698,6 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
             details.push(copy_row("caption", caption));
         }
         children.push(section("message_details", details));
-        let mut advanced = Vec::new();
-        if !event.event_id.is_empty() {
-            advanced.push(copy_row("event_id", event.event_id.clone()));
-        }
-        if let Some(txn) = event.txn_id.clone().filter(|id| !id.is_empty()) {
-            advanced.push(copy_row("transaction_id", txn));
-        }
-        if let Some(media) = event.attachment.as_ref() {
-            advanced.push(copy_row("mxc_uri", media.mxc_uri.clone()));
-        }
-        if !advanced.is_empty() {
-            children.push(section("advanced", advanced));
-        }
         if let Some(media) = event.attachment {
             let type_key = match media.kind {
                 sages_core::AttachmentKind::Image => "image",
@@ -1833,22 +1837,37 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                 ],
             }
         };
-        children.push(section("read_receipts", reader_rows));
         if let Some(json) = event.raw_json {
             children.push(section(
                 "raw_json",
                 vec![
-                    Text(json.clone()).size(th.typography.body_small),
-                    TextButton(
-                        Modifier::new(),
-                        move || {
-                            let _ = crate::platform::clipboard_write(&json);
-                        },
-                        ButtonConfig::default(),
-                        || Text(l10n::text("copy")),
-                    ),
+                    Text(json.clone())
+                        .size(th.typography.body_small)
+                        .font_family("monospace")
+                        .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
+                            top: theme::spacing::SM,
+                            bottom: theme::spacing::SM,
+                            ..Default::default()
+                        })),
+                    crate::components::core::icon_button(Symbols::content_copy, move || {
+                        let _ = crate::platform::clipboard_write(&json);
+                    }),
                 ],
             ));
+        }
+        children.push(section("read_receipts", reader_rows));
+        let mut advanced = Vec::new();
+        if !event.event_id.is_empty() {
+            advanced.push(copy_row("event_id", event.event_id.clone()));
+        }
+        if let Some(txn) = event.txn_id.clone().filter(|id| !id.is_empty()) {
+            advanced.push(copy_row("transaction_id", txn));
+        }
+        if let Some(media) = event.attachment.as_ref() {
+            advanced.push(copy_row("mxc_uri", media.mxc_uri.clone()));
+        }
+        if !advanced.is_empty() {
+            children.push(section("advanced", advanced));
         }
     }
     let content = Column(
