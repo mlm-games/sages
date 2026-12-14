@@ -290,7 +290,8 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
                                     });
                         },
                         IconButtonConfig::default(),
-                    ),
+                    )
+                    .semantics(Semantics::new(Role::Button).with_label(l10n::text("remove"))),
                 )),
             );
         }
