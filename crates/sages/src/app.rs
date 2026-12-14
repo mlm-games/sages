@@ -604,6 +604,16 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::RoomActionFailed(msg) => {
                 show_snackbar(msg);
             }
+            Event::RedactBatchFinished { ok, total } => {
+                if ok == total {
+                    show_snackbar(l10n::text_count("deleted_n_messages", ok));
+                } else {
+                    show_snackbar(l10n::text_with(
+                        "deleted_n_of_m_messages",
+                        &[&ok.to_string(), &total.to_string()],
+                    ));
+                }
+            }
             Event::TotalUnread(count) => store.total_unread.set_neq(count),
             Event::InvitesBlocked(blocked) => {
                 if store.settings.get().block_invites != blocked {

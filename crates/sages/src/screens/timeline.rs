@@ -600,8 +600,7 @@ pub(super) fn selected_message_bars(
     show_share: bool,
 ) -> (View, View, View) {
     use repose_material::material3::{
-        AlertDialog, AlertDialogConfig, ButtonConfig, ButtonDefaults, DialogState, Surface,
-        SurfaceConfig, TextButton,
+        ButtonConfig, ButtonDefaults, Surface, SurfaceConfig, TextButton,
     };
     let th = theme();
     let selected = store.selected_messages.get();
@@ -609,7 +608,7 @@ pub(super) fn selected_message_bars(
     let select_all = store.clone();
     let ids = messages
         .iter()
-        .filter(|message| !message.event_id.is_empty() && !is_system_like(message))
+        .filter(|message| !message.event_id.is_empty())
         .map(|message| message.event_id.clone())
         .collect::<Vec<_>>();
     let top = TopAppBar(
@@ -634,53 +633,41 @@ pub(super) fn selected_message_bars(
         .iter()
         .filter(|message| selected.contains(&message.event_id))
         .collect::<Vec<_>>();
-    let text = picked
-        .iter()
-        .map(|message| message.body.as_str())
-        .collect::<Vec<_>>()
-        .join("\n");
-    let attachments = picked
-        .iter()
-        .filter_map(|message| message.attachment.clone())
-        .collect::<Vec<_>>();
+    let mut share_texts: Vec<String> = Vec::new();
+    let mut attachments = Vec::new();
+    for message in &picked {
+        if let Some(attachment) = &message.attachment {
+            attachments.push(attachment.clone());
+            if format::is_media_caption(message) {
+                share_texts.push(message.body.trim().to_string());
+            }
+        } else if message.sticker.is_none() {
+            let text = message.body.trim();
+            if !text.is_empty() {
+                share_texts.push(text.to_string());
+            }
+        }
+    }
     let sharer = store.clone();
     let forward_store = store.clone();
     let forward_room = room.to_owned();
-    let forward_ids = picked
+    let picked_ids = picked
         .iter()
-        .filter(|message| format::is_forwardable(message) && !message.is_redacted)
+        .filter(|message| !message.event_id.is_empty())
         .map(|message| message.event_id.clone())
         .collect::<Vec<_>>();
-    let can_forward = !forward_ids.is_empty();
-    let delete_state = remember_with_key("room:delete-selection", DialogState::new);
-    let me = store.active_user_id();
-    let can_moderate = store
-        .chat_permissions
-        .get()
-        .as_ref()
-        .is_some_and(|permissions| {
-            permissions.redact_others.presentation == sages_core::ActionPresentation::Enabled
-        });
-    let delete_ids = picked
-        .iter()
-        .filter(|message| {
-            !message.is_redacted && (can_moderate || me.as_deref() == Some(message.sender.as_str()))
-        })
-        .map(|message| message.event_id.clone())
-        .collect::<Vec<_>>();
+    let delete_room = room.to_owned();
     let text_icon_button = |icon, label: String, click: Rc<dyn Fn()>| {
         TextButton(
             Modifier::new(),
             move || click(),
             ButtonConfig {
-                content_padding: Some(ButtonDefaults::TEXT_BUTTON_ICON_CONTENT_PADDING),
+                content_padding: Some(ButtonDefaults::CONTENT_PADDING),
                 ..Default::default()
             },
             move || {
-                Row(Modifier::new()
-                    .gap(ButtonDefaults::ICON_SPACING)
-                    .align_items(AlignItems::CENTER))
-                .child((Icon(icon).size(Sp(18.0)), Text(label).single_line()))
+                Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER))
+                    .child((Icon(icon).size(Sp(24.0)), Text(label).single_line()))
             },
         )
     };
@@ -690,23 +677,29 @@ pub(super) fn selected_message_bars(
             Symbols::share,
             l10n::text("share"),
             Rc::new(move || {
-                if attachments.is_empty() {
-                    if crate::platform::clipboard_write(&text).is_ok() {
-                        crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
-                    }
-                } else {
-                    for attachment in &attachments {
-                        let _ = sharer.commands.send(Command::DownloadAttachment {
-                            key: attachment.mxc_uri.clone(),
-                            attachment: attachment.clone(),
-                            destination: crate::store::AttachmentDownload::reveal(attachment),
-                        });
-                    }
+                if attachments.is_empty() && share_texts.is_empty() {
+                    crate::app::show_snackbar(l10n::text("nothing_to_share"));
+                    return;
                 }
+                for attachment in &attachments {
+                    let _ = sharer.commands.send(Command::DownloadAttachment {
+                        key: attachment.mxc_uri.clone(),
+                        attachment: attachment.clone(),
+                        destination: crate::store::AttachmentDownload::reveal(attachment),
+                    });
+                }
+                if !share_texts.is_empty()
+                    && crate::platform::clipboard_write(&share_texts.join("\n\n")).is_ok()
+                    && attachments.is_empty()
+                {
+                    crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
+                }
+                sharer.clear_message_selection();
             }),
         ));
     }
-    if can_forward {
+    {
+        let forward_ids = picked_ids.clone();
         actions.push(text_icon_button(
             Symbols::forward,
             l10n::text("forward"),
@@ -714,16 +707,25 @@ pub(super) fn selected_message_bars(
                 forward_store.push_route(Route::ForwardPicker {
                     room_id: forward_room.clone(),
                     event_ids: forward_ids.clone(),
-                })
+                });
+                forward_store.clear_message_selection();
             }),
         ));
     }
-    if !delete_ids.is_empty() {
-        let open = delete_state.clone();
+    {
+        let delete_store = store.clone();
         actions.push(text_icon_button(
             Symbols::delete,
             l10n::text("delete"),
-            Rc::new(move || open.show()),
+            Rc::new(move || {
+                if !picked_ids.is_empty() {
+                    let _ = delete_store.commands.send(Command::RedactEvents {
+                        room_id: delete_room.clone(),
+                        event_ids: picked_ids.clone(),
+                    });
+                }
+                delete_store.clear_message_selection();
+            }),
         ));
     }
     let bottom = Surface(
@@ -742,39 +744,7 @@ pub(super) fn selected_message_bars(
             .with_children(actions)
         },
     );
-    let delete_store = store.clone();
-    let delete_room = room.to_owned();
-    let dialog = AlertDialog(
-        delete_state.clone(),
-        Text(l10n::text("delete")),
-        Text(l10n::text("delete_messages_confirmation")),
-        TextButton(
-            Modifier::new(),
-            {
-                let state = delete_state.clone();
-                move || {
-                    for id in &delete_ids {
-                        let _ = delete_store.commands.send(Command::RedactEvent {
-                            room_id: delete_room.clone(),
-                            event_id: id.clone(),
-                        });
-                    }
-                    state.dismiss();
-                    delete_store.clear_message_selection();
-                }
-            },
-            Default::default(),
-            || Text(l10n::text("delete")),
-        ),
-        Some(TextButton(
-            Modifier::new(),
-            move || delete_state.dismiss(),
-            Default::default(),
-            || Text(l10n::text("cancel")),
-        )),
-        AlertDialogConfig::default(),
-    );
-    (top, bottom, dialog)
+    (top, bottom, Box(Modifier::new()))
 }
 
 fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u64>>>) -> View {

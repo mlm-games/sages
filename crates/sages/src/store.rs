@@ -360,6 +360,10 @@ pub enum Command {
         room_id: String,
         event_id: String,
     },
+    RedactEvents {
+        room_id: String,
+        event_ids: Vec<String>,
+    },
     EditMessage {
         room_id: String,
         event_id: String,
@@ -721,6 +725,10 @@ pub enum Event {
         name: String,
     },
     RoomActionFailed(String),
+    RedactBatchFinished {
+        ok: u64,
+        total: u64,
+    },
     ParentSpacesReady(std::collections::HashMap<String, Vec<SpaceParentInfo>>),
     RoomHeroesReady(std::collections::HashMap<String, Vec<RoomHeroInfo>>),
     InviterReady {
@@ -5168,6 +5176,26 @@ async fn background(
                         if let Err(e) = core.redact(room_id, event_id, None).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
+                    });
+                }
+            }
+            Command::RedactEvents { room_id, event_ids } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    spawn_detached(async move {
+                        let total = event_ids.len() as u64;
+                        let mut ok = 0u64;
+                        for event_id in &event_ids {
+                            if core
+                                .redact(room_id.clone(), event_id.clone(), None)
+                                .await
+                                .is_ok()
+                            {
+                                ok += 1;
+                            }
+                        }
+                        let _ = tx2.send(Event::RedactBatchFinished { ok, total });
                     });
                 }
             }
