@@ -284,7 +284,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
             FilterChip(
                 i == kind,
                 move || {
-                    let next = if kind == i { 0 } else { i };
+                    let next = i;
                     f.set_neq(next);
                     let current = q.get();
                     *submitted.borrow_mut() = Some((current.clone(), next));
