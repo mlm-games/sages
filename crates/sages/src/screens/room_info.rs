@@ -2969,7 +2969,8 @@ fn member_row(
                 FontWeight::NORMAL
             })
             .max_lines(1)
-            .overflow_ellipsize(),
+            .overflow_ellipsize()
+            .modifier(Modifier::new().weight_with_fill(1.0, false)),
     ];
     let mut trailing: Vec<View> = Vec::new();
     if is_me {
@@ -3011,7 +3012,7 @@ fn member_row(
             )),
         );
     }
-    if power_level > 0 {
+    if power_level >= 50 {
         trailing.push(
             Text(role_name(power_level))
                 .size(th.typography.label_small)
