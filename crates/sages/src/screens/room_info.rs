@@ -200,6 +200,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         remember_with_key(format!("room-info:invite-last-query:{room_id}"), || {
             std::cell::RefCell::new(String::new())
         });
+    let invite_space_members = remember_with_key(
+        format!("room-info:invite-space-members:{room_id}"),
+        Request::<Vec<sages_core::DirectoryUser>>::new,
+    );
+    let invite_space_members_list = remember_with_key(
+        format!("room-info:invite-space-members-list:{room_id}"),
+        || std::cell::RefCell::new(Vec::<sages_core::DirectoryUser>::new()),
+    );
+    let invite_space_loaded =
+        remember_with_key(format!("room-info:invite-space-loaded:{room_id}"), || {
+            std::cell::RefCell::new(false)
+        });
     let name = remember_with_key(format!("room-info:name:{room_id}"), || {
         signal(snapshot.profile.name.clone())
     });
@@ -244,6 +256,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let data = details.value().and_then(Result::ok);
     let select = {
         let (panel, dialog, input) = (panel.clone(), dialog.clone(), input.clone());
+        let invite_space_loaded = invite_space_loaded.clone();
         let sheet = permissions_sheet_state.clone();
         let report_sheet = report_sheet_state.clone();
         let members_sheet = members_sheet_state.clone();
@@ -257,6 +270,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             input.set(initial);
             if matches!(next, Panel::Report) {
                 report_category.set(None);
+            }
+            if matches!(next, Panel::Invite) {
+                *invite_space_loaded.borrow_mut() = false;
             }
             let is_permissions = matches!(next, Panel::Permissions);
             let is_report = matches!(next, Panel::Report);
@@ -352,13 +368,14 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         .is_encrypted
         .then(|| {
             Icon(Symbols::lock_filled)
-                .size(Sp(16.0))
+                .size(Sp(20.0))
                 .color(theme().primary)
+                .semantics(Semantics::new(Role::Image).with_label(l10n::text("encrypted")))
         })
         .unwrap_or_else(|| Box(Modifier::new()));
     let mut header = vec![
         photo,
-        Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+        Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER)).child((
             Text(profile.name.clone())
                 .size(theme().typography.headline_small)
                 .font_weight(FontWeight::MEDIUM)
@@ -1326,21 +1343,97 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         Panel::Addresses => ("room_addresses", Box(Modifier::new()), no_button()),
         Panel::Invite => {
             let invite_value = input.get();
+            if let Some(Ok(list)) = invite_space_members.take() {
+                *invite_space_members_list.borrow_mut() = (*list).clone();
+            }
+            if !*invite_space_loaded.borrow() {
+                *invite_space_loaded.borrow_mut() = true;
+                let pool_room = room_id.clone();
+                invite_space_members.start(&store, move |core| async move {
+                    let parents = core
+                        .room_parent_spaces(pool_room.clone())
+                        .await
+                        .unwrap_or_default();
+                    if parents.is_empty() {
+                        return Ok::<Vec<sages_core::DirectoryUser>, sages_core::FfiError>(
+                            Vec::new(),
+                        );
+                    }
+                    let room_members = core.list_members(pool_room).await.unwrap_or_default();
+                    let excluded: std::collections::HashSet<String> =
+                        room_members.iter().map(|m| m.user_id.clone()).collect();
+                    let mut seen = std::collections::HashSet::new();
+                    let mut found = Vec::new();
+                    for space in &parents {
+                        let members = core
+                            .list_members(space.space_id.clone())
+                            .await
+                            .unwrap_or_default();
+                        for member in members {
+                            if member.membership != "join"
+                                || member.is_me
+                                || excluded.contains(&member.user_id)
+                            {
+                                continue;
+                            }
+                            if seen.insert(member.user_id.clone()) {
+                                found.push(sages_core::DirectoryUser {
+                                    user_id: member.user_id,
+                                    display_name: member.display_name,
+                                    avatar_url: member.avatar_url,
+                                });
+                            }
+                        }
+                    }
+                    found.sort_by(|a, b| {
+                        a.display_name
+                            .clone()
+                            .unwrap_or_else(|| a.user_id.clone())
+                            .to_lowercase()
+                            .cmp(
+                                &b.display_name
+                                    .clone()
+                                    .unwrap_or_else(|| b.user_id.clone())
+                                    .to_lowercase(),
+                            )
+                    });
+                    Ok(found)
+                });
+            }
+            let local_matches = member_suggestions(
+                &invite_space_members_list.borrow(),
+                &invite_value,
+                MEMBER_SUGGESTION_LIMIT,
+            );
+            let directory_budget = MEMBER_SUGGESTION_LIMIT.saturating_sub(local_matches.len());
+            let needle = invite_value
+                .trim()
+                .strip_prefix('@')
+                .unwrap_or_else(|| invite_value.trim())
+                .trim()
+                .to_lowercase();
             if let Some(Ok(list)) = invite_suggestions.take() {
                 *invite_suggestion_list.borrow_mut() = (*list).clone();
             }
             if invite_value != *invite_last_query.borrow() {
                 *invite_last_query.borrow_mut() = invite_value.clone();
-                if invite_value.starts_with('@') && invite_value.len() > 1 {
-                    let term = invite_value.clone();
-                    invite_suggestions.start(&store, |core| async move {
-                        core.search_users(term, 10).await
+                if directory_budget > 0
+                    && needle.encode_utf16().count() >= 2
+                    && !needle.contains(':')
+                {
+                    let term = needle.clone();
+                    let query = invite_value.clone();
+                    invite_suggestions.start(&store, move |core| async move {
+                        let found = core
+                            .search_users(term, (directory_budget * 4) as u64)
+                            .await?;
+                        Ok(member_suggestions(&found, &query, directory_budget))
                     });
-                } else if invite_value.trim().is_empty() {
+                } else {
                     invite_suggestion_list.borrow_mut().clear();
                 }
             }
-            let invite_valid = invite_value.starts_with('@') && invite_value.contains(':');
+            let invite_valid = is_matrix_user_id(&invite_value);
             let room = room_id.clone();
             let user = invite_value.trim().to_owned();
             let send = {
@@ -1382,31 +1475,27 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     },
                 )
             };
-            let local_matches: Vec<sages_core::DirectoryUser> = data
-                .as_ref()
-                .map(|snapshot| {
-                    snapshot
-                        .members
-                        .iter()
-                        .filter(|member| {
-                            let needle = invite_value.trim().to_lowercase();
-                            needle.is_empty()
-                                || member.user_id.to_lowercase().contains(&needle)
-                                || member
-                                    .display_name
-                                    .as_deref()
-                                    .is_some_and(|name| name.to_lowercase().contains(&needle))
-                        })
-                        .take(10)
-                        .map(|member| sages_core::DirectoryUser {
-                            user_id: member.user_id.clone(),
-                            display_name: member.display_name.clone(),
-                            avatar_url: member.avatar_url.clone(),
-                        })
-                        .collect()
+            let local_ids: std::collections::HashSet<String> =
+                local_matches.iter().map(|m| m.user_id.clone()).collect();
+            let directory_matches: Vec<sages_core::DirectoryUser> = invite_suggestion_list
+                .borrow()
+                .iter()
+                .filter(|user| !local_ids.contains(&user.user_id))
+                .cloned()
+                .collect();
+            let local_label = store
+                .parent_spaces
+                .get()
+                .get(&room)
+                .and_then(|parents| {
+                    if parents.len() == 1 {
+                        parents[0].name.clone()
+                    } else {
+                        None
+                    }
                 })
-                .unwrap_or_default();
-            let directory_matches = invite_suggestion_list.borrow().clone();
+                .map(|name| l10n::text_with("space_members_of", &[&name]))
+                .unwrap_or_else(|| l10n::text("space_members_of_any"));
             let mut body_children: Vec<View> = vec![
                 Text(l10n::text(
                     "enter_the_matrix_id_of_the_user_you_want_to_invite",
@@ -1476,7 +1565,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     ));
                 }
             };
-            push_group(l10n::text("space_members_of_any"), local_matches);
+            push_group(local_label, local_matches);
             push_group(l10n::text("people_on_your_server"), directory_matches);
             if !suggestion_rows.is_empty() {
                 body_children.push(Box(Modifier::new().height(Dp(4.0))));
@@ -2058,6 +2147,48 @@ fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + '
             ..settings_row_config()
         },
     )
+}
+
+const MEMBER_SUGGESTION_LIMIT: usize = 5;
+
+fn member_suggestions(
+    members: &[sages_core::DirectoryUser],
+    query: &str,
+    limit: usize,
+) -> Vec<sages_core::DirectoryUser> {
+    let trimmed = query.trim();
+    let needle = trimmed
+        .strip_prefix('@')
+        .unwrap_or(trimmed)
+        .trim()
+        .to_lowercase();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    members
+        .iter()
+        .filter(|member| !member.user_id.eq_ignore_ascii_case(trimmed))
+        .filter(|member| {
+            member.user_id.to_lowercase().contains(&needle)
+                || member
+                    .display_name
+                    .as_deref()
+                    .is_some_and(|name| name.to_lowercase().contains(&needle))
+        })
+        .take(limit)
+        .cloned()
+        .collect()
+}
+
+fn is_matrix_user_id(value: &str) -> bool {
+    let id = value.trim();
+    if id.chars().count() < 4 || !id.starts_with('@') || id.chars().any(char::is_whitespace) {
+        return false;
+    }
+    match id.find(':') {
+        Some(colon) => colon > 1 && colon < id.len() - 1,
+        None => false,
+    }
 }
 
 fn join_rule_subtitle(rule: &RoomJoinRule, count: usize) -> String {
