@@ -62,9 +62,23 @@ fn stable_u64(s: &str) -> u64 {
 fn is_unread_candidate(m: &MessageEvent, me: Option<&str>) -> bool {
     me != Some(m.sender.as_str())
         && !m.event_id.is_empty()
-        && !matches!(m.send_state, Some(sages_core::SendState::Failed))
-        && !is_system_like(m)
-        && !m.is_redacted
+        && !matches!(
+            m.send_state,
+            Some(
+                sages_core::SendState::Sending
+                    | sages_core::SendState::Retrying
+                    | sages_core::SendState::Failed
+            )
+        )
+        && matches!(
+            m.event_type,
+            EventType::Message
+                | EventType::Emote
+                | EventType::Poll
+                | EventType::Sticker
+                | EventType::Location
+                | EventType::LiveLocation
+        )
 }
 
 fn is_system_like(m: &MessageEvent) -> bool {
