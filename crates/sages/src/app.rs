@@ -919,6 +919,24 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 "message_unpinned"
             })),
             Event::PollEnded => show_snackbar(crate::l10n::text("poll_ended")),
+            Event::MessageEdited { is_caption } => {
+                store.finish_message_edit();
+                show_snackbar(crate::l10n::text(if is_caption {
+                    "caption_saved"
+                } else {
+                    "message_edited"
+                }));
+            }
+            Event::EditFailed { message } => show_snackbar(crate::components::core::user_message(
+                &message,
+                Some("could_not_save_the_edit_try_again"),
+            )),
+            Event::SendFailed { message, reply } => {
+                show_snackbar(crate::components::core::user_message(
+                    &message,
+                    Some(if reply { "reply_failed" } else { "send_failed" }),
+                ))
+            }
             Event::BookmarkToggled { added } => show_snackbar(crate::l10n::text(if added {
                 "bookmark_added"
             } else {

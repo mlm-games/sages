@@ -822,6 +822,16 @@ pub enum Event {
         favourite: bool,
     },
     PollEnded,
+    MessageEdited {
+        is_caption: bool,
+    },
+    EditFailed {
+        message: String,
+    },
+    SendFailed {
+        message: String,
+        reply: bool,
+    },
     BookmarkToggled {
         added: bool,
     },
@@ -2499,6 +2509,12 @@ impl Store {
         }
     }
 
+    pub fn finish_message_edit(&self) {
+        self.editing.set(None);
+        let backup = std::mem::take(&mut *self.composer_backup.borrow_mut());
+        self.message_text.set(backup);
+    }
+
     pub fn begin_scheduled_edit(&self, entry: crate::components::scheduled::Entry) {
         if self.editing.get().is_none() && self.scheduled_edit.get().is_none() {
             *self.composer_backup.borrow_mut() = self.message_text.get();
@@ -2619,9 +2635,6 @@ impl Store {
                     formatted_body,
                     is_caption,
                 });
-                self.editing.set(None);
-                let backup = std::mem::take(&mut *self.composer_backup.borrow_mut());
-                self.message_text.set(backup);
             }
             return;
         }
@@ -5403,8 +5416,15 @@ async fn background(
                         } else {
                             core.edit(room_id, event_id, body, formatted_body).await
                         };
-                        if let Err(e) = result {
-                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        match result {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::MessageEdited { is_caption });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::EditFailed {
+                                    message: format!("{e}"),
+                                });
+                            }
                         }
                     });
                 }
@@ -5417,12 +5437,17 @@ async fn background(
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
+                    let tx2 = tx.clone();
                     spawn_detached(async move {
                         if let Err(e) = core
                             .reply(room_id, reply_to_event_id, body, formatted_body)
                             .await
                         {
                             log::error!("reply send failed: {e}");
+                            let _ = tx2.send(Event::SendFailed {
+                                message: format!("{e}"),
+                                reply: true,
+                            });
                         }
                     });
                 }
@@ -5434,9 +5459,14 @@ async fn background(
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
+                    let tx2 = tx.clone();
                     spawn_detached(async move {
                         if let Err(e) = core.send_message(room_id, body, formatted_body).await {
                             log::error!("send failed: {e}");
+                            let _ = tx2.send(Event::SendFailed {
+                                message: format!("{e}"),
+                                reply: false,
+                            });
                         }
                     });
                 }
@@ -5536,6 +5566,7 @@ async fn background(
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
+                    let tx2 = tx.clone();
                     spawn_detached(async move {
                         if let Err(e) = core
                             .send_thread_text(
@@ -5549,6 +5580,10 @@ async fn background(
                             .await
                         {
                             log::error!("thread send failed: {e}");
+                            let _ = tx2.send(Event::SendFailed {
+                                message: format!("{e}"),
+                                reply: false,
+                            });
                         }
                     });
                 }
@@ -6139,6 +6174,7 @@ async fn background(
                                     room_id: room_id.clone(),
                                     txn_id: String::new(),
                                 });
+                                let item_file_name = item.file_name.clone();
                                 let result = async {
                                     #[cfg(not(target_family = "wasm"))]
                                     let bytes =
@@ -6161,9 +6197,16 @@ async fn background(
                                 }
                                 .await;
                                 if let Err(error) = result {
-                                    let _ = tx2.send(Event::AttachmentUploadFailed {
-                                        message: error.to_string(),
-                                    });
+                                    let message = error.to_string();
+                                    let message = if message.trim().is_empty() {
+                                        crate::l10n::text_with(
+                                            "upload_failed_named",
+                                            &[&item_file_name],
+                                        )
+                                    } else {
+                                        message
+                                    };
+                                    let _ = tx2.send(Event::AttachmentUploadFailed { message });
                                     return;
                                 }
                                 continue;
@@ -6198,9 +6241,16 @@ async fn background(
                                 )
                                 .await
                             {
-                                let _ = tx2.send(Event::AttachmentUploadFailed {
-                                    message: format!("{e}"),
-                                });
+                                let message = format!("{e}");
+                                let message = if message.trim().is_empty() {
+                                    crate::l10n::text_with(
+                                        "upload_failed_named",
+                                        &[&item.file_name],
+                                    )
+                                } else {
+                                    message
+                                };
+                                let _ = tx2.send(Event::AttachmentUploadFailed { message });
                                 return;
                             }
                         }
@@ -7216,7 +7266,9 @@ async fn background(
                             )
                             .await
                         {
-                            let _ = tx.send(Event::RoomActionFailed(e.to_string()));
+                            let _ = tx.send(Event::RoomActionFailed(crate::l10n::text(
+                                "failed_to_send_sticker",
+                            )));
                         }
                     });
                 }
