@@ -280,6 +280,7 @@ pub enum Command {
         mxc: String,
         max_px: u32,
         encrypted: Option<sages_core::EncFile>,
+        as_file: bool,
     },
     Logout,
     MarkRead {
@@ -2093,10 +2094,21 @@ impl Store {
 
     /// Kick off an mxc thumbnail download unless it is cached or in flight.
     pub fn request_image(&self, mxc: &str, max_px: u32) {
-        self.request_media_image(mxc, max_px, None);
+        self.request_media_image(mxc, max_px, None, false);
     }
 
-    fn request_media_image(&self, mxc: &str, max_px: u32, encrypted: Option<sages_core::EncFile>) {
+    /// Download an mxc that already is a thumbnail file as-is.
+    pub fn request_image_file(&self, mxc: &str, max_px: u32) {
+        self.request_media_image(mxc, max_px, None, true);
+    }
+
+    fn request_media_image(
+        &self,
+        mxc: &str,
+        max_px: u32,
+        encrypted: Option<sages_core::EncFile>,
+        as_file: bool,
+    ) {
         let key = if encrypted.is_some() {
             format!("encrypted:{mxc}")
         } else {
@@ -2124,6 +2136,7 @@ impl Store {
             mxc: mxc.to_string(),
             max_px,
             encrypted,
+            as_file,
         });
     }
 
@@ -2136,12 +2149,14 @@ impl Store {
         let preview = thumbnail
             .then_some(attachment.thumbnail_mxc_uri.as_deref())
             .flatten();
-        let (mxc, encrypted) = if let Some(mxc) = preview {
-            (mxc, attachment.thumbnail_encrypted.as_ref())
-        } else if attachment.kind == sages_core::AttachmentKind::Image {
-            (attachment.mxc_uri.as_str(), attachment.encrypted.as_ref())
+        let (mxc, encrypted, as_file) = if let Some(mxc) = preview {
+            (mxc, attachment.thumbnail_encrypted.as_ref(), true)
         } else {
-            return None;
+            (
+                attachment.mxc_uri.as_str(),
+                attachment.encrypted.as_ref(),
+                false,
+            )
         };
         let key = if encrypted.is_some() {
             format!("encrypted:{mxc}")
@@ -2150,7 +2165,7 @@ impl Store {
         };
         let handle = self.image_handle(&key);
         if handle.is_none() {
-            self.request_media_image(mxc, max_px, encrypted.cloned());
+            self.request_media_image(mxc, max_px, encrypted.cloned(), as_file);
         }
         handle
     }
@@ -5092,6 +5107,7 @@ async fn background(
                 mxc,
                 max_px,
                 encrypted,
+                as_file,
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
@@ -5099,9 +5115,16 @@ async fn background(
                     spawn_detached(async move {
                         let result = if let Some(encrypted) = encrypted {
                             core.encrypted_media_bytes(&encrypted).await
+                        } else if as_file {
+                            core.media_bytes(&mxc).await
                         } else {
-                            core.media_thumbnail_bytes(&mxc, max_px, max_px, false)
+                            match core
+                                .media_thumbnail_bytes(&mxc, max_px, max_px, false)
                                 .await
+                            {
+                                Ok(bytes) => Ok(bytes),
+                                Err(_) => core.media_bytes(&mxc).await,
+                            }
                         };
                         match result {
                             Ok(bytes) => {

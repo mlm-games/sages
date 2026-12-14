@@ -1145,6 +1145,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         }
         if retained.is_none()
             && let Some(pos) = grouping.iter().position(|g| g.4)
+            && pos > 0
+            && last_read.is_some_and(|read_ts| {
+                let older = &messages[pos - 1];
+                me.as_deref() == Some(older.sender.as_str()) || older.timestamp_ms <= read_ts
+            })
         {
             *retained = Some((messages[pos].item_id.clone(), messages[pos].timestamp_ms));
         }
@@ -1269,7 +1274,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         }
     }
     let waiting_to_open_unread =
-        settings_snapshot.open_at_unread && !opened_unread.get() && unread.is_some();
+        settings_snapshot.open_at_unread && !opened_unread.get() && unread.is_some() && near_bottom;
     let last_marked = remember_with_key(format!("timeline:last-marked:{room_id}"), || {
         RefCell::new(None)
     });
@@ -1685,10 +1690,12 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             messages.iter().enumerate().any(|(i, m)| {
                 me.as_deref() != Some(m.sender.as_str())
                     && m.timestamp_ms > read_ts
-                    && messages.get(i + 1).is_some_and(|older| {
-                        me.as_deref() == Some(older.sender.as_str())
-                            || older.timestamp_ms <= read_ts
-                    })
+                    && i.checked_sub(1)
+                        .and_then(|older_index| messages.get(older_index))
+                        .is_some_and(|older| {
+                            me.as_deref() == Some(older.sender.as_str())
+                                || older.timestamp_ms <= read_ts
+                        })
             })
         });
         if boundary_loaded {
