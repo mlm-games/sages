@@ -20,6 +20,7 @@ use crate::{
     request::Request,
     store::{Command, Store},
     symbols::Symbols,
+    theme,
 };
 
 const MAX_SECONDS: usize = 5 * 60;
@@ -445,23 +446,31 @@ impl Recorder {
         });
         let send_button = {
             let send = send.clone();
-            voice_button(
-                Symbols::send_filled,
-                "send",
-                theme().on_surface_variant,
-                !busy,
+            IconButton(
+                Icon(Symbols::send_filled)
+                    .size(Sp(16.0))
+                    .color(theme().on_surface),
                 move || send(),
+                IconButtonConfig {
+                    enabled: !busy,
+                    ..Default::default()
+                },
             )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("send")))
         };
         let delete_button = {
             let dismiss = dismiss.clone();
-            voice_button(
-                Symbols::delete,
-                "delete",
-                theme().on_surface_variant,
-                !busy,
+            IconButton(
+                Icon(Symbols::delete)
+                    .size(Sp(16.0))
+                    .color(theme().on_surface),
                 move || dismiss(),
+                IconButtonConfig {
+                    enabled: !busy,
+                    ..Default::default()
+                },
             )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("delete")))
         };
         let heading = Column(Modifier::new().fill_max_width()).child((
             Text(l10n::text("voice_message"))
@@ -509,10 +518,20 @@ impl Recorder {
                     .fill_max_width()
                     .clip_rounded(Dp(28.0))
                     .background(theme().surface_container_high)
-                    .padding(Dp(24.0))
-                    .gap(Dp(12.0)),
+                    .padding_values(repose_core::PaddingValues {
+                        left: theme::spacing::XL,
+                        right: theme::spacing::XL,
+                        top: theme::spacing::XL,
+                        bottom: theme::spacing::XL,
+                    }),
             )
-            .child((heading, body, actions)),
+            .child((
+                heading,
+                Space(Modifier::new().height(theme::spacing::LG)),
+                body,
+                Space(Modifier::new().height(theme::spacing::XL)),
+                actions,
+            )),
         ))
     }
 }
