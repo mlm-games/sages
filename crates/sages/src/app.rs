@@ -1231,7 +1231,12 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if ok {
                     store.open_room(&room_id, None);
                 } else if let Some(message) = message {
-                    show_snackbar(message);
+                    let shown = if message.trim().is_empty() {
+                        crate::l10n::text_with("failed_to_join_named", &[&room_id])
+                    } else {
+                        crate::components::core::user_message(&message, None)
+                    };
+                    show_snackbar(shown);
                 }
             }
             Event::MediaGalleryReady { room_id, events } => {

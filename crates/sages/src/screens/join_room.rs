@@ -267,14 +267,32 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                 }
             });
             if let Some(done) = action.take() {
+                let kind = pending_kind.get();
                 pending_kind.set(None);
                 match done {
                     Ok(joined) if *joined => open(),
                     Ok(_) => {
                         action_error.set(None);
+                        if kind == Some("knock") {
+                            crate::app::show_snackbar(l10n::text(
+                                "knock_request_sent_waiting_for_approval",
+                            ));
+                        }
                         reload()
                     }
-                    Err(e) => action_error.set(Some(e.clone())),
+                    Err(e) => {
+                        let fallback = match kind {
+                            Some("knock") => l10n::text("could_not_knock_on_the_room_try_again"),
+                            Some("accept") => l10n::text("could_not_accept_the_invite_try_again"),
+                            _ => l10n::text_with("failed_to_join_named", &[&target]),
+                        };
+                        let shown = if e.trim().is_empty() {
+                            fallback
+                        } else {
+                            crate::components::core::user_message(&e, None)
+                        };
+                        action_error.set(Some(shown));
+                    }
                 }
             }
             let invited = matches!(info.membership, Some(Membership::Invited));
