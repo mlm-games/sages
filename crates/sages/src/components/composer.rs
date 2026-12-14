@@ -55,7 +55,7 @@ fn action_banner(store: Rc<Store>) -> View {
             .sender_display_name
             .clone()
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| format::format_display_name(&event.sender));
+            .unwrap_or_else(|| event.sender.clone());
         l10n::text_with("replying_to_named", &[&name])
     };
     let cancel_store = store.clone();
@@ -128,7 +128,7 @@ fn action_banner(store: Rc<Store>) -> View {
                     th.on_surface_variant
                 }),
                 Space(Modifier::new().width(theme::spacing::SM)),
-                Column(Modifier::new().weight(1.0).gap(Dp(2.0))).with_children({
+                Column(Modifier::new().weight(1.0)).with_children({
                     let mut children: Vec<View> = vec![
                         Text(label.clone())
                             .size(th.typography.label_medium)
@@ -156,7 +156,14 @@ fn action_banner(store: Rc<Store>) -> View {
                         container_size: Some(Dp(32.0)),
                         ..Default::default()
                     },
-                ),
+                )
+                .semantics(Semantics::new(Role::Button).with_label(l10n::text(
+                    if is_editing {
+                        "cancel_edit"
+                    } else {
+                        "cancel_reply"
+                    },
+                ))),
             ))
         },
     )
