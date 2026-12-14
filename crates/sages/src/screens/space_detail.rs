@@ -799,7 +799,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         signal(None::<SpaceSection>)
     });
     for (index, entry) in known.iter().enumerate() {
-        let rename = {
+        let rename: Rc<dyn Fn()> = Rc::new({
             let (name, tag, editor) = (
                 section_name.clone(),
                 section_tag.clone(),
@@ -811,34 +811,54 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 tag.set(Some(entry.tag.clone()));
                 editor.show();
             }
-        };
-        let mut actions = vec![icon_button(Symbols::edit, rename)];
-        if !update.pending() {
-            if index > 0 {
-                actions.push(reorder_button(
-                    &store,
-                    &update,
-                    &entry.tag,
-                    index - 1,
-                    Symbols::expand_less,
-                ));
-            }
-            if index + 1 < known.len() {
-                actions.push(reorder_button(
-                    &store,
-                    &update,
-                    &entry.tag,
-                    index + 1,
-                    Symbols::expand_more,
-                ));
-            }
-            let (target, dialog) = (delete_target.clone(), delete_state.clone());
-            let entry = entry.clone();
-            actions.push(icon_button(Symbols::delete, move || {
-                target.set(Some(entry.clone()));
-                dialog.show();
-            }));
-        }
+        });
+        let saving = update.pending();
+        let (target, dialog) = (delete_target.clone(), delete_state.clone());
+        let delete_entry = entry.clone();
+        let actions = vec![
+            reorder_button(
+                &store,
+                &update,
+                &entry.tag,
+                index.saturating_sub(1),
+                Symbols::expand_less,
+                !saving && index > 0,
+                "move_section_up",
+            ),
+            reorder_button(
+                &store,
+                &update,
+                &entry.tag,
+                index + 1,
+                Symbols::expand_more,
+                !saving && index + 1 < known.len(),
+                "move_section_down",
+            ),
+            IconButton(
+                Icon(Symbols::edit).size(Sp(24.0)),
+                {
+                    let rename = rename.clone();
+                    move || rename()
+                },
+                IconButtonConfig {
+                    enabled: !saving,
+                    ..Default::default()
+                },
+            )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("rename_section"))),
+            IconButton(
+                Icon(Symbols::delete).size(Sp(24.0)).color(theme().error),
+                move || {
+                    target.set(Some(delete_entry.clone()));
+                    dialog.show();
+                },
+                IconButtonConfig {
+                    enabled: !saving,
+                    ..Default::default()
+                },
+            )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("delete_section"))),
+        ];
         let section_count = children
             .iter()
             .filter(|child| child.section_tag.as_ref() == Some(&entry.tag))
@@ -851,10 +871,18 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             )),
             None,
             None,
-            Some(Row(Modifier::new()).with_children(actions)),
+            Some(
+                Row(Modifier::new()
+                    .gap(theme::spacing::XS)
+                    .align_items(AlignItems::CENTER))
+                .with_children(actions),
+            ),
+            Some(rename),
             None,
-            None,
-            ListItemConfig::default(),
+            ListItemConfig {
+                enabled: !saving,
+                ..Default::default()
+            },
         ));
     }
     let sheet_title = Text(l10n::text("sections"))
@@ -1183,13 +1211,23 @@ fn reorder_button(
     tag: &str,
     index: usize,
     icon: repose_material::Symbol,
+    enabled: bool,
+    label_key: &str,
 ) -> View {
     let (store, update, tag) = (store.clone(), update.clone(), tag.to_owned());
-    icon_button(icon, move || {
-        let tag = tag.clone();
-        update.start(&store, move |core| async move {
-            core.move_section(tag, index as u32).await?;
-            Ok(false)
-        });
-    })
+    IconButton(
+        Icon(icon).size(Sp(24.0)),
+        move || {
+            let tag = tag.clone();
+            update.start(&store, move |core| async move {
+                core.move_section(tag, index as u32).await?;
+                Ok(false)
+            });
+        },
+        IconButtonConfig {
+            enabled,
+            ..Default::default()
+        },
+    )
+    .semantics(Semantics::new(Role::Button).with_label(l10n::text(label_key)))
 }
