@@ -1,6 +1,6 @@
 use std::{cell::Cell, rc::Rc};
 
-use repose_core::prelude::*;
+use repose_core::{PaddingValues, prelude::*};
 use repose_material::Icon;
 use repose_material::material3::{
     CircularProgressIndicator, ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig,
@@ -13,6 +13,7 @@ use crate::l10n;
 use crate::request::Request;
 use crate::store::{Command, Store};
 use crate::symbols::Symbols;
+use crate::theme;
 
 fn sticker_pack(pack: &ImagePackSummary) -> bool {
     !pack.images.is_empty()
@@ -110,7 +111,7 @@ pub fn sticker_picker(
                 Icon(if in_discovery {
                     Symbols::arrow_back
                 } else {
-                    Symbols::search
+                    Symbols::travel_explore
                 })
                 .size(Sp(18.0)),
                 Text(l10n::text(if in_discovery {
@@ -123,16 +124,39 @@ pub fn sticker_picker(
     )];
     if in_discovery {
         let store = store.clone();
-        actions.push(crate::components::core::icon_button(
-            Symbols::refresh,
-            move || {
-                if !discover.pending() {
-                    discover.start(&store, move |core| async move {
-                        core.list_all_image_packs(true).await
-                    });
-                }
-            },
-        ));
+        let discovering = discover.pending();
+        actions.push(
+            IconButton(
+                if discovering {
+                    CircularProgressIndicator(
+                        None,
+                        repose_material::material3::CircularProgressIndicatorConfig {
+                            size: Dp(16.0),
+                            stroke_width: Dp(2.0),
+                            ..Default::default()
+                        },
+                    )
+                } else {
+                    Icon(Symbols::refresh).size(Sp(18.0))
+                },
+                move || {
+                    if !discover.pending() {
+                        discover.start(&store, move |core| async move {
+                            core.list_all_image_packs(true).await
+                        });
+                    }
+                },
+                repose_material::material3::IconButtonConfig {
+                    enabled: !discovering,
+                    container_size: Some(crate::theme::sizes::TOUCH_TARGET),
+                    ..Default::default()
+                },
+            )
+            .semantics(
+                Semantics::new(Role::Button)
+                    .with_label(l10n::text("sticker_picker_discover_refresh")),
+            ),
+        );
     }
 
     let mut pack_views = Vec::new();
@@ -140,7 +164,7 @@ pub fn sticker_picker(
         None => pack_views.push(
             Box(Modifier::new()
                 .fill_max_width()
-                .height(Dp(172.0))
+                .height(Dp(200.0))
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER))
             .child(CircularProgressIndicator(None, Default::default())),
@@ -207,58 +231,152 @@ pub fn sticker_picker(
                     .clone()
                     .or_else(|| pack.source_room_name.clone())
                     .unwrap_or_else(|| l10n::text("picker_sticker_pack"));
+                let updating_pack = updating.pending();
                 pack_views.push(
                     Row(Modifier::new()
                         .fill_max_width()
+                        .padding_values(PaddingValues {
+                            top: theme::spacing::SM,
+                            ..Default::default()
+                        })
+                        .gap(theme::spacing::SM)
                         .align_items(AlignItems::CENTER))
                     .child((
-                        Text(title)
-                            .size(th.typography.title_medium)
-                            .modifier(Modifier::new().weight(1.0)),
-                        TextButton(Modifier::new(), enable, Default::default(), move || {
-                            Text(l10n::text(if enabled {
+                        Column(Modifier::new().weight(1.0)).child({
+                            let mut lines = vec![
+                                Text(title.clone())
+                                    .size(th.typography.label_medium)
+                                    .max_lines(1)
+                                    .overflow_ellipsize(),
+                            ];
+                            if in_discovery && pack.display_name.is_some() {
+                                lines.push(
+                                    Text(
+                                        pack.source_room_name
+                                            .clone()
+                                            .unwrap_or_else(|| pack.source_room.clone()),
+                                    )
+                                    .size(th.typography.label_small)
+                                    .color(th.on_surface_variant)
+                                    .max_lines(1)
+                                    .overflow_ellipsize(),
+                                );
+                            }
+                            lines
+                        }),
+                        if let Some(attribution) = &pack.attribution {
+                            Text(attribution.clone())
+                                .size(th.typography.label_small)
+                                .color(th.on_surface_variant)
+                                .max_lines(1)
+                                .overflow_ellipsize()
+                                .modifier(Modifier::new().weight_with_fill(1.0, false))
+                        } else {
+                            Box(Modifier::new())
+                        },
+                        IconButton(
+                            if updating_pack {
+                                CircularProgressIndicator(
+                                    None,
+                                    repose_material::material3::CircularProgressIndicatorConfig {
+                                        size: Dp(16.0),
+                                        stroke_width: Dp(2.0),
+                                        ..Default::default()
+                                    },
+                                )
+                            } else {
+                                Icon(Symbols::public).size(Sp(18.0)).color(if enabled {
+                                    th.primary
+                                } else {
+                                    th.on_surface_variant
+                                })
+                            },
+                            enable,
+                            repose_material::material3::IconButtonConfig {
+                                enabled: !updating_pack,
+                                container_size: Some(crate::theme::sizes::TOUCH_TARGET),
+                                ..Default::default()
+                            },
+                        )
+                        .semantics(
+                            Semantics::new(Role::Button).with_label(l10n::text(if enabled {
                                 "sticker_pack_disable_globally"
                             } else {
                                 "sticker_pack_enable_globally"
-                            }))
-                        }),
+                            })),
+                        ),
                     )),
                 );
+                let avail = (repose_core::locals::get_window_container_width() - 32.0).max(64.0);
+                let cols = ((avail + 8.0) / 72.0).floor().max(1.0);
+                let cell = Dp(((avail - 8.0 * (cols - 1.0)) / cols).max(0.0));
                 let tiles = filtered_images
                     .iter()
                     .map(|&image| {
-                        sticker_tile(&store, &room_id, thread_root_event_id.as_deref(), image)
+                        Box(Modifier::new()
+                            .size(cell, cell)
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER))
+                        .child(sticker_tile(
+                            &store,
+                            &room_id,
+                            thread_root_event_id.as_deref(),
+                            image,
+                        ))
                     })
                     .collect();
                 pack_views.push(
                     FlowRow(
-                        Modifier::new().fill_max_width().gap(Dp(6.0)),
+                        Modifier::new()
+                            .fill_max_width()
+                            .gap(Dp(8.0))
+                            .row_gap(Dp(8.0)),
                         Default::default(),
                     )
                     .with_children(tiles),
                 );
             }
             if !found {
-                pack_views.push(
-                    Box(Modifier::new()
-                        .fill_max_width()
-                        .height(Dp(172.0))
-                        .align_items(AlignItems::CENTER)
-                        .justify_content(JustifyContent::CENTER))
-                    .child(Text(l10n::text(if !any_sticker_pack {
-                        if in_discovery {
-                            "sticker_picker_discover_none"
-                        } else {
-                            "picker_no_sticker_packs"
-                        }
-                    } else if !needle.is_empty() {
-                        "search_no_results"
-                    } else if in_discovery {
-                        "sticker_picker_discover_none"
-                    } else {
-                        "picker_no_sticker_packs"
-                    }))),
-                );
+                if any_sticker_pack && !needle.is_empty() {
+                    pack_views.push(
+                        Box(Modifier::new()
+                            .fill_max_width()
+                            .height(Dp(200.0))
+                            .align_items(AlignItems::CENTER)
+                            .justify_content(JustifyContent::CENTER))
+                        .child(
+                            Text(l10n::text("search_no_results"))
+                                .size(th.typography.body_medium)
+                                .color(th.on_surface_variant),
+                        ),
+                    );
+                } else if in_discovery {
+                    pack_views.push(
+                        Box(Modifier::new().fill_max_width().height(Dp(200.0))).child(
+                            crate::components::core::empty_state(
+                                Icon(Symbols::travel_explore)
+                                    .size(Sp(64.0))
+                                    .color(th.on_surface_variant.with_alpha_f32(0.6)),
+                                l10n::text("sticker_picker_discover_none"),
+                                None,
+                                None,
+                            ),
+                        ),
+                    );
+                } else {
+                    pack_views.push(
+                        Box(Modifier::new().fill_max_width().height(Dp(200.0))).child(
+                            crate::components::core::empty_state(
+                                Icon(Symbols::collections_bookmark)
+                                    .size(Sp(64.0))
+                                    .color(th.on_surface_variant.with_alpha_f32(0.6)),
+                                l10n::text("picker_no_sticker_packs"),
+                                None,
+                                None,
+                            ),
+                        ),
+                    );
+                }
             }
         }
     }
@@ -267,12 +385,17 @@ pub fn sticker_picker(
     }
 
     let packs = repose_ui::scroll::ScrollArea(
-        Modifier::new().fill_max_width().max_height(Dp(360.0)),
+        Modifier::new().fill_max_width().max_height(Dp(400.0)),
         repose_ui::scroll::remember_scroll_state(format!("{}:packs:{needle}", state.key("packs"))),
         Column(
             Modifier::new()
                 .fill_max_width()
-                .padding(Dp(16.0))
+                .padding_values(PaddingValues {
+                    left: theme::spacing::LG,
+                    right: theme::spacing::LG,
+                    top: theme::spacing::SM,
+                    bottom: theme::spacing::XL,
+                })
                 .gap(Dp(8.0)),
         )
         .with_children(pack_views),
@@ -287,12 +410,18 @@ pub fn sticker_picker(
     if !in_discovery && has_any_image {
         let query_field = query.clone();
         content_children.push(OutlinedTextField(
-            Modifier::new().fill_max_width().margin_horizontal(Dp(16.0)),
+            Modifier::new()
+                .fill_max_width()
+                .padding_values(crate::components::core::pad_hv(
+                    theme::spacing::LG,
+                    theme::spacing::SM,
+                )),
             query.get(),
             move |value| query_field.set(value),
             OutlinedTextFieldConfig {
                 placeholder: Some(l10n::text("picker_search_images")),
-                shape_radius: Some(Dp(16.0)),
+                leading_icon: Some(Icon(Symbols::search).size(Sp(24.0))),
+                single_line: true,
                 ..Default::default()
             },
         ));
@@ -320,9 +449,9 @@ fn sticker_tile(
         thread_root.map(str::to_owned),
     );
     Box(Modifier::new()
-        .size(Dp(64.0), Dp(64.0))
+        .size(Dp(56.0), Dp(56.0))
         .clip_rounded(Dp(8.0))
-        .background(theme().surface_container)
+        .background(theme().surface_variant)
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER)
         .on_click(move || {
@@ -342,8 +471,6 @@ fn sticker_tile(
         Some(handle) => {
             Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
         }
-        None => Icon(Symbols::sentiment_satisfied)
-            .size(Sp(24.0))
-            .color(theme().on_surface_variant),
+        None => Box(Modifier::new()),
     })
 }
