@@ -41,6 +41,7 @@ enum Panel {
     Member(MemberSummary),
     Notifications,
     Permissions,
+    PowerLevels,
     Addresses,
     Invite,
     Report,
@@ -137,6 +138,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     });
     let notifications_sheet_state =
         remember_with_key(format!("room-info:notifications-sheet:{room_id}"), || {
+            SheetState::new(Dp(480.0)).with_partial_expansion()
+        });
+    let power_levels_sheet_state =
+        remember_with_key(format!("room-info:power-levels-sheet:{room_id}"), || {
             SheetState::new(Dp(480.0)).with_partial_expansion()
         });
     let knocks_sheet_state = remember_with_key(format!("room-info:knocks-sheet:{room_id}"), || {
@@ -266,6 +271,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let members_sheet = members_sheet_state.clone();
         let member_sheet = member_sheet_state.clone();
         let notifications_sheet = notifications_sheet_state.clone();
+        let power_levels_sheet = power_levels_sheet_state.clone();
         let knocks_sheet = knocks_sheet_state.clone();
         let addresses_sheet = addresses_sheet_state.clone();
         let addresses_reset = addresses_reset.clone();
@@ -279,6 +285,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 *invite_space_loaded.borrow_mut() = false;
             }
             let is_permissions = matches!(next, Panel::Permissions);
+            let is_power_levels = matches!(next, Panel::PowerLevels);
             let is_report = matches!(next, Panel::Report);
             let is_members = matches!(next, Panel::Members);
             let is_member = matches!(next, Panel::Member(_));
@@ -295,6 +302,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             members_sheet.dismiss();
             member_sheet.dismiss();
             notifications_sheet.dismiss();
+            power_levels_sheet.dismiss();
             knocks_sheet.dismiss();
             addresses_sheet.dismiss();
             if is_permissions {
@@ -307,6 +315,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 member_sheet.show();
             } else if is_notifications {
                 notifications_sheet.show();
+            } else if is_power_levels {
+                power_levels_sheet.show();
             } else if is_knocks {
                 knocks_sheet.show();
             } else if is_addresses {
@@ -1065,7 +1075,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             "manage_roles",
             Some(l10n::text("change_member_power_levels")),
             Symbols::shield,
-            move || select_members(Panel::Members, String::new()),
+            move || select_members(Panel::PowerLevels, String::new()),
         ));
         let alias = profile.canonical_alias.clone().unwrap_or_default();
         let select_alias = select.clone();
@@ -1247,6 +1257,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         };
     let no_button = || Box(Modifier::new());
     let is_permissions = matches!(&panel_type, Panel::Permissions);
+    let is_power_levels = matches!(&panel_type, Panel::PowerLevels);
     let is_report = matches!(&panel_type, Panel::Report);
     let is_members = matches!(&panel_type, Panel::Members);
     let is_member = matches!(&panel_type, Panel::Member(_));
@@ -1445,6 +1456,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         }
         Panel::Notifications => ("notifications", Box(Modifier::new()), no_button()),
         Panel::Permissions => ("", Box(Modifier::new()), no_button()),
+        Panel::PowerLevels => ("", Box(Modifier::new()), no_button()),
         Panel::Addresses => ("room_addresses", Box(Modifier::new()), no_button()),
         Panel::Invite => {
             let invite_value = input.get();
@@ -1772,6 +1784,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             my_level,
             permissions_sheet_state.clone(),
             permissions_tab.clone(),
+            &action,
+            &action_success,
+            &action_error,
+        )
+    } else if is_power_levels {
+        power_levels_sheet(
+            &store,
+            &room_id,
+            &snapshot.power_levels,
+            my_level,
+            power_levels_sheet_state.clone(),
+            data.as_ref().map(|d| d.members.clone()).unwrap_or_default(),
             &action,
             &action_success,
             &action_error,
@@ -2669,6 +2693,371 @@ fn permission_slider_row(
             ))
         },
     )
+}
+
+fn pl_role(level: i64) -> (Symbol, repose_core::Color, String) {
+    let th = theme();
+    if level >= 150 {
+        (
+            Symbols::admin_panel_settings,
+            th.secondary,
+            l10n::text("owner"),
+        )
+    } else if level >= 100 {
+        (
+            Symbols::admin_panel_settings,
+            th.primary,
+            l10n::text("admin"),
+        )
+    } else if level >= 50 {
+        (Symbols::shield, th.tertiary, l10n::text("moderator"))
+    } else {
+        (Symbols::person, th.on_surface_variant, l10n::text("user"))
+    }
+}
+
+fn power_levels_sheet(
+    store: &Rc<Store>,
+    room_id: &str,
+    levels: &RoomPowerLevels,
+    my_level: i64,
+    sheet: Rc<SheetState>,
+    members: Vec<MemberSummary>,
+    action: &Rc<Request<bool>>,
+    success: &Rc<Signal<Option<&'static str>>>,
+    error: &Rc<Signal<Option<&'static str>>>,
+) -> View {
+    let th = theme();
+    let selected = remember_with_key(format!("room-info:pl-selected:{room_id}"), || {
+        signal(None::<(String, String, i64)>)
+    });
+    let stage = remember_with_key(format!("room-info:pl-stage:{room_id}"), || {
+        signal(None::<&'static str>)
+    });
+    let role_dialog = remember_with_key(
+        format!("room-info:pl-role-dialog:{room_id}"),
+        DialogState::new,
+    );
+    let custom_dialog = remember_with_key(
+        format!("room-info:pl-custom-dialog:{room_id}"),
+        DialogState::new,
+    );
+    let stage_value = stage.get();
+    if (stage_value == Some("role")) != role_dialog.is_visible() {
+        if stage_value == Some("role") {
+            role_dialog.show();
+        } else {
+            role_dialog.dismiss();
+        }
+    }
+    if (stage_value == Some("custom")) != custom_dialog.is_visible() {
+        if stage_value == Some("custom") {
+            custom_dialog.show();
+        } else {
+            custom_dialog.dismiss();
+        }
+    }
+
+    let update = {
+        let (store, room, action, success, error) = (
+            store.clone(),
+            room_id.to_owned(),
+            action.clone(),
+            success.clone(),
+            error.clone(),
+        );
+        Rc::new(move |user_id: String, level: i64| {
+            let room = room.clone();
+            perform_msg(
+                &store,
+                &action,
+                &success,
+                &error,
+                Some("power_level_updated"),
+                Some("failed_to_update_power_level"),
+                move |core| async move {
+                    core.update_power_level_for_user(room, user_id, level)
+                        .await?;
+                    Ok(false)
+                },
+            );
+        }) as Rc<dyn Fn(String, i64)>
+    };
+
+    let mut cards: Vec<View> = Vec::new();
+    for member in &members {
+        let level = levels
+            .users
+            .get(&member.user_id)
+            .copied()
+            .unwrap_or(levels.users_default);
+        let can_edit = my_level > level && my_level >= 100;
+        let (icon, color, role_label) = pl_role(level);
+        let name = member
+            .display_name
+            .clone()
+            .filter(|name| !name.is_empty())
+            .unwrap_or_else(|| member.user_id.clone());
+        let pick = selected.clone();
+        let pick_stage = stage.clone();
+        let pick_user = member.user_id.clone();
+        let pick_name = name.clone();
+        let row = Row(Modifier::new()
+            .fill_max_width()
+            .padding(Dp(12.0))
+            .gap(Dp(8.0))
+            .align_items(AlignItems::CENTER))
+        .child((
+            Row(Modifier::new()
+                .weight(1.0)
+                .gap(Dp(8.0))
+                .align_items(AlignItems::CENTER))
+            .child((
+                Icon(icon).size(Sp(24.0)).color(color),
+                Column(Modifier::new().weight(1.0)).child((
+                    Text(name.clone())
+                        .size(th.typography.body_medium)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                    Text(role_label)
+                        .size(th.typography.body_small)
+                        .color(th.on_surface_variant)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                )),
+            )),
+            if can_edit {
+                Text(l10n::text("tap_to_edit"))
+                    .size(th.typography.label_small)
+                    .color(th.primary)
+            } else {
+                Box(Modifier::new())
+            },
+        ));
+        let row = if can_edit {
+            row.indication(repose_material::ripple::ripple(
+                repose_material::ripple::RippleConfig::default(),
+            ))
+            .clickable()
+            .on_click(move || {
+                pick.set(Some((pick_user.clone(), pick_name.clone(), level)));
+                pick_stage.set(Some("role"));
+            })
+        } else {
+            row
+        };
+        cards.push(ElevatedCard(
+            CardConfig {
+                modifier: Modifier::new().fill_max_width(),
+                enabled: can_edit,
+                ..Default::default()
+            },
+            move || row,
+        ));
+    }
+
+    let dismiss_sheet = sheet.clone();
+    let content = ScrollArea(
+        Modifier::new().fill_max_width(),
+        remember_scroll_state(format!("room-info:power-levels-scroll:{room_id}")),
+        Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child((
+            Text(l10n::text("manage_permissions")).size(th.typography.title_large),
+            Box(Modifier::new().height(Dp(12.0))),
+            Surface(
+                SurfaceConfig {
+                    color: th.surface_variant,
+                    shape_radius: th.shapes.medium,
+                    ..Default::default()
+                },
+                move || {
+                    Column(Modifier::new().padding(Dp(12.0))).child((
+                        Text(l10n::text("default_permissions")).size(th.typography.title_small),
+                        Box(Modifier::new().height(Dp(8.0))),
+                        Text(l10n::text_with(
+                            "power_levels_summary",
+                            &[
+                                &levels.ban.to_string(),
+                                &levels.kick.to_string(),
+                                &levels.redact.to_string(),
+                                &levels.invite.to_string(),
+                            ],
+                        ))
+                        .size(th.typography.body_small),
+                    ))
+                },
+            ),
+            Box(Modifier::new().height(Dp(16.0))),
+            Text(l10n::text("members_room")).size(th.typography.title_small),
+            Box(Modifier::new().height(Dp(8.0))),
+            Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(cards),
+            Box(Modifier::new().height(Dp(16.0))),
+            Button(
+                Modifier::new().fill_max_width(),
+                move || dismiss_sheet.dismiss(),
+                ButtonConfig::default(),
+                || Text(l10n::text("close")),
+            ),
+            Box(Modifier::new().height(Dp(12.0))),
+        )),
+    );
+    let sheet_view = ModalBottomSheet(sheet, Modifier::new(), content, Default::default());
+
+    let role_option = |label: String, is_selected: bool, on_click: Rc<dyn Fn()>| {
+        ListItem(
+            label,
+            None,
+            None,
+            if is_selected {
+                Some(
+                    Icon(Symbols::admin_panel_settings)
+                        .size(Sp(24.0))
+                        .color(th.primary)
+                        .semantics(Semantics::new(Role::Image).with_label(l10n::text("selected"))),
+                )
+            } else {
+                None
+            },
+            None,
+            Some(on_click),
+            None,
+            ListItemConfig::default(),
+        )
+    };
+
+    let role_view = if let Some((user_id, name, level)) = selected.get() {
+        let close = stage.clone();
+        let update_role = update.clone();
+        let pick_user = user_id.clone();
+        let pick_stage = stage.clone();
+        let options: Vec<View> = vec![
+            ("admin_100", (100..150).contains(&level), 100),
+            ("moderator_50", (50..100).contains(&level), 50),
+            ("owner", level >= 150 && level < i32::MAX as i64, 150),
+            ("user_0", level < 50, 0),
+        ]
+        .into_iter()
+        .map(|(label, is_selected, value)| {
+            let update_role = update_role.clone();
+            let pick_user = pick_user.clone();
+            let close = close.clone();
+            role_option(
+                l10n::text(label),
+                is_selected,
+                Rc::new(move || {
+                    update_role(pick_user.clone(), value);
+                    close.set(None);
+                }),
+            )
+        })
+        .collect();
+        let custom_selected = level < i32::MAX as i64 && ![0, 50, 100, 150].contains(&level);
+        let mut all_options = options;
+        all_options.push(role_option(
+            l10n::text("custom"),
+            custom_selected,
+            Rc::new(move || pick_stage.set(Some("custom"))),
+        ));
+        let dismiss = stage.clone();
+        AlertDialog(
+            role_dialog.clone(),
+            Text(l10n::text_with("change_role_for", &[&name])),
+            Column(Modifier::new().fill_max_width()).with_children(all_options),
+            Box(Modifier::new()),
+            Some(TextButton(
+                Modifier::new(),
+                move || dismiss.set(None),
+                ButtonConfig::default(),
+                || Text(l10n::text("cancel")),
+            )),
+            AlertDialogConfig {
+                properties: DialogProperties {
+                    on_dismiss_request: Some(Rc::new({
+                        let stage = stage.clone();
+                        move || stage.set(None)
+                    })),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        )
+    } else {
+        Box(Modifier::new())
+    };
+
+    let custom_view = if stage_value == Some("custom") {
+        if let Some((user_id, name, level)) = selected.get() {
+            let custom_level = remember_with_key(
+                format!("room-info:pl-custom:{room_id}:{user_id}:{level}"),
+                || signal(level.clamp(0, 100) as f32),
+            );
+            let current = custom_level.get();
+            let current_int = current.round() as i64;
+            let (_, _, role_label) = pl_role(current_int);
+            let set_live = custom_level.clone();
+            let apply_user = user_id.clone();
+            let apply_update = update.clone();
+            let apply_close = stage.clone();
+            let cancel_close = stage.clone();
+            AlertDialog(
+                custom_dialog.clone(),
+                Text(l10n::text("set_custom_power_level")),
+                Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
+                    Text(l10n::text_with("custom_power_level_for", &[&name]))
+                        .size(th.typography.body_medium),
+                    Text(l10n::text_with(
+                        "current_power_level",
+                        &[&current_int.to_string()],
+                    ))
+                    .size(th.typography.body_large)
+                    .color(th.primary),
+                    Slider(
+                        current,
+                        (0.0, 100.0),
+                        Some(1.0),
+                        move |value| set_live.set(value),
+                        SliderConfig::default(),
+                    ),
+                    Text(l10n::text_with(
+                        "level_with_label",
+                        &[&current_int.to_string(), &role_label],
+                    ))
+                    .size(th.typography.body_small)
+                    .color(th.on_surface_variant),
+                )),
+                Button(
+                    Modifier::new(),
+                    move || {
+                        apply_update(apply_user.clone(), current_int);
+                        apply_close.set(None);
+                    },
+                    ButtonConfig::default(),
+                    || Text(l10n::text("set")),
+                ),
+                Some(TextButton(
+                    Modifier::new(),
+                    move || cancel_close.set(None),
+                    ButtonConfig::default(),
+                    || Text(l10n::text("cancel")),
+                )),
+                AlertDialogConfig {
+                    properties: DialogProperties {
+                        on_dismiss_request: Some(Rc::new({
+                            let stage = stage.clone();
+                            move || stage.set(None)
+                        })),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+        } else {
+            Box(Modifier::new())
+        }
+    } else {
+        Box(Modifier::new())
+    };
+
+    ZStack(Modifier::new().fill_max_width()).child((sheet_view, role_view, custom_view))
 }
 
 fn permissions_sheet(
