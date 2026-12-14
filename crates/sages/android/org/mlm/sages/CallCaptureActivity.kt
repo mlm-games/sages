@@ -519,6 +519,10 @@ class CallProjectionService : Service() {
         projection = null
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
         val newProjection = manager.getMediaProjection(resultCode, data)
+        if (newProjection == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         projection = newProjection
         newProjection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() {
