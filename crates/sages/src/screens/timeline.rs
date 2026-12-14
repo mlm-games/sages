@@ -1350,7 +1350,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER)).child((
             Icon(Symbols::verified_filled)
                 .size(Sp(16.0))
-                .color(crate::theme::VERIFIED),
+                .color(crate::theme::VERIFIED)
+                .semantics(Semantics::new(Role::Image).with_label(l10n::text("verified"))),
             title_text,
         ))
     } else {
