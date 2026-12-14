@@ -146,11 +146,21 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     let bar = toolbar(
         &store,
         l10n::text("space_settings"),
-        vec![icon_button(Symbols::refresh, {
-            let (store, data, room) = (store.clone(), data.clone(), space_id.clone());
-            let children = children_request.clone();
-            move || reload(&store, &data, &children, &room)
-        })],
+        vec![
+            IconButton(
+                Icon(Symbols::refresh).size(Sp(24.0)),
+                {
+                    let (store, data, room) = (store.clone(), data.clone(), space_id.clone());
+                    let children = children_request.clone();
+                    move || reload(&store, &data, &children, &room)
+                },
+                IconButtonConfig {
+                    enabled: !store.room_info_loading.get() && !data.pending(),
+                    ..Default::default()
+                },
+            )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("refresh"))),
+        ],
     );
     let join_rule = snapshot.as_ref().and_then(|info| info.join_rule.clone());
     let profile = snapshot.as_ref().map(|info| &info.profile);

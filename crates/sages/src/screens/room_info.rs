@@ -81,7 +81,17 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let bar = toolbar(
         &store,
         l10n::text("room_info"),
-        vec![icon_button(Symbols::refresh, refresh.clone())],
+        vec![
+            IconButton(
+                Icon(Symbols::refresh).size(Sp(24.0)),
+                refresh.clone(),
+                IconButtonConfig {
+                    enabled: !store.room_info_loading.get(),
+                    ..Default::default()
+                },
+            )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("refresh"))),
+        ],
     );
     let Some(snapshot) = snapshot else {
         let body = if store.room_info_loading.get() {
