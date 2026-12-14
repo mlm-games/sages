@@ -991,6 +991,7 @@ fn devices_tab(
                         let st = s.clone();
                         let req = recovery_key.clone();
                         let check = encrypted_rooms.clone();
+                        let changing = recovery_changing.clone();
                         move || {
                             if change {
                                 check.start(&st, |core| async move {
@@ -1002,7 +1003,7 @@ fn devices_tab(
                                         })
                                 });
                             } else {
-                                recovery_changing.set(false);
+                                changing.set(false);
                                 req.start(
                                     &st,
                                     |core| async move { core.recovery_key(false).await },
