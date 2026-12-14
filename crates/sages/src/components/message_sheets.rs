@@ -848,7 +848,8 @@ fn message_preview(store: &Store, event: &MessageEvent) -> View {
                         Text(event.sender.clone())
                             .size(th.typography.label_medium)
                             .font_weight(FontWeight::MEDIUM)
-                            .color(th.primary),
+                            .color(th.primary)
+                            .modifier(Modifier::new().weight_with_fill(1.0, false)),
                         Text(time)
                             .size(th.typography.label_small)
                             .color(th.on_surface_variant),
