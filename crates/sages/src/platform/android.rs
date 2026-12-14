@@ -299,6 +299,27 @@ pub fn cancel_room_notifications(room_id: &str) {
     rlobkit_app_events::notifications::cancel_room_keep_bubbled(room_id);
 }
 
+const MAIN_ACTIVITY_CLASS: &str = "rust.rlobkit.RlobKitMainActivity";
+
+pub fn home_screen_shortcut_supported() -> bool {
+    rlobkit_app_events::notifications::can_pin_shortcut()
+}
+
+pub fn add_home_screen_shortcut(label: &str, room_id: &str) -> Result<(), String> {
+    let mut url = url::Url::parse("sages://room").map_err(|_| String::new())?;
+    url.query_pairs_mut().append_pair("id", room_id);
+    if rlobkit_app_events::notifications::pin_shortcut(
+        room_id,
+        label,
+        url.as_str(),
+        MAIN_ACTIVITY_CLASS,
+    ) {
+        Ok(())
+    } else {
+        Err(String::new())
+    }
+}
+
 pub fn can_bubble() -> bool {
     rlobkit_app_events::notifications::can_bubble()
 }

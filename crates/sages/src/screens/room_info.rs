@@ -988,24 +988,47 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         ));
         items.push(group(permissions));
     }
-    if crate::platform::can_bubble() {
+    let shortcut_supported = crate::platform::home_screen_shortcut_supported();
+    let bubble_supported = crate::platform::can_bubble();
+    if shortcut_supported || bubble_supported {
         items.push(room_section("shortcuts"));
-        let bubble_room = room_id.clone();
-        let bubble_title = if profile.name.is_empty() {
+        let shortcut_title = if profile.name.is_empty() {
             room_id.clone()
         } else {
             profile.name.clone()
         };
-        items.push(group(vec![nav_row(
-            "open_in_bubble",
-            None,
-            Symbols::chat_bubble,
-            move || {
-                if !crate::platform::open_room_in_bubble(&bubble_title, &bubble_room) {
-                    show_snackbar(l10n::text("bubble_unavailable"));
-                }
-            },
-        )]));
+        let mut shortcuts: Vec<View> = Vec::new();
+        if shortcut_supported {
+            let shortcut_room = room_id.clone();
+            let shortcut_label = shortcut_title.clone();
+            shortcuts.push(nav_row(
+                "add_to_home_screen",
+                Some(l10n::text("create_a_launcher_shortcut_for_this_room")),
+                Symbols::home,
+                move || match crate::platform::add_home_screen_shortcut(
+                    &shortcut_label,
+                    &shortcut_room,
+                ) {
+                    Ok(()) => show_snackbar(l10n::text("shortcut_added")),
+                    Err(message) if !message.is_empty() => show_snackbar(message),
+                    Err(_) => show_snackbar(l10n::text("unable_to_add_shortcut")),
+                },
+            ));
+        }
+        if bubble_supported {
+            let bubble_room = room_id.clone();
+            shortcuts.push(nav_row(
+                "open_in_bubble",
+                None,
+                Symbols::chat_bubble,
+                move || {
+                    if !crate::platform::open_room_in_bubble(&shortcut_title, &bubble_room) {
+                        show_snackbar(l10n::text("bubble_unavailable"));
+                    }
+                },
+            ));
+        }
+        items.push(group(shortcuts));
     }
     items.push(room_section("advanced"));
     let show_advanced =

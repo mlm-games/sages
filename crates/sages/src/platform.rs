@@ -291,6 +291,16 @@ pub fn open_room_in_bubble(_title: &str, _room_id: &str) -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
+pub fn home_screen_shortcut_supported() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn add_home_screen_shortcut(_label: &str, _room_id: &str) -> Result<(), String> {
+    Err(String::new())
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn set_screen_security_enabled(_enabled: bool) {}
 
 #[cfg(not(target_os = "android"))]
