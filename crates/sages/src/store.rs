@@ -1498,7 +1498,7 @@ pub struct ForwardRoomResult {
     pub attempted: usize,
 }
 
-#[derive(Clone, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ForwardStage {
     Sending,
     Success,
@@ -1516,6 +1516,7 @@ pub struct ForwardRoomStatus {
     pub error_message: Option<String>,
 }
 
+#[derive(Clone)]
 pub struct ForwardBatchProgress {
     pub completed_rooms: usize,
     pub total_rooms: usize,
