@@ -11,9 +11,10 @@ use repose_core::{
 };
 use repose_material::Icon;
 use repose_material::material3::{
-    DividerConfig, FilledIconButton, HorizontalDivider, IconButton, IconButtonConfig,
-    ModalBottomSheet, OutlinedTextFieldConfig, OutlinedTextFieldState, SheetState, Surface,
-    SurfaceConfig, TextFieldDefaults,
+    Card, CardConfig, DividerConfig, FilledIconButton, HorizontalDivider, IconButton,
+    IconButtonConfig, LoadingIndicator, LoadingIndicatorConfig, ModalBottomSheet,
+    OutlinedTextFieldConfig, OutlinedTextFieldState, SheetState, Surface, SurfaceConfig,
+    TextFieldDefaults, WavyProgressIndicator, WavyProgressIndicatorConfig,
 };
 use repose_ui::textfield::TextFieldState;
 use repose_ui::*;
@@ -166,56 +167,93 @@ fn attachment_progress(store: Rc<Store>) -> View {
     let Some(name) = store.attachment_busy.get() else {
         return Space(Modifier::new());
     };
-    let progress = store.attachment_progress.get();
-    let stage = match store.attachment_stage.get() {
-        AttachmentStage::Preparing => "preparing",
-        AttachmentStage::Uploading => "uploading",
-        AttachmentStage::Sending => "sending",
+    let progress = store.attachment_progress.get().clamp(0.0, 1.0);
+    let animated = repose_ui::anim::animate_f32_from(
+        "attachment-progress",
+        0.0,
+        progress,
+        repose_core::AnimationSpec::tween(
+            Duration::from_millis(450),
+            repose_core::Easing::FastOutSlowIn,
+        ),
+    );
+    let stage = store.attachment_stage.get();
+    let secondary = match stage {
+        AttachmentStage::Preparing => l10n::text("preparing_upload"),
+        AttachmentStage::Uploading => format!("{}%", (animated * 100.0) as i32),
+        AttachmentStage::Sending => l10n::text("sending"),
     };
-    Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(repose_core::PaddingValues {
-                left: theme::spacing::LG,
-                right: theme::spacing::LG,
-                top: theme::spacing::SM,
-                bottom: Dp::ZERO,
-            })
-            .gap(Dp(4.0)),
+    let indicator_value = (stage != AttachmentStage::Preparing).then_some(animated);
+    let cancel_txn = store.attachment_txn.get();
+    let cancel_store = store.clone();
+    let cancel = IconButton(
+        Icon(Symbols::close).size(Sp(24.0)),
+        move || {
+            cancel_store.attachment_busy.set(None);
+            cancel_store.attachment_txn.set(None);
+            cancel_store.attachment_progress.set(0.0);
+            cancel_store.attachments.set(Vec::new());
+            if let Some((room_id, txn_id)) = &cancel_txn {
+                let _ = cancel_store
+                    .commands
+                    .send(crate::store::Command::CancelSend {
+                        room_id: room_id.clone(),
+                        txn_id: txn_id.clone(),
+                    });
+            }
+        },
+        IconButtonConfig::default(),
     )
-    .child((
-        Row(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
-            Text(name)
-                .size(th.typography.body_small)
-                .color(th.on_surface_variant)
-                .modifier(Modifier::new().weight(1.0)),
-            Text(l10n::text(stage))
-                .size(th.typography.label_small)
-                .color(th.on_surface_variant),
-            match store.attachment_txn.get() {
-                Some((room_id, txn_id)) => {
-                    let cancel_store = store.clone();
-                    IconButton(
-                        Icon(Symbols::close).size(Sp(18.0)),
-                        move || {
-                            cancel_store.attachment_busy.set(None);
-                            cancel_store.attachment_txn.set(None);
-                            cancel_store.attachment_progress.set(0.0);
-                            let _ = cancel_store
-                                .commands
-                                .send(crate::store::Command::CancelSend {
-                                    room_id: room_id.clone(),
-                                    txn_id: txn_id.clone(),
-                                });
+    .semantics(Semantics::new(Role::Button).with_label(l10n::text("cancel")));
+    Card(
+        CardConfig {
+            modifier: Modifier::new()
+                .fill_max_width()
+                .padding_values(repose_core::PaddingValues {
+                    left: theme::spacing::LG,
+                    right: theme::spacing::LG,
+                    top: theme::spacing::SM,
+                    bottom: theme::spacing::SM,
+                }),
+            ..Default::default()
+        },
+        move || {
+            Column(Modifier::new().fill_max_width()).child((
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .padding(theme::spacing::LG)
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    LoadingIndicator(
+                        indicator_value,
+                        LoadingIndicatorConfig {
+                            diameter: Dp(40.0),
+                            ..Default::default()
                         },
-                        IconButtonConfig::default(),
-                    )
-                }
-                None => Space(Modifier::new()),
-            },
-        )),
-        repose_material::material3::LinearProgressIndicator(Some(progress), Default::default()),
-    ))
+                    ),
+                    Space(Modifier::new().width(theme::spacing::MD)),
+                    Column(Modifier::new().weight(1.0)).child((
+                        Text(name)
+                            .size(th.typography.body_medium)
+                            .color(th.on_surface)
+                            .max_lines(1)
+                            .overflow_ellipsize(),
+                        Text(secondary)
+                            .size(th.typography.body_small)
+                            .color(th.on_surface_variant),
+                    )),
+                    cancel,
+                )),
+                Box(Modifier::new().fill_max_width()).child(WavyProgressIndicator(
+                    indicator_value,
+                    WavyProgressIndicatorConfig {
+                        modifier: Modifier::new().fill_max_width(),
+                        ..Default::default()
+                    },
+                )),
+            ))
+        },
+    )
 }
 
 fn attachment_tray(store: Rc<Store>) -> View {
