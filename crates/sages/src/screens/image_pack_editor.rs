@@ -117,7 +117,7 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
     if let Some(result) = work.take() {
         match result {
             Ok(result) => {
-                let errors = result.1;
+                let errors = result.1.clone();
                 match &result.0 {
                     Mutation::Save => {
                         saving_packs.set(std::collections::HashSet::new());
