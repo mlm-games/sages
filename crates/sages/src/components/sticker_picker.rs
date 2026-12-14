@@ -3,7 +3,8 @@ use std::{cell::Cell, rc::Rc};
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
-    CircularProgressIndicator, ModalBottomSheet, SheetState, TextButton,
+    CircularProgressIndicator, ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig,
+    SheetState, TextButton,
 };
 use repose_ui::*;
 use sages_core::{ImagePackImageEntry, ImagePackSummary};
@@ -24,7 +25,12 @@ pub fn sticker_picker(
     room_id: String,
     thread_root_event_id: Option<String>,
 ) -> View {
+    let sheet_key = state.key(&room_id);
+    let query = remember_with_key(format!("{sheet_key}:query"), || signal(String::new()));
     if !state.is_visible() {
+        if !query.get().is_empty() {
+            query.set(String::new());
+        }
         return ModalBottomSheet(
             state,
             Modifier::new(),
@@ -32,7 +38,7 @@ pub fn sticker_picker(
             Default::default(),
         );
     }
-    let key = state.key(&room_id);
+    let key = sheet_key;
     let local = remember_with_key(
         format!("{key}:local"),
         Request::<Vec<ImagePackSummary>>::new,
@@ -77,6 +83,8 @@ pub fn sticker_picker(
         room_packs.clone()
     };
     let visible_ids = room_packs.as_ref().and_then(|packs| packs.as_ref().ok());
+    let has_any_image = visible_ids.is_some_and(|packs| packs.iter().any(sticker_pack));
+    let needle = query.get().trim().to_lowercase();
     let th = theme();
 
     let toggle = {
@@ -152,7 +160,23 @@ pub fn sticker_picker(
                 );
             }
             let mut found = false;
+            let any_sticker_pack = packs.iter().any(sticker_pack);
             for pack in packs.iter().filter(|pack| sticker_pack(pack)) {
+                let filtered_images: Vec<&ImagePackImageEntry> = pack
+                    .images
+                    .iter()
+                    .filter(|image| {
+                        needle.is_empty()
+                            || image.shortcode.to_lowercase().contains(&needle)
+                            || image
+                                .body
+                                .as_deref()
+                                .is_some_and(|body| body.to_lowercase().contains(&needle))
+                    })
+                    .collect();
+                if filtered_images.is_empty() {
+                    continue;
+                }
                 if in_discovery
                     && visible_ids.is_some_and(|visible| {
                         visible.iter().any(|entry| entry.pack_id == pack.pack_id)
@@ -200,10 +224,9 @@ pub fn sticker_picker(
                         }),
                     )),
                 );
-                let tiles = pack
-                    .images
+                let tiles = filtered_images
                     .iter()
-                    .map(|image| {
+                    .map(|&image| {
                         sticker_tile(&store, &room_id, thread_root_event_id.as_deref(), image)
                     })
                     .collect();
@@ -222,7 +245,15 @@ pub fn sticker_picker(
                         .height(Dp(172.0))
                         .align_items(AlignItems::CENTER)
                         .justify_content(JustifyContent::CENTER))
-                    .child(Text(l10n::text(if in_discovery {
+                    .child(Text(l10n::text(if !any_sticker_pack {
+                        if in_discovery {
+                            "sticker_picker_discover_none"
+                        } else {
+                            "picker_no_sticker_packs"
+                        }
+                    } else if !needle.is_empty() {
+                        "search_no_results"
+                    } else if in_discovery {
                         "sticker_picker_discover_none"
                     } else {
                         "picker_no_sticker_packs"
@@ -237,7 +268,7 @@ pub fn sticker_picker(
 
     let packs = repose_ui::scroll::ScrollArea(
         Modifier::new().fill_max_width().max_height(Dp(360.0)),
-        repose_ui::scroll::remember_scroll_state(state.key("packs")),
+        repose_ui::scroll::remember_scroll_state(format!("{}:packs:{needle}", state.key("packs"))),
         Column(
             Modifier::new()
                 .fill_max_width()
@@ -246,14 +277,28 @@ pub fn sticker_picker(
         )
         .with_children(pack_views),
     );
-    let content = Column(Modifier::new().fill_max_width()).child((
-        Row(Modifier::new()
-            .fill_max_width()
-            .align_items(AlignItems::CENTER)
-            .justify_content(JustifyContent::SPACE_BETWEEN))
-        .with_children(actions),
-        packs,
-    ));
+    let mut content_children = vec![Row(Modifier::new()
+        .fill_max_width()
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::SPACE_BETWEEN))
+    .with_children(actions)];
+    if !in_discovery && has_any_image {
+        let query_field = query.clone();
+        content_children.push(
+            OutlinedTextField(
+                Modifier::new().fill_max_width().margin_horizontal(Dp(16.0)),
+                query.get(),
+                move |value| query_field.set(value),
+                OutlinedTextFieldConfig {
+                    placeholder: Some(l10n::text("picker_search_images")),
+                    shape_radius: Some(Dp(16.0)),
+                    ..Default::default()
+                },
+            ),
+        );
+    }
+    content_children.push(packs);
+    let content = Column(Modifier::new().fill_max_width()).with_children(content_children);
     ModalBottomSheet(state, Modifier::new(), content, Default::default())
 }
 

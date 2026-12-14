@@ -426,6 +426,46 @@ fn first_suggestion_cell(
     )
 }
 
+fn emote_rank(shortcode: &str, body: Option<&str>, query: &str) -> Option<(u32, usize)> {
+    if shortcode == query {
+        return Some((0, 0));
+    }
+    if shortcode.starts_with(query) {
+        return Some((1, 0));
+    }
+    if !shortcode.contains(query) {
+        let label_at = body?.to_lowercase().find(query)?;
+        return Some((5, label_at));
+    }
+    let segment_query = query.trim_matches(['_', '-']);
+    if !segment_query.is_empty() {
+        let mut starts_with_at: Option<usize> = None;
+        let mut start = 0;
+        while start < shortcode.len() {
+            let end = shortcode[start..]
+                .find(['_', '-'])
+                .map_or(shortcode.len(), |offset| start + offset);
+            if end > start {
+                let segment = &shortcode[start..end];
+                if segment == segment_query {
+                    return Some((2, start));
+                }
+                if starts_with_at.is_none() && segment.starts_with(segment_query) {
+                    starts_with_at = Some(start);
+                }
+            }
+            if end >= shortcode.len() {
+                break;
+            }
+            start = end + 1;
+        }
+        if let Some(offset) = starts_with_at {
+            return Some((3, offset));
+        }
+    }
+    Some((4, shortcode.find(query)?))
+}
+
 fn composer_suggestions(
     store: &Rc<Store>,
     room: &str,
@@ -674,15 +714,32 @@ fn composer_suggestions(
             });
         }
         if let Some(Ok(packs)) = request.value() {
+            let emote_query = normalized.trim_matches(':');
+            let mut ranked: Vec<(u32, usize, usize, usize, &sages_core::ImagePackImageEntry)> =
+                Vec::new();
+            let mut order = 0;
             for image in packs
                 .iter()
                 .filter(|pack| {
                     pack.usage.is_empty() || pack.usage.iter().any(|usage| usage == "emoticon")
                 })
                 .flat_map(|pack| &pack.images)
-                .filter(|image| image.shortcode.to_lowercase().starts_with(&normalized))
-                .take(16)
             {
+                let index = order;
+                order += 1;
+                if emote_query.is_empty() {
+                    ranked.push((1, 0, 0, index, image));
+                    continue;
+                }
+                let shortcode = image.shortcode.trim_matches(':').to_lowercase();
+                if let Some((tier, offset)) =
+                    emote_rank(&shortcode, image.body.as_deref(), emote_query)
+                {
+                    ranked.push((tier, offset, shortcode.len(), index, image));
+                }
+            }
+            ranked.sort_by_key(|(tier, offset, len, index, _)| (*tier, *offset, *len, *index));
+            for (_, _, _, _, image) in ranked.into_iter().take(16) {
                 let source = image.thumbnail_mxc_uri.as_deref().unwrap_or(&image.mxc_url);
                 let handle = store.image_handle(&format!("{source}@64"));
                 store.request_image(source, 64);
