@@ -2,8 +2,9 @@ use repose_core::{FontWeight, PaddingValues, TextAlign, prelude::*};
 use repose_material::{
     Icon, Symbol,
     material3::{
-        Button, ButtonConfig, DialogState, OutlinedButton, Scaffold, ScaffoldConfig, Surface,
-        SurfaceConfig, TopAppBar, TopAppBarColors, TopAppBarConfig,
+        Button, ButtonConfig, CircularProgressIndicator, CircularProgressIndicatorConfig,
+        DialogState, OutlinedButton, Scaffold, ScaffoldConfig, Surface, SurfaceConfig, TopAppBar,
+        TopAppBarColors, TopAppBarConfig,
     },
 };
 use repose_ui::*;
@@ -26,7 +27,7 @@ use crate::{
 fn status_note(text: String, icon: repose_material::Symbol, error: bool) -> View {
     let th = theme();
     let color = if error {
-        th.error
+        th.on_error_container
     } else {
         th.on_surface_variant
     };
@@ -48,10 +49,11 @@ fn status_note(text: String, icon: repose_material::Symbol, error: bool) -> View
                 .gap(Dp(12.0))
                 .align_items(AlignItems::CENTER))
             .child((
-                Icon(icon).size(Sp(20.0)).color(color),
+                Icon(icon).size(Sp(24.0)).color(color),
                 Text(text.clone())
                     .size(th.typography.body_medium)
-                    .color(color),
+                    .color(color)
+                    .modifier(Modifier::new().weight(1.0)),
             ))
         },
     )
@@ -72,6 +74,43 @@ fn centered_note(text: String, error: bool) -> View {
         })
         .text_align(TextAlign::Center)
         .modifier(Modifier::new().fill_max_width())
+}
+
+fn busy_spinner(color: repose_core::Color) -> View {
+    CircularProgressIndicator(
+        None,
+        CircularProgressIndicatorConfig {
+            size: Dp(18.0),
+            stroke_width: Dp(2.0),
+            color,
+            ..Default::default()
+        },
+    )
+}
+
+fn action_error_banner(error: Signal<Option<String>>) -> Option<View> {
+    let message = error.get()?;
+    let th = theme();
+    let clear = error.clone();
+    Some(
+        Row(Modifier::new()
+            .fill_max_width()
+            .padding_values(PaddingValues {
+                bottom: theme::spacing::XS,
+                ..Default::default()
+            })
+            .gap(theme::spacing::SM)
+            .align_items(AlignItems::CENTER))
+        .child((
+            Icon(Symbols::error).size(Sp(24.0)).color(th.error),
+            Text(message)
+                .size(th.typography.body_small)
+                .color(th.error)
+                .modifier(Modifier::new().weight(1.0)),
+            crate::components::core::icon_button(Symbols::close, move || clear.set(None))
+                .semantics(Semantics::new(Role::Button).with_label(l10n::text("close"))),
+        )),
+    )
 }
 
 fn full_width_button(text: String, enabled: bool, click: impl Fn() + 'static) -> View {
@@ -104,6 +143,12 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
         }
     });
     let action = remember_with_key(format!("preview:action:{target}"), Request::<bool>::new);
+    let pending_kind = remember_with_key(format!("preview:pending-kind:{target}"), || {
+        signal(None::<&'static str>)
+    });
+    let action_error = remember_with_key(format!("preview:action-error:{target}"), || {
+        signal(None::<String>)
+    });
     let decline = remember_with_key("preview:decline", DialogState::new);
     if store.decline_invite.get().is_some() != decline.is_visible() {
         if store.decline_invite.get().is_some() {
@@ -158,18 +203,48 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
     );
     let body = match result {
         None => loading(),
-        Some(Err(e)) => empty_state(
-            Icon(Symbols::error)
-                .size(Sp(64.0))
-                .color(theme().on_surface_variant.with_alpha_f32(0.6)),
-            l10n::text("failed_to_load_room_info"),
-            Some(e.clone()),
-            Some(super::layout::button(
-                l10n::text("retry"),
-                true,
-                move || reload(),
-            )),
-        ),
+        Some(Err(e)) => {
+            let mut footer_children: Vec<View> = Vec::new();
+            if let Some(banner) = action_error_banner(action_error.clone()) {
+                footer_children.push(banner);
+            }
+            let retry = reload.clone();
+            footer_children.push(OutlinedButton(
+                Modifier::new().fill_max_width(),
+                move || retry(),
+                ButtonConfig::default(),
+                || Text(l10n::text("retry")),
+            ));
+            bottom = Some(Surface(
+                SurfaceConfig {
+                    modifier: Modifier::new().fill_max_width(),
+                    color: theme().surface_container_low,
+                    tonal_elevation: Dp(3.0),
+                    ..Default::default()
+                },
+                move || {
+                    Column(
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding_values(pad_hv(Dp(24.0), Dp(12.0)))
+                            .gap(Dp(8.0)),
+                    )
+                    .with_children(footer_children)
+                },
+            ));
+            empty_state(
+                Icon(Symbols::error)
+                    .size(Sp(64.0))
+                    .color(theme().on_surface_variant.with_alpha_f32(0.6)),
+                l10n::text("failed_to_load_room_info"),
+                Some(e.clone()),
+                Some(super::layout::button(
+                    l10n::text("retry"),
+                    true,
+                    move || reload(),
+                )),
+            )
+        }
         Some(Ok(info)) => {
             let id = info.room_id.clone();
             let name = info
@@ -191,10 +266,14 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                 }
             });
             if let Some(done) = action.take() {
+                pending_kind.set(None);
                 match done {
                     Ok(joined) if *joined => open(),
-                    Ok(_) => reload(),
-                    Err(e) => crate::app::show_snackbar(e),
+                    Ok(_) => {
+                        action_error.set(None);
+                        reload()
+                    }
+                    Err(e) => action_error.set(Some(e.clone())),
                 }
             }
             let invited = matches!(info.membership, Some(Membership::Invited));
@@ -224,7 +303,11 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                         let s = store.clone();
                         let target = target.clone();
                         let action = action.clone();
+                        let pending_kind = pending_kind.clone();
+                        let action_error = action_error.clone();
                         move || {
+                            pending_kind.set(Some("accept"));
+                            action_error.set(None);
                             let target = target.clone();
                             action.start(&s, move |c| async move {
                                 c.accept_invite(target).await?;
@@ -256,7 +339,17 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                                     enabled: !action.pending(),
                                     ..Default::default()
                                 },
-                                || Text(l10n::text("accept")),
+                                {
+                                    let pending =
+                                        pending_kind.get() == Some("accept") && action.pending();
+                                    move || {
+                                        if pending {
+                                            busy_spinner(theme().on_primary)
+                                        } else {
+                                            Text(l10n::text("accept"))
+                                        }
+                                    }
+                                },
                             ),
                         )));
                     } else {
@@ -284,29 +377,60 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                             } else {
                                 actions.push(centered_note(l10n::text("anyone_can_join"), false));
                             }
-                            actions.push(full_width_button(
-                                l10n::text(if knock { "knock" } else { "join" }),
-                                !action.pending(),
-                                move || {
-                                    let (target, via) = (target.clone(), via.clone());
-                                    action.start(&s, move |c| async move {
-                                        if knock {
-                                            c.knock(target, via).await?;
+                            {
+                                let pending = pending_kind.get()
+                                    == Some(if knock { "knock" } else { "join" })
+                                    && action.pending();
+                                let label = l10n::text(if knock { "knock" } else { "join" });
+                                let (click_store, click_action) = (s.clone(), action.clone());
+                                let (click_target, click_via) = (target.clone(), via.clone());
+                                let pending_kind = pending_kind.clone();
+                                let action_error = action_error.clone();
+                                actions.push(Button(
+                                    Modifier::new().fill_max_width(),
+                                    move || {
+                                        pending_kind.set(Some(if knock {
+                                            "knock"
                                         } else {
-                                            c.join_by_id_or_alias(target, via).await?;
+                                            "join"
+                                        }));
+                                        action_error.set(None);
+                                        let (target, via) =
+                                            (click_target.clone(), click_via.clone());
+                                        click_action.start(&click_store, move |c| async move {
+                                            if knock {
+                                                c.knock(target, via).await?;
+                                            } else {
+                                                c.join_by_id_or_alias(target, via).await?;
+                                            }
+                                            Ok(!knock)
+                                        });
+                                    },
+                                    ButtonConfig {
+                                        enabled: !action.pending(),
+                                        ..Default::default()
+                                    },
+                                    move || {
+                                        if pending {
+                                            busy_spinner(theme().on_primary)
+                                        } else {
+                                            Text(label.clone())
                                         }
-                                        Ok(!knock)
-                                    });
-                                },
-                            ));
+                                    },
+                                ));
+                            }
                         }
                     }
                 }
+            }
+            if let Some(banner) = action_error_banner(action_error.clone()) {
+                actions.insert(0, banner);
             }
             bottom = Some(Surface(
                 SurfaceConfig {
                     modifier: Modifier::new().fill_max_width(),
                     color: theme().surface_container_low,
+                    tonal_elevation: Dp(3.0),
                     ..Default::default()
                 },
                 move || {
@@ -319,10 +443,11 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                     .with_children(actions)
                 },
             ));
+            let avatar_name = info.name.clone().unwrap_or_else(|| id.clone());
             let mut content = vec![
                 avatar(
                     &store,
-                    &name,
+                    &avatar_name,
                     info.avatar_url.as_deref(),
                     Dp(120.0),
                     theme().primary_container,
@@ -334,7 +459,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                     .text_align(TextAlign::Center),
             ];
             if let Some(alias) = &info.canonical_alias
-                && alias != &name
+                && info.name.as_deref() != Some(alias.as_str())
             {
                 content.push(
                     Text(alias.clone())
@@ -344,14 +469,16 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                         .overflow_ellipsize(),
                 );
             }
-            content.push(
-                Text(l10n::text_with(
-                    "members",
-                    &[&info.member_count.to_string()],
-                ))
-                .size(theme().typography.body_medium)
-                .color(theme().on_surface_variant),
-            );
+            if info.member_count > 0 {
+                content.push(
+                    Text(l10n::text_with(
+                        "members",
+                        &[&info.member_count.to_string()],
+                    ))
+                    .size(theme().typography.body_medium)
+                    .color(theme().on_surface_variant),
+                );
+            }
             if !info.heroes.is_empty() {
                 let heroes: Vec<View> = info
                     .heroes
