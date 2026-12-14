@@ -100,10 +100,14 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
                 label: Some(l10n::text("question")),
                 placeholder: Some(l10n::text("ask_something")),
                 single_line: false,
+                max_lines: 3,
+                leading_icon: Some(Icon(Symbols::bar_chart).size(Sp(24.0))),
                 ..Default::default()
             },
         ),
-        Text(l10n::text("options_minimum_2")).size(th.typography.title_small),
+        Text(l10n::text("options_minimum_2"))
+            .size(th.typography.title_small)
+            .font_weight(FontWeight::MEDIUM),
     ];
     let snapshot = answers.get();
     for (index, answer) in snapshot.iter().enumerate() {
