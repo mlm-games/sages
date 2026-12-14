@@ -23,7 +23,6 @@ pub(crate) fn ripple_clickable(color: Color) -> Modifier {
     Modifier::new()
         .indication(ripple(RippleConfig {
             color: Some(color),
-            enable_hover: false,
             ..Default::default()
         }))
         .clickable()

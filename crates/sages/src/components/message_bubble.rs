@@ -249,7 +249,7 @@ fn reply_preview(
         );
     }
     row_children
-        .push(Column(Modifier::new().weight(1.0).gap(Dp(2.0))).with_children(text_children));
+        .push(Column(Modifier::new().weight_with_fill(1.0, false).gap(Dp(2.0))).with_children(text_children));
 
     let modifier = match on_click {
         Some(f) => ripple_clickable(content_color).on_click(move || f()),

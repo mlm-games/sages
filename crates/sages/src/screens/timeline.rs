@@ -494,8 +494,9 @@ pub(super) fn message_row(
     };
     let bubble = {
         let is_highlighted = highlighted.as_deref() == Some(event_id.as_str());
-        let alpha = animate_f32(
+        let alpha = repose_ui::anim::animate_f32_from(
             format!("timeline:highlight:{event_id}"),
+            0.0,
             if is_highlighted { 1.0 } else { 0.0 },
             AnimationSpec::tween(
                 Duration::from_millis(900),
