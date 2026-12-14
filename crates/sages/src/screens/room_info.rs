@@ -2717,14 +2717,14 @@ fn report_sheet(
             .size(th.typography.label_large)
             .color(th.on_surface),
         Box(Modifier::new().height(crate::theme::spacing::SM)),
-        repose_ui::scroll::HorizontalScrollArea(
-            Modifier::new().fill_max_width().height(Dp(48.0)),
-            remember_with_key(
-                "room-info:report-categories",
-                repose_core::scroll::HorizontalScrollState::new,
-            ),
-            Row(Modifier::new().gap(crate::theme::spacing::SM)).with_children(chips),
-        ),
+        FlowRow(
+            Modifier::new()
+                .fill_max_width()
+                .gap(crate::theme::spacing::SM)
+                .row_gap(crate::theme::spacing::SM),
+            Default::default(),
+        )
+        .with_children(chips),
         Box(Modifier::new().height(crate::theme::spacing::LG)),
         OutlinedTextField(
             Modifier::new().fill_max_width(),
@@ -2736,6 +2736,8 @@ fn report_sheet(
             OutlinedTextFieldConfig {
                 label: Some(l10n::text("additional_details_optional")),
                 single_line: false,
+                min_lines: 3,
+                max_lines: 5,
                 shape_radius: Some(theme().shapes.medium),
                 enabled: !action.pending(),
                 ..Default::default()
@@ -2790,7 +2792,16 @@ fn report_sheet(
             .padding_values(pad_hv(crate::theme::spacing::LG, Dp::ZERO)),
     )
     .child((Column(Modifier::new().fill_max_width()).with_children(children),));
-    ModalBottomSheet(sheet, Modifier::new(), content, Default::default())
+    ModalBottomSheet(
+        sheet,
+        Modifier::new(),
+        content,
+        repose_material::material3::BottomSheetConfig {
+            container_color: th.surface,
+            tonal_elevation: Dp::ZERO,
+            ..Default::default()
+        },
+    )
 }
 
 fn role_name(level: i64) -> String {
