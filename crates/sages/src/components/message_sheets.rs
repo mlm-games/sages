@@ -769,7 +769,7 @@ fn member_device_row(device: &sages_core::DeviceSummary) -> View {
                     Text(l10n::text("this_device"))
                         .size(th.typography.label_small)
                         .color(th.on_primary_container)
-                        .modifier(Modifier::new().padding_values(pad_hv(Dp(4.0), Dp(2.0))))
+                        .modifier(Modifier::new().padding_values(pad_hv(Dp(6.0), Dp(2.0))))
                 },
             )
         } else {
