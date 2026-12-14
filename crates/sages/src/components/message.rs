@@ -38,7 +38,7 @@ pub fn secondary_click_modifier(f: impl Fn() + 'static) -> Modifier {
 static EMPTY_REVEALED: std::sync::LazyLock<std::collections::HashSet<u32>> =
     std::sync::LazyLock::new(std::collections::HashSet::new);
 
-pub fn body_request<'a>(html: &'a str, container: Color) -> FormatRequest<'a> {
+pub fn body_request<'a>(html: &'a str, container: Color, content: Color) -> FormatRequest<'a> {
     FormatRequest {
         html,
         link_color: link_color_on(container),
@@ -46,21 +46,27 @@ pub fn body_request<'a>(html: &'a str, container: Color) -> FormatRequest<'a> {
         quote_rail_color: None,
         base_font_size: None,
         revealed: &EMPTY_REVEALED,
+        mention_background: Some(content.with_alpha_f32(0.15)),
+        mention_content: Some(content),
     }
 }
 
-pub fn message_annotated(event: &MessageEvent, container: Color) -> AnnotatedString {
+pub fn message_annotated(
+    event: &MessageEvent,
+    container: Color,
+    content: Color,
+) -> AnnotatedString {
     match &event.formatted_body {
-        Some(html) => parse_formatted_body(&body_request(html, container)),
+        Some(html) => parse_formatted_body(&body_request(html, container, content)),
         None => {
             let html = plain_body_to_html(event.body.trim_end());
-            parse_formatted_body(&body_request(&html, container))
+            parse_formatted_body(&body_request(&html, container, content))
         }
     }
 }
 
 pub fn body_text(event: &MessageEvent, container: Color, content: Color, font_size: f64) -> View {
-    let annotated = message_annotated(event, container);
+    let annotated = message_annotated(event, container, content);
     let body = event.body.trim_end();
     let text = if event.formatted_body.is_none() && annotated.text.trim() == body.trim() {
         Text(body.to_owned())

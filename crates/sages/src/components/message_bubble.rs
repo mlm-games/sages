@@ -1302,7 +1302,7 @@ fn emote_body_text(event: &MessageEvent, container: Color, content: Color, font_
             .font_style(repose_core::FontStyle::Italic)
             .color(content)
     } else {
-        let ann = message_annotated(event, container);
+        let ann = message_annotated(event, container, content);
         let shift = prefix.len();
         let spans: Vec<repose_core::text::TextSpan> = ann
             .spans

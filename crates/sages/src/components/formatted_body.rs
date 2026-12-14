@@ -64,6 +64,148 @@ pub struct FormatRequest<'a> {
     pub quote_rail_color: Option<Color>,
     pub base_font_size: Option<Sp>,
     pub revealed: &'a HashSet<u32>,
+    pub mention_background: Option<Color>,
+    pub mention_content: Option<Color>,
+}
+
+fn bad_id_char(ch: char) -> bool {
+    ch.is_whitespace() || ch == '/' || ch == '?' || ch.is_control()
+}
+
+fn looks_like_user(id: &str) -> bool {
+    id.starts_with('@') && id.len() > 2 && id[1..].contains(':') && !id.chars().any(bad_id_char)
+}
+
+fn looks_like_room_or_alias(id: &str) -> bool {
+    if id.len() <= 1 || id.chars().any(bad_id_char) {
+        return false;
+    }
+    (id.starts_with('!') && !id[1..].is_empty()) || (id.starts_with('#') && id[1..].contains(':'))
+}
+
+fn segments_mention_room(args: &[String]) -> bool {
+    args.is_empty()
+}
+
+fn is_mention_href(href: &str) -> bool {
+    let href = href.trim();
+    if href == "mages://room-mention" {
+        return true;
+    }
+    let decoded_whole = percent_decode(href);
+    if looks_like_user(&decoded_whole) || looks_like_room_or_alias(&decoded_whole) {
+        return true;
+    }
+    let lower = href.to_ascii_lowercase();
+    if lower.starts_with("matrix:") {
+        let body = &href["matrix:".len()..];
+        let path = body.split('?').next().unwrap_or_default();
+        let mut segs: Vec<String> = path
+            .split('/')
+            .filter(|seg| !seg.is_empty())
+            .map(percent_decode)
+            .collect();
+        if segs.is_empty() {
+            return false;
+        }
+        if segs.len() >= 3
+            && ["u", "user", "r", "room", "roomid"].contains(&segs[1].to_ascii_lowercase().as_str())
+        {
+            segs.remove(0);
+        }
+        let qualifier = segs[0].to_ascii_lowercase();
+        return match qualifier.as_str() {
+            "u" | "user" => segs.get(1).is_some_and(|id| {
+                looks_like_user(id) || (!id.starts_with('@') && looks_like_user(&format!("@{id}")))
+            }),
+            "r" | "room" | "roomid" => {
+                segs.get(1).is_some_and(|id| looks_like_room_or_alias(id))
+                    && segments_mention_room(&segs[2..])
+            }
+            _ => false,
+        };
+    }
+    if lower.starts_with("element://") {
+        let rest = &href["element://".len()..];
+        let path = rest.split('?').next().unwrap_or_default();
+        let segs: Vec<String> = path
+            .split('/')
+            .filter(|seg| !seg.is_empty())
+            .map(percent_decode)
+            .collect();
+        if segs.len() < 2 {
+            return false;
+        }
+        return match segs[0].to_ascii_lowercase().as_str() {
+            "user" => looks_like_user(&segs[1]),
+            "room" => looks_like_room_or_alias(&segs[1]) && segments_mention_room(&segs[2..]),
+            _ => false,
+        };
+    }
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        let after_scheme = &href[href.find("://").unwrap_or(0) + 3..];
+        let host = after_scheme.split('/').next().unwrap_or_default();
+        let fragment = href.splitn(2, '#').nth(1).unwrap_or_default();
+        let frag_path = fragment.split('?').next().unwrap_or_default();
+        let frag_segs: Vec<String> = frag_path
+            .trim_start_matches('/')
+            .split('/')
+            .filter(|seg| !seg.is_empty())
+            .map(percent_decode)
+            .collect();
+        if host.eq_ignore_ascii_case("matrix.to") {
+            if frag_segs.is_empty() {
+                return false;
+            }
+            if frag_segs[0].starts_with('@') {
+                return looks_like_user(&frag_segs[0]);
+            }
+            return looks_like_room_or_alias(&frag_segs[0])
+                && segments_mention_room(&frag_segs[1..]);
+        }
+        if frag_segs.len() >= 2 && frag_segs[0].eq_ignore_ascii_case("room") {
+            return looks_like_room_or_alias(&frag_segs[1])
+                && segments_mention_room(&frag_segs[2..]);
+        }
+        if frag_segs.len() == 2 && frag_segs[0].eq_ignore_ascii_case("user") {
+            return looks_like_user(&frag_segs[1]);
+        }
+        let path = after_scheme
+            .split_once('/')
+            .map(|(_, rest)| rest.split('?').next().unwrap_or_default())
+            .unwrap_or_default();
+        let path_segs: Vec<String> = path
+            .split('/')
+            .filter(|seg| !seg.is_empty())
+            .map(percent_decode)
+            .collect();
+        if path_segs.len() >= 2 && path_segs[0].eq_ignore_ascii_case("home") {
+            return looks_like_room_or_alias(&path_segs[1])
+                && segments_mention_room(&path_segs[2..]);
+        }
+    }
+    false
+}
+
+fn percent_decode(segment: &str) -> String {
+    let bytes = segment.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let Ok(value) = u8::from_str_radix(
+                std::str::from_utf8(&bytes[index + 1..index + 3]).unwrap_or_default(),
+                16,
+            ) {
+                out.push(value);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 enum ListContext {
@@ -106,6 +248,9 @@ struct Builder<'a> {
     quote_rail_color: Option<Color>,
     base_font_size: Option<Sp>,
     revealed: &'a HashSet<u32>,
+    mention_background: Option<Color>,
+    mention_content: Option<Color>,
+    mention_count: u32,
     spoiler_index: u32,
     at_line_start: bool,
     pending_line_break: bool,
@@ -125,6 +270,9 @@ impl<'a> Builder<'a> {
             quote_rail_color: req.quote_rail_color,
             base_font_size: req.base_font_size,
             revealed: req.revealed,
+            mention_background: req.mention_background,
+            mention_content: req.mention_content,
+            mention_count: 0,
             spoiler_index: 0,
             at_line_start: true,
             pending_line_break: false,
@@ -427,14 +575,19 @@ impl<'a> Builder<'a> {
         if href.is_empty() || blocked_scheme(&href) || start == end {
             return;
         }
-        self.out.add_link(
-            start,
-            end,
-            href.as_str(),
+        let mention =
+            self.mention_background.is_some() && self.mention_count < 32 && is_mention_href(&href);
+        let style = if mention {
+            self.mention_count += 1;
+            SpanStyle::default()
+                .background(self.mention_background.unwrap())
+                .color(self.mention_content.unwrap_or(self.link_color))
+        } else {
             SpanStyle::default()
                 .color(self.link_color)
-                .text_decoration(TextDecoration::UNDERLINE),
-        );
+                .text_decoration(TextDecoration::UNDERLINE)
+        };
+        self.out.add_link(start, end, href.as_str(), style);
     }
 
     fn walk_image(&mut self, element: &scraper::node::Element) {
