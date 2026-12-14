@@ -1241,11 +1241,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     .filter(|reason| !reason.trim().is_empty())
                 {
                     lines.push(Box(Modifier::new().height(Dp(4.0))));
-                    lines.push(
-                        Text(reason)
-                            .size(th.typography.body_small)
-                            .color(th.on_surface_variant),
-                    );
+                    lines.push(Text(reason).size(th.typography.body_small));
                 }
                 entries.push(
                     Row(Modifier::new()
