@@ -92,7 +92,7 @@ pub fn action_icon(action: &str) -> repose_material::Symbol {
     use crate::symbols::Symbols;
     match action {
         "Reply" => Symbols::reply,
-        "ReplyInThread" => Symbols::reply,
+        "ReplyInThread" => Symbols::gesture,
         "Edit" => Symbols::edit,
         "Copy" => Symbols::content_copy,
         "Forward" => Symbols::forward,

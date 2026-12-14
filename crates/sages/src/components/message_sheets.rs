@@ -1147,7 +1147,6 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         children.push(Box(Modifier::new().height(theme::spacing::XS)));
 
         let mut actions: Vec<View> = Vec::new();
-        let mut error_actions: Vec<View> = Vec::new();
         let mut add_action =
             |icon: repose_material::Symbol, label: String, color: Color, act: Rc<dyn Fn()>| {
                 let dismiss = dismiss.clone();
@@ -1274,23 +1273,21 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                 Rc::new(move || e_store.begin_message_edit(ev.clone())),
                             );
                             if format::is_media_caption(&event) {
-                                let dismiss = dismiss.clone();
                                 let rm_store = edit_store.clone();
                                 let rm_ev = event.clone();
                                 let rm_room = event.room_id.clone();
-                                error_actions.push(plain_action_item(
+                                add_action(
                                     Symbols::close,
                                     l10n::text("remove_caption"),
                                     th.error,
                                     Rc::new(move || {
-                                        dismiss();
                                         rm_store.stash_composer_backup();
                                         rm_store.reply_to.set(None);
                                         rm_store.message_text.set(String::new());
                                         rm_store.editing.set(Some(rm_ev.clone()));
                                         rm_store.send_composer(&rm_room);
                                     }),
-                                ));
+                                );
                             }
                         }
                     }
@@ -1522,7 +1519,6 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 }),
             );
         }
-        actions.extend(error_actions);
         children.extend(actions);
     }
 
