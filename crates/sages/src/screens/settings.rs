@@ -71,6 +71,9 @@ fn preference(
     editor: &Rc<Editor>,
 ) -> View {
     let id = row.id;
+    let emoji_sheet = remember_with_key(format!("settings:dt-sheet:{id}"), || {
+        SheetState::new(Dp(480.0)).with_partial_expansion()
+    });
     let enabled = preferences::enabled(prefs, row);
     let title = l10n::text(row.title_key);
     let subtitle = row.description_key.map(l10n::text);
@@ -204,14 +207,23 @@ fn preference(
                         ordered.join(", ")
                     }
                 }),
-                _ => Some(if text.trim().is_empty() {
-                    "(empty)".to_string()
-                } else {
-                    text.clone()
-                }),
+                _ => Some(
+                    if id == "message_double_tap_reaction" && text.starts_with("mxc://") {
+                        l10n::text("quick_reactions_from_packs")
+                    } else if text.trim().is_empty() {
+                        "(empty)".to_string()
+                    } else {
+                        text.clone()
+                    },
+                ),
             };
             let edit = editor.clone();
+            let emoji_sheet_click = emoji_sheet.clone();
             click = Some(Rc::new(move || {
+                if id == "message_double_tap_reaction" {
+                    emoji_sheet_click.show();
+                    return;
+                }
                 edit.selection.set(selected);
                 edit.networks.set(networks.clone());
                 edit.text.set(text.clone());
@@ -261,7 +273,7 @@ fn preference(
             .clickable()
             .on_click(move || cb());
     }
-    Box(Modifier::new()
+    let row_view = Box(Modifier::new()
         .fill_max_width()
         .padding_values(pad_hv(Dp(10.0), Dp(4.0))))
     .child(
@@ -272,7 +284,33 @@ fn preference(
                 .gap(Dp(12.0)))
             .with_children(line),
         ),
-    )
+    );
+    if id == "message_double_tap_reaction" {
+        let choose_store = s.clone();
+        let dismiss = emoji_sheet.clone();
+        ZStack(Modifier::new()).child((
+            row_view,
+            ModalBottomSheet(
+                emoji_sheet.clone(),
+                Modifier::new(),
+                Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child(
+                    crate::components::emoji_picker::emoji_browser(
+                        choose_store.clone(),
+                        "settings:double-tap-reaction",
+                        Rc::new(move |emoji| {
+                            choose_store.update_settings(|settings| {
+                                settings.message_double_tap_reaction = emoji;
+                            });
+                            dismiss.dismiss();
+                        }),
+                    ),
+                ),
+                Default::default(),
+            ),
+        ))
+    } else {
+        row_view
+    }
 }
 
 pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {

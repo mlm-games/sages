@@ -74,6 +74,11 @@ fn choice<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut dyn Choice> {
 pub(super) fn index(s: &mut Settings, id: &str) -> usize {
     if id == "ui_scale_index" {
         s.ui_scale_index as usize
+    } else if id == "hide_deleted_messages_after" {
+        [0.0, 1.0, 5.0, 15.0, 60.0]
+            .iter()
+            .position(|minutes| *minutes == s.hide_deleted_messages_after)
+            .unwrap_or(0)
     } else {
         choice(s, id).map_or(0, |c| c.index())
     }
@@ -81,6 +86,10 @@ pub(super) fn index(s: &mut Settings, id: &str) -> usize {
 pub(super) fn select(s: &mut Settings, id: &str, index: usize) {
     if id == "ui_scale_index" {
         s.ui_scale_index = index as i64;
+    } else if id == "hide_deleted_messages_after" {
+        if let Some(minutes) = [0.0, 1.0, 5.0, 15.0, 60.0].get(index) {
+            s.hide_deleted_messages_after = *minutes;
+        }
     } else if let Some(c) = choice(s, id) {
         c.select(index);
     }
