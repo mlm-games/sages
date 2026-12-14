@@ -405,15 +405,20 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     .map_err(std::io::Error::other)
 }
 
-pub fn share_file(path: &Path, mime: &str) {
+pub fn share_file(path: &Path, mime: &str, subject: &str) {
     let _ = with_context(|env, _ctx| {
         let path_str = env.new_string(path.to_string_lossy().as_ref())?;
         let mime_str = env.new_string(mime)?;
+        let subject_str = env.new_string(subject)?;
         env.call_static_method(
             jni_str!("rust/rlobkit/RlobKitMainActivity"),
             jni_str!("shareFile"),
-            jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
-            &[(&path_str).into(), (&mime_str).into()],
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V"),
+            &[
+                (&path_str).into(),
+                (&mime_str).into(),
+                (&subject_str).into(),
+            ],
         )?;
         env.exception_catch()?;
         Ok(())

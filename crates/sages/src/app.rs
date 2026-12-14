@@ -983,7 +983,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         crate::platform::export_file(path.into(), filename);
                     }
                     AttachmentDownload::Share(mime) => {
-                        crate::platform::share_file(std::path::Path::new(&path), &mime);
+                        crate::platform::share_file(
+                            std::path::Path::new(&path),
+                            &mime,
+                            &crate::l10n::text("sages"),
+                        );
                     }
                     AttachmentDownload::OpenFile(mime) => {
                         crate::platform::open_file(std::path::Path::new(&path), &mime);
