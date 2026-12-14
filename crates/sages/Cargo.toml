@@ -86,6 +86,9 @@ categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSA
 data = [{ scheme = "com.github.mlm-games.sages" }]
 
 [[package.metadata.android.uses_permission]]
+name = "android.permission.ACCESS_LOCAL_NETWORK"
+
+[[package.metadata.android.uses_permission]]
 name = "android.permission.INTERNET"
 
 [[package.metadata.android.uses_permission]]

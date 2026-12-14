@@ -235,6 +235,7 @@ pub enum Command {
         homeserver: String,
         generation: u64,
     },
+    RequestLocalNetworkPermission,
     LoginPassword {
         homeserver: String,
         kind: PasswordLoginKind,
@@ -822,6 +823,10 @@ pub enum Event {
         favourite: bool,
     },
     PollEnded,
+    LocalNetworkGate {
+        homeserver: String,
+    },
+    LocalNetworkPermissionResult(bool),
     MessageEdited {
         is_caption: bool,
     },
@@ -1550,6 +1555,8 @@ pub struct Store {
     pub start_chat_open: Signal<bool>,
     pub account_switcher_open: Signal<bool>,
     pub expired_account: Signal<Option<String>>,
+    pub local_network_gate: Signal<Option<String>>,
+    pub local_network_asked: Signal<bool>,
     pub create_room_open: Signal<bool>,
     pub alias_check: Signal<AliasCheckState>,
     pub create_room_error: Signal<Option<String>>,
@@ -1801,6 +1808,8 @@ impl Store {
             start_chat_open: signal(false),
             account_switcher_open: signal(false),
             expired_account: signal(None),
+            local_network_gate: signal(None),
+            local_network_asked: signal(false),
             create_room_open: signal(false),
             alias_check: signal(AliasCheckState::Unknown),
             create_room_error: signal(None),
@@ -4698,6 +4707,20 @@ async fn background(
                     });
                 }
             }
+            Command::RequestLocalNetworkPermission => {
+                let tx2 = tx.clone();
+                spawn_detached(async move {
+                    #[cfg(not(target_family = "wasm"))]
+                    let granted = tokio::task::spawn_blocking(
+                        crate::platform::request_local_network_permission_blocking,
+                    )
+                    .await
+                    .unwrap_or(false);
+                    #[cfg(target_family = "wasm")]
+                    let granted = true;
+                    let _ = tx2.send(Event::LocalNetworkPermissionResult(granted));
+                });
+            }
             Command::ProbeHomeserver {
                 homeserver,
                 generation,
@@ -4708,6 +4731,10 @@ async fn background(
                 spawn_detached(async move {
                     matrix_sdk::sleep::sleep(std::time::Duration::from_millis(600)).await;
                     if probe_generation2.load(Ordering::SeqCst) != generation {
+                        return;
+                    }
+                    if crate::platform::should_request_local_network_permission(&homeserver) {
+                        let _ = tx2.send(Event::LocalNetworkGate { homeserver });
                         return;
                     }
                     let _ = tx2.send(Event::HomeserverProbeStarted(generation));

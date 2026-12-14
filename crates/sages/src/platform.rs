@@ -268,6 +268,24 @@ pub fn viewer_cache_path(attachment: &sages_core::AttachmentInfo) -> PathBuf {
 }
 
 #[cfg(not(target_os = "android"))]
+pub fn has_local_network_permission() -> bool {
+    true
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn should_request_local_network_permission(_homeserver: &str) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn request_local_network_permission_blocking() -> bool {
+    true
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn open_app_permission_settings() {}
+
+#[cfg(not(target_os = "android"))]
 pub fn app_lock_available() -> bool {
     false
 }

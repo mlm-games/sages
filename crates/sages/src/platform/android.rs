@@ -360,6 +360,125 @@ pub fn request_notification_permission() -> bool {
     rlobkit_dialogs::request_notification_permission_blocking().unwrap_or(false)
 }
 
+pub fn has_local_network_permission() -> bool {
+    rlobkit_dialogs::has_local_network_permission()
+}
+
+pub fn request_local_network_permission_blocking() -> bool {
+    rlobkit_dialogs::request_local_network_permission_blocking().unwrap_or(false)
+}
+
+pub fn open_app_permission_settings() {
+    use jni::objects::JValue;
+    let _ = with_context(|env, context| {
+        let action = env.new_string("android.settings.APPLICATION_DETAILS_SETTINGS")?;
+        let intent = env.new_object(
+            jni_str!("android/content/Intent"),
+            jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&(&action).into())],
+        )?;
+        let package = env
+            .call_method(
+                &context,
+                jni_str!("getPackageName"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        let scheme = env.new_string("package")?;
+        let empty = env.new_string("")?;
+        let uri = env.call_static_method(
+            jni_str!("android/net/Uri"),
+            jni_str!("fromParts"),
+            jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri;"),
+            &[
+                JValue::Object(&(&scheme).into()),
+                JValue::Object(&package),
+                JValue::Object(&(&empty).into()),
+            ],
+        )?;
+        env.call_method(
+            &intent,
+            jni_str!("setData"),
+            jni_sig!("(Landroid/net/Uri;)Landroid/content/Intent;"),
+            &[JValue::Object(&uri.l()?)],
+        )?;
+        env.call_method(
+            &intent,
+            jni_str!("addFlags"),
+            jni_sig!("(I)Landroid/content/Intent;"),
+            &[JValue::Int(0x1000_0000)],
+        )?;
+        env.call_method(
+            &context,
+            jni_str!("startActivity"),
+            jni_sig!("(Landroid/content/Intent;)V"),
+            &[JValue::Object(&intent)],
+        )?;
+        Ok(())
+    });
+}
+
+fn is_local_ip(ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr;
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_loopback()
+                || v4.is_link_local()
+                || o[0] == 10
+                || (o[0] == 172 && (16..=31).contains(&o[1]))
+                || (o[0] == 192 && o[1] == 168)
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+        }
+        IpAddr::V6(v6) => {
+            if v6.is_loopback() {
+                return true;
+            }
+            let seg0 = v6.segments()[0];
+            (seg0 & 0xfe00) == 0xfc00
+        }
+    }
+}
+
+pub fn should_request_local_network_permission(homeserver: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    if has_local_network_permission() {
+        return false;
+    }
+    let trimmed = homeserver.trim();
+    let candidate = if trimmed.contains("://") {
+        trimmed.to_owned()
+    } else {
+        format!("https://{trimmed}")
+    };
+    let host = url::Url::parse(&candidate)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned))
+        .or_else(|| {
+            trimmed
+                .split('/')
+                .next()
+                .and_then(|first| first.split(':').next())
+                .map(str::to_owned)
+                .filter(|host| !host.is_empty())
+        });
+    let Some(host) = host else {
+        return false;
+    };
+    let host_lower = host.to_lowercase();
+    if host_lower.ends_with(".local") {
+        return true;
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return is_local_ip(ip);
+    }
+    match (host.as_str(), 443u16).to_socket_addrs() {
+        Ok(addrs) => addrs.any(|addr| is_local_ip(addr.ip())),
+        Err(_) => false,
+    }
+}
+
 pub fn record_audio_granted() -> bool {
     rlobkit_dialogs::has_record_audio_permission()
 }

@@ -6,8 +6,8 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::{
-    Button, ButtonColors, ButtonConfig, Card, CardConfig, CircularProgressIndicator,
-    CircularProgressIndicatorConfig, CircularWavyProgressIndicator,
+    AlertDialog, AlertDialogConfig, Button, ButtonColors, ButtonConfig, Card, CardConfig,
+    CircularProgressIndicator, CircularProgressIndicatorConfig, CircularWavyProgressIndicator,
     CircularWavyProgressIndicatorConfig, DialogState, DividerConfig, HorizontalDivider, IconButton,
     IconButtonConfig, OutlinedButton, OutlinedSecureTextField, OutlinedTextField,
     OutlinedTextFieldConfig, SegmentConfig, SegmentedButton, SegmentedButtonConfig, Surface,
@@ -775,6 +775,51 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         let dialog = remember_with_key("login-qr-dialog", DialogState::new);
         dialog.show();
         screen = screen.child(qr_login_dialog(store, dialog));
+    }
+    let gate = store.local_network_gate.get();
+    let gate_asked = store.local_network_asked.get();
+    if gate.is_some() && gate_asked && crate::platform::has_local_network_permission() {
+        store.local_network_gate.set(None);
+        store.begin_probe();
+    } else if gate.is_some() {
+        let dialog = remember_with_key("login-local-network-dialog", DialogState::new);
+        if !dialog.is_visible() {
+            dialog.show();
+        }
+        let confirm_store = store.clone();
+        let dismiss_store = store.clone();
+        screen = screen.child(AlertDialog(
+            dialog,
+            Text(crate::l10n::text("local_network_permission_title")),
+            Text(crate::l10n::text("local_network_permission_subtitle")),
+            TextButton(
+                Modifier::new(),
+                move || {
+                    if gate_asked {
+                        crate::platform::open_app_permission_settings();
+                    } else {
+                        let _ = confirm_store
+                            .commands
+                            .send(crate::store::Command::RequestLocalNetworkPermission);
+                    }
+                },
+                ButtonConfig::default(),
+                || {
+                    Text(crate::l10n::text(if gate_asked {
+                        "local_network_open_settings"
+                    } else {
+                        "local_network_allow_access"
+                    }))
+                },
+            ),
+            Some(TextButton(
+                Modifier::new(),
+                move || dismiss_store.local_network_gate.set(None),
+                ButtonConfig::default(),
+                || Text(crate::l10n::text("local_network_not_now")),
+            )),
+            AlertDialogConfig::default(),
+        ));
     }
     screen
 }

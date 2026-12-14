@@ -596,6 +596,20 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::ImageFailed { key } => {
                 store.finish_image(key);
             }
+            Event::LocalNetworkGate { homeserver } => {
+                store.checking_server.set(false);
+                store.homeserver_details.set(None);
+                store.local_network_gate.set(Some(homeserver));
+            }
+            Event::LocalNetworkPermissionResult(granted) => {
+                if granted {
+                    store.local_network_gate.set(None);
+                    store.begin_probe();
+                } else {
+                    store.local_network_asked.set(true);
+                    store.local_network_gate.set(None);
+                }
+            }
             Event::QrFailed(msg) => {
                 clear_login_flow(&store);
                 store.status.set(Some(if msg.trim().is_empty() {
