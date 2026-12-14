@@ -1291,9 +1291,13 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::SpacesFailed(message) => {
                 store.spaces_loading.set(false);
-                show_snackbar(message);
+                show_snackbar(crate::components::core::user_message(
+                    &message,
+                    Some("failed_to_create_space"),
+                ));
             }
             Event::SpaceCreated { room_id } => {
+                show_snackbar(crate::l10n::text("space_created"));
                 store.create_room_open.set(false);
                 store.spaces_loading.set(true);
                 let _ = store.commands.send(Command::LoadSpaces);

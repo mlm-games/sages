@@ -226,6 +226,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
         Rc::new(move || {
             let name = name.get();
             if name.trim().is_empty() {
+                crate::app::show_snackbar(l10n::text("space_name_is_required"));
                 return;
             }
             creating.set(true);
@@ -435,7 +436,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
             move || confirm()
         },
         ButtonConfig {
-            enabled: !name.trim().is_empty() && !creating_now,
+            enabled: !creating_now,
             shape_radius: Dp(16.0),
             height: Dp(56.0),
             ..Default::default()
