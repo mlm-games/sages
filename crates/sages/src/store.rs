@@ -222,6 +222,7 @@ pub enum Command {
         user: String,
         flow: String,
         matches: bool,
+        action: &'static str,
     },
     SessionJob(crate::request::SessionJob),
     Scheduled(crate::components::scheduled::Operation),
@@ -4635,6 +4636,7 @@ async fn background(
                 user,
                 flow,
                 matches,
+                action,
             } => {
                 if let Some((_, core)) = &session {
                     let (core, tx) = (core.clone(), tx.clone());
@@ -4645,9 +4647,12 @@ async fn background(
                             core.cancel_verification(flow, Some(user)).await
                         };
                         if !ok {
-                            let _ = tx.send(Event::RoomActionFailed(crate::l10n::text(
-                                "verification_failed",
-                            )));
+                            let _ =
+                                tx.send(Event::RoomActionFailed(crate::l10n::text(match action {
+                                    "accept" => "accept_failed",
+                                    "confirm" => "confirm_failed",
+                                    _ => "cancel_failed",
+                                })));
                         }
                     });
                 }

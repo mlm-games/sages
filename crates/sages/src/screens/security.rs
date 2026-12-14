@@ -326,6 +326,7 @@ fn devices_tab(
     if let Some(result) = encrypted_rooms.take() {
         match result {
             Ok(has_encrypted) if !*has_encrypted => {
+                recovery_changing.set(true);
                 recovery_key.start(s, |core| async move { core.recovery_key(true).await });
             }
             _ => recovery_warning.show(),
@@ -333,12 +334,34 @@ fn devices_tab(
     }
     let recovery_key_text =
         remember_with_key("security:recovery-key-text", || signal(String::new()));
+    let recovery_changing = remember_with_key("security:recovery-changing", || signal(false));
     let recovery_copied = remember_with_key("security:recovery-copied", || signal(false));
     if let Some(result) = recovery_key.take() {
         match result {
-            Ok(key) => recovery_key_text.set((*key).clone()),
-            Err(e) => crate::app::show_snackbar(e),
+            Ok(key) => {
+                if key.trim().is_empty() {
+                    crate::app::show_snackbar(l10n::text("recovery_returned_an_empty_key"));
+                } else {
+                    recovery_key_text.set((*key).clone());
+                }
+            }
+            Err(e) => {
+                let arg = if e.trim().is_empty() {
+                    l10n::text("unknown_error")
+                } else {
+                    e.clone()
+                };
+                if recovery_changing.get() {
+                    crate::app::show_snackbar(l10n::text_with(
+                        "could_not_reset_recovery_key",
+                        &[&arg],
+                    ));
+                } else {
+                    crate::app::show_snackbar(l10n::text_with("recovery_error", &[&arg]));
+                }
+            }
         }
+        recovery_changing.set(false);
     }
     let enter_key = remember_with_key("security:enter-key-field", || signal(String::new()));
     let security_sheet = remember_with_key("security:recovery-sheet-state", || {
@@ -979,6 +1002,7 @@ fn devices_tab(
                                         })
                                 });
                             } else {
+                                recovery_changing.set(false);
                                 req.start(
                                     &st,
                                     |core| async move { core.recovery_key(false).await },
@@ -1025,6 +1049,7 @@ fn devices_tab(
             let s = s.clone();
             move || {
                 recovery_warning.dismiss();
+                recovery_changing.set(true);
                 recovery_key.start(&s, |core| async move { core.recovery_key(true).await });
             }
         }),
@@ -2517,11 +2542,12 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
     let respond = {
         let st = s.clone();
         let (user, flow) = (v.user.clone(), v.flow.clone());
-        Rc::new(move |matches: bool| {
+        Rc::new(move |matches: bool, action: &'static str| {
             let _ = st.commands.send(Command::RespondSas {
                 user: user.clone(),
                 flow: flow.clone(),
                 matches,
+                action,
             });
             st.verification.set(None);
         })
@@ -2532,7 +2558,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
     );
     let on_dismiss = {
         let respond = respond.clone();
-        Rc::new(move || respond(false))
+        Rc::new(move || respond(false, "cancel"))
     };
 
     let phase_content = AnimatedContent(
@@ -2548,7 +2574,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         let respond = respond.clone();
         Button(
             Modifier::new().weight(1.0),
-            move || respond(false),
+            move || respond(false, "cancel"),
             ButtonConfig::default(),
             || Text(l10n::text("reject")),
         )
@@ -2557,7 +2583,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         let respond = respond.clone();
         Button(
             Modifier::new().weight(1.0),
-            move || respond(true),
+            move || respond(true, "accept"),
             ButtonConfig::default(),
             || Text(l10n::text("accept")),
         )
@@ -2566,7 +2592,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         let respond = respond.clone();
         OutlinedButton(
             Modifier::new().weight(1.0),
-            move || respond(false),
+            move || respond(false, "cancel"),
             ButtonConfig::default(),
             || Text(l10n::text("they_dont_match")),
         )
@@ -2575,7 +2601,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         let respond = respond.clone();
         Button(
             Modifier::new().weight(1.0),
-            move || respond(true),
+            move || respond(true, "confirm"),
             ButtonConfig::default(),
             || Text(l10n::text("they_match")),
         )
@@ -2600,7 +2626,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
     };
     let cancel = {
         let respond = respond.clone();
-        Rc::new(move || respond(false))
+        Rc::new(move || respond(false, "cancel"))
     };
     let actions = match phase {
         VerifyPhase::Requested => {
