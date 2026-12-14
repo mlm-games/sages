@@ -1,9 +1,11 @@
+use repose_core::TextAlign;
 use repose_core::dnd::{DragDropModifierExt, DroppedFiles};
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
-    DialogState, ExtendedFAB, FABConfig, LoadingIndicator, Scaffold, ScaffoldConfig, SheetState,
-    Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
+    Button, ButtonConfig, DialogState, ExtendedFAB, FABConfig, LoadingIndicator,
+    LoadingIndicatorConfig, OutlinedButton, Scaffold, ScaffoldConfig, SheetState, Surface,
+    SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
 };
 use repose_ui::anim_ext::{
     AnimatedVisibility, AnimatedVisibilityConfig, EnterTransition, ExitTransition,
@@ -26,6 +28,13 @@ use crate::{
     l10n,
     store::{Command, Route, Store},
 };
+
+fn load_more_key() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    "thread:load-more".hash(&mut h);
+    h.finish()
+}
 
 fn key(m: &MessageEvent) -> u64 {
     use std::hash::{Hash, Hasher};
@@ -189,7 +198,10 @@ fn thread_toolbar(store: &Rc<Store>, room_name: String) -> View {
             Column(Modifier::new()).with_children(title_children),
         )),
         None,
-        Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
+        Some(
+            icon_button(Symbols::arrow_back, move || back.pop_route())
+                .semantics(Semantics::new(Role::Button).with_label(l10n::text("back"))),
+        ),
         vec![],
         TopAppBarConfig::default(),
     );
@@ -202,6 +214,61 @@ fn thread_toolbar(store: &Rc<Store>, room_name: String) -> View {
             ..Default::default()
         },
         move || bar,
+    )
+}
+
+fn empty_thread_view(store: Rc<Store>) -> View {
+    let th = theme();
+    Box(Modifier::new()
+        .fill_max_size()
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .child(
+        Column(
+            Modifier::new()
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER)
+                .padding(Dp(32.0)),
+        )
+        .child((
+            Surface(
+                SurfaceConfig {
+                    modifier: Modifier::new().size(Dp(80.0), Dp(80.0)),
+                    shape_radius: Dp(40.0),
+                    color: th.surface_container_low,
+                    ..Default::default()
+                },
+                move || {
+                    Box(Modifier::new()
+                        .fill_max_size()
+                        .align_items(AlignItems::CENTER)
+                        .justify_content(JustifyContent::CENTER))
+                    .child(
+                        Icon(Symbols::gesture)
+                            .size(Sp(40.0))
+                            .color(th.on_surface_variant),
+                    )
+                },
+            ),
+            Box(Modifier::new().height(Dp(24.0))),
+            Column(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
+                Text(l10n::text("thread_not_found"))
+                    .size(th.typography.title_medium)
+                    .color(th.on_surface)
+                    .text_align(TextAlign::Center),
+                Text(l10n::text("failed_to_load_thread"))
+                    .size(th.typography.body_medium)
+                    .color(th.on_surface_variant)
+                    .text_align(TextAlign::Center),
+            )),
+            Box(Modifier::new().height(Dp(16.0))),
+            Button(
+                Modifier::new(),
+                move || store.retry_thread_load(),
+                ButtonConfig::default(),
+                || Text(l10n::text("retry")),
+            ),
+        )),
     )
 }
 
@@ -225,14 +292,15 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         _ => None,
     };
     let me = store.active_user_id();
-    let mut items = messages.clone();
-    items.sort_by_key(|message| {
-        (
-            Some(&message.event_id) != root_id.as_ref(),
-            message.timestamp_ms,
-        )
+    let mut items: Vec<Option<MessageEvent>> = messages.iter().cloned().map(Some).collect();
+    items.sort_by_key(|message| match message {
+        Some(m) => (Some(&m.event_id) != root_id.as_ref(), m.timestamp_ms),
+        None => (true, u64::MAX),
     });
     items.reverse();
+    if has_more {
+        items.push(None);
+    }
     let list = remember_with_key(format!("thread:list:{root_id:?}"), LazyColumnState::new);
     let first_item = list.first_visible_item();
     let near_bottom = first_item.is_none_or(|(index, offset)| {
@@ -242,15 +310,18 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             index <= 3
         }
     });
-    let focus_index = focused
-        .as_ref()
-        .and_then(|id| items.iter().position(|m| &m.event_id == id));
+    let focus_index = focused.as_ref().and_then(|id| {
+        items
+            .iter()
+            .position(|m| m.as_ref().is_some_and(|e| &e.event_id == id))
+    });
     let applied = remember_with_key(format!("thread:focus:{root_id:?}"), || RefCell::new(None));
     let loading = store.thread_loading.get();
-    let (first_visible, last_visible) = list.visible_range_signal().get();
+    let (_first_visible, last_visible) = list.visible_range_signal().get();
     if !loading
         && has_more
-        && (focused.is_some() && focus_index.is_none() || first_visible <= 2)
+        && focused.is_some()
+        && focus_index.is_none()
         && let (Some(room), Some(root)) = (room_id.clone(), root_id.clone())
     {
         let from = store.thread_next_batch.get();
@@ -268,7 +339,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     let read = remember_with_key(format!("thread:read:{root_id:?}"), || {
         RefCell::new(String::new())
     });
-    if let (Some(room), Some(root), Some(latest)) =
+    if let (Some(room), Some(root), Some(Some(latest))) =
         (room_id.as_ref(), root_id.as_ref(), items.first())
         && store.settings.get().auto_mark_read_trigger
             == crate::settings::AutoMarkReadTrigger::WhileOpen
@@ -291,15 +362,69 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     let render = store.clone();
     let thread = MeasuredLazyColumn(
         items.clone(),
-        key,
-        move |m: MessageEvent, index: usize| {
+        |item: &Option<MessageEvent>| match item {
+            Some(m) => key(m),
+            None => load_more_key(),
+        },
+        move |item: Option<MessageEvent>, index: usize| {
+            let Some(m) = item else {
+                let load_store = render.clone();
+                let is_loading = load_store.thread_loading.get();
+                return Box(Modifier::new()
+                    .fill_max_width()
+                    .padding(Dp(16.0))
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER))
+                .child(OutlinedButton(
+                    Modifier::new(),
+                    move || {
+                        if load_store.thread_loading.get() {
+                            return;
+                        }
+                        let (Some(room), Some(root)) = (
+                            load_store.thread_room_id.get(),
+                            load_store.thread_root_id.get(),
+                        ) else {
+                            return;
+                        };
+                        load_store.thread_loading.set(true);
+                        let _ = load_store.commands.send(Command::LoadMoreThread {
+                            room_id: room,
+                            root_event_id: root,
+                            from: load_store.thread_next_batch.get(),
+                        });
+                    },
+                    ButtonConfig {
+                        enabled: !is_loading,
+                        ..Default::default()
+                    },
+                    move || {
+                        if is_loading {
+                            Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).child(
+                                (
+                                    LoadingIndicator(
+                                        None,
+                                        LoadingIndicatorConfig {
+                                            modifier: Modifier::new().size(Dp(16.0), Dp(16.0)),
+                                            ..Default::default()
+                                        },
+                                    ),
+                                    Text(l10n::text("loading")),
+                                ),
+                            )
+                        } else {
+                            Text(l10n::text("load_earlier_messages"))
+                        }
+                    },
+                ));
+            };
             let mine = me.as_deref() == Some(m.sender.as_str());
             let same_day = |a: u64, b: u64| {
                 crate::components::format::local_from_epoch_ms(a as i64).map(|d| d.date_naive())
                     == crate::components::format::local_from_epoch_ms(b as i64)
                         .map(|d| d.date_naive())
             };
-            let prev = grouped_items.get(index + 1);
+            let prev = grouped_items.get(index + 1).and_then(|o| o.as_ref());
             let grouped_prev = prev.is_some_and(|p| {
                 p.sender == m.sender
                     && m.timestamp_ms >= p.timestamp_ms
@@ -307,7 +432,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                     && same_day(p.timestamp_ms, m.timestamp_ms)
             });
             let next = if index > 0 {
-                grouped_items.get(index - 1)
+                grouped_items.get(index - 1).and_then(|o| o.as_ref())
             } else {
                 None
             };
@@ -355,7 +480,10 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         list.scroll_to_item(index, 0.0);
         *applied.borrow_mut() = focused;
     }
-    let thread = if items.is_empty() {
+    let thread_error = store.thread_error.get();
+    let thread = if messages.is_empty() && thread_error.is_some() {
+        empty_thread_view(store.clone())
+    } else if messages.is_empty() {
         Column(
             Modifier::new()
                 .fill_max_size()
@@ -425,7 +553,11 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     let fab_theme = theme();
     let fab_list = list.clone();
     let fab = ExtendedFAB(
-        Some(Icon(Symbols::keyboard_arrow_down).size(Sp(24.0))),
+        Some(
+            Icon(Symbols::keyboard_arrow_down)
+                .size(Sp(24.0))
+                .semantics(Semantics::new(Role::Image).with_label(l10n::text("scroll_to_bottom"))),
+        ),
         l10n::text("latest"),
         move || fab_list.animate_scroll_to_item(0, 0.0),
         FABConfig {
@@ -438,6 +570,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         !near_bottom
             && items
                 .iter()
+                .filter_map(|event| event.as_ref())
                 .filter(|event| Some(&event.event_id) != root_id.as_ref())
                 .count()
                 > 5,
@@ -449,13 +582,39 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
+    let thread_banner = thread_error.map(|error| {
+        let th = theme();
+        Box(Modifier::new()
+            .fill_max_width()
+            .background(th.error_container))
+        .child(
+            Row(Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(8.0))
+                .padding_values(crate::components::core::pad_hv(Dp(16.0), Dp(8.0))))
+            .child((
+                Icon(Symbols::error)
+                    .size(Sp(16.0))
+                    .color(th.on_error_container),
+                Text(error)
+                    .size(th.typography.label_small)
+                    .color(th.on_error_container),
+            )),
+        )
+    });
     let column = Scaffold(
         move |padding| {
+            let mut children: Vec<View> = Vec::new();
+            if let Some(banner) = &thread_banner {
+                children.push(banner.clone());
+            }
+            children.push(Box(Modifier::new().fill_max_width().weight(1.0)).child(thread.clone()));
             Box(Modifier::new()
                 .fill_max_size()
                 .padding_values(padding)
                 .clip_to_bounds())
-            .child(thread.clone())
+            .child(Column(Modifier::new().fill_max_size()).with_children(children))
         },
         ScaffoldConfig {
             content_insets_sides: repose_material::material3::WindowInsetsSides::TOP,

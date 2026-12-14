@@ -998,6 +998,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str());
                 if same_thread {
                     store.thread_loading.set(false);
+                    store.thread_error.set(None);
                     let mut current = store.thread_messages.get();
                     for message in messages {
                         if let Some(existing) = current
@@ -1286,7 +1287,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::ThreadFailed(message) => {
                 store.thread_loading.set(false);
-                show_snackbar(message);
+                store.thread_error.set(Some(message));
             }
             Event::LastReadLoaded { room_id, ts_ms } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {

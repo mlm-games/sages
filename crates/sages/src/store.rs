@@ -1563,6 +1563,7 @@ pub struct Store {
     pub thread_messages: Signal<Vec<MessageEvent>>,
     pub thread_live_messages: Signal<Vec<MessageEvent>>,
     pub thread_loading: Signal<bool>,
+    pub thread_error: Signal<Option<String>>,
     pub thread_next_batch: Signal<Option<String>>,
     pub thread_has_more_forward: Signal<bool>,
     pub room_info: Signal<Option<sages_core::RoomInfoSnapshot>>,
@@ -1814,6 +1815,7 @@ impl Store {
             thread_messages: signal(Vec::new()),
             thread_live_messages: signal(Vec::new()),
             thread_loading: signal(false),
+            thread_error: signal(None),
             thread_next_batch: signal(None),
             thread_has_more_forward: signal(false),
             room_info: signal(None),
@@ -3069,6 +3071,7 @@ impl Store {
         self.thread_messages.set(Vec::new());
         self.thread_live_messages.set(Vec::new());
         self.thread_loading.set(true);
+        self.thread_error.set(None);
         self.thread_next_batch.set(None);
         self.persist_room_drafts();
         let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
@@ -3092,6 +3095,23 @@ impl Store {
             root_event_id,
             room_name,
             focused_event_id: focused,
+        });
+    }
+
+    pub fn retry_thread_load(&self) {
+        let (Some(room_id), Some(root_event_id)) =
+            (self.thread_room_id.get(), self.thread_root_id.get())
+        else {
+            return;
+        };
+        self.thread_messages.set(Vec::new());
+        self.thread_live_messages.set(Vec::new());
+        self.thread_loading.set(true);
+        self.thread_error.set(None);
+        self.thread_next_batch.set(None);
+        let _ = self.commands.send(Command::OpenThread {
+            room_id,
+            root_event_id,
         });
     }
 

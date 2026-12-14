@@ -171,8 +171,13 @@ fn action_banner(store: Rc<Store>) -> View {
 
 fn attachment_progress(store: Rc<Store>) -> View {
     let th = theme();
-    let Some(name) = store.attachment_busy.get() else {
+    let Some(busy_name) = store.attachment_busy.get() else {
         return Space(Modifier::new());
+    };
+    let name = if busy_name.is_empty() {
+        l10n::text("uploading")
+    } else {
+        busy_name
     };
     let progress = store.attachment_progress.get().clamp(0.0, 1.0);
     let animated = repose_ui::anim::animate_f32_from(
