@@ -1494,6 +1494,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         hide_scroll_date.call(move || visible.set_neq(false));
     }
     let banner_view = history_banner.clone();
+    let render_profiles = sender_profiles.clone();
     let render_row = move |item: Option<MessageEvent>, index: usize| {
         let Some(m) = item else {
             return banner_view.clone().unwrap_or_else(|| Box(Modifier::new()));
@@ -1528,7 +1529,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             m.read_receipts
                 .iter()
                 .map(|receipt| {
-                    let (display_name, avatar_url) = sender_profiles
+                    let (display_name, avatar_url) = render_profiles
                         .get(&receipt.user_id)
                         .cloned()
                         .unwrap_or((None, None));
