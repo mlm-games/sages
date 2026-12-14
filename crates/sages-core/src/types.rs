@@ -1041,6 +1041,8 @@ pub struct SearchHit {
     pub sender: String,
     pub body: String,
     pub timestamp_ms: u64,
+    #[serde(default)]
+    pub mentions_me: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

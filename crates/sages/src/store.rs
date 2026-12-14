@@ -1616,6 +1616,7 @@ pub struct Store {
     pub search_query: Signal<String>,
     pub search_results: Signal<Vec<sages_core::SearchHit>>,
     pub search_loading: Signal<bool>,
+    pub search_appending: Signal<bool>,
     pub search_error: Signal<Option<String>>,
     pub search_scoped_room: Signal<Option<String>>,
     pub room_search_open: Signal<bool>,
@@ -1871,6 +1872,7 @@ impl Store {
             search_query: signal(String::new()),
             search_results: signal(Vec::new()),
             search_loading: signal(false),
+            search_appending: signal(false),
             search_error: signal(None),
             search_scoped_room: signal(None),
             room_search_open: signal(false),
@@ -2774,6 +2776,7 @@ impl Store {
         self.search_results.set(Vec::new());
         self.search_error.set(None);
         self.search_loading.set(false);
+        self.search_appending.set(false);
     }
 
     pub fn record_search(&self, query: &str) {
@@ -2781,7 +2784,7 @@ impl Store {
             return;
         }
         let normalized = query.trim();
-        if normalized.len() < 2 {
+        if normalized.chars().count() < 2 {
             return;
         }
         let mut history = self.search_history.get();
@@ -3986,10 +3989,16 @@ async fn search_page(
     if let Some(room_id) = room_id {
         match core.search_room(room_id, query.clone(), 20, None).await {
             Ok(page) => {
+                let mut hits = page.hits;
+                hits.sort_by(|a, b| {
+                    b.mentions_me
+                        .cmp(&a.mentions_me)
+                        .then_with(|| b.timestamp_ms.cmp(&a.timestamp_ms))
+                });
                 let _ = tx.send(Event::SearchResults {
                     query,
                     generation,
-                    hits: page.hits,
+                    hits,
                     append: false,
                     next_offset: None,
                 });
@@ -4020,7 +4029,11 @@ async fn search_page(
     match core.search_room(room_id, query.clone(), 20, None).await {
         Ok(page) => {
             let mut hits = page.hits;
-            hits.sort_by(|a, b| b.timestamp_ms.cmp(&a.timestamp_ms));
+            hits.sort_by(|a, b| {
+                b.mentions_me
+                    .cmp(&a.mentions_me)
+                    .then_with(|| b.timestamp_ms.cmp(&a.timestamp_ms))
+            });
             let _ = tx.send(Event::SearchResults {
                 query,
                 generation,
@@ -4029,10 +4042,13 @@ async fn search_page(
                 next_offset: (index + 1 < rooms.len()).then_some(index as u32 + 1),
             });
         }
-        Err(e) => {
-            let _ = tx.send(Event::SearchFailed {
+        Err(_) => {
+            let _ = tx.send(Event::SearchResults {
+                query,
                 generation,
-                message: format!("{e}"),
+                hits: Vec::new(),
+                append: offset > 0,
+                next_offset: (index + 1 < rooms.len()).then_some(index as u32 + 1),
             });
         }
     }

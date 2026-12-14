@@ -6399,10 +6399,7 @@ impl CoreClient {
         _limit: u32,
         _offset: Option<u32>,
     ) -> Result<SearchPage, FfiError> {
-        Ok(SearchPage {
-            hits: vec![],
-            next_offset: None,
-        })
+        Err(FfiError::Msg("search_room: not supported on web".into()))
     }
 
     #[cfg(not(target_family = "wasm"))]
@@ -6426,18 +6423,25 @@ impl CoreClient {
             .await
             .ffi()?
             .events;
+        let me = self.sdk.user_id().map(|u| u.to_string()).unwrap_or_default();
         let mut slots: Vec<Option<SearchHit>> = vec![None; event_ids.len()];
         let mut pending: Vec<(usize, OwnedEventId)> = Vec::new();
         for (index, (_score, eid)) in event_ids.iter().enumerate() {
             if let Some(mev) =
                 map_event_id_via_timeline(&self.timeline_mgr, &self.sdk, &rid, eid).await
             {
+                let mentions_me = mev.mentions_room
+                    || mev
+                        .mentioned_user_ids
+                        .iter()
+                        .any(|id| id == &me && !me.is_empty());
                 slots[index] = Some(SearchHit {
                     room_id: rid.to_string(),
                     event_id: mev.event_id.clone(),
                     sender: mev.sender.clone(),
                     body: mev.body.clone(),
                     timestamp_ms: mev.timestamp_ms,
+                    mentions_me,
                 });
             } else {
                 pending.push((index, eid.clone()));
@@ -6448,9 +6452,10 @@ impl CoreClient {
             let resolved = futures_util::stream::iter(pending.into_iter().map(|(index, eid)| {
                 let room = room.clone();
                 let rid_text = rid_text.clone();
+                let me = me.clone();
                 async move {
                     let event = room.load_or_fetch_event(&eid, None).await.ok()?;
-                    search_hit_from_event(&event, &rid_text).map(|hit| (index, hit))
+                    search_hit_from_event(&event, &rid_text, &me).map(|hit| (index, hit))
                 }
             }))
             .buffered(SEARCH_HIT_LOAD_CONCURRENCY)

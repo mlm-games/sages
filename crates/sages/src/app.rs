@@ -956,6 +956,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     && store.search_query.get().trim() == query
                 {
                     store.search_loading.set(false);
+                    store.search_appending.set(false);
                     let mut list = if append {
                         store.search_results.get()
                     } else {
@@ -972,6 +973,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             } => {
                 if generation == store.search_generation.load(Ordering::SeqCst) {
                     store.search_loading.set(false);
+                    store.search_appending.set(false);
                     store.search_error.set(Some(message));
                 }
             }

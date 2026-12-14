@@ -1471,9 +1471,29 @@ async fn map_event_id_via_timeline(
     map_timeline_event(&item, rid.as_str(), Some(&item_id), &me)
 }
 
+fn mentions_me_from_raw(
+    raw: &matrix_sdk::ruma::serde::Raw<matrix_sdk::ruma::events::AnySyncTimelineEvent>,
+    me: &str,
+) -> bool {
+    if me.is_empty() {
+        return false;
+    }
+    let Ok(value) = raw.deserialize_as::<serde_json::Value>() else {
+        return false;
+    };
+    let mentions = &value["content"]["m.mentions"];
+    if mentions["room"].as_bool() == Some(true) {
+        return true;
+    }
+    mentions["user_ids"]
+        .as_array()
+        .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(me)))
+}
+
 fn search_hit_from_event(
     ev: &matrix_sdk_base::deserialized_responses::TimelineEvent,
     room_id: &str,
+    me: &str,
 ) -> Option<SearchHit> {
     let event: AnySyncTimelineEvent = ev.raw().deserialize().ok()?;
     let body = match event {
@@ -1495,6 +1515,7 @@ fn search_hit_from_event(
         sender: ev.sender().map(|user| user.to_string()).unwrap_or_default(),
         body,
         timestamp_ms,
+        mentions_me: mentions_me_from_raw(ev.raw(), me),
     })
 }
 
