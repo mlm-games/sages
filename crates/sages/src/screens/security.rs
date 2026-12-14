@@ -1250,7 +1250,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         remember_with_key(format!("security:status-clear:{user}"), Request::<()>::new);
     if let Some(result) = profile_save_req.take() {
         match result {
-            Ok(()) => crate::app::show_snackbar(l10n::text("profile_updated")),
+            Ok(_) => crate::app::show_snackbar(l10n::text("profile_updated")),
             Err(message) => crate::app::show_snackbar(message),
         }
         loaded.set(false);
@@ -1258,7 +1258,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     }
     if let Some(result) = field_save_req.take() {
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 fields_loaded.set(false);
                 field_name.set(String::new());
                 field_value.set(String::new());
@@ -1269,13 +1269,13 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     }
     if let Some(result) = field_delete_req.take() {
         match result {
-            Ok(()) => fields_loaded.set(false),
+            Ok(_) => fields_loaded.set(false),
             Err(_) => crate::app::show_snackbar(l10n::text("profile_field_could_not_be_removed")),
         }
     }
     if let Some(result) = status_save_req.take() {
         match result {
-            Ok(()) => {
+            Ok(_) => {
                 loaded.set(false);
                 status_dialog.dismiss();
             }
@@ -1284,7 +1284,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     }
     if let Some(result) = status_clear_req.take() {
         match result {
-            Ok(()) => loaded.set(false),
+            Ok(_) => loaded.set(false),
             Err(_) => crate::app::show_snackbar(l10n::text("status_could_not_be_cleared")),
         }
     }

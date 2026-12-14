@@ -141,22 +141,6 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             }
         }
     }
-    if let Some(result) = invite_save.take() {
-        match result {
-            Ok(_) => {
-                if let Some((key, _arg)) = action_success.get() {
-                    action_success.set(None);
-                    crate::app::show_snackbar(l10n::text(key));
-                }
-            }
-            Err(error) => {
-                let shown = crate::components::core::user_message(&error, action_error.get());
-                action_success.set(None);
-                action_error.set(None);
-                crate::app::show_snackbar(shown);
-            }
-        }
-    }
     let reload = store.clone();
     let id = space_id.clone();
     let settings = store.clone();
@@ -188,6 +172,23 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         format!("space:invite-save:{space_id}"),
         Request::<bool>::new,
     );
+    if let Some(result) = invite_save.take() {
+        match result {
+            Ok(_) => {
+                if let Some((key, _arg)) = action_success.get() {
+                    action_success.set(None);
+                    crate::app::show_snackbar(l10n::text(key));
+                }
+            }
+            Err(error) => {
+                let shown = crate::components::core::user_message(&error, action_error.get());
+                action_success.set(None);
+                action_error.set(None);
+                crate::app::show_snackbar(shown);
+            }
+        }
+    }
+
     let add_state = remember_with_key(format!("space:add:{space_id}"), DialogState::new);
     let add_id = remember_with_key(format!("space:add-id:{space_id}"), || signal(String::new()));
     let add_suggested =

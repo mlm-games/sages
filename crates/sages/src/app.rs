@@ -11,7 +11,7 @@ use sages_core::TimelineDiffKind;
 
 use repose_core::{PaddingValues, RenderContext};
 use repose_material::material3::{
-    CircularProgressIndicator, CircularProgressIndicatorConfig, SnackbarDuration,
+    CircularProgressIndicator, CircularProgressIndicatorConfig, DialogState, SnackbarDuration,
     show_simple_snackbar,
 };
 use repose_navigation::{

@@ -1081,8 +1081,9 @@ fn start(
     dialog.dismiss();
 }
 
+#[cfg(not(target_family = "wasm"))]
 #[allow(clippy::too_many_arguments)]
-fn start_msg(
+fn start_msg<F, Fut>(
     store: &Store,
     request: &Request<bool>,
     dialog: &DialogState,
@@ -1090,8 +1091,35 @@ fn start_msg(
     error: &Signal<Option<&'static str>>,
     success_key: Option<&'static str>,
     error_key: Option<&'static str>,
-    task: impl FnOnce(Arc<CoreClient>) -> JobFuture + Send + 'static,
-) {
+    task: F,
+) where
+    F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<bool, FfiError>> + Send + 'static,
+{
+    if request.pending() {
+        return;
+    }
+    success.set(success_key);
+    error.set(error_key);
+    request.start(store, task);
+    dialog.dismiss();
+}
+
+#[cfg(target_family = "wasm")]
+#[allow(clippy::too_many_arguments)]
+fn start_msg<F, Fut>(
+    store: &Store,
+    request: &Request<bool>,
+    dialog: &DialogState,
+    success: &Signal<Option<&'static str>>,
+    error: &Signal<Option<&'static str>>,
+    success_key: Option<&'static str>,
+    error_key: Option<&'static str>,
+    task: F,
+) where
+    F: FnOnce(Arc<CoreClient>) -> Fut + Send + 'static,
+    Fut: Future<Output = Result<bool, FfiError>> + 'static,
+{
     if request.pending() {
         return;
     }

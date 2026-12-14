@@ -774,7 +774,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     if qr_phase != QrPhase::Idle {
         let dialog = remember_with_key("login-qr-dialog", DialogState::new);
         dialog.show();
-        screen = screen.child(qr_login_dialog(store, dialog));
+        screen = screen.child(qr_login_dialog(store.clone(), dialog));
     }
     let gate = store.local_network_gate.get();
     let gate_asked = store.local_network_asked.get();

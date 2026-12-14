@@ -516,9 +516,10 @@ fn poll_option(
     let poll_event_id = event.event_id.clone();
     let option_id = option.id.clone();
     let poll_ended = poll.is_ended;
-    let at_max = poll.max_selections > 1
+    let max_selections = poll.max_selections;
+    let at_max = max_selections > 1
         && !poll.my_selections.contains(&option.id)
-        && poll.my_selections.len() >= poll.max_selections as usize;
+        && poll.my_selections.len() >= max_selections as usize;
     let selections: Vec<String> = if poll.max_selections > 1 {
         let mut next = poll.my_selections.clone();
         if let Some(pos) = next.iter().position(|id| id == &option.id) {
@@ -602,7 +603,7 @@ fn poll_option(
             if at_max {
                 crate::app::show_snackbar(l10n::text_with(
                     "max_selections_options",
-                    &[&poll.max_selections.to_string()],
+                    &[&max_selections.to_string()],
                 ));
                 return;
             }

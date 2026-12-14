@@ -340,6 +340,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let photo = if can_edit_avatar {
         let store = store.clone();
         let (room, action) = (room_id.clone(), action.clone());
+        let (success, error) = (action_success.clone(), action_error.clone());
         ZStack(Modifier::new().size(Dp(80.0), Dp(80.0))).child((
             photo,
             Box(Modifier::new()
@@ -356,8 +357,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         store.clone(),
                         action.clone(),
                         room.clone(),
-                        action_success.clone(),
-                        action_error.clone(),
+                        success.clone(),
+                        error.clone(),
                     )
                 }))
             .child(
@@ -2806,7 +2807,17 @@ fn power_levels_sheet(
             .fill_max_width()
             .padding(Dp(12.0))
             .gap(Dp(8.0))
-            .align_items(AlignItems::CENTER))
+            .align_items(AlignItems::CENTER)
+            .indication(repose_material::ripple::ripple(
+                repose_material::ripple::RippleConfig::default(),
+            ))
+            .clickable()
+            .on_click(move || {
+                if can_edit {
+                    pick.set(Some((pick_user.clone(), pick_name.clone(), level)));
+                    pick_stage.set(Some("role"));
+                }
+            }))
         .child((
             Row(Modifier::new()
                 .weight(1.0)
@@ -2834,18 +2845,7 @@ fn power_levels_sheet(
                 Box(Modifier::new())
             },
         ));
-        let row = if can_edit {
-            row.indication(repose_material::ripple::ripple(
-                repose_material::ripple::RippleConfig::default(),
-            ))
-            .clickable()
-            .on_click(move || {
-                pick.set(Some((pick_user.clone(), pick_name.clone(), level)));
-                pick_stage.set(Some("role"));
-            })
-        } else {
-            row
-        };
+        let row = row;
         cards.push(ElevatedCard(
             CardConfig {
                 modifier: Modifier::new().fill_max_width(),
@@ -2860,7 +2860,7 @@ fn power_levels_sheet(
     let content = ScrollArea(
         Modifier::new().fill_max_width(),
         remember_scroll_state(format!("room-info:power-levels-scroll:{room_id}")),
-        Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child((
+        Column(Modifier::new().fill_max_width().padding(Dp(16.0))).with_children(vec![
             Text(l10n::text("manage_permissions")).size(th.typography.title_large),
             Box(Modifier::new().height(Dp(12.0))),
             Surface(
@@ -2898,7 +2898,7 @@ fn power_levels_sheet(
                 || Text(l10n::text("close")),
             ),
             Box(Modifier::new().height(Dp(12.0))),
-        )),
+        ]),
     );
     let sheet_view = ModalBottomSheet(sheet, Modifier::new(), content, Default::default());
 

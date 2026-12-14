@@ -9404,9 +9404,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-core"
-version = "0.8.31"
+version = "0.8.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2e9df3b2c9e6daf8eaa296f1295b2d10fee2ee6bdb944192ea1ddd87454dab53"
+checksum = "6253b055cce21000ab4dc248aff38c008493fd4bc1ef54cef3395afe220566b2"
 dependencies = [
  "bytes",
  "dirs",
@@ -9428,9 +9428,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-dialogs"
-version = "0.8.21"
+version = "0.8.35"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "813ae35c477a7935734c187b01f2a0649ee0806b12aad0ece403c45f5a8a1e2d"
+checksum = "2035b508fc1e78cef11045469ff6f11b8f94238fd42def98496378f150e98c83"
 dependencies = [
  "bytes",
  "futures-lite",
@@ -9441,7 +9441,7 @@ dependencies = [
  "mime_guess",
  "ndk-context",
  "rfd",
- "rlobkit-core 0.8.31",
+ "rlobkit-core 0.8.35 (registry+https://github.com/rust-lang/crates.io-index)",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

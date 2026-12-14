@@ -375,7 +375,7 @@ pub fn open_app_permission_settings() {
         let intent = env.new_object(
             jni_str!("android/content/Intent"),
             jni_sig!("(Ljava/lang/String;)V"),
-            &[JValue::Object(&(&action).into())],
+            &[JValue::Object(&action.into())],
         )?;
         let package = env
             .call_method(
@@ -392,9 +392,9 @@ pub fn open_app_permission_settings() {
             jni_str!("fromParts"),
             jni_sig!("(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Landroid/net/Uri;"),
             &[
-                JValue::Object(&(&scheme).into()),
+                JValue::Object(&scheme.into()),
                 JValue::Object(&package),
-                JValue::Object(&(&empty).into()),
+                JValue::Object(&empty.into()),
             ],
         )?;
         env.call_method(
@@ -474,7 +474,7 @@ pub fn should_request_local_network_permission(homeserver: &str) -> bool {
         return is_local_ip(ip);
     }
     match (host.as_str(), 443u16).to_socket_addrs() {
-        Ok(addrs) => addrs.any(|addr| is_local_ip(addr.ip())),
+        Ok(mut addrs) => addrs.any(|addr| is_local_ip(addr.ip())),
         Err(_) => false,
     }
 }
