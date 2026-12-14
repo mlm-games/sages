@@ -676,7 +676,13 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.alias_check.set(state);
                 }
             }
-            Event::RoomCreated { room_id } => {
+            Event::RoomCreated {
+                room_id,
+                added_to_space,
+            } => {
+                if added_to_space {
+                    show_snackbar(crate::l10n::text("room_added_to_space"));
+                }
                 store.create_room_busy.set(false);
                 store.create_room_open.set(false);
                 store.create_room_error.set(None);
@@ -685,9 +691,18 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .set(crate::store::AliasCheckState::Unknown);
                 store.open_room(&room_id, None);
             }
-            Event::RoomCreateFailed(msg) => {
+            Event::RoomCreateFailed { message, in_space } => {
                 store.create_room_busy.set(false);
-                store.create_room_error.set(Some(msg));
+                store
+                    .create_room_error
+                    .set(Some(crate::components::core::user_message(
+                        &message,
+                        Some(if in_space {
+                            "could_not_create_the_room_try_again"
+                        } else {
+                            "failed_to_create_room"
+                        }),
+                    )));
             }
             Event::AccountsChanged => {
                 store.reload_accounts();

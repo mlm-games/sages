@@ -100,7 +100,11 @@ pub fn start_chat_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     )
 }
 
-pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
+pub fn create_room_sheet(
+    store: Rc<Store>,
+    state: Rc<SheetState>,
+    space_id: Option<String>,
+) -> View {
     let th = theme();
     let alias_check = store.alias_check.get();
     let error = store.create_room_error.get();
@@ -394,6 +398,7 @@ pub fn create_room_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         invitees.get(),
                         is_public.get(),
                         if a.is_empty() { None } else { Some(a) },
+                        space_id.clone(),
                     );
                 }
             },

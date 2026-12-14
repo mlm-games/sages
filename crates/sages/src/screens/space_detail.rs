@@ -46,18 +46,37 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         format!("space:section-update:{space_id}"),
         Request::<bool>::new,
     );
+    let action_success = remember_with_key(format!("space:action-success:{space_id}"), || {
+        signal(None::<(&'static str, String)>)
+    });
+    let action_error = remember_with_key(format!("space:action-error:{space_id}"), || {
+        signal(None::<&'static str>)
+    });
     if sections.value().is_none() && !sections.pending() {
         reload_sections(&sections, &store);
     }
     if let Some(outcome) = update.take() {
         match outcome {
             Ok(refresh_children) => {
+                if let Some((key, arg)) = action_success.get() {
+                    action_success.set(None);
+                    crate::app::show_snackbar(if arg.is_empty() {
+                        l10n::text(key)
+                    } else {
+                        l10n::text_with(key, &[&arg])
+                    });
+                }
                 reload_sections(&sections, &store);
                 if *refresh_children {
                     refresh_hierarchy(&store, &space_id);
                 }
             }
-            Err(error) => crate::app::show_snackbar(error),
+            Err(error) => {
+                let shown = crate::components::core::user_message(&error, action_error.get());
+                action_success.set(None);
+                action_error.set(None);
+                crate::app::show_snackbar(shown);
+            }
         }
     }
     let known = sections.value().and_then(Result::ok).unwrap_or_default();
@@ -103,8 +122,39 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         remember_with_key(format!("space:add-request:{space_id}"), Request::<()>::new);
     if let Some(result) = add_request.take() {
         match result {
-            Ok(_) => refresh_hierarchy(&store, &space_id),
-            Err(error) => crate::app::show_snackbar(error),
+            Ok(_) => {
+                if let Some((key, arg)) = action_success.get() {
+                    action_success.set(None);
+                    crate::app::show_snackbar(if arg.is_empty() {
+                        l10n::text(key)
+                    } else {
+                        l10n::text_with(key, &[&arg])
+                    });
+                }
+                refresh_hierarchy(&store, &space_id);
+            }
+            Err(error) => {
+                let shown = crate::components::core::user_message(&error, action_error.get());
+                action_success.set(None);
+                action_error.set(None);
+                crate::app::show_snackbar(shown);
+            }
+        }
+    }
+    if let Some(result) = invite_save.take() {
+        match result {
+            Ok(_) => {
+                if let Some((key, _arg)) = action_success.get() {
+                    action_success.set(None);
+                    crate::app::show_snackbar(l10n::text(key));
+                }
+            }
+            Err(error) => {
+                let shown = crate::components::core::user_message(&error, action_error.get());
+                action_success.set(None);
+                action_error.set(None);
+                crate::app::show_snackbar(shown);
+            }
         }
     }
     let reload = store.clone();
@@ -712,12 +762,15 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         let sid = space_id.clone();
         let state = add_state.clone();
         let suggested = add_suggested.clone();
+        let (success, error) = (action_success.clone(), action_error.clone());
         button(
             l10n::text("add"),
             !value.trim().is_empty() && !add_request.pending(),
             move || {
                 let (sid, v) = (sid.clone(), value.trim().to_owned());
                 let is_suggested = suggested.get();
+                success.set(Some(("room_added_to_space", String::new())));
+                error.set(Some("failed_to_add_room"));
                 add_request.start(&st, move |core| async move {
                     core.space_add_child(sid, v, None, Some(is_suggested)).await
                 });
@@ -819,6 +872,8 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             reorder_button(
                 &store,
                 &update,
+                &action_success,
+                &action_error,
                 &entry.tag,
                 index.saturating_sub(1),
                 Symbols::expand_less,
@@ -828,6 +883,8 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             reorder_button(
                 &store,
                 &update,
+                &action_success,
+                &action_error,
                 &entry.tag,
                 index + 1,
                 Symbols::expand_more,
@@ -931,8 +988,16 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         {
             let (store, update, editor) = (store.clone(), update.clone(), section_editor.clone());
             let (name, space) = (name.trim().to_owned(), space_id.clone());
+            let (success, error) = (action_success.clone(), action_error.clone());
             move || {
                 let (name, tag, space) = (name.clone(), tag.clone(), space.clone());
+                if tag.is_some() {
+                    success.set(Some(("section_renamed_to_named", name.clone())));
+                    error.set(Some("failed_to_save_section"));
+                } else {
+                    success.set(Some(("section_created_named", name.clone())));
+                    error.set(Some("failed_to_create_section"));
+                }
                 update.start(&store, move |core| async move {
                     match tag {
                         Some(tag) => core.rename_section(tag, name).await?,
@@ -980,6 +1045,8 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             Modifier::new(),
             move || {
                 let (sid, user) = (sid.clone(), user.clone());
+                action_success.set(Some(("invitation_sent", String::new())));
+                action_error.set(Some("failed_to_invite_user"));
                 save.start(&st, move |core| async move {
                     core.invite_user(sid, user).await?;
                     Ok(true)
@@ -1099,7 +1166,11 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         sheet,
         editor,
         add_sheet_view,
-        create_room_sheet(store.clone(), create_room_sheet_state),
+        create_room_sheet(
+            store.clone(),
+            create_room_sheet_state,
+            Some(space_id.clone()),
+        ),
         form(
             invite_state,
             l10n::text("invite_user_to_space"),
@@ -1111,9 +1182,12 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     if let Some(target) = delete_target.get() {
         let remove = {
             let (store, update, dialog) = (store.clone(), update.clone(), delete_state.clone());
+            let (success, error) = (action_success.clone(), action_error.clone());
             let tag = target.tag;
             button(l10n::text("delete_section"), !update.pending(), move || {
                 let tag = tag.clone();
+                success.set(Some(("section_deleted", String::new())));
+                error.set(Some("failed_to_delete_section"));
                 update.start(&store, move |core| async move {
                     core.delete_section(tag).await?;
                     Ok(true)
@@ -1138,9 +1212,19 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             .map(|entry| (entry.name.clone(), Some(entry.tag.clone()))),
     ) {
         let (store, update, move_state) = (store.clone(), update.clone(), move_state.clone());
+        let (success, error) = (action_success.clone(), action_error.clone());
         let room = move_room.get();
         choices.push(button(title, !update.pending(), move || {
             let (room, tag) = (room.clone(), tag.clone());
+            success.set(Some((
+                if tag.is_some() {
+                    "moved_into_section"
+                } else {
+                    "moved_out_of_a_section"
+                },
+                String::new(),
+            )));
+            error.set(Some("failed_to_move_into_section"));
             update.start(&store, move |core| async move {
                 core.set_room_section(room, tag).await?;
                 Ok(true)
@@ -1208,6 +1292,8 @@ fn refresh_hierarchy(store: &Store, space: &str) {
 fn reorder_button(
     store: &Rc<Store>,
     update: &Rc<Request<bool>>,
+    success: &Rc<Signal<Option<(&'static str, String)>>>,
+    error: &Rc<Signal<Option<&'static str>>>,
     tag: &str,
     index: usize,
     icon: repose_material::Symbol,
@@ -1215,10 +1301,13 @@ fn reorder_button(
     label_key: &str,
 ) -> View {
     let (store, update, tag) = (store.clone(), update.clone(), tag.to_owned());
+    let (success, error) = (success.clone(), error.clone());
     IconButton(
         Icon(icon).size(Sp(24.0)),
         move || {
             let tag = tag.clone();
+            success.set(None);
+            error.set(Some("failed_to_reorder_sections"));
             update.start(&store, move |core| async move {
                 core.move_section(tag, index as u32).await?;
                 Ok(false)

@@ -681,7 +681,7 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         decline_invite_dialog(store.clone(), decline_state),
         leave_confirm,
         start_chat_sheet(store.clone(), start_chat_state),
-        create_room_sheet(store.clone(), create_room_state),
+        create_room_sheet(store.clone(), create_room_state, None),
         account_switcher_sheet(store.clone(), account_switcher_state),
     ))
 }

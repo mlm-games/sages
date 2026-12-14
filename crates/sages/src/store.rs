@@ -353,6 +353,7 @@ pub enum Command {
         invitees: Vec<String>,
         is_public: bool,
         room_alias: Option<String>,
+        space_id: Option<String>,
     },
     React {
         room_id: String,
@@ -753,8 +754,12 @@ pub enum Event {
     },
     RoomCreated {
         room_id: String,
+        added_to_space: bool,
     },
-    RoomCreateFailed(String),
+    RoomCreateFailed {
+        message: String,
+        in_space: bool,
+    },
     AccountsChanged,
     SeenByReady {
         event_id: String,
@@ -2305,6 +2310,7 @@ impl Store {
         invitees: Vec<String>,
         is_public: bool,
         room_alias: Option<String>,
+        space_id: Option<String>,
     ) {
         self.create_room_busy.set(true);
         self.create_room_error.set(None);
@@ -2314,6 +2320,7 @@ impl Store {
             invitees,
             is_public,
             room_alias,
+            space_id,
         });
     }
 
@@ -5154,6 +5161,7 @@ async fn background(
                 invitees,
                 is_public,
                 room_alias,
+                space_id,
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
@@ -5164,10 +5172,38 @@ async fn background(
                             .await
                         {
                             Ok(room_id) => {
-                                let _ = tx2.send(Event::RoomCreated { room_id });
+                                let added_to_space = if let Some(space_id) = &space_id {
+                                    match core
+                                        .space_add_child(
+                                            space_id.clone(),
+                                            room_id.clone(),
+                                            None,
+                                            None,
+                                        )
+                                        .await
+                                    {
+                                        Ok(()) => true,
+                                        Err(e) => {
+                                            let _ = tx2.send(Event::RoomCreateFailed {
+                                                message: format!("{e}"),
+                                                in_space: true,
+                                            });
+                                            return;
+                                        }
+                                    }
+                                } else {
+                                    false
+                                };
+                                let _ = tx2.send(Event::RoomCreated {
+                                    room_id,
+                                    added_to_space,
+                                });
                             }
                             Err(e) => {
-                                let _ = tx2.send(Event::RoomCreateFailed(format!("{e}")));
+                                let _ = tx2.send(Event::RoomCreateFailed {
+                                    message: format!("{e}"),
+                                    in_space: space_id.is_some(),
+                                });
                             }
                         }
                     });
