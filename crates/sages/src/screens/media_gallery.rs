@@ -376,14 +376,16 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             Modifier::new(),
             move || click(),
             ButtonConfig {
-                content_padding: Some(ButtonDefaults::TEXT_BUTTON_ICON_CONTENT_PADDING),
+                content_padding: Some(ButtonDefaults::CONTENT_PADDING),
                 ..Default::default()
             },
             move || {
-                Row(Modifier::new()
-                    .gap(ButtonDefaults::ICON_SPACING)
-                    .align_items(AlignItems::CENTER))
-                .child((Icon(icon).size(Sp(18.0)), Text(label).single_line()))
+                Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                    Icon(icon).size(Sp(24.0)),
+                    Text(label)
+                        .size(theme().typography.label_small)
+                        .single_line(),
+                ))
             },
         )
     };
@@ -412,16 +414,10 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         shared = true;
                     }
                 }
-                if !shared {
-                    let text = share_events
-                        .iter()
-                        .filter(|e| ids.contains(&e.item_id))
-                        .map(|e| e.body.as_str())
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    if crate::platform::clipboard_write(&text).is_ok() {
-                        crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
-                    }
+                if shared {
+                    share_ids.set(Vec::new());
+                } else {
+                    crate::app::show_snackbar(l10n::text("failed_to_prepare_files_for_sharing"));
                 }
             }),
         ));
@@ -445,6 +441,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         room_id: forward_room.clone(),
                         event_ids: ids,
                     });
+                    forward_ids.set(Vec::new());
                 }
             }),
         ));
@@ -455,6 +452,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             l10n::text("download"),
             Rc::new(move || {
                 let ids = download_ids.get();
+                let mut count = 0u64;
                 for event in download_store
                     .media_gallery_events
                     .get()
@@ -462,6 +460,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                     .filter(|e| ids.contains(&e.item_id))
                 {
                     if let Some(att) = &event.attachment {
+                        count += 1;
                         let _ = download_store.commands.send(Command::DownloadAttachment {
                             key: att.mxc_uri.clone(),
                             attachment: att.clone(),
@@ -469,6 +468,8 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         });
                     }
                 }
+                crate::app::show_snackbar(l10n::text_count("downloaded_n_files", count));
+                download_ids.set(Vec::new());
             }),
         ));
     }
