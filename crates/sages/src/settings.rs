@@ -592,7 +592,7 @@ pub const ROWS: &[SettingRow] = &[
         min: 0.0,
         max: 1.0,
         step: 1.0,
-        depends_on: Some(("oled_black", None)),
+        depends_on: None,
         action: None,
     },
     SettingRow {
