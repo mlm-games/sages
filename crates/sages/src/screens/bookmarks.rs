@@ -52,7 +52,8 @@ fn bookmark_row(store: Rc<Store>, bookmark: &Bookmark, use_24_hour: bool) -> Vie
                 .next()
                 .unwrap_or(s)
                 .to_string()
-        });
+        })
+        .filter(|s| !s.is_empty());
     let timestamp = format::format_pinned_timestamp(bookmark.timestamp_ms, use_24_hour);
     let open = store.clone();
     let room = bookmark.room_id.clone();

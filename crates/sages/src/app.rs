@@ -943,7 +943,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::BookmarksFailed(msg) => {
                 store.bookmarks_loading.set(false);
-                show_snackbar(msg);
+                show_snackbar(if msg.is_empty() {
+                    crate::l10n::text("failed_to_update_bookmark")
+                } else {
+                    msg
+                });
             }
             Event::SearchResults {
                 query,

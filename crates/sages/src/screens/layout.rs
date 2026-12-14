@@ -41,7 +41,10 @@ pub fn toolbar_with_colors(
             .max_lines(1)
             .overflow_ellipsize(),
         None,
-        Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
+        Some(
+            icon_button(Symbols::arrow_back, move || back.pop_route())
+                .semantics(Semantics::new(Role::Button).with_label(crate::l10n::text("back"))),
+        ),
         actions,
         TopAppBarConfig {
             colors,
