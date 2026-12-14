@@ -179,11 +179,12 @@ pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) ->
             .into_iter()
             .map(|glyph| {
                 let choose = choose.clone();
+                let glyph_click = glyph.clone();
                 Box(Modifier::new()
                     .size(Dp(48.0), Dp(48.0))
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::CENTER)
-                    .on_click(move || choose(glyph.clone())))
+                    .on_click(move || choose(glyph_click.clone())))
                 .child(Text(glyph).size(Sp(24.0)).text_align(TextAlign::Center))
             })
             .collect();

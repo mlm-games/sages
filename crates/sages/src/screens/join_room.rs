@@ -22,6 +22,7 @@ use crate::{
     request::Request,
     store::{Route, Store},
     symbols::Symbols,
+    theme,
 };
 
 fn status_note(text: String, icon: repose_material::Symbol, error: bool) -> View {
@@ -88,7 +89,7 @@ fn busy_spinner(color: repose_core::Color) -> View {
     )
 }
 
-fn action_error_banner(error: Signal<Option<String>>) -> Option<View> {
+fn action_error_banner(error: Rc<Signal<Option<String>>>) -> Option<View> {
     let message = error.get()?;
     let th = theme();
     let clear = error.clone();
