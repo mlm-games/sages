@@ -1284,7 +1284,7 @@ fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) 
 }
 
 fn collapsible_body(event: &MessageEvent) -> bool {
-    event.body.len() > 1200 || event.body.matches('\n').count() >= 16
+    event.body.chars().count() > 1200 || event.body.matches('\n').count() >= 16
 }
 
 fn emote_body_text(event: &MessageEvent, container: Color, content: Color, font_size: f64) -> View {
