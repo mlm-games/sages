@@ -459,6 +459,7 @@ fn emoji_picker_sheet(store: Rc<Store>, state: Rc<SheetState>, pack_state: Rc<Sh
                 ..PaddingValues::default()
             }))
         .child(crate::components::emoji_picker::emoji_browser(
+            choose_store.clone(),
             "quick:emoji",
             Rc::new(move |emoji| {
                 let mut list = parse_quick_reactions(&choose_store.settings.get().quick_reactions);

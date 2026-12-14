@@ -1,11 +1,13 @@
-use std::{rc::Rc, sync::LazyLock};
+use std::{cell::Cell, rc::Rc, sync::LazyLock};
 
 use repose_core::prelude::*;
-use repose_material::material3::{OutlinedTextField, OutlinedTextFieldConfig, TextButton};
-use repose_ui::scroll::{HorizontalScrollArea, ScrollArea, remember_scroll_state};
+use repose_material::material3::{OutlinedTextField, OutlinedTextFieldConfig, SecondaryTabRow};
+use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
 use crate::l10n;
+use crate::screens::layout::surface_tabs;
+use crate::store::Store;
 
 pub struct Emoji {
     pub glyph: &'static str,
@@ -61,9 +63,32 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static Emoji> {
         .collect()
 }
 
-pub fn emoji_browser(key: &str, choose: Rc<dyn Fn(String)>) -> View {
+pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) -> View {
     let group = remember_with_key(format!("{key}:category"), || signal("smileys"));
+    let touched = remember_with_key(format!("{key}:category-touched"), || Cell::new(false));
     let query = remember_with_key(format!("{key}:query"), || signal(String::new()));
+    let recents = remember_with_key(
+        format!("{key}:recents"),
+        crate::request::Request::<Vec<sages_core::RecentEmojiEntry>>::new,
+    );
+    let recents_started = remember_with_key(format!("{key}:recents-started"), || Cell::new(false));
+    if !recents_started.replace(true) {
+        recents.start(
+            &store,
+            move |client| async move { client.recent_emoji().await },
+        );
+    }
+    let recent_glyphs: Vec<String> = recents
+        .value()
+        .and_then(Result::ok)
+        .map(|entries| {
+            entries
+                .iter()
+                .filter(|entry| !entry.emoji.starts_with("mxc://"))
+                .map(|entry| entry.emoji.clone())
+                .collect()
+        })
+        .unwrap_or_default();
     let th = theme();
     let value = query.get();
     let field = OutlinedTextField(
@@ -80,70 +105,97 @@ pub fn emoji_browser(key: &str, choose: Rc<dyn Fn(String)>) -> View {
         },
     );
     let mut rows = vec![field];
-    if value.trim().is_empty() {
+    let searching = !value.trim().is_empty();
+    if !searching {
         let mut categories = ENTRIES
             .iter()
             .map(|entry| entry.category)
             .collect::<Vec<_>>();
         categories.dedup();
-        let choices = categories
-            .into_iter()
-            .map(|category| {
-                let picker = group.clone();
-                let color = if category == group.get() {
-                    th.primary
-                } else {
-                    th.on_surface_variant
-                };
-                TextButton(
-                    Modifier::new(),
-                    move || picker.set(category),
-                    Default::default(),
-                    move || Text(l10n::text(category)).color(color),
-                )
-            })
-            .collect();
-        rows.push(HorizontalScrollArea(
-            Modifier::new().fill_max_width(),
-            remember_with_key(
-                format!("{key}:category-scroll"),
-                repose_core::scroll::HorizontalScrollState::new,
-            ),
-            Row(Modifier::new().gap(Dp(4.0))).with_children(choices),
+        let mut labels: Vec<String> = Vec::new();
+        if !recent_glyphs.is_empty() {
+            labels.push(l10n::text("recent"));
+        }
+        labels.extend(categories.iter().map(|category| l10n::text(category)));
+        let selected_label = if !touched.get() && !recent_glyphs.is_empty() {
+            "recent".to_string()
+        } else {
+            group.get().to_string()
+        };
+        let selected_index = labels
+            .iter()
+            .position(|label| label == &selected_label || label == &l10n::text(&selected_label))
+            .unwrap_or(0);
+        let tab_group = group.clone();
+        let tab_touched = touched.clone();
+        let tab_categories: Vec<String> = {
+            let mut cats: Vec<String> = Vec::new();
+            if !recent_glyphs.is_empty() {
+                cats.push("recent".to_string());
+            }
+            cats.extend(categories.iter().map(|category| category.to_string()));
+            cats
+        };
+        rows.push(surface_tabs(
+            selected_index,
+            labels.into_iter().map(|label| (label, None)).collect(),
+            move |index| {
+                if let Some(category) = tab_categories.get(index) {
+                    tab_touched.set(true);
+                    tab_group.set(category.clone());
+                }
+            },
+            SecondaryTabRow,
         ));
     }
-    let entries = if value.trim().is_empty() {
+    let glyphs: Vec<String> = if searching {
+        search(&value, 48)
+            .into_iter()
+            .map(|entry| entry.glyph.to_string())
+            .collect()
+    } else if !recent_glyphs.is_empty() && (!touched.get() || group.get() == "recent") {
+        recent_glyphs.clone()
+    } else {
         ENTRIES
             .iter()
             .filter(|entry| entry.category == group.get())
-            .collect::<Vec<_>>()
-    } else {
-        search(&value, 48)
+            .map(|entry| entry.glyph.to_string())
+            .collect()
     };
-    if entries.is_empty() {
-        rows.push(Text(l10n::text("search_no_results_found")).color(th.on_surface_variant));
+    if glyphs.is_empty() {
+        rows.push(
+            Text(l10n::text("search_no_results_found"))
+                .size(th.typography.body_medium)
+                .color(th.on_surface_variant)
+                .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
+                    top: theme::spacing::MD,
+                    ..Default::default()
+                })),
+        );
     } else {
-        let tiles = entries
+        let tiles = glyphs
             .into_iter()
-            .map(|entry| {
+            .map(|glyph| {
                 let choose = choose.clone();
                 Box(Modifier::new()
-                    .size(Dp(44.0), Dp(44.0))
+                    .size(Dp(48.0), Dp(48.0))
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::CENTER)
-                    .on_click(move || choose(entry.glyph.to_string())))
-                .child(Text(entry.glyph).size(Sp(22.0)))
+                    .on_click(move || choose(glyph.clone())))
+                .child(Text(glyph).size(Sp(24.0)).text_align(TextAlign::Center))
             })
             .collect();
-        let grid = FlowRow(
-            Modifier::new().fill_max_width().gap(Dp(4.0)),
-            Default::default(),
-        )
-        .with_children(tiles);
+        let grid =
+            FlowRow(Modifier::new().fill_max_width(), Default::default()).with_children(tiles);
         rows.push(ScrollArea(
-            Modifier::new().fill_max_width().max_height(Dp(288.0)),
+            Modifier::new().fill_max_width().max_height(Dp(360.0)),
             remember_scroll_state(format!("{key}:results:{}", group.get())),
-            grid,
+            Box(Modifier::new().padding_values(repose_core::PaddingValues {
+                top: theme::spacing::SM,
+                bottom: theme::spacing::XL,
+                ..Default::default()
+            }))
+            .child(grid),
         ));
     }
     Column(Modifier::new().fill_max_width().gap(Dp(6.0))).with_children(rows)

@@ -967,6 +967,7 @@ fn reaction_picker(
     if mode == ReactionPicker::Emoji {
         let event = event.clone();
         rows.push(super::emoji_picker::emoji_browser(
+            store.clone(),
             "room:reaction-emoji",
             Rc::new(move |key| {
                 send_sheet_reaction(&store, &event, key);

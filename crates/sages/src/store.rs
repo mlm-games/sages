@@ -5159,6 +5159,9 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
+                        if !key.starts_with("mxc://") {
+                            let _ = core.record_emoji_use(key.clone()).await;
+                        }
                         if let Err(e) = core.react(room_id, event_id, key, None).await {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
