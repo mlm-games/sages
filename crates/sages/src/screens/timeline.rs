@@ -2000,17 +2000,26 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let th = theme();
         let name = live_shares
             .first()
-            .map(|share| format::format_display_name(&share.user_id))
+            .map(|share| {
+                sender_profiles
+                    .get(&share.user_id)
+                    .and_then(|(display_name, _)| display_name.clone())
+                    .filter(|display_name| !display_name.trim().is_empty())
+                    .unwrap_or_else(|| format::format_display_name(&share.user_id))
+            })
             .unwrap_or_default();
         let label = live_location_label(live_shares.len(), &name);
         let mut avatars: Vec<View> = Vec::new();
         for (index, share) in live_shares.iter().take(3).enumerate() {
+            let avatar_url = sender_profiles
+                .get(&share.user_id)
+                .and_then(|(_, avatar_url)| avatar_url.clone());
             avatars.push(
                 Box(Modifier::new().offset_left(Dp(-8.0 * index as f32))).child(
                     crate::components::avatar::palette_avatar(
                         &store,
-                        &format::format_display_name(&share.user_id),
-                        None,
+                        &share.user_id,
+                        avatar_url.as_deref(),
                         Dp(24.0),
                         &share.user_id,
                     ),
@@ -2021,6 +2030,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .active_account
             .get()
             .is_some_and(|me| live_shares.iter().any(|share| share.user_id == me));
+        let show_foreground_warning =
+            cfg!(target_family = "wasm") && me_sharing && store.app_in_background.get();
         live_banner = Some(
             Row(Modifier::new()
                 .fill_max_width()
@@ -2036,26 +2047,42 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     .size(Sp(24.0))
                     .color(th.colors.on_secondary_container),
                 Row(Modifier::new()).with_children(avatars),
-                Column(Modifier::new().weight(1.0)).child(
-                    Text(label)
-                        .size(th.typography.body_small)
-                        .color(th.colors.on_secondary_container)
-                        .max_lines(2)
-                        .overflow_ellipsize(),
-                ),
+                Column(Modifier::new().weight(1.0)).child({
+                    let mut lines = vec![
+                        Text(label)
+                            .size(th.typography.body_small)
+                            .color(th.colors.on_secondary_container)
+                            .max_lines(2)
+                            .overflow_ellipsize(),
+                    ];
+                    if show_foreground_warning {
+                        lines.push(
+                            Text(l10n::text("live_location_web_foreground_desc"))
+                                .size(th.typography.label_small)
+                                .color(th.error),
+                        );
+                    }
+                    lines
+                }),
                 {
                     let mut actions: Vec<View> = Vec::new();
                     if me_sharing {
                         let stop_store = store.clone();
                         let stop_room = room_id.clone();
-                        actions.push(icon_button(Symbols::stop_filled, move || {
-                            stop_store.stop_live_location(stop_room.clone())
-                        }));
+                        actions.push(
+                            icon_button(Symbols::stop_filled, move || {
+                                stop_store.stop_live_location(stop_room.clone())
+                            })
+                            .semantics(Semantics::new(Role::Button).with_label(l10n::text("stop"))),
+                        );
                     }
                     let map_store = store.clone();
-                    actions.push(icon_button(Symbols::map, move || {
-                        map_store.live_location_sheet_open.set(true)
-                    }));
+                    actions.push(
+                        icon_button(Symbols::map, move || {
+                            map_store.live_location_sheet_open.set(true)
+                        })
+                        .semantics(Semantics::new(Role::Button).with_label(l10n::text("view"))),
+                    );
                     actions
                 },
             )),
