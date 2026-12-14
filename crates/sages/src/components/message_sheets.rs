@@ -1629,6 +1629,39 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
             }
         }
     }
+    let reactions_req = remember_with_key(
+        "room:message_info:reactions",
+        crate::request::Request::<Vec<sages_core::ReactionSummary>>::new,
+    );
+    let reactions_key = remember_with_key("room:message_info:reactions-key", || {
+        std::cell::RefCell::new(None::<(String, String)>)
+    });
+    let reactions_loaded = remember_with_key("room:message_info:reactions-loaded", || {
+        signal(None::<Vec<sages_core::ReactionSummary>>)
+    });
+    let reactions_error = remember_with_key("room:message_info:reactions-error", || {
+        signal(None::<String>)
+    });
+    if let Some(event) = snapshot.as_ref() {
+        if !event.event_id.is_empty() {
+            let key = (event.room_id.clone(), event.event_id.clone());
+            if reactions_key.borrow().as_ref() != Some(&key) && !reactions_req.pending() {
+                *reactions_key.borrow_mut() = Some(key.clone());
+                reactions_loaded.set(None);
+                reactions_error.set(None);
+                let (room, id) = key;
+                reactions_req.start(&store, move |client| async move {
+                    client.reactions_for_event_result(room, id).await
+                });
+            }
+        }
+    }
+    if let Some(result) = reactions_req.take() {
+        match result {
+            Ok(list) => reactions_loaded.set(Some((*list).clone())),
+            Err(_) => reactions_error.set(Some(l10n::text("failed_to_load_reactions"))),
+        }
+    }
     let readers_state = readers.value();
     let th = theme();
     let section = |title, children| {
@@ -1771,12 +1804,54 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
             ));
             children.push(section("attachment_details", attachment));
         }
-        let reactions = if event.reactions.is_empty() {
+        let reactions_list = reactions_loaded
+            .get()
+            .filter(|list| !list.is_empty())
+            .unwrap_or_else(|| event.reactions.clone());
+        let reactions = if reactions_req.pending() && reactions_loaded.get().is_none() {
+            vec![
+                Row(Modifier::new()
+                    .align_items(AlignItems::CENTER)
+                    .gap(theme::spacing::MD))
+                .child((
+                    CircularWavyProgressIndicator(
+                        None,
+                        CircularWavyProgressIndicatorConfig {
+                            modifier: Modifier::new().size(Dp(18.0), Dp(18.0)),
+                            ..Default::default()
+                        },
+                    ),
+                    Text(l10n::text("loading_reactions"))
+                        .size(th.typography.body_medium)
+                        .color(th.on_surface_variant),
+                )),
+            ]
+        } else if let Some(error_text) = reactions_error.get() {
+            let retry_req = reactions_req.clone();
+            let retry_store = store.clone();
+            let (retry_room, retry_id) = (event.room_id.clone(), event.event_id.clone());
+            vec![
+                Text(error_text)
+                    .size(th.typography.body_medium)
+                    .color(th.error),
+                TextButton(
+                    Modifier::new(),
+                    move || {
+                        retry_req.start(&retry_store, move |client| async move {
+                            client
+                                .reactions_for_event_result(retry_room.clone(), retry_id.clone())
+                                .await
+                        });
+                    },
+                    ButtonConfig::default(),
+                    || Text(l10n::text("retry")),
+                ),
+            ]
+        } else if reactions_list.is_empty() {
             vec![Text(l10n::text("no_reactions_yet")).size(th.typography.body_medium)]
         } else {
             let show_reaction_avatars = store.settings.get().show_reaction_avatars;
-            event
-                .reactions
+            reactions_list
                 .into_iter()
                 .map(|reaction| {
                     let mut names: Vec<String> = reaction

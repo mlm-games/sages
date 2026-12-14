@@ -3964,18 +3964,29 @@ impl CoreClient {
         room_id: String,
         event_id: String,
     ) -> Vec<ReactionSummary> {
-        let Ok(rid) = OwnedRoomId::try_from(room_id) else {
-            return vec![];
-        };
-        let Ok(eid) = OwnedEventId::try_from(event_id) else {
-            return vec![];
-        };
-        let Some(tl) = self.timeline_mgr.timeline_for(&rid).await else {
-            return vec![];
-        };
-        let Some(item) = tl.item_by_event_id(&eid).await else {
-            return vec![];
-        };
+        self.reactions_for_event_result(room_id, event_id)
+            .await
+            .unwrap_or_default()
+    }
+
+    pub async fn reactions_for_event_result(
+        &self,
+        room_id: String,
+        event_id: String,
+    ) -> Result<Vec<ReactionSummary>, FfiError> {
+        let rid = OwnedRoomId::try_from(room_id)
+            .map_err(|e| FfiError::Msg(format!("invalid room id: {e}")))?;
+        let eid = OwnedEventId::try_from(event_id)
+            .map_err(|e| FfiError::Msg(format!("invalid event id: {e}")))?;
+        let tl = self
+            .timeline_mgr
+            .timeline_for(&rid)
+            .await
+            .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
+        let item = tl
+            .item_by_event_id(&eid)
+            .await
+            .ok_or_else(|| FfiError::Msg("event not found".into()))?;
         let me = self.sdk.user_id();
         let mut out = Vec::new();
         for (key, by_sender) in item.reactions().iter() {
@@ -4003,7 +4014,7 @@ impl CoreClient {
                 user_ids,
             });
         }
-        out
+        Ok(out)
     }
 
     pub async fn reactions_batch(

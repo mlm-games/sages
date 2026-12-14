@@ -194,6 +194,17 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::ScheduledFinished(operation, outcome) => {
                 crate::components::scheduled::complete(&store, operation, outcome);
             }
+            Event::VerificationInboxError(message) => {
+                let formatted = crate::l10n::text_with("verification_inbox_error", &[&message]);
+                if let Some(active) = store.verification.get() {
+                    store.verification.set(Some(crate::store::Verification {
+                        phase: Some(sages_core::VerifEvent::Error { message: formatted }),
+                        ..active
+                    }));
+                } else {
+                    show_snackbar(formatted);
+                }
+            }
             Event::Verification(verification) => {
                 store.verification.set(Some(verification));
             }

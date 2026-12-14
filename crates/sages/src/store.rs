@@ -827,6 +827,7 @@ pub enum Event {
     AccountSwitched {
         user_id: String,
     },
+    VerificationInboxError(String),
     LocalNetworkGate {
         homeserver: String,
     },
@@ -1400,7 +1401,7 @@ impl sages_core::VerificationInboxObserver for VerificationInbox {
     }
     fn on_error(&self, message: String) {
         if self.1.is_current() {
-            let _ = self.0.send(Event::RoomActionFailed(message));
+            let _ = self.0.send(Event::VerificationInboxError(message));
         }
     }
 }
@@ -4648,9 +4649,29 @@ async fn background(
                         if guard.is_current()
                             && let Err(e) = result
                         {
-                            let _ = tx.send(Event::RoomActionFailed(e.to_string()));
+                            let message = e.to_string();
+                            let message = if message.trim().is_empty() {
+                                crate::l10n::text("verification_failed_to_start")
+                            } else {
+                                message
+                            };
+                            let _ = tx.send(Event::Verification(Verification {
+                                user: user.clone(),
+                                device: device.clone(),
+                                flow: incoming.clone().unwrap_or_default(),
+                                phase: Some(sages_core::VerifEvent::Error { message }),
+                            }));
                         }
                     });
+                } else {
+                    let _ = tx.send(Event::Verification(Verification {
+                        user: user.clone(),
+                        device: device.clone(),
+                        flow: incoming.clone().unwrap_or_default(),
+                        phase: Some(sages_core::VerifEvent::Error {
+                            message: crate::l10n::text("verification_service_unavailable"),
+                        }),
+                    }));
                 }
             }
             Command::RespondSas {
