@@ -1623,7 +1623,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             nodes.push(
                 Box(Modifier::new()
                     .align_self(AlignSelf::END)
-                    .margin_horizontal(Dp(12.0))
+                    .margin_horizontal(Dp(16.0))
                     .margin_vertical(Dp(2.0))
                     .clip_rounded(Dp(12.0))
                     .background(th.primary.with_alpha(20))

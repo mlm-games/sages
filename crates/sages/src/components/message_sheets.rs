@@ -1956,15 +1956,19 @@ pub fn seen_by_chip(
             .display_name
             .clone()
             .unwrap_or_else(|| entry.user_id.clone());
-        avatars.push(Box(Modifier::new().offset_left(Dp(offset))).child(
-            crate::components::avatar::palette_avatar(
+        avatars.push(
+            Box(Modifier::new()
+                .offset_left(Dp(offset))
+                .border(Dp(1.0), th.surface, Dp(8.0))
+                .clip_rounded(Dp(8.0)))
+            .child(crate::components::avatar::palette_avatar(
                 &store,
                 &name,
                 entry.avatar_url.as_deref(),
                 Dp(16.0),
                 &entry.user_id,
-            ),
-        ));
+            )),
+        );
     }
     let mut text_children: Vec<View> = vec![
         ZStack(
