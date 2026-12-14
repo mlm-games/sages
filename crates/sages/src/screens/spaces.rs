@@ -12,6 +12,17 @@ use crate::{
     symbols::Symbols,
 };
 
+fn is_matrix_user_id(value: &str) -> bool {
+    let id = value.trim();
+    if id.chars().count() < 4 || !id.starts_with('@') || id.chars().any(char::is_whitespace) {
+        return false;
+    }
+    match id.find(':') {
+        Some(colon) => colon > 1 && colon < id.len() - 1,
+        None => false,
+    }
+}
+
 pub fn spaces_screen(store: Rc<Store>) -> View {
     let spaces = store.spaces.get();
     let query = remember_with_key("spaces:query", || signal(String::new()));
@@ -28,9 +39,19 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
     let bar = toolbar(
         &store,
         l10n::text("spaces"),
-        vec![icon_button(Symbols::refresh, move || {
-            let _ = reload.commands.send(Command::LoadSpaces);
-        })],
+        vec![
+            IconButton(
+                Icon(Symbols::refresh).size(Sp(24.0)),
+                move || {
+                    let _ = reload.commands.send(Command::LoadSpaces);
+                },
+                IconButtonConfig {
+                    enabled: !store.spaces_loading.get(),
+                    ..Default::default()
+                },
+            )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("refresh"))),
+        ],
     );
     let filter = search.trim().to_lowercase();
     let term = query.clone();
@@ -47,9 +68,11 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
         OutlinedTextFieldConfig {
             placeholder: Some(l10n::text("search_spaces")),
             shape_radius: Some(theme().shapes.large),
-            leading_icon: Some(Icon(Symbols::search).size(Sp(20.0))),
-            trailing_icon: (!search.is_empty())
-                .then(|| icon_button(Symbols::close, move || clear.set(String::new()))),
+            leading_icon: Some(Icon(Symbols::search).size(Sp(24.0))),
+            trailing_icon: (!search.is_empty()).then(|| {
+                icon_button(Symbols::close, move || clear.set(String::new()))
+                    .semantics(Semantics::new(Role::Button).with_label(l10n::text("clear")))
+            }),
             ..Default::default()
         },
     ));
@@ -76,20 +99,26 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
         ));
         for space in invited {
             let id = space.room_id.clone();
-            let name = space.name.clone();
             let nav = store.clone();
-            items.push(action_row(
-                name,
-                space.topic.clone(),
-                Symbols::mail,
-                move || {
-                    nav.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
-                        id.clone(),
-                    )))
-                },
-            ));
+            let info = sages_core::SpaceInfo {
+                room_id: space.room_id.clone(),
+                name: space.name.clone(),
+                topic: space.topic.clone(),
+                topic_html: None,
+                member_count: u64::from(space.member_count),
+                is_encrypted: space.is_encrypted,
+                is_public: false,
+                avatar_url: space.avatar_url.clone(),
+                canonical_alias: None,
+            };
+            items.push(space_card(&store, &info, move || {
+                nav.push_route(Route::JoinRoom(crate::matrix_links::RoomLink::room(
+                    id.clone(),
+                )))
+            }));
         }
     }
+    let spaces_empty = spaces.is_empty();
     let visible: Vec<_> = spaces
         .into_iter()
         .filter(|s| {
@@ -98,7 +127,9 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
                 || s.room_id.to_lowercase().contains(&filter)
         })
         .collect();
-    if visible.is_empty() && invited_count == 0 {
+    if store.spaces_loading.get() && spaces_empty && invited_count == 0 {
+        items.push(crate::components::core::shimmer_list(8));
+    } else if visible.is_empty() && invited_count == 0 {
         items.push(crate::components::core::empty_state(
             Icon(Symbols::workspaces).size(Sp(64.0)),
             l10n::text(if search.trim().is_empty() {
@@ -114,7 +145,8 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
             None,
         ));
     }
-    for space in visible {
+    let show_cards = !(store.spaces_loading.get() && spaces_empty && invited_count == 0);
+    for space in if show_cards { visible } else { Vec::new() } {
         let id = space.room_id.clone();
         let name = space.name.clone();
         let nav = store.clone();
@@ -167,13 +199,13 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
         creating.set(false);
     }
     let invitee_text = invitee_input.get();
-    let invitee_valid = invitee_text.starts_with('@') && invitee_text.contains(':');
+    let invitee_valid = is_matrix_user_id(&invitee_text);
     let add_invitee: Rc<dyn Fn(String)> = {
         let list = invitees.clone();
         let input = invitee_input.clone();
         Rc::new(move |raw: String| {
             let value = raw.trim().to_owned();
-            if value.starts_with('@') && value.contains(':') {
+            if is_matrix_user_id(&value) {
                 let mut current = list.get();
                 if !current.contains(&value) {
                     current.push(value);
@@ -492,7 +524,8 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
                 FontWeight::MEDIUM
             })
             .max_lines(1)
-            .overflow_ellipsize(),
+            .overflow_ellipsize()
+            .modifier(Modifier::new().weight_with_fill(1.0, false)),
     ];
     if space.is_encrypted {
         heading.push(Icon(Symbols::lock_filled).size(Sp(16.0)).color(th.primary));
@@ -503,7 +536,21 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
     let mut details = vec![
         Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).with_children(heading),
     ];
-    if let Some(topic) = space
+    if let Some(html) = space
+        .topic_html
+        .as_ref()
+        .filter(|html| !html.trim().is_empty())
+    {
+        details.push(
+            AnnotatedText(crate::components::formatted_body::parse_formatted_body(
+                &crate::components::message::body_request(html, th.surface, th.on_surface_variant),
+            ))
+            .size(th.typography.body_small)
+            .color(th.on_surface_variant)
+            .max_lines(2)
+            .overflow_ellipsize(),
+        );
+    } else if let Some(topic) = space
         .topic
         .as_ref()
         .filter(|topic| !topic.trim().is_empty())
