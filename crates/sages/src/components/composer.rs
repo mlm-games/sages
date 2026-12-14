@@ -1350,6 +1350,13 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         "uploading"
     } else if store.offline_banner.get().is_some() {
         "offline_messages_queued"
+    } else if store
+        .editing
+        .get()
+        .as_ref()
+        .is_some_and(|event| event.attachment.is_some())
+    {
+        "edit_caption"
     } else if store.editing.get().is_some() || editing_scheduled {
         "edit_message"
     } else if store.reply_to.get().is_some() {

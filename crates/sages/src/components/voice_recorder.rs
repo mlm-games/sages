@@ -609,7 +609,7 @@ fn voice_button(
     click: impl Fn() + 'static,
 ) -> View {
     IconButton(
-        Icon(icon).color(color).size(Sp(22.0)),
+        Icon(icon).color(color).size(Sp(24.0)),
         click,
         IconButtonConfig {
             enabled,
