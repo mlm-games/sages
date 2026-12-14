@@ -1234,6 +1234,56 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     if let Some(Ok(list)) = ignored.take() {
         ignored_loaded.set(true);
     }
+    let profile_save_req =
+        remember_with_key(format!("security:profile-save:{user}"), Request::<()>::new);
+    let field_save_req =
+        remember_with_key(format!("security:field-save:{user}"), Request::<()>::new);
+    let field_delete_req =
+        remember_with_key(format!("security:field-delete:{user}"), Request::<()>::new);
+    let status_save_req =
+        remember_with_key(format!("security:status-save:{user}"), Request::<()>::new);
+    let status_clear_req =
+        remember_with_key(format!("security:status-clear:{user}"), Request::<()>::new);
+    if let Some(result) = profile_save_req.take() {
+        match result {
+            Ok(()) => crate::app::show_snackbar(l10n::text("profile_updated")),
+            Err(message) => crate::app::show_snackbar(message),
+        }
+        loaded.set(false);
+        fields_loaded.set(false);
+    }
+    if let Some(result) = field_save_req.take() {
+        match result {
+            Ok(()) => {
+                fields_loaded.set(false);
+                field_name.set(String::new());
+                field_value.set(String::new());
+                field_dialog.dismiss();
+            }
+            Err(_) => crate::app::show_snackbar(l10n::text("profile_field_was_rejected")),
+        }
+    }
+    if let Some(result) = field_delete_req.take() {
+        match result {
+            Ok(()) => fields_loaded.set(false),
+            Err(_) => crate::app::show_snackbar(l10n::text("profile_field_could_not_be_removed")),
+        }
+    }
+    if let Some(result) = status_save_req.take() {
+        match result {
+            Ok(()) => {
+                loaded.set(false);
+                status_dialog.dismiss();
+            }
+            Err(_) => crate::app::show_snackbar(l10n::text("status_was_rejected")),
+        }
+    }
+    if let Some(result) = status_clear_req.take() {
+        match result {
+            Ok(()) => loaded.set(false),
+            Err(_) => crate::app::show_snackbar(l10n::text("status_could_not_be_cleared")),
+        }
+    }
 
     let mut items = vec![
         Column(
@@ -1440,34 +1490,58 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 let n = name.clone();
                 let replace = avatar_replace.clone();
                 let remove = avatar_remove.clone();
-                let loaded = loaded.clone();
+                let save_req = profile_save_req.clone();
+                let current_name = profile.display_name.clone().unwrap_or_default();
                 move || {
+                    if save_req.pending() {
+                        return;
+                    }
                     let value = if n.get().trim().is_empty() {
                         None
                     } else {
                         Some(n.get())
                     };
+                    let name_changed = value
+                        .as_ref()
+                        .is_some_and(|value| value.trim() != current_name.trim());
                     let replace_value = replace.get().map(|value| (*value).clone());
                     let remove_flag = remove.get();
-                    let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                        crate::store::spawn_detached(async move {
-                            if let Some(c) = c {
-                                let _ = c.set_display_name(value).await;
-                                if remove_flag {
-                                    let _ = c.remove_avatar().await;
-                                } else if let Some((bytes, mime, _path)) = replace_value {
-                                    let _ = c.set_avatar(bytes, mime).await;
-                                }
+                    save_req.start(&st, move |c| async move {
+                        let fallback = |error: &sages_core::FfiError, key: &str| {
+                            let message = error.to_string();
+                            if message.trim().is_empty() {
+                                l10n::text(key)
+                            } else {
+                                message
                             }
-                        });
-                    })));
+                        };
+                        let mut failures: Vec<String> = Vec::new();
+                        if name_changed {
+                            if let Err(error) = c.set_display_name(value.clone()).await {
+                                failures.push(fallback(&error, "display_name_was_rejected"));
+                            }
+                        }
+                        if remove_flag {
+                            if let Err(error) = c.remove_avatar().await {
+                                failures
+                                    .push(fallback(&error, "profile_picture_could_not_be_removed"));
+                            }
+                        } else if let Some((bytes, mime, _path)) = replace_value {
+                            if let Err(error) = c.set_avatar(bytes, mime).await {
+                                failures.push(fallback(&error, "profile_picture_was_rejected"));
+                            }
+                        }
+                        match failures.into_iter().next() {
+                            Some(failure) => Err(sages_core::FfiError::Msg(failure)),
+                            None => Ok(()),
+                        }
+                    });
                     replace.set(None);
                     remove.set(false);
-                    loaded.set(false);
                 }
             },
             ButtonConfig {
-                enabled: save_enabled,
+                enabled: save_enabled && !profile_save_req.pending(),
                 ..Default::default()
             },
             || Text(l10n::text("save")),
@@ -1495,16 +1569,11 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     let mut status_trailing: Vec<View> = Vec::new();
     if !status_line.is_empty() && status_line != l10n::text("status_not_set") {
         let st = s.clone();
+        let clear_req = status_clear_req.clone();
         status_trailing.push(TextButton(
             Modifier::new(),
             move || {
-                let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                    crate::store::spawn_detached(async move {
-                        if let Some(c) = c {
-                            let _ = c.clear_user_status().await;
-                        }
-                    });
-                })));
+                clear_req.start(&st, |c| async move { c.clear_user_status().await });
             },
             ButtonConfig::default(),
             || Text(l10n::text("clear_status")),
@@ -1661,20 +1730,13 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                                 Icon(Symbols::delete).size(Sp(24.0)),
                                 {
                                     let st = s.clone();
-                                    let loaded = fields_loaded.clone();
+                                    let del_req = field_delete_req.clone();
                                     let field_name = n.clone();
                                     move || {
                                         let value = field_name.clone();
-                                        let _ = st.commands.send(Command::SessionJob(Box::new(
-                                            move |c| {
-                                                crate::store::spawn_detached(async move {
-                                                    if let Some(c) = c {
-                                                        let _ = c.delete_profile_field(value).await;
-                                                    }
-                                                });
-                                            },
-                                        )));
-                                        loaded.set(false);
+                                        del_req.start(&st, move |c| async move {
+                                            c.delete_profile_field(value).await
+                                        });
                                     }
                                 },
                                 IconButtonConfig::default(),
@@ -1795,28 +1857,17 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         }
     }
     let save_field = {
-        let (st, state) = (s.clone(), field_dialog.clone());
-        let (name, value) = (field_name.clone(), field_value.clone());
-        let loaded = fields_loaded.clone();
+        let (st, name, value) = (s.clone(), field_name.clone(), field_value.clone());
+        let save_req = field_save_req.clone();
         Button(
             Modifier::new(),
             move || {
                 let n = name.get();
                 let v = value.get();
-                if n.trim().is_empty() || v.is_empty() {
+                if n.trim().is_empty() || v.is_empty() || save_req.pending() {
                     return;
                 }
-                let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                    crate::store::spawn_detached(async move {
-                        if let Some(c) = c {
-                            let _ = c.set_profile_field(n, v).await;
-                        }
-                    });
-                })));
-                loaded.set(false);
-                name.set(String::new());
-                value.set(String::new());
-                state.dismiss();
+                save_req.start(&st, move |c| async move { c.set_profile_field(n, v).await });
             },
             ButtonConfig {
                 enabled: !field_name.get().trim().is_empty() && !field_value.get().is_empty(),
@@ -1914,25 +1965,24 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     let status_emoji_value = status_emoji.get();
     let status_text_value = status_text.get();
     let save_status = {
-        let (st, state) = (s.clone(), status_dialog.clone());
-        let emoji = status_emoji.clone();
-        let text = status_text.clone();
+        let (st, emoji, text) = (s.clone(), status_emoji.clone(), status_text.clone());
+        let save_req = status_save_req.clone();
         Button(
             Modifier::new(),
             move || {
                 let e = emoji.get();
                 let t = text.get();
-                if e.trim().is_empty() || t.trim().is_empty() {
+                let e = e.trim();
+                let t = t.trim();
+                if e.is_empty() || t.is_empty() || save_req.pending() {
                     return;
                 }
-                let _ = st.commands.send(Command::SessionJob(Box::new(move |c| {
-                    crate::store::spawn_detached(async move {
-                        if let Some(c) = c {
-                            let _ = c.set_user_status(e, t).await;
-                        }
-                    });
-                })));
-                state.dismiss();
+                if e.len() > 32 || t.len() > 256 {
+                    crate::app::show_snackbar(l10n::text("status_too_long"));
+                    return;
+                }
+                let (e, t) = (e.to_owned(), t.to_owned());
+                save_req.start(&st, move |c| async move { c.set_user_status(e, t).await });
             },
             ButtonConfig {
                 enabled: !status_emoji.get().trim().is_empty()
