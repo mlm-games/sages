@@ -1868,19 +1868,13 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let mut children: Vec<View> = Vec::new();
 
     if let Some(ui) = snapshot {
-        children.push(
-            Text(l10n::text("read_by"))
-                .size(th.typography.title_large)
-                .modifier(Modifier::new().padding_values(pad_hv(theme::spacing::LG, Dp::ZERO))),
-        );
-        children.push(Box(Modifier::new().height(theme::spacing::SM)));
+        children.push(Text(l10n::text("read_by")).size(th.typography.title_large));
 
         if ui.entries.is_empty() {
             children.push(
                 Text(l10n::text("no_read_receipts_yet"))
                     .size(th.typography.body_medium)
-                    .color(th.on_surface_variant)
-                    .modifier(Modifier::new().padding_values(pad_hv(theme::spacing::LG, Dp::ZERO))),
+                    .color(th.on_surface_variant),
             );
         } else {
             let mut entries = ui.entries.clone();
@@ -1897,37 +1891,56 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     name: entry.display_name.clone(),
                     avatar_url: entry.avatar_url.clone(),
                 };
-                children.push(ListItem(
-                    name.clone(),
-                    entry.ts_ms.map(format::format_absolute_datetime),
-                    None,
-                    Some(crate::components::avatar::palette_avatar(
-                        &store,
-                        &name,
-                        entry.avatar_url.as_deref(),
-                        Dp(28.0),
-                        &entry.user_id,
+                let mut text_children: Vec<View> = vec![
+                    Text(name.clone())
+                        .size(th.typography.body_large)
+                        .font_weight(FontWeight::MEDIUM)
+                        .color(th.on_surface)
+                        .max_lines(1)
+                        .overflow_ellipsize(),
+                ];
+                if let Some(ts) = entry.ts_ms {
+                    text_children.push(
+                        Text(format::format_absolute_datetime(ts))
+                            .size(th.typography.body_medium)
+                            .color(th.on_surface_variant),
+                    );
+                }
+                children.push(
+                    Row(Modifier::new()
+                        .fill_max_width()
+                        .align_items(AlignItems::CENTER)
+                        .gap(Dp(16.0))
+                        .on_click(move || {
+                            member_store.read_receipts.set(None);
+                            member_store.room_member_target.set(Some(target.clone()));
+                        }))
+                    .child((
+                        crate::components::avatar::palette_avatar(
+                            &store,
+                            &name,
+                            entry.avatar_url.as_deref(),
+                            Dp(44.0),
+                            &entry.user_id,
+                        ),
+                        Column(Modifier::new().weight(1.0)).with_children(text_children),
                     )),
-                    None,
-                    Some(Rc::new(move || {
-                        member_store.read_receipts.set(None);
-                        member_store.room_member_target.set(Some(target.clone()));
-                    })),
-                    None,
-                    ListItemConfig::default(),
-                ));
+                );
             }
         }
     }
 
-    let sheet_content = Column(Modifier::new().fill_max_width().padding_values(
-        repose_core::PaddingValues {
-            left: Dp::ZERO,
-            right: Dp::ZERO,
-            top: Dp::ZERO,
-            bottom: theme::spacing::XXL,
-        },
-    ))
+    let sheet_content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(24.0),
+                right: Dp(24.0),
+                top: Dp(24.0),
+                bottom: theme::spacing::XXL,
+            })
+            .gap(Dp(12.0)),
+    )
     .with_children(children);
 
     ModalBottomSheet(
