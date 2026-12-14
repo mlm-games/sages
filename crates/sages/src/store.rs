@@ -335,6 +335,9 @@ pub enum Command {
     RemoveAccount {
         account_id: String,
     },
+    SignInAgain {
+        account_id: String,
+    },
     SessionReady {
         id: String,
         core: Arc<CoreClient>,
@@ -703,6 +706,9 @@ pub enum Event {
     },
     ThreadUnread(std::collections::HashMap<String, ThreadUnreadCount>),
     LoggedOut,
+    SessionExpired {
+        account_id: String,
+    },
     ImageLoaded {
         key: String,
         bytes: Vec<u8>,
@@ -1508,6 +1514,7 @@ pub struct Store {
     pub show_leave_confirm: Signal<bool>,
     pub start_chat_open: Signal<bool>,
     pub account_switcher_open: Signal<bool>,
+    pub expired_account: Signal<Option<String>>,
     pub create_room_open: Signal<bool>,
     pub alias_check: Signal<AliasCheckState>,
     pub create_room_error: Signal<Option<String>>,
@@ -1758,6 +1765,7 @@ impl Store {
             show_leave_confirm: signal(false),
             start_chat_open: signal(false),
             account_switcher_open: signal(false),
+            expired_account: signal(None),
             create_room_open: signal(false),
             alias_check: signal(AliasCheckState::Unknown),
             create_room_error: signal(None),
@@ -3394,11 +3402,25 @@ pub fn slugify(input: &str) -> String {
 }
 
 fn saved_session_present(base: &Path, file: &accounts::AccountsFile) -> bool {
-    let Some(active) = file
+    let active_account = file
         .active_id
-        .clone()
-        .or_else(|| file.accounts.first().map(|a| a.id.clone()))
-    else {
+        .as_ref()
+        .and_then(|id| file.accounts.iter().find(|a| &a.id == id));
+    let active = match active_account {
+        Some(account) if account.token_valid => Some(account.id.clone()),
+        Some(_) => file
+            .accounts
+            .iter()
+            .find(|a| a.token_valid && Some(&a.id) != file.active_id.as_ref())
+            .map(|a| a.id.clone()),
+        None => file
+            .accounts
+            .iter()
+            .find(|a| a.token_valid)
+            .map(|a| a.id.clone())
+            .or_else(|| file.accounts.first().map(|a| a.id.clone())),
+    };
+    let Some(active) = active else {
         return false;
     };
     let store_dir = accounts::account_store_dir(base, &active);
@@ -3712,6 +3734,7 @@ fn finish_login_account(
         added_at_ms: now_ms,
         share_history_on_invite,
         room_privacy,
+        token_valid: true,
     });
     file.active_id = Some(account_id.to_string());
     accounts::save_accounts(base, &file);
@@ -3758,6 +3781,7 @@ async fn restore_active(
     base: &Path,
     tx: &EventSender,
     generation: &Arc<AtomicU64>,
+    report_expired: bool,
 ) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
     #[cfg(target_family = "wasm")]
     if let Some(callback) = crate::platform::take_oauth_callback()
@@ -3784,10 +3808,26 @@ async fn restore_active(
     accounts::migrate_legacy(base);
     accounts::adopt_orphan_sessions(base);
     let file = accounts::load_accounts(base);
-    let active = file
-        .active_id
-        .clone()
-        .or_else(|| file.accounts.first().map(|a| a.id.clone()))?;
+    let active = {
+        let stored_active = file
+            .active_id
+            .as_ref()
+            .and_then(|id| file.accounts.iter().find(|a| &a.id == id));
+        match stored_active {
+            Some(account) if account.token_valid => Some(account.id.clone()),
+            Some(_) => file
+                .accounts
+                .iter()
+                .find(|a| a.token_valid && Some(&a.id) != file.active_id.as_ref())
+                .map(|a| a.id.clone()),
+            None => file
+                .accounts
+                .iter()
+                .find(|a| a.token_valid)
+                .map(|a| a.id.clone())
+                .or_else(|| file.accounts.first().map(|a| a.id.clone())),
+        }
+    }?;
     let store_dir = accounts::account_store_dir(base, &active);
     if !sages_core::has_session_file(&store_dir) {
         log::warn!("no session file for account {}", active);
@@ -3803,6 +3843,7 @@ async fn restore_active(
             added_at_ms: 0,
             share_history_on_invite: true,
             room_privacy: std::collections::HashMap::new(),
+            token_valid: true,
         });
         accounts::save_accounts(base, &file);
     }
@@ -3811,6 +3852,13 @@ async fn restore_active(
         match open_core(&stored.homeserver, base, Some(&active)).await {
             Ok((core, store_dir)) => match sages_core::restore_session(&core, &store_dir).await {
                 sages_core::RestoreOutcome::Restored { user_id } => {
+                    let mut file = accounts::load_accounts(base);
+                    if let Some(account) = file.accounts.iter_mut().find(|a| a.id == active)
+                        && !account.token_valid
+                    {
+                        account.token_valid = true;
+                        accounts::save_accounts(base, &file);
+                    }
                     let guard = begin_session(generation);
                     sages_core::spawn_session_supervision(
                         core.clone(),
@@ -3830,14 +3878,17 @@ async fn restore_active(
                     break Some((active, core, guard));
                 }
                 sages_core::RestoreOutcome::NoSession => break None,
-                sages_core::RestoreOutcome::Invalidated { message } => {
+                sages_core::RestoreOutcome::Invalidated { message: _ } => {
                     let mut file = accounts::load_accounts(base);
-                    file.accounts.retain(|a| a.id != active);
-                    if file.active_id.as_deref() == Some(active.as_str()) {
-                        file.active_id = file.accounts.first().map(|a| a.id.clone());
+                    if let Some(account) = file.accounts.iter_mut().find(|a| a.id == active) {
+                        account.token_valid = false;
                     }
                     accounts::save_accounts(base, &file);
-                    let _ = tx.send(Event::LoginFailed(message));
+                    if report_expired {
+                        let _ = tx.send(Event::SessionExpired {
+                            account_id: active.clone(),
+                        });
+                    }
                     break None;
                 }
             },
@@ -4393,7 +4444,7 @@ async fn background(
 ) {
     let base = base_store_dir();
     let session_generation = Arc::new(AtomicU64::new(0));
-    let restored = restore_active(&base, &tx, &session_generation).await;
+    let restored = restore_active(&base, &tx, &session_generation, false).await;
     if restored.is_none() {
         let _ = tx.send(Event::SignInRequired);
     }
@@ -7224,6 +7275,15 @@ async fn background(
                 if session.as_ref().is_some_and(|(id, _)| id == &account_id) {
                     continue;
                 }
+                let target_valid = accounts::load_accounts(&base)
+                    .accounts
+                    .iter()
+                    .find(|a| a.id == account_id)
+                    .is_some_and(|a| a.token_valid);
+                if !target_valid {
+                    let _ = tx.send(Event::SessionExpired { account_id });
+                    continue;
+                }
                 if let Some((_, core)) = session.take() {
                     if let Some(svc) = core
                         .sync_service
@@ -7240,7 +7300,7 @@ async fn background(
                 if file.accounts.iter().any(|a| a.id == account_id) {
                     file.active_id = Some(account_id.clone());
                     accounts::save_accounts(&base, &file);
-                    let restored = restore_active(&base, &tx, &session_generation).await;
+                    let restored = restore_active(&base, &tx, &session_generation, true).await;
                     session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
                     session = restored.map(|(id, core, _)| (id, core));
                     if session.is_none() {
@@ -7268,12 +7328,16 @@ async fn background(
                 let removed_active = file.active_id.as_deref() == Some(account_id.as_str());
                 file.accounts.retain(|a| a.id != account_id);
                 if removed_active {
-                    file.active_id = file.accounts.first().map(|a| a.id.clone());
+                    file.active_id = file
+                        .accounts
+                        .iter()
+                        .find(|a| a.token_valid)
+                        .map(|a| a.id.clone());
                 }
                 accounts::save_accounts(&base, &file);
                 let _ = remove_account_data(&base, &account_id);
                 if was_active {
-                    let restored = restore_active(&base, &tx, &session_generation).await;
+                    let restored = restore_active(&base, &tx, &session_generation, false).await;
                     session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
                     session = restored.map(|(id, core, _)| (id, core));
                     if session.is_none() {
@@ -7281,6 +7345,28 @@ async fn background(
                     }
                 } else {
                     let _ = tx.send(Event::AccountsChanged);
+                }
+            }
+            Command::SignInAgain { account_id } => {
+                let was_active = session.as_ref().is_some_and(|(id, _)| id == &account_id);
+                if was_active {
+                    session_generation.fetch_add(1, Ordering::SeqCst);
+                    session_guard = None;
+                    if let Some((_, core)) = session.take() {
+                        if let Some(svc) = core
+                            .sync_service
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .as_ref()
+                            .cloned()
+                        {
+                            let _ = svc.stop().await;
+                        }
+                    }
+                }
+                let _ = remove_account_data(&base, &account_id);
+                if was_active {
+                    let _ = tx.send(Event::LoggedOut);
                 }
             }
             Command::Logout => {
@@ -7299,7 +7385,11 @@ async fn background(
                     let mut file = accounts::load_accounts(&base);
                     file.accounts.retain(|a| a.id != account_id);
                     if file.active_id.as_deref() == Some(account_id.as_str()) {
-                        file.active_id = file.accounts.first().map(|a| a.id.clone());
+                        file.active_id = file
+                            .accounts
+                            .iter()
+                            .find(|a| a.token_valid)
+                            .map(|a| a.id.clone());
                     }
                     accounts::save_accounts(&base, &file);
                     let store_dir = accounts::account_store_dir(&base, &account_id);

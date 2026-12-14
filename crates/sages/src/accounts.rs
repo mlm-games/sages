@@ -15,6 +15,12 @@ pub struct StoredAccount {
     pub share_history_on_invite: bool,
     #[serde(default)]
     pub room_privacy: HashMap<String, RoomPrivacy>,
+    #[serde(default = "token_valid_default")]
+    pub token_valid: bool,
+}
+
+fn token_valid_default() -> bool {
+    true
 }
 
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
@@ -127,6 +133,7 @@ pub fn adopt_orphan_sessions(base: &Path) {
             added_at_ms: 0,
             share_history_on_invite: true,
             room_privacy: HashMap::new(),
+            token_valid: true,
         });
         file.active_id = Some(id.to_string());
         save_accounts(base, &file);
@@ -206,6 +213,7 @@ pub fn migrate_legacy(base: &Path) -> Option<()> {
             added_at_ms: 0,
             share_history_on_invite: true,
             room_privacy: HashMap::new(),
+            token_valid: true,
         }],
         active_id: Some("sages_legacy".to_string()),
     };

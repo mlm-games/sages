@@ -237,6 +237,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         added_at_ms: 0,
                         share_history_on_invite: true,
                         room_privacy: HashMap::new(),
+                        token_valid: true,
                     };
                     let mut accounts = store.accounts.get();
                     accounts.push(account.clone());
@@ -557,6 +558,10 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.message_selection.set(false);
                 store.selected_messages.set(Vec::new());
                 store.last_read_ts.set(None);
+            }
+            Event::SessionExpired { account_id } => {
+                store.reload_accounts();
+                store.expired_account.set(Some(account_id));
             }
             Event::QrReady(matrix) => {
                 store.qr_phase.set(QrPhase::Ready);
@@ -1655,6 +1660,18 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     if locked {
         layers.push(app_lock_screen(&lock_store));
     }
+    let expired_id = store.expired_account.get();
+    let expired_state = remember_with_key("session-expired-dialog", DialogState::new);
+    if expired_id.is_some() != expired_state.is_visible() {
+        if expired_id.is_some() {
+            expired_state.show();
+        } else {
+            expired_state.dismiss();
+        }
+    }
+    if let Some(expired_id) = expired_id {
+        layers.push(session_expired_dialog(&store, &expired_id, expired_state));
+    }
     if let Some(call) = &ringing {
         if ringing_above_lock {
             layers.push(incoming_call_screen(&store, call.clone()));
@@ -1897,6 +1914,78 @@ fn request_unlock(store: &Store) {
     {
         let _ = tx.send(Command::AppUnlockResult(true));
     }
+}
+
+fn session_expired_dialog(
+    store: &Rc<Store>,
+    account_id: &str,
+    state: Rc<repose_material::material3::DialogState>,
+) -> View {
+    use repose_core::prelude::*;
+    use repose_material::material3::{AlertDialog, AlertDialogConfig, ButtonConfig, TextButton};
+
+    let user_id = store
+        .accounts
+        .get()
+        .iter()
+        .find(|account| account.id == account_id)
+        .map(|account| account.user_id.clone())
+        .unwrap_or_default();
+    let was_active = store.active_account.get().as_deref() == Some(account_id);
+    let clear = store.clone();
+    let sign_in_store = store.clone();
+    let sign_in_id = account_id.to_owned();
+    let remove_store = store.clone();
+    let remove_id = account_id.to_owned();
+    AlertDialog(
+        state,
+        Text(crate::l10n::text("session_expired_title"))
+            .font_weight(repose_core::FontWeight::SEMI_BOLD),
+        Text(crate::l10n::text_with("session_expired_body", &[&user_id]))
+            .size(theme().typography.body_medium),
+        TextButton(
+            Modifier::new(),
+            move || {
+                clear.expired_account.set(None);
+                let _ = sign_in_store.commands.send(Command::SignInAgain {
+                    account_id: sign_in_id.clone(),
+                });
+                if !was_active {
+                    sign_in_store.adding_account.set(true);
+                    sign_in_store.push_route(Route::Connect);
+                    sign_in_store.busy.set(false);
+                    sign_in_store.status.set(None);
+                    sign_in_store.reload_accounts();
+                    sign_in_store.begin_probe();
+                }
+            },
+            ButtonConfig::default(),
+            || Text(crate::l10n::text("sign_in_again")),
+        ),
+        Some(Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+            TextButton(
+                Modifier::new(),
+                {
+                    let store = store.clone();
+                    move || store.expired_account.set(None)
+                },
+                ButtonConfig::default(),
+                || Text(crate::l10n::text("cancel")),
+            ),
+            TextButton(
+                Modifier::new(),
+                move || {
+                    remove_store.expired_account.set(None);
+                    let _ = remove_store.commands.send(Command::RemoveAccount {
+                        account_id: remove_id.clone(),
+                    });
+                },
+                ButtonConfig::default(),
+                || Text(crate::l10n::text("remove_account")),
+            ),
+        ))),
+        AlertDialogConfig::default(),
+    )
 }
 
 fn app_lock_screen(store: &Rc<Store>) -> View {

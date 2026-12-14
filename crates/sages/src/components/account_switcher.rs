@@ -102,9 +102,24 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 account_id: account_id.clone(),
             });
         });
+        let colors = if account.token_valid {
+            ListItemConfig::default()
+        } else {
+            ListItemConfig {
+                colors: repose_material::material3::ListItemColors {
+                    supporting_color: th.error,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        };
         rows.push(ListItem(
             account.user_id.clone(),
-            None,
+            if account.token_valid {
+                None
+            } else {
+                Some(l10n::text("session_expired_badge"))
+            },
             None,
             Some(leading),
             Some(
@@ -115,7 +130,7 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             ),
             Some(on_click),
             None,
-            ListItemConfig::default(),
+            colors,
         ));
     }
 
