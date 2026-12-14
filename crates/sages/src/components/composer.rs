@@ -1402,7 +1402,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         .is_some_and(|event| event.attachment.is_some())
     {
         "edit_caption"
-    } else if store.editing.get().is_some() || editing_scheduled {
+    } else if store.editing.get().is_some() {
         "edit_message"
     } else if store.reply_to.get().is_some() {
         "type_reply"
@@ -1473,27 +1473,6 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     } else {
         send
     });
-    let schedule_edit_bar = editing_scheduled
-        .then(|| {
-            let store = store.clone();
-            Row(Modifier::new()
-                .fill_max_width()
-                .background(th.tertiary_container)
-                .padding_values(super::core::pad_hv(Dp(16.0), Dp::ZERO))
-                .align_items(AlignItems::CENTER))
-            .child((
-                Text(l10n::text("editing")).modifier(Modifier::new().weight(1.0)),
-                IconButton(
-                    Icon(Symbols::close),
-                    move || store.cancel_scheduled_edit(),
-                    IconButtonConfig {
-                        enabled: !scheduling,
-                        ..Default::default()
-                    },
-                ),
-            ))
-        })
-        .unwrap_or_else(|| Space(Modifier::new()));
     let composer = Column(
         Modifier::new()
             .fill_max_width()
@@ -1511,7 +1490,6 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     )
     .child((
         action_banner(store.clone()),
-        schedule_edit_bar,
         attachment_progress(store.clone()),
         attachment_tray(store.clone()),
         suggestions,

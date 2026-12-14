@@ -2435,14 +2435,6 @@ impl Store {
         }
     }
 
-    pub fn cancel_scheduled_edit(&self) {
-        if self.scheduled_edit.get().is_some() {
-            self.scheduled_edit.set(None);
-            let backup = std::mem::take(&mut *self.composer_backup.borrow_mut());
-            self.message_text.set(backup);
-        }
-    }
-
     pub fn begin_scheduled_edit(&self, entry: crate::components::scheduled::Entry) {
         if self.editing.get().is_none() && self.scheduled_edit.get().is_none() {
             *self.composer_backup.borrow_mut() = self.message_text.get();
