@@ -1221,6 +1221,19 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             client.room_call_state(rid).await
         });
     }
+    let upgrade_links = remember_with_key(
+        format!("timeline:upgrade-links:{room_id}"),
+        crate::request::Request::<Option<sages_core::RoomUpgradeLinks>>::new,
+    );
+    let upgrade_started = remember_with_key(format!("timeline:upgrade-started:{room_id}"), || {
+        Cell::new(false)
+    });
+    if !upgrade_started.replace(true) {
+        let rid = room_id.clone();
+        upgrade_links.start(&store, move |client| async move {
+            Ok(client.room_upgrade_links(rid).await)
+        });
+    }
     let history_end = remember_with_key(format!("timeline:history-end:{room_id}"), || {
         Cell::new(false)
     });
@@ -2377,7 +2390,62 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     ));
-    let content_header: Vec<View> = [pinned_banner, offline_banner, live_banner]
+    let mut upgrade_banner: Option<View> = None;
+    let upgrade_successor = upgrade_links
+        .value()
+        .and_then(|result| result.ok())
+        .and_then(|links| (*links).clone())
+        .and_then(|links| links.successor);
+    if let Some(successor) = upgrade_successor {
+        let th = theme();
+        let title = l10n::text("this_room_has_been_upgraded");
+        let reason = successor.reason.clone().filter(|reason| {
+            !reason
+                .trim()
+                .trim_end_matches('.')
+                .eq_ignore_ascii_case(title.trim().trim_end_matches('.'))
+        });
+        let mut lines = vec![
+            Text(title)
+                .size(th.typography.body_medium)
+                .color(th.on_primary_container),
+        ];
+        if let Some(reason) = reason {
+            lines.push(
+                Text(reason)
+                    .size(th.typography.body_small)
+                    .color(th.on_primary_container.with_alpha_f32(0.7)),
+            );
+        }
+        let successor_id = successor.room_id.clone();
+        let navigate_store = store.clone();
+        upgrade_banner = Some(
+            Row(Modifier::new()
+                .fill_max_width()
+                .background(th.primary_container)
+                .padding(Dp(12.0))
+                .gap(Dp(8.0))
+                .align_items(AlignItems::CENTER))
+            .child((
+                Icon(Symbols::upgrade)
+                    .size(Sp(24.0))
+                    .color(th.on_primary_container),
+                Column(Modifier::new().weight(1.0)).with_children(lines),
+                repose_material::material3::TextButton(
+                    Modifier::new(),
+                    move || navigate_store.open_room(&successor_id, None),
+                    Default::default(),
+                    || {
+                        Row(Modifier::new().align_items(AlignItems::CENTER)).child((
+                            Text(l10n::text("go_to_new_room")),
+                            Icon(Symbols::arrow_forward).size(Sp(16.0)),
+                        ))
+                    },
+                ),
+            )),
+        );
+    }
+    let content_header: Vec<View> = [pinned_banner, offline_banner, upgrade_banner, live_banner]
         .into_iter()
         .flatten()
         .collect();
