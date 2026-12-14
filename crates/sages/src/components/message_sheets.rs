@@ -42,6 +42,24 @@ enum ModerationAction {
 }
 
 impl ModerationAction {
+    fn success_key(self) -> &'static str {
+        match self {
+            Self::Kick => "user_kicked",
+            Self::Ban => "user_banned",
+            Self::Unban => "user_unbanned",
+            Self::Ignore => "user_ignored",
+        }
+    }
+
+    fn error_key(self) -> &'static str {
+        match self {
+            Self::Kick => "failed_to_kick_user",
+            Self::Ban => "failed_to_ban_user",
+            Self::Unban => "failed_to_unban_user",
+            Self::Ignore => "failed_to_ignore_user",
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::Kick => "kick_user_from_this_room",
@@ -125,6 +143,8 @@ pub(crate) fn room_member_body(
     }
     let pending_dm = remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new);
     let pending_edit = remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new);
+    let pending_kind =
+        remember_with_key(format!("{key}:kind"), || signal(None::<ModerationAction>));
     let action = remember_with_key(format!("{key}:action"), || signal(None::<ModerationAction>));
     let moderation_dialog = remember_with_key(format!("{key}:moderation-dialog"), DialogState::new);
     let reason = remember_with_key(format!("{key}:reason"), || signal(String::new()));
@@ -147,14 +167,31 @@ pub(crate) fn room_member_body(
                 store.room_member_target.set(None);
                 store.open_room(&room, None);
             }
-            Err(message) => error.set(Some(message)),
+            Err(message) => error.set(Some(crate::components::core::user_message(
+                &message,
+                Some("failed_to_start_conversation"),
+            ))),
         }
     }
     if let Some(result) = pending_edit.take() {
+        let kind = pending_kind.get();
         match result {
-            Ok(_) => store.room_member_target.set(None),
-            Err(message) => error.set(Some(message)),
+            Ok(_) => {
+                if let Some(kind) = kind {
+                    crate::app::show_snackbar(l10n::text(kind.success_key()));
+                }
+                store.room_member_target.set(None);
+            }
+            Err(message) => {
+                let shown = crate::components::core::user_message(
+                    &message,
+                    kind.map(|kind| kind.error_key()),
+                );
+                crate::app::show_snackbar(shown.clone());
+                error.set(Some(shown));
+            }
         }
+        pending_kind.set(None);
     }
     let th = theme();
     let name = member
@@ -314,6 +351,7 @@ pub(crate) fn room_member_body(
             let reason = reason.clone();
             let error = error.clone();
             let pending_edit = pending_edit.clone();
+            let pending_kind = pending_kind.clone();
             let store = store.clone();
             move || {
                 if busy {
@@ -323,6 +361,7 @@ pub(crate) fn room_member_body(
                 let text = reason.get().trim().to_owned();
                 let text = (!text.is_empty()).then_some(text);
                 error.set(None);
+                pending_kind.set(Some(selected));
                 pending_edit.start(&store, move |client| async move {
                     match selected {
                         ModerationAction::Kick => client.kick_user(room, user, text).await,
@@ -488,6 +527,7 @@ pub(crate) fn room_member_body(
         if store.active_user_id().as_deref() != Some(member.user_id.as_str()) {
             let ignore_store = store.clone();
             let ignore_pending = pending_edit.clone();
+            let ignore_kind = pending_kind.clone();
             let ignore_user = member.user_id.clone();
             rows.push(action_item(
                 Symbols::block,
@@ -497,6 +537,7 @@ pub(crate) fn room_member_body(
                 true,
                 Rc::new(move || {
                     let user = ignore_user.clone();
+                    ignore_kind.set(Some(ModerationAction::Ignore));
                     ignore_pending.start(&ignore_store, move |client| async move {
                         client.ignore_user(user).await
                     });
@@ -525,6 +566,7 @@ pub(crate) fn room_member_body(
                         permissions.unban.presentation == ActionPresentation::Enabled;
                     let unban_store = store.clone();
                     let unban_pending = pending_edit.clone();
+                    let unban_kind = pending_kind.clone();
                     let (unban_room, unban_user) = (member.room_id.clone(), member.user_id.clone());
                     rows.push(action_item(
                         Symbols::cancel,
@@ -541,6 +583,7 @@ pub(crate) fn room_member_body(
                         unban_enabled,
                         Rc::new(move || {
                             let (room, user) = (unban_room.clone(), unban_user.clone());
+                            unban_kind.set(Some(ModerationAction::Unban));
                             unban_pending.start(&unban_store, move |client| async move {
                                 client.unban_user(room, user, None).await
                             });
