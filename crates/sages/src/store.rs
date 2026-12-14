@@ -7326,7 +7326,20 @@ async fn background(
                                     Ok(result) if result.sent.iter().any(|id| id == target) => {
                                         successful += 1;
                                     }
-                                    _ => {}
+                                    Ok(_) => {
+                                        let _ =
+                                            tx2.send(Event::RoomActionFailed(crate::l10n::text(
+                                                "could_not_forward_the_message_try_again",
+                                            )));
+                                    }
+                                    Err(e) => {
+                                        let _ = tx2.send(Event::RoomActionFailed(
+                                            crate::components::core::user_message(
+                                                &e.to_string(),
+                                                Some("could_not_forward_the_message_try_again"),
+                                            ),
+                                        ));
+                                    }
                                 }
                             }
                             for attachment in &attachments {
