@@ -76,11 +76,19 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
         format!("poll:{draft_id}:submit"),
         crate::request::Request::<()>::new,
     );
-    let error = remember_with_key(format!("poll:{draft_id}:error"), || signal(None::<String>));
     if let Some(result) = request.take() {
         match result {
-            Ok(_) => store.poll_editor.set(None),
-            Err(message) => error.set(Some(message)),
+            Ok(_) => {
+                if event.is_some() {
+                    crate::app::show_snackbar(l10n::text("poll_edited"));
+                }
+                store.poll_editor.set(None);
+            }
+            Err(_) => crate::app::show_snackbar(l10n::text(if event.is_some() {
+                "could_not_save_the_poll_try_again"
+            } else {
+                "could_not_create_the_poll_try_again"
+            })),
         }
     }
     let pending = request.pending();
@@ -222,12 +230,10 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
     let submit = {
         let room_id = room_id.to_owned();
         let event_id = event.map(|event| event.event_id.clone());
-        let error = error.clone();
         move || {
             if !enabled {
                 return;
             }
-            error.set(None);
             let (room_id, definition, event_id) =
                 (room_id.clone(), definition.clone(), event_id.clone());
             request.start(&store, move |client| async move {
@@ -290,10 +296,6 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
             }),
         )),
         form,
-        error
-            .get()
-            .map(|message| Text(message).color(th.error))
-            .unwrap_or_else(|| Box(Modifier::new())),
         Row(Modifier::new()
             .fill_max_width()
             .gap(Dp(8.0))
@@ -514,6 +516,9 @@ fn poll_option(
     let poll_event_id = event.event_id.clone();
     let option_id = option.id.clone();
     let poll_ended = poll.is_ended;
+    let at_max = poll.max_selections > 1
+        && !poll.my_selections.contains(&option.id)
+        && poll.my_selections.len() >= poll.max_selections as usize;
     let selections: Vec<String> = if poll.max_selections > 1 {
         let mut next = poll.my_selections.clone();
         if let Some(pos) = next.iter().position(|id| id == &option.id) {
@@ -594,6 +599,13 @@ fn poll_option(
             th.on_surface
         })
         .on_click(move || {
+            if at_max {
+                crate::app::show_snackbar(l10n::text_with(
+                    "max_selections_options",
+                    &[&poll.max_selections.to_string()],
+                ));
+                return;
+            }
             let _ = store.commands.send(Command::VotePoll {
                 room_id: room_id.clone(),
                 event_id: poll_event_id.clone(),

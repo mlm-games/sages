@@ -821,6 +821,7 @@ pub enum Event {
         message: String,
         favourite: bool,
     },
+    PollEnded,
     BookmarkToggled {
         added: bool,
     },
@@ -6221,7 +6222,10 @@ async fn background(
                     let tx2 = tx.clone();
                     spawn_detached(async move {
                         if let Err(e) = core.send_poll_response(room_id, event_id, answers).await {
-                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                            log::warn!("poll vote failed: {e}");
+                            let _ = tx2.send(Event::RoomActionFailed(crate::l10n::text(
+                                "failed_to_submit_vote",
+                            )));
                         }
                     });
                 }
@@ -6231,8 +6235,16 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        if let Err(e) = core.send_poll_end(room_id, event_id).await {
-                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        match core.send_poll_end(room_id, event_id).await {
+                            Ok(()) => {
+                                let _ = tx2.send(Event::PollEnded);
+                            }
+                            Err(e) => {
+                                log::warn!("poll end failed: {e}");
+                                let _ = tx2.send(Event::RoomActionFailed(crate::l10n::text(
+                                    "failed_to_end_poll",
+                                )));
+                            }
                         }
                     });
                 }

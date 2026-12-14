@@ -918,6 +918,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             } else {
                 "message_unpinned"
             })),
+            Event::PollEnded => show_snackbar(crate::l10n::text("poll_ended")),
             Event::BookmarkToggled { added } => show_snackbar(crate::l10n::text(if added {
                 "bookmark_added"
             } else {
