@@ -2071,14 +2071,16 @@ pub fn security_screen(store: Rc<Store>) -> View {
             !searching,
             icon_button(Symbols::switch_account, move || {
                 store.account_switcher_open.set(true)
-            }),
+            })
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("account"))),
             AnimatedVisibilityConfig::with_key("security_account_action"),
         ));
     }
     let search_open_icon = search_open.clone();
     actions.push(AnimatedVisibility(
         selected == 2 && !searching,
-        icon_button(Symbols::search, move || search_open_icon.set(true)),
+        icon_button(Symbols::search, move || search_open_icon.set(true))
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("search_settings"))),
         AnimatedVisibilityConfig {
             key: "security_search_action".into(),
             enter: EnterTransition::fade_in()
@@ -2113,14 +2115,17 @@ pub fn security_screen(store: Rc<Store>) -> View {
     let bar = TopAppBar(
         title,
         None,
-        Some(icon_button(Symbols::arrow_back, move || {
-            if searching {
-                search_open.set(false);
-                search.set(String::new());
-            } else {
-                back_store.pop_route();
-            }
-        })),
+        Some(
+            icon_button(Symbols::arrow_back, move || {
+                if searching {
+                    search_open.set(false);
+                    search.set(String::new());
+                } else {
+                    back_store.pop_route();
+                }
+            })
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("back"))),
+        ),
         actions,
         TopAppBarConfig {
             colors: screen_app_bar_colors(),
@@ -2334,7 +2339,8 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
     let clear_query = query.clone();
     let clear = AnimatedVisibility(
         !value.is_empty(),
-        icon_button(Symbols::close, move || clear_query.set(String::new())),
+        icon_button(Symbols::close, move || clear_query.set(String::new()))
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("clear_search"))),
         AnimatedVisibilityConfig::with_key("security_search_clear"),
     );
     let change_query = query.clone();

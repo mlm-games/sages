@@ -7,15 +7,25 @@ use sages_core::PasswordChange;
 
 use crate::{l10n, request::Request, store::Store, symbols::Symbols};
 
-fn field(label: &str, value: Signal<String>, enabled: bool) -> View {
+fn field(
+    label: &str,
+    placeholder: Option<&str>,
+    value: Signal<String>,
+    error: Signal<Option<String>>,
+    enabled: bool,
+) -> View {
     let visible = (*remember(|| signal(false))).clone();
     let revealed = enabled && visible.get();
     OutlinedSecureTextField(
         Modifier::new().fill_max_width(),
         value.get(),
-        move |text| value.set(text),
+        move |text| {
+            value.set(text);
+            error.set(None);
+        },
         OutlinedTextFieldConfig {
             label: Some(l10n::text(label)),
+            placeholder: placeholder.map(l10n::text),
             enabled,
             visual_transformation: revealed.then(|| Rc::new(IdentityVisualTransformation) as _),
             trailing_icon: Some(IconButton(
@@ -74,27 +84,54 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     let confirmed = confirmation.get();
     let active_user = store.active_user_id();
     let busy = request.pending();
-    let too_short = new_password.chars().count() < 8;
+    let too_short = !new_password.is_empty() && new_password.encode_utf16().count() < 8;
+    let same_as_current = !new_password.is_empty() && new_password == current.get();
+    let mismatch = !confirmed.is_empty() && new_password != confirmed;
     let can_submit = !busy
         && active_user.is_some()
         && !current.get().is_empty()
-        && !too_short
+        && !new_password.is_empty()
+        && new_password.encode_utf16().count() >= 8
         && new_password != current.get()
         && new_password == confirmed;
-    let validation = if !new_password.is_empty() && too_short {
-        Some("password_too_short")
-    } else if !new_password.is_empty() && new_password == current.get() {
-        Some("password_must_differ")
-    } else if !confirmed.is_empty() && new_password != confirmed {
-        Some("passwords_do_not_match")
-    } else {
-        None
+    let validation_text = |key: &str| {
+        Text(l10n::text(key))
+            .size(theme().typography.body_small)
+            .color(theme().error)
     };
-    let message = validation.map(l10n::text).or_else(|| error.get());
     let mut fields = vec![
-        field("current_password", current.clone(), !busy),
-        field("new_password", replacement.clone(), !busy),
-        field("confirm_new_password", confirmation.clone(), !busy),
+        field(
+            "current_password",
+            Some("enter_current_password"),
+            current.clone(),
+            error.clone(),
+            !busy,
+        ),
+        field(
+            "new_password",
+            Some("enter_new_password"),
+            replacement.clone(),
+            error.clone(),
+            !busy,
+        ),
+        field(
+            "confirm_new_password",
+            None,
+            confirmation.clone(),
+            error.clone(),
+            !busy,
+        ),
+    ];
+    if too_short {
+        fields.push(validation_text("password_too_short"));
+    }
+    if same_as_current {
+        fields.push(validation_text("password_must_differ"));
+    }
+    if mismatch {
+        fields.push(validation_text("passwords_do_not_match"));
+    }
+    fields.push(
         Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
             Checkbox(
                 logout.get(),
@@ -107,11 +144,15 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                     ..Default::default()
                 },
             ),
-            Text(l10n::text("sign_out_of_other_devices")),
+            Text(l10n::text("sign_out_of_other_devices")).size(theme().typography.body_medium),
         )),
-    ];
-    if let Some(message) = message {
-        fields.push(Text(message).color(theme().error));
+    );
+    if let Some(message) = error.get() {
+        fields.push(
+            Text(message)
+                .size(theme().typography.body_small)
+                .color(theme().error),
+        );
     }
     let dismiss = state.clone();
     let height = repose_core::locals::get_window_container_height();
@@ -123,7 +164,7 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                 .fill_max_width()
                 .max_height(Dp((height - 180.0).max(80.0))),
             repose_ui::scroll::remember_scroll_state("password-change"),
-            Column(Modifier::new().fill_max_width().gap(Dp(10.0))).with_children(fields),
+            Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(fields),
         ),
         Button(
             Modifier::new(),
@@ -148,12 +189,18 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                 enabled: can_submit,
                 ..Default::default()
             },
-            || {
-                Text(l10n::text(if busy {
-                    "changing_password"
+            move || {
+                if busy {
+                    CircularWavyProgressIndicator(
+                        None,
+                        CircularWavyProgressIndicatorConfig {
+                            size: Dp(18.0),
+                            ..Default::default()
+                        },
+                    )
                 } else {
-                    "change_password"
-                }))
+                    Text(l10n::text("save"))
+                }
             },
         ),
         Some(TextButton(
@@ -165,6 +212,9 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             },
             || Text(l10n::text("cancel")),
         )),
-        AlertDialogConfig::default(),
+        AlertDialogConfig {
+            icon: Some(Icon(Symbols::lock)),
+            ..Default::default()
+        },
     )
 }
