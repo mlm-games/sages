@@ -160,8 +160,8 @@ fn reply_preview_icon(kind: &ReplyPreviewKind) -> Option<repose_material::Symbol
 
 pub(crate) fn reply_preview_visual(store: &Store, preview: &ReplyPreview) -> Option<View> {
     let th = theme();
-    let (mxc, encrypted) = reply_preview_mxc(preview)?;
-    let image = mxc_handle(store, &mxc, encrypted, PREVIEW_PX);
+    let image = reply_preview_mxc(preview)
+        .and_then(|(mxc, encrypted)| mxc_handle(store, &mxc, encrypted, PREVIEW_PX));
     let kind = &preview.kind;
     let inner = if let Some(handle) = image {
         let fit = if *kind == ReplyPreviewKind::Sticker {
@@ -248,8 +248,7 @@ fn reply_preview(
                 .overflow_ellipsize(),
         );
     }
-    row_children
-        .push(Column(Modifier::new().weight(1.0).gap(Dp(2.0))).with_children(text_children));
+    row_children.push(Column(Modifier::new().weight(1.0)).with_children(text_children));
 
     let modifier = match on_click {
         Some(f) => ripple_clickable(content_color).on_click(move || f()),
