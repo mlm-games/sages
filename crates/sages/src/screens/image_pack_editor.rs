@@ -1,5 +1,4 @@
 use std::{
-    collections::HashSet,
     io::Read,
     path::{Path, PathBuf},
     rc::Rc,
@@ -13,7 +12,7 @@ use sages_core::{
     CoreClient, FfiError, ImagePackImageEntry, ImagePackSummary, PackImageDraft, PackWrite,
 };
 
-use super::layout::{error, form, loading, page, scrolling, stacked};
+use super::layout::{error, loading, page, scrolling, stacked};
 use crate::{
     app::show_snackbar,
     l10n,
@@ -27,7 +26,35 @@ struct PendingImage {
     id: uuid::Uuid,
     bytes: Arc<[u8]>,
     shortcode: String,
+    error: Option<&'static str>,
     mime: String,
+}
+
+fn shortcode_error(
+    stored: &[ImagePackImageEntry],
+    pending: &[PendingImage],
+    self_index: usize,
+    value: &str,
+) -> Option<&'static str> {
+    if value.is_empty() {
+        Some("enter_a_shortcode")
+    } else if !value
+        .bytes()
+        .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+    {
+        Some("use_letters_numbers_and_only")
+    } else if value.encode_utf16().count() > 100 {
+        Some("shortcodes_can_be_at_most_100_characters")
+    } else if stored.iter().any(|image| image.shortcode == value)
+        || pending
+            .iter()
+            .enumerate()
+            .any(|(index, image)| index != self_index && image.shortcode == value)
+    {
+        Some("this_shortcode_is_already_used")
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Default)]
@@ -55,10 +82,11 @@ impl From<&ImagePackSummary> for Pack {
 }
 
 enum Mutation {
-    Save(Vec<(usize, Pack)>),
+    Save,
     Remove(usize),
     Global(usize, bool),
     Import(usize, Vec<ImageInput>),
+    Noop,
 }
 
 pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
@@ -75,6 +103,10 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
     });
     let loaded = remember_with_key(format!("packs:loaded:{room_id}"), || signal(None::<bool>));
     let discard = remember_with_key(format!("packs:discard:{room_id}"), DialogState::new);
+    let saving_packs = remember_with_key(format!("packs:saving:{room_id}"), || {
+        signal(std::collections::HashSet::<usize>::new())
+    });
+    let uploading = remember_with_key(format!("packs:uploading:{room_id}"), || signal(false));
     if loaded.get().is_none() && load.value().is_none() && !load.pending() {
         load_packs(&load, &store, &room_id);
     }
@@ -85,23 +117,52 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
     if let Some(result) = work.take() {
         match result {
             Ok(result) => {
-                packs.update(|packs| match &result.0 {
-                    Mutation::Save(saved) => {
-                        for (index, pack) in saved {
-                            packs[*index] = pack.clone();
+                let errors = result.1;
+                match &result.0 {
+                    Mutation::Save => {
+                        saving_packs.set(std::collections::HashSet::new());
+                        uploading.set(false);
+                        if errors.is_empty() {
+                            show_snackbar(l10n::text("image_packs_saved"));
                         }
+                        loaded.set(None);
+                        load_packs(&load, &store, &room_id);
                     }
                     Mutation::Remove(index) => {
-                        packs.remove(*index);
+                        packs.update(|packs| {
+                            packs.remove(*index);
+                        });
+                        saving_packs.update(|set| {
+                            set.remove(index);
+                        });
                     }
-                    Mutation::Global(index, enabled) => packs[*index].global = *enabled,
-                    Mutation::Import(index, images) => add_images(&mut packs[*index], images),
-                });
-                if result.1.is_empty() && matches!(result.0, Mutation::Save(_)) {
-                    show_snackbar(l10n::text("image_packs_saved"));
+                    Mutation::Global(index, enabled) => {
+                        packs.update(|packs| {
+                            packs[*index].global = *enabled;
+                        });
+                        saving_packs.update(|set| {
+                            set.remove(index);
+                        });
+                        if errors.is_empty() {
+                            show_snackbar(l10n::text("updated"));
+                        }
+                    }
+                    Mutation::Import(index, images) => {
+                        packs.update(|packs| add_images(&mut packs[*index], images));
+                        if packs
+                            .get()
+                            .get(*index)
+                            .is_some_and(|pack| pack.key.is_none())
+                        {
+                            show_snackbar(l10n::text("give_this_pack_a_name_then_save"));
+                        }
+                    }
+                    Mutation::Noop => {
+                        saving_packs.set(std::collections::HashSet::new());
+                    }
                 }
-                if !result.1.is_empty() {
-                    show_snackbar(result.1.join("\n"));
+                if !errors.is_empty() {
+                    show_snackbar(errors.join("\n"));
                 }
                 if !matches!(result.0, Mutation::Import(..)) {
                     let _ = store
@@ -115,7 +176,7 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
 
     let drafts = packs.get();
     let saving = work.pending();
-    let editable = loaded.get() == Some(true) && !saving;
+    let editable = loaded.get() == Some(true);
     let dirty = drafts.iter().any(|pack| pack.dirty);
     let close = {
         let store = store.clone();
@@ -133,27 +194,77 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
         let room = room_id.clone();
         let work = work.clone();
         let packs = packs.clone();
+        let saving_packs = saving_packs.clone();
+        let uploading = uploading.clone();
         move || {
             let drafts = packs.get();
-            if let Some(message) = drafts.iter().filter(|pack| pack.dirty).find_map(validate) {
-                show_snackbar(message);
+            let targets: Vec<(usize, Pack)> = drafts
+                .into_iter()
+                .enumerate()
+                .filter(|(_, pack)| {
+                    pack.dirty && (!pack.stored.is_empty() || !pack.pending.is_empty())
+                })
+                .collect();
+            if targets.is_empty() {
+                show_snackbar(l10n::text("add_at_least_one_image_before_saving"));
                 return;
             }
+            saving_packs.set(targets.iter().map(|(index, _)| *index).collect());
+            uploading.set(true);
             let room = room.clone();
             work.start(&store, move |client| async move {
-                let mut saved = Vec::new();
-                let mut errors = Vec::new();
-                for (index, pack) in drafts
-                    .into_iter()
-                    .enumerate()
-                    .filter(|(_, pack)| pack.dirty)
-                {
-                    match save_pack(&client, &room, pack).await {
-                        Ok(pack) => saved.push((index, pack)),
-                        Err(error) => errors.push(error.to_string()),
+                let mut failures: Vec<String> = Vec::new();
+                for (_, pack) in targets {
+                    let mut images: Vec<PackImageDraft> = pack
+                        .stored
+                        .iter()
+                        .map(|image| PackImageDraft {
+                            shortcode: image.shortcode.clone(),
+                            mxc_url: image.mxc_url.clone(),
+                            body: image.body.clone(),
+                            info_json: image.info_json.clone(),
+                        })
+                        .collect();
+                    for pending in &pack.pending {
+                        let fallback = if pending.shortcode.is_empty() {
+                            l10n::text("an_image")
+                        } else {
+                            pending.shortcode.clone()
+                        };
+                        if pending.error.is_some() {
+                            failures.push(fallback);
+                            continue;
+                        }
+                        match client
+                            .upload_pack_image(pending.bytes.to_vec(), pending.mime.clone())
+                            .await
+                        {
+                            Ok(uploaded) => images.push(PackImageDraft {
+                                shortcode: pending.shortcode.clone(),
+                                mxc_url: uploaded.mxc_url,
+                                body: None,
+                                info_json: Some(uploaded.info_json),
+                            }),
+                            Err(_) => failures.push(fallback),
+                        }
+                    }
+                    if pack.name.trim().is_empty() {
+                        failures.push(l10n::text("an_unnamed_pack"));
+                        continue;
+                    }
+                    if write_pack(&client, &room, &pack, images).await.is_err() {
+                        failures.push(pack.name.clone());
                     }
                 }
-                Ok((Mutation::Save(saved), errors))
+                let errors = if failures.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![l10n::text_with(
+                        "could_not_save_images",
+                        &[&failures.join(", ")],
+                    )]
+                };
+                Ok((Mutation::Save, errors))
             });
         }
     };
@@ -162,12 +273,25 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
             .size(theme().typography.title_large)
             .font_weight(FontWeight::BOLD),
         None,
-        Some(pack_button(Symbols::close, !saving, close)),
-        vec![pack_button(Symbols::save, editable && dirty, save)],
+        Some(pack_button(Symbols::close, !saving, close, None)),
+        vec![pack_button(
+            Symbols::save,
+            editable && dirty && !saving,
+            save,
+            Some("sticker_pack_save"),
+        )],
         TopAppBarConfig::default(),
     );
     let grid = match loaded.get() {
-        Some(_) => pack_grid(&store, &room_id, &packs, &work, &drafts, editable, saving),
+        Some(_) => pack_grid(
+            &store,
+            &room_id,
+            &packs,
+            &work,
+            &drafts,
+            editable,
+            &saving_packs,
+        ),
         None => match load.value() {
             Some(Err(message)) => {
                 let store = store.clone();
@@ -180,6 +304,17 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
     let mut body = vec![notice("sticker_pack_unencrypted_notice")];
     if loaded.get() == Some(false) {
         body.push(notice("sticker_pack_editing_disabled"));
+    }
+    if uploading.get() {
+        body.push(
+            Box(Modifier::new().fill_max_width()).child(WavyProgressIndicator(
+                None,
+                WavyProgressIndicatorConfig {
+                    modifier: Modifier::new().fill_max_width(),
+                    ..Default::default()
+                },
+            )),
+        );
     }
     body.push(Box(Modifier::new().fill_max_width().weight(1.0)).child(grid));
     body.push(
@@ -210,19 +345,34 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
         Column(Modifier::new().fill_max_size()).with_children(body),
         None,
     );
-    let confirm = TextButton(
+    let discard_dismiss = discard.clone();
+    let confirm = Button(
         Modifier::new(),
         move || store.pop_route(),
-        ButtonConfig::default(),
+        ButtonConfig {
+            container_color: Some(theme().error),
+            ..Default::default()
+        },
         || Text(l10n::text("sticker_pack_discard_confirm")),
     );
     stacked(
         frame,
-        form(
+        AlertDialog(
             discard,
-            l10n::text("sticker_pack_discard_title"),
+            Text(l10n::text("sticker_pack_discard_title")),
             Text(l10n::text("sticker_pack_discard_message")),
             confirm,
+            Some(TextButton(
+                Modifier::new(),
+                move || discard_dismiss.dismiss(),
+                ButtonConfig::default(),
+                || Text(l10n::text("sticker_pack_discard_cancel")),
+            )),
+            AlertDialogConfig {
+                modifier: Modifier::new().fill_max_width(),
+                max_width: Dp(560.0),
+                ..Default::default()
+            },
         ),
     )
 }
@@ -237,84 +387,21 @@ fn load_packs(request: &Request<(bool, Vec<ImagePackSummary>)>, store: &Store, r
     });
 }
 
-fn validate(pack: &Pack) -> Option<String> {
-    if pack.name.trim().is_empty() {
-        return Some(l10n::text("sticker_pack_display_name"));
-    }
-    if pack.stored.is_empty() && pack.pending.is_empty() {
-        return Some(l10n::text("add_at_least_one_image_before_saving"));
-    }
-    let mut seen: HashSet<_> = pack
-        .stored
-        .iter()
-        .map(|image| image.shortcode.as_str())
-        .collect();
-    for image in &pack.pending {
-        let code = &image.shortcode;
-        if code.is_empty()
-            || code.len() > 100
-            || !code
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
-        {
-            return Some(l10n::text("enter_a_shortcode"));
-        }
-        if !seen.insert(code) {
-            return Some(l10n::text("this_shortcode_is_already_used"));
-        }
-    }
-    None
-}
-
-async fn save_pack(client: &CoreClient, room: &str, mut pack: Pack) -> Result<Pack, FfiError> {
-    let mut images = pack
-        .stored
-        .iter()
-        .map(|image| PackImageDraft {
-            shortcode: image.shortcode.clone(),
-            mxc_url: image.mxc_url.clone(),
-            body: image.body.clone(),
-            info_json: image.info_json.clone(),
-        })
-        .collect::<Vec<_>>();
-    for image in &pack.pending {
-        let uploaded = client
-            .upload_pack_image(image.bytes.to_vec(), image.mime.clone())
-            .await?;
-        images.push(PackImageDraft {
-            shortcode: image.shortcode.clone(),
-            mxc_url: uploaded.mxc_url,
-            body: None,
-            info_json: Some(uploaded.info_json),
-        });
-    }
+async fn write_pack(
+    client: &CoreClient,
+    room: &str,
+    pack: &Pack,
+    images: Vec<PackImageDraft>,
+) -> Result<String, FfiError> {
     let write = PackWrite {
         state_key: String::new(),
-        display_name: pack.name.clone(),
+        display_name: pack.name.trim().to_owned(),
         usage: pack.usage.clone(),
-        images: images.clone(),
+        images,
     };
-    let key = client
+    client
         .write_room_image_pack(room.to_owned(), pack.key.clone(), write)
-        .await?;
-    pack.stored.extend(
-        images
-            .into_iter()
-            .skip(pack.stored.len())
-            .zip(pack.pending.drain(..))
-            .map(|(image, source)| ImagePackImageEntry {
-                shortcode: image.shortcode,
-                mxc_url: image.mxc_url,
-                body: image.body,
-                info_json: image.info_json,
-                thumbnail_mxc_uri: None,
-                is_animated: None,
-                mime: Some(source.mime),
-            }),
-    );
-    pack.key = Some(key);
-    pack.dirty = false;
-    Ok(pack)
+        .await
 }
 
 fn pack_grid(
@@ -323,9 +410,10 @@ fn pack_grid(
     packs: &Rc<Signal<Vec<Pack>>>,
     work: &Rc<Request<(Mutation, Vec<String>)>>,
     drafts: &[Pack],
-    editable: bool,
-    saving: bool,
+    can_edit: bool,
+    saving_packs: &Rc<Signal<std::collections::HashSet<usize>>>,
 ) -> View {
+    let saving_set = saving_packs.get();
     let mut sections = Vec::new();
     if drafts.is_empty() {
         sections.push(
@@ -334,6 +422,8 @@ fn pack_grid(
         );
     }
     for (index, draft) in drafts.iter().enumerate() {
+        let pack_saving = saving_set.contains(&index);
+        let editable = can_edit && !pack_saving;
         let name = OutlinedTextField(
             Modifier::new().weight(1.0),
             draft.name.clone(),
@@ -347,44 +437,70 @@ fn pack_grid(
                 ..Default::default()
             },
         );
-        let add = pack_button(Symbols::add_photo_alternate, editable, {
-            let (store, work) = (store.clone(), work.clone());
-            move || {
+        let add = pack_button(
+            Symbols::add_photo_alternate,
+            editable,
+            {
                 let (store, work) = (store.clone(), work.clone());
-                crate::platform::pick_files(
-                    "Images".into(),
-                    &["png", "jpg", "jpeg", "webp", "gif", "tgs"],
-                    true,
-                    move |paths| import_images(&store, &work, index, move || read_images(paths)),
-                );
-            }
-        });
-        let zip = pack_button(Symbols::folder_zip, editable, {
-            let (store, work) = (store.clone(), work.clone());
-            move || {
+                move || {
+                    let (store, work) = (store.clone(), work.clone());
+                    crate::platform::pick_files(
+                        "Images".into(),
+                        &["png", "jpg", "jpeg", "webp", "gif", "tgs", "apng", "avif"],
+                        true,
+                        move |paths| {
+                            import_images(&store, &work, index, move || read_images(paths))
+                        },
+                    );
+                }
+            },
+            Some("sticker_pack_add_images"),
+        );
+        let zip = pack_button(
+            Symbols::folder_zip,
+            editable,
+            {
                 let (store, work) = (store.clone(), work.clone());
-                crate::platform::pick_file("ZIP".into(), &["zip"], move |path| {
-                    import_images(&store, &work, index, move || read_zip(path));
-                });
-            }
-        });
-        let remove = pack_button(Symbols::delete, editable, {
-            let (packs, store, work) = (packs.clone(), store.clone(), work.clone());
-            let room = room.to_owned();
-            let key = draft.key.clone();
-            move || match &key {
-                Some(key) => {
-                    let (room, key) = (room.clone(), key.clone());
-                    work.start(&store, move |client| async move {
-                        client.remove_image_pack(room, key).await?;
-                        Ok((Mutation::Remove(index), Vec::new()))
+                move || {
+                    let (store, work) = (store.clone(), work.clone());
+                    crate::platform::pick_file("ZIP".into(), &["zip"], move |path| {
+                        import_images(&store, &work, index, move || read_zip(path));
                     });
                 }
-                None => packs.update(|packs| {
-                    packs.remove(index);
-                }),
-            }
-        });
+            },
+            Some("sticker_pack_import_zip"),
+        );
+        let remove = pack_button(
+            Symbols::delete,
+            editable,
+            {
+                let (packs, store, work) = (packs.clone(), store.clone(), work.clone());
+                let saving_packs = saving_packs.clone();
+                let room = room.to_owned();
+                let key = draft.key.clone();
+                move || match &key {
+                    Some(key) => {
+                        saving_packs.update(|set| {
+                            set.insert(index);
+                        });
+                        let (room, key) = (room.clone(), key.clone());
+                        work.start(&store, move |client| async move {
+                            match client.remove_image_pack(room, key).await {
+                                Ok(()) => Ok((Mutation::Remove(index), Vec::new())),
+                                Err(_) => Ok((
+                                    Mutation::Noop,
+                                    vec![l10n::text("could_not_remove_this_pack")],
+                                )),
+                            }
+                        });
+                    }
+                    None => packs.update(|packs| {
+                        packs.remove(index);
+                    }),
+                }
+            },
+            Some("sticker_pack_remove"),
+        );
         let usages: [(&str, &[&str]); 3] = [
             ("sticker_pack_usage_any", &[]),
             ("sticker_pack_emoticon", &["emoticon"]),
@@ -422,15 +538,27 @@ fn pack_grid(
         let global = Switch(
             draft.global,
             {
-                let (store, work) = (store.clone(), work.clone());
+                let (packs, store, work) = (packs.clone(), store.clone(), work.clone());
+                let saving_packs = saving_packs.clone();
                 let room = room.to_owned();
                 let key = draft.key.clone();
                 move |enabled| {
                     if let Some(key) = key.clone() {
+                        packs.update(|packs| {
+                            packs[index].global = enabled;
+                        });
+                        saving_packs.update(|set| {
+                            set.insert(index);
+                        });
                         let room = room.clone();
                         work.start(&store, move |client| async move {
-                            client.set_image_pack_enabled(room, key, enabled).await?;
-                            Ok((Mutation::Global(index, enabled), Vec::new()))
+                            match client.set_image_pack_enabled(room, key, enabled).await {
+                                Ok(()) => Ok((Mutation::Global(index, enabled), Vec::new())),
+                                Err(_) => Ok((
+                                    Mutation::Global(index, !enabled),
+                                    vec![l10n::text("could_not_update_this_pack")],
+                                )),
+                            }
                         });
                     }
                 }
@@ -466,10 +594,12 @@ fn pack_grid(
             let packs = packs.clone();
             tiles.push(tile(
                 preview,
-                Text(format!(":{}:", image.shortcode))
-                    .size(theme().typography.label_small)
+                Text(image.shortcode.clone())
+                    .size(theme().typography.label_medium)
+                    .color(theme().on_surface_variant)
                     .max_lines(1)
-                    .overflow_ellipsize(),
+                    .overflow_ellipsize()
+                    .modifier(Modifier::new().padding(Dp(4.0))),
                 editable,
                 move || {
                     edit(&packs, index, |pack| {
@@ -495,17 +625,24 @@ fn pack_grid(
                 })
                 .unwrap_or_else(|| Icon(Symbols::image).size(Sp(24.0)));
             let shortcode = OutlinedTextField(
-                Modifier::new().fill_max_width(),
+                Modifier::new().fill_max_width().height(Dp(80.0)),
                 image.shortcode.clone(),
                 {
                     let packs = packs.clone();
                     move |value| {
                         edit(&packs, index, |pack| {
-                            pack.pending[image_index].shortcode = value
+                            let error =
+                                shortcode_error(&pack.stored, &pack.pending, image_index, &value);
+                            pack.pending[image_index].shortcode = value;
+                            pack.pending[image_index].error = error;
                         })
                     }
                 },
                 OutlinedTextFieldConfig {
+                    placeholder: Some(l10n::text("sticker_pack_shortcode")),
+                    single_line: true,
+                    is_error: image.error.is_some(),
+                    supporting_text: Some(image.error.map(l10n::text).unwrap_or_default()),
                     enabled: editable,
                     ..Default::default()
                 },
@@ -518,7 +655,7 @@ fn pack_grid(
             }));
         }
         let mut header_children: Vec<View> = vec![name];
-        if saving {
+        if pack_saving {
             header_children.push(
                 Box(Modifier::new().padding_values(PaddingValues {
                     left: Dp(8.0),
@@ -534,9 +671,9 @@ fn pack_grid(
             );
         } else {
             header_children.push(add);
+            header_children.push(zip);
+            header_children.push(remove);
         }
-        header_children.push(zip);
-        header_children.push(remove);
         sections.push(
             Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
                 Row(Modifier::new()
@@ -576,16 +713,18 @@ struct ImageInput {
     bytes: Arc<[u8]>,
 }
 
-const MAX_IMPORT_IMAGES: usize = 256;
-const MAX_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
-const MAX_IMPORT_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_IMPORT_IMAGES: usize = 500;
+const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
+const MAX_IMPORT_BYTES: u64 = 250 * 1024 * 1024;
 
 fn image_name(path: &Path) -> Option<(String, &'static str)> {
     let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => "image/png",
+        "apng" => "image/apng",
         "jpg" | "jpeg" => "image/jpeg",
         "webp" => "image/webp",
         "gif" => "image/gif",
+        "avif" => "image/avif",
         "tgs" => "application/x-tgsticker",
         _ => return None,
     };
@@ -688,6 +827,7 @@ fn add_images(pack: &mut Pack, images: &[ImageInput]) {
                 id: uuid::Uuid::new_v4(),
                 bytes: image.bytes.clone(),
                 shortcode,
+                error: None,
                 mime: image.mime.to_owned(),
             }),
     );
@@ -708,8 +848,29 @@ fn tile(preview: View, label: View, editable: bool, remove: impl Fn() + 'static)
             image,
             Box(Modifier::new()
                 .absolute()
-                .inset(None, Some(Dp::ZERO), Some(Dp::ZERO), None))
-            .child(pack_button(Symbols::close, true, remove)),
+                .inset(None, Some(Dp::ZERO), Some(Dp::ZERO), None)
+                .size(Dp(48.0), Dp(48.0))
+                .clip_rounded(Dp(24.0))
+                .align_items(AlignItems::CENTER)
+                .justify_content(JustifyContent::CENTER)
+                .on_click(remove))
+            .child(
+                Box(Modifier::new()
+                    .size(Dp(24.0), Dp(24.0))
+                    .clip_rounded(Dp(12.0))
+                    .background(theme().error_container)
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::CENTER))
+                .child(
+                    Icon(Symbols::close)
+                        .size(Sp(14.0))
+                        .color(theme().on_error_container)
+                        .semantics(
+                            Semantics::new(Role::Image)
+                                .with_label(l10n::text("sticker_pack_remove")),
+                        ),
+                ),
+            ),
         ))
     } else {
         image
@@ -720,7 +881,14 @@ fn tile(preview: View, label: View, editable: bool, remove: impl Fn() + 'static)
             .padding(Dp(4.0))
             .gap(Dp(4.0)),
     )
-    .child((image, label))
+    .child((
+        image,
+        Box(Modifier::new()
+            .fill_max_width()
+            .height(Dp(80.0))
+            .align_items(AlignItems::CENTER))
+        .child(label),
+    ))
 }
 
 fn notice(key: &str) -> View {
@@ -732,13 +900,22 @@ fn notice(key: &str) -> View {
         )
 }
 
-fn pack_button(icon: Symbol, enabled: bool, click: impl Fn() + 'static) -> View {
-    IconButton(
+fn pack_button(
+    icon: Symbol,
+    enabled: bool,
+    click: impl Fn() + 'static,
+    label: Option<&str>,
+) -> View {
+    let button = IconButton(
         Icon(icon).size(Sp(24.0)),
         click,
         IconButtonConfig {
             enabled,
             ..Default::default()
         },
-    )
+    );
+    match label {
+        Some(label) => button.semantics(Semantics::new(Role::Button).with_label(l10n::text(label))),
+        None => button,
+    }
 }
