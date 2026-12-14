@@ -1034,7 +1034,10 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.voice_position.set(0);
             }
             Event::MutationDone => {
-                show_snackbar(crate::l10n::text("content_reported"));
+                show_snackbar(crate::l10n::text("report_submitted"));
+            }
+            Event::AccountSwitched { user_id } => {
+                show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]))
             }
             Event::ImagePacksReady(packs) => {
                 store.image_packs_loading.set(false);

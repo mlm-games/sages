@@ -380,16 +380,22 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             .count(),
         links.len(),
     ];
+    let tab_labels = [
+        "media_tab_images",
+        "media_tab_videos",
+        "media_tab_files",
+        "media_tab_links",
+    ];
     let tab_view = surface_tabs(
         current,
         tab_values
             .iter()
             .enumerate()
-            .map(|(i, t)| {
+            .map(|(i, _t)| {
                 (
                     l10n::text_with(
                         "media_tab_count",
-                        &[&format!("{t:?}"), &counts[i].to_string()],
+                        &[&l10n::text(tab_labels[i]), &counts[i].to_string()],
                     ),
                     None,
                 )

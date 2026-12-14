@@ -823,6 +823,9 @@ pub enum Event {
         favourite: bool,
     },
     PollEnded,
+    AccountSwitched {
+        user_id: String,
+    },
     LocalNetworkGate {
         homeserver: String,
     },
@@ -5885,7 +5888,12 @@ async fn background(
                                 let _ = tx2.send(Event::MutationDone);
                             }
                             Err(e) => {
-                                let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                                let _ = tx2.send(Event::RoomActionFailed(
+                                    crate::components::core::user_message(
+                                        &e.to_string(),
+                                        Some("failed_to_submit_report"),
+                                    ),
+                                ));
                             }
                         }
                     });
@@ -7507,9 +7515,16 @@ async fn background(
                     accounts::save_accounts(&base, &file);
                     let restored = restore_active(&base, &tx, &session_generation, true).await;
                     session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
+                    let switched_user_id = accounts::load_accounts(&base)
+                        .accounts
+                        .iter()
+                        .find(|a| a.id == account_id)
+                        .map(|a| a.user_id.clone());
                     session = restored.map(|(id, core, _)| (id, core));
                     if session.is_none() {
                         let _ = tx.send(Event::LoggedOut);
+                    } else if let Some(user_id) = switched_user_id {
+                        let _ = tx.send(Event::AccountSwitched { user_id });
                     }
                 }
             }
