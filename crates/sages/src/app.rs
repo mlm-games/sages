@@ -609,6 +609,26 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::RoomActionFailed(msg) => {
                 show_snackbar(msg);
             }
+            Event::FavouriteSet { value } => show_snackbar(crate::l10n::text(if value {
+                "added_to_favourites"
+            } else {
+                "removed_from_favourites"
+            })),
+            Event::LowPrioritySet { value } => show_snackbar(crate::l10n::text(if value {
+                "marked_as_low_priority"
+            } else {
+                "removed_from_low_priority"
+            })),
+            Event::RoomTagFailed { message, favourite } => {
+                show_snackbar(crate::components::core::user_message(
+                    &message,
+                    Some(if favourite {
+                        "failed_to_update_favourite"
+                    } else {
+                        "failed_to_update_priority"
+                    }),
+                ))
+            }
             Event::RedactBatchFinished { ok, total } => {
                 if ok == total {
                     show_snackbar(crate::l10n::text_count("deleted_n_messages", ok));
@@ -868,7 +888,26 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 }
             }
             Event::PinnedFailed(_) => {}
-            Event::PinFailed(msg) => show_snackbar(msg),
+            Event::PinFailed { message, pinned } => {
+                show_snackbar(crate::components::core::user_message(
+                    &message,
+                    Some(if pinned {
+                        "failed_to_pin"
+                    } else {
+                        "failed_to_unpin"
+                    }),
+                ))
+            }
+            Event::PinSucceeded { pinned } => show_snackbar(crate::l10n::text(if pinned {
+                "message_pinned"
+            } else {
+                "message_unpinned"
+            })),
+            Event::BookmarkToggled { added } => show_snackbar(crate::l10n::text(if added {
+                "bookmark_added"
+            } else {
+                "bookmark_removed"
+            })),
             Event::EventDetailsReady { key, event } => {
                 let mut map = store.pinned_details.get();
                 map.insert(key, event);
@@ -948,11 +987,10 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::BookmarksFailed(msg) => {
                 store.bookmarks_loading.set(false);
-                show_snackbar(if msg.is_empty() {
-                    crate::l10n::text("failed_to_update_bookmark")
-                } else {
-                    msg
-                });
+                show_snackbar(crate::components::core::user_message(
+                    &msg,
+                    Some("failed_to_update_bookmark"),
+                ));
             }
             Event::SearchResults {
                 query,

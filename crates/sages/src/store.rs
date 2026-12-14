@@ -799,7 +799,26 @@ pub enum Event {
         ids: Vec<String>,
     },
     PinnedFailed(String),
-    PinFailed(String),
+    PinFailed {
+        message: String,
+        pinned: bool,
+    },
+    PinSucceeded {
+        pinned: bool,
+    },
+    FavouriteSet {
+        value: bool,
+    },
+    LowPrioritySet {
+        value: bool,
+    },
+    RoomTagFailed {
+        message: String,
+        favourite: bool,
+    },
+    BookmarkToggled {
+        added: bool,
+    },
     EventDetailsReady {
         key: String,
         event: Option<MessageEvent>,
@@ -4961,8 +4980,19 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        if let Err(e) = core.set_room_favourite(room_id, value).await {
-                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        match core.set_room_favourite(room_id.clone(), value).await {
+                            Ok(()) => {
+                                if value {
+                                    let _ = core.set_room_low_priority(room_id, false).await;
+                                }
+                                let _ = tx2.send(Event::FavouriteSet { value });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::RoomTagFailed {
+                                    message: format!("{e}"),
+                                    favourite: true,
+                                });
+                            }
                         }
                     });
                 }
@@ -4972,8 +5002,19 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        if let Err(e) = core.set_room_low_priority(room_id, value).await {
-                            let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
+                        match core.set_room_low_priority(room_id.clone(), value).await {
+                            Ok(()) => {
+                                if value {
+                                    let _ = core.set_room_favourite(room_id, false).await;
+                                }
+                                let _ = tx2.send(Event::LowPrioritySet { value });
+                            }
+                            Err(e) => {
+                                let _ = tx2.send(Event::RoomTagFailed {
+                                    message: format!("{e}"),
+                                    favourite: false,
+                                });
+                            }
                         }
                     });
                 }
@@ -5756,11 +5797,16 @@ async fn background(
                         } else {
                             next.retain(|id| id != &event_id);
                         }
-                        if next != current {
+                        let changed = next != current;
+                        if changed {
                             if let Err(e) = core.set_pinned_events(room_id.clone(), next).await {
-                                let _ = tx2.send(Event::PinFailed(format!("{e}")));
+                                let _ = tx2.send(Event::PinFailed {
+                                    message: format!("{e}"),
+                                    pinned: pin,
+                                });
                                 return;
                             }
+                            let _ = tx2.send(Event::PinSucceeded { pinned: pin });
                         }
                         let ids = core
                             .get_pinned_events(room_id.clone())
@@ -6285,6 +6331,9 @@ async fn background(
                                     let _ = tx2.send(Event::BookmarksFailed(format!("{e}")));
                                     return;
                                 }
+                                let _ = tx2.send(Event::BookmarkToggled {
+                                    added: existing.is_none(),
+                                });
                                 let _ = tx2.send(Event::BookmarksReady(content.bookmarks));
                             }
                             Err(e) => {
