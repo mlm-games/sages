@@ -403,7 +403,7 @@ impl Default for Settings {
             show_message_avatars: true,
             show_reaction_avatars: false,
             show_username_in_dms: false,
-            show_thread_reply_count: true,
+            show_thread_reply_count: false,
             show_read_receipt_avatars: true,
             show_sender_role: false,
             developer_mode: false,
