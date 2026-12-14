@@ -1374,6 +1374,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 back_store.viewer_event_id.set(None);
                 return true;
             }
+            #[cfg(feature = "calls")]
+            if back_store.call.peek().is_some() || back_store.call_connecting.peek().is_some() {
+                sages_call_repose::minimize_active_call();
+                return true;
+            }
             back_store.pop_route();
             true
         })),
@@ -1385,6 +1390,8 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 || back_check_store.location_picker_open.peek()
                 || back_check_store.expanded_message_id.peek().is_some()
                 || back_check_store.location_viewer.peek().is_some()
+                || back_check_store.call.peek().is_some()
+                || back_check_store.call_connecting.peek().is_some()
         })),
     );
     let splash_cleared = remember_state_with_key("android-splash-clear", || false);
