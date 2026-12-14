@@ -594,7 +594,7 @@ fn composer_suggestions(
                     store,
                     "@room",
                     avatar.as_deref(),
-                    Dp(36.0),
+                    Dp(40.0),
                     "@room",
                 )),
                 None,
@@ -690,10 +690,25 @@ fn composer_suggestions(
                         store,
                         &name,
                         member.avatar_url.as_deref(),
-                        Dp(36.0),
+                        Dp(40.0),
                         &member.user_id,
                     )),
-                    None,
+                    member.is_me.then(|| {
+                        Box(Modifier::new()
+                            .clip_rounded(Dp(999.0))
+                            .background(th.primary_container)
+                            .padding_values(repose_core::PaddingValues {
+                                left: Dp(8.0),
+                                right: Dp(8.0),
+                                top: Dp(4.0),
+                                bottom: Dp(4.0),
+                            }))
+                        .child(
+                            Text(l10n::text("you"))
+                                .size(th.typography.label_small)
+                                .color(th.on_primary_container),
+                        )
+                    }),
                     Some(Rc::new(move || insert(markdown.clone()))),
                     None,
                     Default::default(),
@@ -786,17 +801,29 @@ fn composer_suggestions(
     if rows.is_empty() {
         Box(Modifier::new())
     } else {
-        repose_ui::scroll::ScrollArea(
-            Modifier::new().fill_max_width().max_height(Dp(180.0)),
-            repose_ui::scroll::remember_scroll_state(format!(
-                "composer:suggestions:{room}:{marker}"
-            )),
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .background(th.surface_container_high),
-            )
-            .with_children(rows),
+        Surface(
+            SurfaceConfig {
+                color: th.surface_container_high,
+                shape_radius: Dp(20.0),
+                tonal_elevation: Dp(4.0),
+                shadow_elevation: Dp(2.0),
+                modifier: Modifier::new().fill_max_width(),
+                ..Default::default()
+            },
+            || {
+                repose_ui::scroll::ScrollArea(
+                    Modifier::new().fill_max_width().max_height(Dp(240.0)),
+                    repose_ui::scroll::remember_scroll_state(format!(
+                        "composer:suggestions:{room}:{marker}"
+                    )),
+                    Column(
+                        Modifier::new()
+                            .fill_max_width()
+                            .padding_values(crate::components::core::pad_v(theme::spacing::XS)),
+                    )
+                    .with_children(rows),
+                )
+            },
         )
     }
 }
