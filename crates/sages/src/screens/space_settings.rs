@@ -248,7 +248,6 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     items.push(
         Text(l10n::text("actions"))
             .size(theme().typography.title_small)
-            .font_weight(FontWeight::SEMI_BOLD)
             .color(theme().primary)
             .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
     );
@@ -317,58 +316,82 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         ));
     }
     let denied = || l10n::text("you_don_t_have_permission_to_change_this");
-    items.push(row(
-        "new_room_in_this_space",
-        Some(if add_rooms {
-            l10n::text("create_a_room_inside_this_space")
-        } else {
-            denied()
-        }),
-        Symbols::add_comment,
-        add_rooms && !busy,
-        {
-            let (open, name, topic) = (open.clone(), name.clone(), topic.clone());
-            move || {
-                name.set(String::new());
-                topic.set(String::new());
-                open(Action::NewRoom);
-            }
-        },
-    ));
-    items.push(row(
-        "add_rooms",
-        Some(if add_rooms {
-            l10n::text("add_existing_rooms_to_this_space")
-        } else {
-            denied()
-        }),
-        Symbols::add,
-        add_rooms && !busy,
-        {
-            let (open, selected) = (open.clone(), selected.clone());
-            move || {
-                selected.set(Vec::new());
-                open(Action::AddRooms);
-            }
-        },
-    ));
-    items.push(row(
-        "invite_users",
-        Some(if invite_users {
-            l10n::text("invite_users_to_this_space")
-        } else {
-            denied()
-        }),
-        Symbols::person_add,
-        invite_users && !busy,
-        {
-            let (open, user) = (open.clone(), user.clone());
-            move || {
-                user.set(String::new());
-                open(Action::Invite);
-            }
-        },
-    ));
+    let space_child_reason = perms
+        .and_then(|p| p.space_child.reason.clone())
+        .unwrap_or_else(denied);
+    let invite_reason = perms
+        .and_then(|p| p.invite.reason.clone())
+        .unwrap_or_else(denied);
+    items.push(
+        row(
+            "new_room_in_this_space",
+            Some(if add_rooms {
+                l10n::text("create_a_room_inside_this_space")
+            } else {
+                space_child_reason.clone()
+            }),
+            Symbols::add_comment,
+            true,
+            {
+                let (open, name, topic) = (open.clone(), name.clone(), topic.clone());
+                move || {
+                    if !(add_rooms && !busy) {
+                        return;
+                    }
+                    name.set(String::new());
+                    topic.set(String::new());
+                    open(Action::NewRoom);
+                }
+            },
+        )
+        .modifier(Modifier::new().alpha(if add_rooms { 1.0 } else { 0.5 })),
+    );
+    items.push(
+        row(
+            "add_rooms",
+            Some(if add_rooms {
+                l10n::text("add_existing_rooms_to_this_space")
+            } else {
+                space_child_reason.clone()
+            }),
+            Symbols::add,
+            true,
+            {
+                let (open, selected) = (open.clone(), selected.clone());
+                move || {
+                    if !(add_rooms && !busy) {
+                        return;
+                    }
+                    selected.set(Vec::new());
+                    open(Action::AddRooms);
+                }
+            },
+        )
+        .modifier(Modifier::new().alpha(if add_rooms { 1.0 } else { 0.5 })),
+    );
+    items.push(
+        row(
+            "invite_users",
+            Some(if invite_users {
+                l10n::text("invite_users_to_this_space")
+            } else {
+                invite_reason.clone()
+            }),
+            Symbols::person_add,
+            true,
+            {
+                let (open, user) = (open.clone(), user.clone());
+                move || {
+                    if !(invite_users && !busy) {
+                        return;
+                    }
+                    user.set(String::new());
+                    open(Action::Invite);
+                }
+            },
+        )
+        .modifier(Modifier::new().alpha(if invite_users { 1.0 } else { 0.5 })),
+    );
     items.push(list_item_divider());
     items.push(danger_row(
         "leave_space",
@@ -985,7 +1008,6 @@ fn allowed(action: &ActionAvailability) -> bool {
 fn section_title(title: String) -> View {
     Text(title)
         .size(theme().typography.title_small)
-        .font_weight(FontWeight::SEMI_BOLD)
         .color(theme().primary)
         .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
 }
