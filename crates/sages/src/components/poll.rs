@@ -531,7 +531,7 @@ fn poll_option(
         },
         repose_core::AnimationSpec::tween(
             std::time::Duration::from_millis(300),
-            Easing::Custom(CubicBezier::new(0.4, 0.0, 0.2, 1.0)),
+            Easing::Custom(repose_core::animation::CubicBezier::new(0.4, 0.0, 0.2, 1.0)),
         ),
     );
     let mut layers: Vec<View> = Vec::new();

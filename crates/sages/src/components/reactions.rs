@@ -145,23 +145,25 @@ fn reaction_chip(
     }
 
     let ids = Rc::new((room_id.clone(), event_id.clone()));
-    let react = move |store: &Store, key: &str| {
+    let react: Rc<dyn Fn(&Store, &str)> = Rc::new(move |store: &Store, key: &str| {
         let _ = store.commands.send(Command::React {
             room_id: ids.0.clone(),
             event_id: ids.1.clone(),
             key: key.to_string(),
         });
-    };
+    });
     let long_store = store.clone();
     let long_key = key.clone();
+    let long_react = react.clone();
     let secondary_store = store.clone();
     let secondary_key = key.clone();
+    let secondary_react = react.clone();
     let modifier = secondary_click(
         ripple_clickable(content_color)
             .margin_horizontal(Dp(-1.0))
-            .on_long_click(move || react(&long_store, &long_key))
+            .on_long_click(move || long_react(&long_store, &long_key))
             .on_click(move || react(&store, &key)),
-        Rc::new(move || react(&secondary_store, &secondary_key)),
+        Rc::new(move || secondary_react(&secondary_store, &secondary_key)),
     );
     Surface(
         SurfaceConfig {
