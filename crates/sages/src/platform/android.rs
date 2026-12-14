@@ -279,20 +279,46 @@ pub fn device_model() -> String {
     .unwrap_or_else(|_| "Android".to_string())
 }
 
+const BUBBLE_ACTIVITY_CLASS: &str = "rust.rlobkit.BubbleActivity";
+
 pub fn notify_room(title: &str, body: &str, room_id: &str, vibrate: bool, number: u32) {
     let deep_link = format!("https://matrix.to/#/{room_id}");
-    rlobkit_app_events::notifications::post_room(
+    rlobkit_app_events::notifications::post_room_conversation(
+        title,
         title,
         body,
         room_id,
         &deep_link,
+        BUBBLE_ACTIVITY_CLASS,
         vibrate,
         number as i32,
     );
 }
 
 pub fn cancel_room_notifications(room_id: &str) {
-    rlobkit_app_events::notifications::cancel_room(room_id);
+    rlobkit_app_events::notifications::cancel_room_keep_bubbled(room_id);
+}
+
+pub fn can_bubble() -> bool {
+    rlobkit_app_events::notifications::can_bubble()
+}
+
+pub fn open_room_in_bubble(title: &str, room_id: &str) -> bool {
+    if !can_bubble() {
+        return false;
+    }
+    let deep_link = format!("https://matrix.to/#/{room_id}");
+    rlobkit_app_events::notifications::post_room_conversation(
+        title,
+        title,
+        "",
+        room_id,
+        &deep_link,
+        BUBBLE_ACTIVITY_CLASS,
+        false,
+        0,
+    );
+    true
 }
 
 pub fn notifications_granted() -> bool {

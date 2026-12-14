@@ -110,6 +110,11 @@ name = "android.permission.ACCESS_COARSE_LOCATION"
 name = "android.permission.FOREGROUND_SERVICE_LOCATION"
 
 [[package.metadata.android.application.activity]]
+name = "rust.rlobkit.BubbleActivity"
+exported = false
+launch_mode = "standard"
+
+[[package.metadata.android.application.activity]]
 name = "org.mlm.sages.CallCaptureActivity"
 exported = false
 theme = "@android:style/Theme.Translucent.NoTitleBar"

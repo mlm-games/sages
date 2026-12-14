@@ -978,6 +978,25 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         ));
         items.push(group(permissions));
     }
+    if crate::platform::can_bubble() {
+        items.push(room_section("shortcuts"));
+        let bubble_room = room_id.clone();
+        let bubble_title = if profile.name.is_empty() {
+            room_id.clone()
+        } else {
+            profile.name.clone()
+        };
+        items.push(group(vec![nav_row(
+            "open_in_bubble",
+            None,
+            Symbols::chat_bubble,
+            move || {
+                if !crate::platform::open_room_in_bubble(&bubble_title, &bubble_room) {
+                    show_snackbar(l10n::text("bubble_unavailable"));
+                }
+            },
+        )]));
+    }
     items.push(room_section("advanced"));
     let show_advanced =
         remember_with_key(format!("room-info:advanced:{room_id}"), || signal(false));

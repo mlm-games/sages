@@ -281,6 +281,16 @@ pub fn request_app_unlock(_title: &str, _subtitle: &str) -> bool {
 pub fn open_bubble_settings() {}
 
 #[cfg(not(target_os = "android"))]
+pub fn can_bubble() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
+pub fn open_room_in_bubble(_title: &str, _room_id: &str) -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn set_screen_security_enabled(_enabled: bool) {}
 
 #[cfg(not(target_os = "android"))]
