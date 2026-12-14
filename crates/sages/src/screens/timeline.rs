@@ -200,8 +200,7 @@ mod tests {
 fn sender_label(m: &MessageEvent) -> String {
     m.sender_display_name
         .clone()
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| crate::components::format::format_display_name(&m.sender))
+        .unwrap_or_else(|| m.sender.clone())
 }
 
 fn system_row(store: &Store, m: &MessageEvent) -> View {
@@ -2072,6 +2071,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let pin_index = remember_with_key(format!("timeline:pin-index:{room_id}"), || {
         signal(None::<usize>)
     });
+    if pins.is_empty() {
+        pin_index.set(None);
+    } else if pin_index.get().is_none() {
+        pin_index.set(Some(pins.len() - 1));
+    }
     let active_pin = pin_index
         .get()
         .unwrap_or_else(|| pins.len().saturating_sub(1))
@@ -2122,10 +2126,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         pinned_banner = Some(
             Row(Modifier::new()
                 .fill_max_width()
-                .background(th.surface_container_low)
                 .padding_values(crate::components::core::pad_h(Dp(16.0)))
                 .gap(Dp(8.0))
-                .align_items(AlignItems::CENTER))
+                .align_items(AlignItems::CENTER)
+                .on_click(move || jump.focus_room_event(&room, Some(id.clone()))))
             .child((
                 indicators,
                 Icon(Symbols::push_pin_filled)
@@ -2134,8 +2138,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 Column(
                     Modifier::new()
                         .weight(1.0)
-                        .padding_values(crate::components::core::pad_v(Dp(8.0)))
-                        .on_click(move || jump.focus_room_event(&room, Some(id.clone()))),
+                        .padding_values(crate::components::core::pad_v(Dp(8.0))),
                 )
                 .child((
                     (pins.len() > 1)
