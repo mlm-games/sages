@@ -1192,6 +1192,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.public_rooms_loading.set(false);
                 show_snackbar(message);
             }
+            Event::ForwardRoomStatus(status) => {
+                let mut statuses = store.forward_room_statuses.get();
+                statuses.insert(status.room_id.clone(), status);
+                store.forward_room_statuses.set(statuses);
+            }
             Event::ForwardBatchProgress {
                 completed_rooms,
                 total_rooms,

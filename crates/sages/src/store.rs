@@ -956,6 +956,7 @@ pub enum Event {
         current_message: usize,
         total_messages: usize,
     },
+    ForwardRoomStatus(ForwardRoomStatus),
     JoinRoomResult {
         room_id: String,
         ok: bool,
@@ -1497,7 +1498,24 @@ pub struct ForwardRoomResult {
     pub attempted: usize,
 }
 
+#[derive(Clone, Clone, Copy, PartialEq, Eq)]
+pub enum ForwardStage {
+    Sending,
+    Success,
+    PartialSuccess,
+    Failed,
+}
+
 #[derive(Clone)]
+pub struct ForwardRoomStatus {
+    pub room_id: String,
+    pub stage: ForwardStage,
+    pub current_message: usize,
+    pub total_messages: usize,
+    pub successful_messages: usize,
+    pub error_message: Option<String>,
+}
+
 pub struct ForwardBatchProgress {
     pub completed_rooms: usize,
     pub total_rooms: usize,
@@ -1507,6 +1525,7 @@ pub struct ForwardBatchProgress {
 
 pub struct Store {
     pub forward_batch_progress: Signal<Option<ForwardBatchProgress>>,
+    pub forward_room_statuses: Signal<std::collections::HashMap<String, ForwardRoomStatus>>,
     pub forward_submitting: Signal<bool>,
     pub verification: Signal<Option<Verification>>,
     pub call: Signal<Option<CallSession>>,
@@ -1760,6 +1779,7 @@ impl Store {
             serde_json::from_str(&settings.search_history_json).unwrap_or_default();
         Rc::new(Self {
             forward_batch_progress: signal(None),
+            forward_room_statuses: signal(std::collections::HashMap::new()),
             forward_submitting: signal(false),
             verification: signal(None),
             call: signal(None),
@@ -7352,6 +7372,27 @@ async fn background(
                                 total_messages,
                             });
                             let mut successful = 0usize;
+                            let mut first_error: Option<String> = None;
+                            let room_status =
+                                |stage: ForwardStage,
+                                 current: usize,
+                                 successful: usize,
+                                 first_error: &Option<String>| {
+                                    ForwardRoomStatus {
+                                        room_id: target.clone(),
+                                        stage,
+                                        current_message: current,
+                                        total_messages,
+                                        successful_messages: successful,
+                                        error_message: first_error.clone(),
+                                    }
+                                };
+                            let _ = tx2.send(Event::ForwardRoomStatus(room_status(
+                                ForwardStage::Sending,
+                                0,
+                                0,
+                                &first_error,
+                            )));
                             if let Some(comment) = &comment {
                                 let (body, formatted) =
                                     match crate::components::markdown::parse_composer_markdown(
@@ -7362,7 +7403,16 @@ async fn background(
                                         }
                                         None => (comment.clone(), None),
                                     };
-                                let _ = core.send_message(target.clone(), body, formatted).await;
+                                if core
+                                    .send_message(target.clone(), body, formatted)
+                                    .await
+                                    .is_err()
+                                    && first_error.is_none()
+                                {
+                                    first_error = Some(crate::l10n::text(
+                                        "some_messages_could_not_be_forwarded",
+                                    ));
+                                }
                             }
                             for (index, event_id) in event_ids.iter().enumerate() {
                                 let _ = tx2.send(Event::ForwardBatchProgress {
@@ -7383,12 +7433,22 @@ async fn background(
                                         successful += 1;
                                     }
                                     Ok(_) => {
+                                        if first_error.is_none() {
+                                            first_error = Some(crate::l10n::text(
+                                                "some_messages_could_not_be_forwarded",
+                                            ));
+                                        }
                                         let _ =
                                             tx2.send(Event::RoomActionFailed(crate::l10n::text(
                                                 "could_not_forward_the_message_try_again",
                                             )));
                                     }
                                     Err(e) => {
+                                        if first_error.is_none() {
+                                            first_error = Some(crate::l10n::text(
+                                                "some_messages_could_not_be_forwarded",
+                                            ));
+                                        }
                                         let _ = tx2.send(Event::RoomActionFailed(
                                             crate::components::core::user_message(
                                                 &e.to_string(),
@@ -7398,6 +7458,12 @@ async fn background(
                                     }
                                 }
                             }
+                            let _ = tx2.send(Event::ForwardRoomStatus(room_status(
+                                ForwardStage::Sending,
+                                event_ids.len(),
+                                successful,
+                                &first_error,
+                            )));
                             for attachment in &attachments {
                                 let request = sages_core::SendAttachmentRequest {
                                     room_id: target.clone(),
@@ -7412,8 +7478,31 @@ async fn background(
                                     is_voice: None,
                                     txn_id: None,
                                 };
-                                let _ = core.send_attachment_from_path(request, None).await;
+                                match core.send_attachment_from_path(request, None).await {
+                                    Ok(()) => successful += 1,
+                                    Err(_) => {
+                                        if first_error.is_none() {
+                                            first_error = Some(crate::l10n::text(
+                                                "some_messages_could_not_be_forwarded",
+                                            ));
+                                        }
+                                    }
+                                }
                             }
+                            let final_stage = if total_messages > 0 && successful == total_messages
+                            {
+                                ForwardStage::Success
+                            } else if successful > 0 && successful < total_messages {
+                                ForwardStage::PartialSuccess
+                            } else {
+                                ForwardStage::Failed
+                            };
+                            let _ = tx2.send(Event::ForwardRoomStatus(room_status(
+                                final_stage,
+                                total_messages,
+                                successful,
+                                &first_error,
+                            )));
                             results.push(ForwardRoomResult {
                                 room_id: target.clone(),
                                 successful,

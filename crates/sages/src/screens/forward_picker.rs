@@ -495,10 +495,66 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
             let rid = room.room_id.clone();
             let is_selected = selected.contains(&rid);
             let name = room.name.clone();
-            let supporting = if room.is_dm {
-                l10n::text("direct_message")
-            } else {
-                l10n::text("room")
+            let room_status = store.forward_room_statuses.get().get(&rid).cloned();
+            let supporting = match &room_status {
+                Some(status) => match status.stage {
+                    crate::store::ForwardStage::Sending => l10n::text_with(
+                        "sending_n_of_m",
+                        &[
+                            &status.current_message.to_string(),
+                            &status.total_messages.to_string(),
+                        ],
+                    ),
+                    crate::store::ForwardStage::Success => l10n::text("sent"),
+                    crate::store::ForwardStage::PartialSuccess => l10n::text_with(
+                        "sent_n_of_m",
+                        &[
+                            &status.successful_messages.to_string(),
+                            &status.total_messages.to_string(),
+                        ],
+                    ),
+                    crate::store::ForwardStage::Failed => status
+                        .error_message
+                        .clone()
+                        .unwrap_or_else(|| l10n::text("failed")),
+                },
+                None => {
+                    if room.is_dm {
+                        l10n::text("direct_message")
+                    } else {
+                        l10n::text("room")
+                    }
+                }
+            };
+            let supporting_color = match room_status.as_ref().map(|status| status.stage) {
+                Some(crate::store::ForwardStage::Failed) => th.error,
+                Some(crate::store::ForwardStage::Success) => th.primary,
+                Some(crate::store::ForwardStage::PartialSuccess) => th.tertiary,
+                _ => th.on_surface_variant,
+            };
+            let trailing_icon: View = match room_status.as_ref().map(|status| status.stage) {
+                Some(crate::store::ForwardStage::Sending) => CircularWavyProgressIndicator(
+                    None,
+                    CircularWavyProgressIndicatorConfig {
+                        modifier: Modifier::new().size(Dp(22.0), Dp(22.0)),
+                        ..Default::default()
+                    },
+                ),
+                Some(crate::store::ForwardStage::Success) => Icon(Symbols::check_circle)
+                    .size(Sp(24.0))
+                    .color(th.primary)
+                    .semantics(Semantics::new(Role::Image).with_label(l10n::text("sent"))),
+                Some(crate::store::ForwardStage::PartialSuccess) => Icon(Symbols::warning)
+                    .size(Sp(24.0))
+                    .color(th.tertiary)
+                    .semantics(
+                        Semantics::new(Role::Image).with_label(l10n::text("partial_success")),
+                    ),
+                Some(crate::store::ForwardStage::Failed) => Icon(Symbols::error)
+                    .size(Sp(24.0))
+                    .color(th.error)
+                    .semantics(Semantics::new(Role::Image).with_label(l10n::text("failed"))),
+                _ => Box(Modifier::new()),
             };
             let row_submitting = submitting.clone();
             let toggle: Rc<dyn Fn()> = Rc::new({
@@ -566,8 +622,9 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
                                 .overflow_ellipsize(),
                             Text(supporting.clone())
                                 .size(th.typography.body_small)
-                                .color(th.on_surface_variant),
+                                .color(supporting_color),
                         )),
+                        trailing_icon,
                     ))
                 },
             ));
@@ -655,6 +712,9 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
             });
             submit_store.forward_submitting.set(true);
             submit_store.forward_batch_progress.set(None);
+            submit_store
+                .forward_room_statuses
+                .set(std::collections::HashMap::new());
         }
     });
     let send_button = FilledIconButton(
