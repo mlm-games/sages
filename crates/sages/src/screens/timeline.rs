@@ -1416,7 +1416,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     .child(
                         Text(l10n::text("beginning_of_conversation"))
                             .size(theme().typography.label_large)
-                            .color(theme().on_surface_variant),
+                            .color(theme().on_surface_variant.with_alpha_f32(0.38)),
                     ),
                 ),
             );
