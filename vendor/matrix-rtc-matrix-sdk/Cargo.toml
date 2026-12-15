@@ -1,0 +1,23 @@
+[package]
+name = "matrix-rtc-matrix-sdk"
+version = "0.5.0"
+edition = "2024"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "The matrix-rust-sdk implementation of the MatrixRTC core's MatrixBackend, adapted to Sages' 0.20 fork."
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+matrix-rtc-core = { git = "https://github.com/element-hq/matrix-rust-rtc", tag = "v0.5.0" }
+serde = "1"
+serde_json = "1"
+async-trait = "0.1"
+log = "0.4"
+tokio = { version = "1", default-features = false, features = ["rt", "sync", "time", "macros"] }
+
+matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c", default-features = false, features = ["e2e-encryption", "sqlite", "bundled-sqlite", "automatic-room-key-forwarding", "experimental-widgets", "rustls-aws-lc-rs", "experimental-send-custom-to-device", "unstable-msc4354"] }
+matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c", features = ["e2e-encryption"] }
+
+[workspace]
