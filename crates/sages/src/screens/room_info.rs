@@ -1093,7 +1093,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         items.push(group(permissions));
     }
     let shortcut_supported = crate::platform::home_screen_shortcut_supported();
-    let bubble_supported = crate::platform::can_bubble();
+    let bubble_supported = cfg!(target_os = "android");
     if shortcut_supported || bubble_supported {
         items.push(room_section("shortcuts"));
         let shortcut_title = if profile.name.is_empty() {
