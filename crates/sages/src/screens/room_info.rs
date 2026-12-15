@@ -978,7 +978,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         ));
         items.push(group(permissions));
     }
-    if crate::platform::can_bubble() {
+    if cfg!(target_os = "android") {
         items.push(room_section("shortcuts"));
         let bubble_room = room_id.clone();
         let bubble_title = if profile.name.is_empty() {
