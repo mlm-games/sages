@@ -10,31 +10,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/checkout@v4
-        with:
-          repository: mlm-games/repame
-          ref: master
-          path: ../repame
-      - uses: actions/checkout@v4
-        with:
-          repository: mlm-games/renamite
-          ref: main
-          path: ../renamite
-      - uses: actions/checkout@v4
-        with:
-          repository: mlm-games/repose
-          ref: main
-          path: ../repose
-      - uses: actions/checkout@v4
-        with:
-          repository: mlm-games/sages-call
-          ref: master
-          path: ../sages-call
-      - uses: actions/checkout@v4
-        with:
-          repository: mlm-games/rlobkit
-          ref: master
-          path: ../rlobkit
+      - run: git clone -q --depth 1 --branch master https://github.com/mlm-games/repame ../repame
+      - run: git clone -q --depth 1 --branch main https://github.com/mlm-games/renamite ../renamite
+      - run: git clone -q --depth 1 --branch main https://github.com/mlm-games/repose ../repose
+      - run: git clone -q --depth 1 --branch master https://github.com/mlm-games/sages-call ../sages-call
+      - run: git clone -q --depth 1 --branch master https://github.com/mlm-games/rlobkit ../rlobkit
       - run: rustup toolchain install --profile minimal --component rustfmt "1.98.0"
       - run: cargo fmt -- --check
 
