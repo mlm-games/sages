@@ -4634,6 +4634,7 @@ async fn background(
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
                     spawn_detached(async move {
+                        let incoming_flow = incoming.clone().unwrap_or_default();
                         let result = core
                             .verify_peer(user.clone(), device.clone(), incoming, |flow, phase| {
                                 if guard.is_current() {
@@ -4658,7 +4659,7 @@ async fn background(
                             let _ = tx.send(Event::Verification(Verification {
                                 user: user.clone(),
                                 device: device.clone(),
-                                flow: incoming.clone().unwrap_or_default(),
+                                flow: incoming_flow,
                                 phase: Some(sages_core::VerifEvent::Error { message }),
                             }));
                         }

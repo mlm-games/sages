@@ -6,9 +6,10 @@ use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
     AlertDialog, AlertDialogConfig, Button, ButtonColors, ButtonConfig, CircularProgressIndicator,
-    CircularProgressIndicatorConfig, DialogProperties, DialogState, HorizontalDivider, ListItem,
-    ListItemColors, ListItemConfig, ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig,
-    SheetAnchor, SheetState, Surface, SurfaceConfig, TextButton,
+    CircularProgressIndicatorConfig, CircularWavyProgressIndicator,
+    CircularWavyProgressIndicatorConfig, DialogProperties, DialogState, HorizontalDivider,
+    ListItem, ListItemColors, ListItemConfig, ModalBottomSheet, OutlinedTextField,
+    OutlinedTextFieldConfig, SheetAnchor, SheetState, Surface, SurfaceConfig, TextButton,
 };
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::scroll::HorizontalScrollArea;
