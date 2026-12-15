@@ -613,9 +613,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::ServerScheduled(infos) => {
                 if let Some(account) = store.active_account.get() {
-                    store.scheduled_server.set(
-                        crate::components::scheduled::server_entries(&account, &infos),
-                    );
+                    store
+                        .scheduled_server
+                        .set(crate::components::scheduled::server_entries(
+                            &account, &infos,
+                        ));
                 }
             }
             Event::LocalNetworkGate { homeserver } => {
