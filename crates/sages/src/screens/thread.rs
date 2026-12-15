@@ -101,8 +101,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                         "",
                     );
                     crate::components::core::ripple_clickable(th.on_surface).on_click(move || {
-                        sender_store
-                            .select_room_member(sender_target.clone());
+                        sender_store.select_room_member(sender_target.clone());
                     })
                 }))
             .child((image, {

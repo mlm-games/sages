@@ -2328,10 +2328,7 @@ impl Store {
         }
     }
 
-    pub fn select_room_member(
-        &self,
-        target: crate::components::message_sheets::RoomMemberTarget,
-    ) {
+    pub fn select_room_member(&self, target: crate::components::message_sheets::RoomMemberTarget) {
         if target.user_id.trim().is_empty()
             || self.active_user_id().as_deref() == Some(target.user_id.as_str())
         {

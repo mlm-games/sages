@@ -103,9 +103,7 @@ pub fn room_member_sheet(store: Rc<Store>) -> View {
     } else if state.current_anchor() == SheetAnchor::Expanded {
         details_ready.set(true);
     }
-    sync_sheet_request(&state, member.is_some(), || {
-        store.clear_room_member()
-    });
+    sync_sheet_request(&state, member.is_some(), || store.clear_room_member());
     let ready = details_ready.get();
     let content = member.map_or_else(
         || Box(Modifier::new()),
@@ -471,17 +469,23 @@ pub(crate) fn room_member_body(
     let permissions_loading = permissions.pending();
     let loaded_permissions = permissions_result.as_ref().and_then(|r| r.as_ref().ok());
     let hidden = sages_core::ActionAvailability::hidden();
-    let checking_dm = sages_core::ActionAvailability::disabled(
-        l10n::text("checking_whether_you_can_start_a_conversation"),
-    );
+    let checking_dm = sages_core::ActionAvailability::disabled(l10n::text(
+        "checking_whether_you_can_start_a_conversation",
+    ));
     let dm_availability = match loaded_permissions {
         Some(state) => &state.direct_message,
         None if permissions_loading => &checking_dm,
         None => &hidden,
     };
-    let kick_availability = loaded_permissions.map(|state| &state.kick).unwrap_or(&hidden);
-    let ban_availability = loaded_permissions.map(|state| &state.ban).unwrap_or(&hidden);
-    let unban_availability = loaded_permissions.map(|state| &state.unban).unwrap_or(&hidden);
+    let kick_availability = loaded_permissions
+        .map(|state| &state.kick)
+        .unwrap_or(&hidden);
+    let ban_availability = loaded_permissions
+        .map(|state| &state.ban)
+        .unwrap_or(&hidden);
+    let unban_availability = loaded_permissions
+        .map(|state| &state.unban)
+        .unwrap_or(&hidden);
     let is_banned = loaded_permissions
         .is_some_and(|state| state.membership.eq_ignore_ascii_case("ban"))
         || member.is_banned();
@@ -631,7 +635,8 @@ pub(crate) fn room_member_body(
                 }
             } else {
                 if kick_availability.presentation != ActionPresentation::Hidden {
-                    let kick_enabled = kick_availability.presentation == ActionPresentation::Enabled;
+                    let kick_enabled =
+                        kick_availability.presentation == ActionPresentation::Enabled;
                     let kick_action = action.clone();
                     let kick_reason = reason.clone();
                     let kick_dialog = moderation_dialog.clone();
