@@ -3861,7 +3861,7 @@ fn is_transient_network_error(e: &str) -> bool {
     .any(|needle| e.contains(needle))
 }
 
-fn spawn_server_scheduled(core: sages_core::CoreClient, tx: &EventSender) {
+fn spawn_server_scheduled(core: std::sync::Arc<sages_core::CoreClient>, tx: &EventSender) {
     let tx = tx.clone();
     spawn_detached(async move {
         if let Ok(infos) = core.list_delayed_events().await {
