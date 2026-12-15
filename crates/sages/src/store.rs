@@ -2328,6 +2328,22 @@ impl Store {
         }
     }
 
+    pub fn select_room_member(
+        &self,
+        target: crate::components::message_sheets::RoomMemberTarget,
+    ) {
+        if target.user_id.trim().is_empty()
+            || self.active_user_id().as_deref() == Some(target.user_id.as_str())
+        {
+            return;
+        }
+        self.room_member_target.set(Some(target));
+    }
+
+    pub fn clear_room_member(&self) {
+        self.clear_room_member();
+    }
+
     pub fn active_user_id(&self) -> Option<String> {
         let active = self.active_account.get();
         self.accounts
@@ -3265,7 +3281,7 @@ impl Store {
         self.message_actions.set(None);
         self.room_search_open.set(false);
         self.message_info.set(None);
-        self.room_member_target.set(None);
+        self.clear_room_member();
         self.poll_editor.set(None);
         self.revealed_media.set(Default::default());
         self.read_receipts.set(None);

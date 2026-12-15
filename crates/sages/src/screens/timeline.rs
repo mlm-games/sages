@@ -498,13 +498,14 @@ pub(super) fn message_row(
         on_open_thread,
         on_sender_click: (!is_mine && !selecting).then(|| {
             let store = store.clone();
-            let target = RoomMemberTarget {
-                room_id: room_id.clone(),
-                user_id: m.sender.clone(),
-                name: m.sender_display_name.clone(),
-                avatar_url: m.sender_avatar_url.clone(),
-            };
-            Rc::new(move || store.room_member_target.set(Some(target.clone()))) as Rc<dyn Fn()>
+            let target = RoomMemberTarget::new(
+                room_id.clone(),
+                m.sender.clone(),
+                m.sender_display_name.clone(),
+                m.sender_avatar_url.clone(),
+                "",
+            );
+            Rc::new(move || store.select_room_member(target.clone())) as Rc<dyn Fn()>
         }),
     };
 

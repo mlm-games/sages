@@ -1320,16 +1320,19 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 format!("room-info:member-sheet-ready:{}", member.user_id),
                 || std::cell::Cell::new(false),
             );
-            if member_sheet_state.current_anchor() == SheetAnchor::Expanded {
+            if !is_member {
+                details_ready.set(false);
+            } else if member_sheet_state.current_anchor() == SheetAnchor::Expanded {
                 details_ready.set(true);
             }
             let ready = details_ready.get();
-            let target = crate::components::message_sheets::RoomMemberTarget {
-                room_id: room_id.clone(),
-                user_id: member.user_id.clone(),
-                name: member.display_name.clone(),
-                avatar_url: member.avatar_url.clone(),
-            };
+            let target = crate::components::message_sheets::RoomMemberTarget::new(
+                room_id.clone(),
+                member.user_id.clone(),
+                member.display_name.clone(),
+                member.avatar_url.clone(),
+                member.membership.clone(),
+            );
             (
                 "people",
                 crate::components::message_sheets::room_member_body(store.clone(), target, ready),
@@ -3713,7 +3716,12 @@ fn member_entry<F: Fn(Panel, String) + Clone + 'static>(
     .collect::<Vec<_>>()
     .join(" ");
     let click_member = member.clone();
-    let click = Rc::new(move || select(Panel::Member(click_member.clone()), String::new()));
+    let is_me = member.is_me;
+    let click = Rc::new(move || {
+        if !is_me {
+            select(Panel::Member(click_member.clone()), String::new());
+        }
+    });
     let level = snapshot
         .power_levels
         .users

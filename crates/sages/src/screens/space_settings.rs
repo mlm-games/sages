@@ -719,15 +719,17 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 let id = id.clone();
                 let member_name = title.clone();
                 let member_avatar = member.avatar_url.clone();
+                let member_membership = member.membership.clone();
                 Rc::new(move || {
-                    store.room_member_target.set(Some(
-                        crate::components::message_sheets::RoomMemberTarget {
-                            room_id: room.clone(),
-                            user_id: id.clone(),
-                            name: Some(member_name.clone()),
-                            avatar_url: member_avatar.clone(),
-                        },
-                    ));
+                    store.select_room_member(
+                        crate::components::message_sheets::RoomMemberTarget::new(
+                            room.clone(),
+                            id.clone(),
+                            Some(member_name.clone()),
+                            member_avatar.clone(),
+                            member_membership.clone(),
+                        ),
+                    );
                 }) as Rc<dyn Fn()>
             });
             rows.push(ListItem(

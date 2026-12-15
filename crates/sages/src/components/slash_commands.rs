@@ -710,12 +710,13 @@ pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>)
                     }
                 }
                 SlashAction::ShowUser(user_id) => {
-                    store.room_member_target.set(Some(RoomMemberTarget {
-                        room_id: room.to_string(),
+                    store.select_room_member(RoomMemberTarget::new(
+                        room.to_string(),
                         user_id,
-                        name: None,
-                        avatar_url: None,
-                    }));
+                        None,
+                        None,
+                        "",
+                    ));
                 }
                 SlashAction::DevTools => {
                     store.push_route(Route::DeveloperTools);

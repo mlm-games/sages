@@ -93,16 +93,16 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                     Modifier::new()
                 } else {
                     let sender_store = store.clone();
-                    let sender_target = crate::components::message_sheets::RoomMemberTarget {
-                        room_id: event.room_id.clone(),
-                        user_id: event.sender.clone(),
-                        name: event.sender_display_name.clone(),
-                        avatar_url: event.sender_avatar_url.clone(),
-                    };
+                    let sender_target = crate::components::message_sheets::RoomMemberTarget::new(
+                        event.room_id.clone(),
+                        event.sender.clone(),
+                        event.sender_display_name.clone(),
+                        event.sender_avatar_url.clone(),
+                        "",
+                    );
                     crate::components::core::ripple_clickable(th.on_surface).on_click(move || {
                         sender_store
-                            .room_member_target
-                            .set(Some(sender_target.clone()));
+                            .select_room_member(sender_target.clone());
                     })
                 }))
             .child((image, {

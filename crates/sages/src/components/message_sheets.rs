@@ -32,6 +32,29 @@ pub struct RoomMemberTarget {
     pub user_id: String,
     pub name: Option<String>,
     pub avatar_url: Option<String>,
+    pub membership: String,
+}
+
+impl RoomMemberTarget {
+    pub fn new(
+        room_id: impl Into<String>,
+        user_id: impl Into<String>,
+        name: Option<String>,
+        avatar_url: Option<String>,
+        membership: impl Into<String>,
+    ) -> Self {
+        Self {
+            room_id: room_id.into(),
+            user_id: user_id.into(),
+            name,
+            avatar_url,
+            membership: membership.into(),
+        }
+    }
+
+    pub fn is_banned(&self) -> bool {
+        self.membership.eq_ignore_ascii_case("ban")
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -81,7 +104,7 @@ pub fn room_member_sheet(store: Rc<Store>) -> View {
         details_ready.set(true);
     }
     sync_sheet_request(&state, member.is_some(), || {
-        store.room_member_target.set(None)
+        store.clear_room_member()
     });
     let ready = details_ready.get();
     let content = member.map_or_else(
@@ -154,9 +177,8 @@ pub(crate) fn room_member_body(
         format!("{key}:devices"),
         crate::request::Request::<Vec<sages_core::DeviceSummary>>::new,
     );
-    let devices_started = remember_with_key(format!("{key}:devices-started"), || Cell::new(false));
     let show_devices = remember_with_key(format!("{key}:devices-open"), || signal(false));
-    if show_devices.get() && !devices_started.replace(true) {
+    if show_devices.get() && !devices.pending() && devices.value().map_or(true, |v| v.is_err()) {
         let user = member.user_id.clone();
         devices.start(&store, move |client| async move {
             client.user_devices(user).await
@@ -165,7 +187,7 @@ pub(crate) fn room_member_body(
     if let Some(result) = pending_dm.take() {
         match result {
             Ok(room) => {
-                store.room_member_target.set(None);
+                store.clear_room_member();
                 store.open_room(&room, None);
             }
             Err(message) => error.set(Some(crate::components::core::user_message(
@@ -181,7 +203,7 @@ pub(crate) fn room_member_body(
                 if let Some(kind) = kind {
                     crate::app::show_snackbar(l10n::text(kind.success_key()));
                 }
-                store.room_member_target.set(None);
+                store.clear_room_member();
             }
             Err(message) => {
                 let shown = crate::components::core::user_message(
@@ -359,7 +381,7 @@ pub(crate) fn room_member_body(
                     return;
                 }
                 let (room, user) = (room.clone(), user.clone());
-                let text = reason.get().trim().to_owned();
+                let text = reason.get();
                 let text = (!text.is_empty()).then_some(text);
                 error.set(None);
                 pending_kind.set(Some(selected));
@@ -409,7 +431,6 @@ pub(crate) fn room_member_body(
                     submit();
                     confirm_dialog.dismiss();
                     confirm_action.set(None);
-                    confirm_store.room_member_target.set(None);
                 },
                 ButtonConfig {
                     enabled: !busy,
@@ -446,16 +467,38 @@ pub(crate) fn room_member_body(
     } else {
         Box(Modifier::new())
     };
-    if let Some(Ok(permissions)) = permissions.value() {
-        if permissions.direct_message.presentation != ActionPresentation::Hidden {
+    let permissions_result = permissions.value();
+    let permissions_loading = permissions.pending();
+    let loaded_permissions = permissions_result.as_ref().and_then(|r| r.as_ref().ok());
+    let hidden = sages_core::ActionAvailability::hidden();
+    let checking_dm = sages_core::ActionAvailability::disabled(
+        l10n::text("checking_whether_you_can_start_a_conversation"),
+    );
+    let dm_availability = match loaded_permissions {
+        Some(state) => &state.direct_message,
+        None if permissions_loading => &checking_dm,
+        None => &hidden,
+    };
+    let kick_availability = loaded_permissions.map(|state| &state.kick).unwrap_or(&hidden);
+    let ban_availability = loaded_permissions.map(|state| &state.ban).unwrap_or(&hidden);
+    let unban_availability = loaded_permissions.map(|state| &state.unban).unwrap_or(&hidden);
+    let is_banned = loaded_permissions
+        .is_some_and(|state| state.membership.eq_ignore_ascii_case("ban"))
+        || member.is_banned();
+    let can_moderate = loaded_permissions.is_some()
+        && (kick_availability.presentation != ActionPresentation::Hidden
+            || ban_availability.presentation != ActionPresentation::Hidden
+            || (is_banned && unban_availability.presentation != ActionPresentation::Hidden));
+    {
+        if dm_availability.presentation != ActionPresentation::Hidden {
             let (room, user) = (member.room_id.clone(), member.user_id.clone());
             let dm_store = store.clone();
-            let dm_enabled = permissions.direct_message.presentation == ActionPresentation::Enabled;
+            let dm_enabled = dm_availability.presentation == ActionPresentation::Enabled;
             rows.push(action_item(
                 Symbols::chat,
                 l10n::text("send_direct_message"),
                 (!dm_enabled)
-                    .then(|| permissions.direct_message.reason.clone())
+                    .then(|| dm_availability.reason.clone())
                     .flatten(),
                 th.on_surface,
                 dm_enabled,
@@ -542,15 +585,10 @@ pub(crate) fn room_member_body(
                     ignore_pending.start(&ignore_store, move |client| async move {
                         client.ignore_user(user).await
                     });
-                    ignore_store.room_member_target.set(None);
+                    ignore_store.clear_room_member();
                 }),
             ));
         }
-        let is_banned = permissions.unban.presentation != ActionPresentation::Hidden
-            && permissions.ban.presentation == ActionPresentation::Disabled;
-        let can_moderate = permissions.kick.presentation != ActionPresentation::Hidden
-            || permissions.ban.presentation != ActionPresentation::Hidden
-            || (is_banned && permissions.unban.presentation != ActionPresentation::Hidden);
         if can_moderate {
             rows.push(Box(Modifier::new().height(Dp(8.0))));
             rows.push(HorizontalDivider(Default::default()));
@@ -562,9 +600,9 @@ pub(crate) fn room_member_body(
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
             );
             if is_banned {
-                if permissions.unban.presentation != ActionPresentation::Hidden {
+                if unban_availability.presentation != ActionPresentation::Hidden {
                     let unban_enabled =
-                        permissions.unban.presentation == ActionPresentation::Enabled;
+                        unban_availability.presentation == ActionPresentation::Enabled;
                     let unban_store = store.clone();
                     let unban_pending = pending_edit.clone();
                     let unban_kind = pending_kind.clone();
@@ -573,14 +611,13 @@ pub(crate) fn room_member_body(
                         Symbols::cancel,
                         l10n::text("unban_user"),
                         Some(
-                            permissions
-                                .unban
+                            unban_availability
                                 .reason
                                 .clone()
                                 .filter(|_| !unban_enabled)
                                 .unwrap_or_else(|| l10n::text("allow_them_to_rejoin")),
                         ),
-                        th.error,
+                        th.on_surface,
                         unban_enabled,
                         Rc::new(move || {
                             let (room, user) = (unban_room.clone(), unban_user.clone());
@@ -588,13 +625,13 @@ pub(crate) fn room_member_body(
                             unban_pending.start(&unban_store, move |client| async move {
                                 client.unban_user(room, user, None).await
                             });
-                            unban_store.room_member_target.set(None);
+                            unban_store.clear_room_member();
                         }),
                     ));
                 }
             } else {
-                if permissions.kick.presentation != ActionPresentation::Hidden {
-                    let kick_enabled = permissions.kick.presentation == ActionPresentation::Enabled;
+                if kick_availability.presentation != ActionPresentation::Hidden {
+                    let kick_enabled = kick_availability.presentation == ActionPresentation::Enabled;
                     let kick_action = action.clone();
                     let kick_reason = reason.clone();
                     let kick_dialog = moderation_dialog.clone();
@@ -602,8 +639,7 @@ pub(crate) fn room_member_body(
                         Symbols::exit_to_app,
                         l10n::text("remove_from_room"),
                         Some(
-                            permissions
-                                .kick
+                            kick_availability
                                 .reason
                                 .clone()
                                 .filter(|_| !kick_enabled)
@@ -612,14 +648,14 @@ pub(crate) fn room_member_body(
                         th.error,
                         kick_enabled,
                         Rc::new(move || {
-                            kick_reason.set(String::new());
+                            let _ = &kick_reason;
                             kick_action.set(Some(ModerationAction::Kick));
                             kick_dialog.show();
                         }),
                     ));
                 }
-                if permissions.ban.presentation != ActionPresentation::Hidden {
-                    let ban_enabled = permissions.ban.presentation == ActionPresentation::Enabled;
+                if ban_availability.presentation != ActionPresentation::Hidden {
+                    let ban_enabled = ban_availability.presentation == ActionPresentation::Enabled;
                     let ban_action = action.clone();
                     let ban_reason = reason.clone();
                     let ban_dialog = moderation_dialog.clone();
@@ -627,8 +663,7 @@ pub(crate) fn room_member_body(
                         Symbols::block,
                         l10n::text("ban_from_room"),
                         Some(
-                            permissions
-                                .ban
+                            ban_availability
                                 .reason
                                 .clone()
                                 .filter(|_| !ban_enabled)
@@ -639,7 +674,7 @@ pub(crate) fn room_member_body(
                         th.error,
                         ban_enabled,
                         Rc::new(move || {
-                            ban_reason.set(String::new());
+                            let _ = &ban_reason;
                             ban_action.set(Some(ModerationAction::Ban));
                             ban_dialog.show();
                         }),
@@ -2019,12 +2054,13 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     .clone()
                     .unwrap_or_else(|| entry.user_id.clone());
                 let member_store = store.clone();
-                let target = RoomMemberTarget {
-                    room_id: store.active_room.get().unwrap_or_default(),
-                    user_id: entry.user_id.clone(),
-                    name: entry.display_name.clone(),
-                    avatar_url: entry.avatar_url.clone(),
-                };
+                let target = RoomMemberTarget::new(
+                    store.active_room.get().unwrap_or_default(),
+                    entry.user_id.clone(),
+                    entry.display_name.clone(),
+                    entry.avatar_url.clone(),
+                    "",
+                );
                 let mut text_children: Vec<View> = vec![
                     Text(name.clone())
                         .size(th.typography.body_large)
@@ -2047,7 +2083,7 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         .gap(Dp(16.0))
                         .on_click(move || {
                             member_store.read_receipts.set(None);
-                            member_store.room_member_target.set(Some(target.clone()));
+                            member_store.select_room_member(target.clone());
                         }))
                     .child((
                         crate::components::avatar::palette_avatar(
