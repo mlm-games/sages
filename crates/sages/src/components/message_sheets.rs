@@ -1838,10 +1838,9 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                 TextButton(
                     Modifier::new(),
                     move || {
+                        let (room, id) = (retry_room.clone(), retry_id.clone());
                         retry_req.start(&retry_store, move |client| async move {
-                            client
-                                .reactions_for_event_result(retry_room.clone(), retry_id.clone())
-                                .await
+                            client.reactions_for_event_result(room, id).await
                         });
                     },
                     ButtonConfig::default(),
