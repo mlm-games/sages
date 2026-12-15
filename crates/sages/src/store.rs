@@ -3861,8 +3861,7 @@ fn is_transient_network_error(e: &str) -> bool {
     .any(|needle| e.contains(needle))
 }
 
-fn spawn_server_scheduled(core: &sages_core::CoreClient, tx: &EventSender) {
-    let core = core.clone();
+fn spawn_server_scheduled(core: sages_core::CoreClient, tx: &EventSender) {
     let tx = tx.clone();
     spawn_detached(async move {
         if let Ok(infos) = core.list_delayed_events().await {
@@ -4761,7 +4760,7 @@ async fn background(
             }
             Command::RefreshServerScheduled => {
                 if let Some((_, core)) = &session {
-                    spawn_server_scheduled(core, &tx);
+                    spawn_server_scheduled(core.clone(), &tx);
                 }
             }
             Command::SetInviteBlocking(blocked) => {
@@ -7653,7 +7652,7 @@ async fn background(
             }
             Command::SessionReady { id, core, guard } => {
                 session_guard = Some(guard);
-                spawn_server_scheduled(&core, &tx);
+                spawn_server_scheduled(core.clone(), &tx);
                 session = Some((id, core.clone()));
                 let _ = ensure_location_coordinator(
                     &mut location_coordinator,
