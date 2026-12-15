@@ -20,6 +20,7 @@ jobs:
       sibling-checkouts: |
         ../repame=mlm-games/repame@master
         ../renamite=mlm-games/renamite@main
+        ../repose=mlm-games/repose@main
         ../sages-call=mlm-games/sages-call@master
         ../rlobkit=mlm-games/rlobkit@master
       env: |
