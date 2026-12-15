@@ -1114,6 +1114,32 @@ impl CoreClient {
         Ok(())
     }
 
+    pub async fn list_delayed_events(&self) -> Result<Vec<crate::types::DelayedEventInfo>, FfiError> {
+        use matrix_sdk::ruma::api::client::delayed_events::get_all_delayed_events::msc4140::Request;
+
+        let response = self.sdk.send(Request::new()).await.map_err(FfiError::from)?;
+        Ok(response
+            .delayed_events
+            .into_iter()
+            .filter(|event| event.finalized_ts.is_none())
+            .map(|event| {
+                let delay_ms = i64::try_from(event.delay.as_millis()).unwrap_or(i64::MAX);
+                let running_since_ms = i64::from(event.running_since.get());
+                crate::types::DelayedEventInfo {
+                    delay_id: event.delay_id,
+                    room_id: event.room_id.to_string(),
+                    send_at_ms: running_since_ms.saturating_add(delay_ms),
+                    event_type: serde_json::to_value(&event.event_type)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_owned))
+                        .unwrap_or_default(),
+                    content_json: event.content.json().get().to_owned(),
+                    delay_ms,
+                }
+            })
+            .collect())
+    }
+
     pub async fn send_message_delayed(
         &self,
         room_id: String,
@@ -4271,10 +4297,21 @@ impl CoreClient {
             .media()
             .get_media_content(&request, true)
             .await
-            .map_err(|e| FfiError::Msg(format!("media load failed: {e}")))?;
+            .map_err(Self::media_load_error)?;
 
         let media_id = uri.media_id().unwrap_or("unknown");
         Ok((media_id.to_string(), data))
+    }
+
+    fn media_load_error(error: matrix_sdk::Error) -> FfiError {
+        if matches!(
+            error.client_api_error_kind(),
+            Some(matrix_sdk::ruma::api::error::ErrorKind::NotFound)
+        ) {
+            FfiError::MediaNotFound
+        } else {
+            FfiError::Msg(format!("media load failed: {error}"))
+        }
     }
 
     /// Download an mxc media thumbnail. `use_cache` serves the SDK's media
@@ -4304,7 +4341,7 @@ impl CoreClient {
             .media()
             .get_media_content(&request, true)
             .await
-            .map_err(|e| FfiError::Msg(format!("media load failed: {e}")))
+            .map_err(Self::media_load_error)
     }
 
     /// Download full mxc media content (cached by the SDK when present).
@@ -4323,7 +4360,7 @@ impl CoreClient {
             .media()
             .get_media_content(&request, true)
             .await
-            .map_err(|e| FfiError::Msg(format!("media load failed: {e}")))
+            .map_err(Self::media_load_error)
     }
 
     /// Download an attachment's full bytes, handling both plain mxc and
@@ -4355,7 +4392,7 @@ impl CoreClient {
             .media()
             .get_media_content(&request, true)
             .await
-            .ffi()
+            .map_err(Self::media_load_error)
     }
 
     /// Send a pack image as a sticker. `info_json` is the pack's own `info`

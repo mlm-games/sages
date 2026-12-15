@@ -1183,6 +1183,21 @@ fn inline_timestamp(
     widest_line + Dp(8.0).to_px().0 + stamp_width <= Dp(available).to_px().0
 }
 
+fn meta_row(
+    event: &MessageEvent,
+    color: Color,
+    is_mine: bool,
+    is_pinned: bool,
+    use_24_hour: bool,
+) -> View {
+    Row(Modifier::new()
+        .fill_max_width()
+        .justify_content(JustifyContent::END)
+        .align_items(AlignItems::CENTER)
+        .gap(Dp(4.0)))
+    .child(time_and_status(event, color, is_mine, is_pinned, use_24_hour))
+}
+
 fn content_and_time(body: View, timestamp: View, inline: bool) -> View {
     if inline {
         Row(Modifier::new().align_items(AlignItems::END).gap(Dp(8.0))).child((
@@ -1531,7 +1546,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
                 }
                 None => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-                    bubble_children.push(time_and_status(
+                    bubble_children.push(meta_row(
                         event,
                         content,
                         is_mine,
@@ -1550,7 +1565,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
                 }
                 None => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-                    bubble_children.push(time_and_status(
+                    bubble_children.push(meta_row(
                         event,
                         content,
                         is_mine,
@@ -1566,7 +1581,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     if let Some(poll) = &event.poll_data {
         bubble_children.push(poll_bubble(store.clone(), event, poll, is_mine));
         bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));
-        bubble_children.push(time_and_status(
+        bubble_children.push(meta_row(
             event,
             content,
             is_mine,
@@ -1605,7 +1620,7 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             ),
         ));
     } else if event.attachment.is_none() && event.poll_data.is_none() {
-        bubble_children.push(time_and_status(
+        bubble_children.push(meta_row(
             event,
             content,
             is_mine,

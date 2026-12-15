@@ -417,6 +417,55 @@ impl Operation {
     }
 }
 
+impl Entry {
+    pub fn from_server(account: &str, info: &sages_core::DelayedEventInfo) -> Entry {
+        let content: serde_json::Value =
+            serde_json::from_str(&info.content_json).unwrap_or(serde_json::Value::Null);
+        let body = content
+            .get("body")
+            .and_then(|value| value.as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let msgtype = content.get("msgtype").and_then(|value| value.as_str());
+        let is_plain_text = info.event_type == "m.room.message"
+            && content.is_object()
+            && content.get("body").is_some()
+            && content.get("ciphertext").is_none()
+            && matches!(msgtype, None | Some("m.text" | "m.notice" | "m.emote"));
+        Entry {
+            account: account.to_owned(),
+            room: info.room_id.clone(),
+            id: info.delay_id.clone(),
+            body,
+            send_at: info.send_at_ms,
+            created_at: (info.send_at_ms - info.delay_ms).max(0),
+            cancel_on_reply: false,
+            kind: if is_plain_text {
+                "text".to_owned()
+            } else {
+                "raw".to_owned()
+            },
+            formatted_body: content
+                .get("formatted_body")
+                .and_then(|value| value.as_str())
+                .map(str::to_owned),
+            attachment_json: None,
+            poll_question: None,
+            poll_answers: Vec::new(),
+            poll_max_selections: 0,
+            event_type: Some(info.event_type.clone()),
+            content_json: Some(info.content_json.clone()),
+        }
+    }
+}
+
+pub fn server_entries(account: &str, infos: &[sages_core::DelayedEventInfo]) -> Vec<Entry> {
+    infos
+        .iter()
+        .map(|info| Entry::from_server(account, info))
+        .collect()
+}
+
 fn draft_key(account: &str, room: &str) -> String {
     format!("{account}:draft:{room}")
 }
@@ -431,6 +480,19 @@ pub fn active_entries(store: &Store) -> Vec<Entry> {
         .into_iter()
         .filter(|entry| account.as_ref() == Some(&entry.account) && entry.send_at > now)
         .collect();
+    let known: std::collections::HashSet<&str> =
+        entries.iter().map(|entry| entry.id.as_str()).collect();
+    entries.extend(
+        store
+            .scheduled_server
+            .get()
+            .into_iter()
+            .filter(|entry| {
+                account.as_ref() == Some(&entry.account)
+                    && entry.send_at > now
+                    && !known.contains(entry.id.as_str())
+            }),
+    );
     entries.sort_by_key(|entry| entry.send_at);
     entries
 }
@@ -574,6 +636,7 @@ pub fn complete(store: &Store, operation: Operation, outcome: Outcome) {
             entries.push(entry);
         }
     });
+    let _ = store.commands.send(Command::RefreshServerScheduled);
     if !active_room {
         return;
     }

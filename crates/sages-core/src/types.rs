@@ -19,6 +19,8 @@ pub enum FfiError {
     InviteBlocked,
     #[error("The homeserver reported that an account limit was exceeded")]
     UserLimitExceeded,
+    #[error("Media not found")]
+    MediaNotFound,
 }
 
 /// MSC4335 surfaces `M_USER_LIMIT_EXCEEDED` as a typed error so callers can explain the
@@ -55,6 +57,16 @@ impl From<std::io::Error> for FfiError {
     fn from(e: std::io::Error) -> Self {
         FfiError::Msg(format!("io error: {e:?}"))
     }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct DelayedEventInfo {
+    pub delay_id: String,
+    pub room_id: String,
+    pub send_at_ms: i64,
+    pub event_type: String,
+    pub content_json: String,
+    pub delay_ms: i64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]

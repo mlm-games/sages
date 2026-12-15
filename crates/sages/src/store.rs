@@ -226,6 +226,7 @@ pub enum Command {
     },
     SessionJob(crate::request::SessionJob),
     Scheduled(crate::components::scheduled::Operation),
+    RefreshServerScheduled,
     OpenScheduledRoom {
         room_id: String,
         fallback: String,
@@ -718,7 +719,9 @@ pub enum Event {
     },
     ImageFailed {
         key: String,
+        not_found: bool,
     },
+    ServerScheduled(Vec<sages_core::DelayedEventInfo>),
     QrReady(QrMatrix),
     QrScanned,
     QrWaitingForToken {
@@ -1597,6 +1600,7 @@ pub struct Store {
     composer_backup: RefCell<String>,
     pub scheduled_edit: Signal<Option<crate::components::scheduled::Entry>>,
     pub scheduled_pending: Signal<std::collections::HashSet<String>>,
+    pub scheduled_server: Signal<Vec<crate::components::scheduled::Entry>>,
     pub total_unread: Signal<u64>,
     pub typing_users: Signal<Vec<String>>,
     pub live_location: Signal<Vec<sages_core::LiveLocationShareInfo>>,
@@ -1853,6 +1857,7 @@ impl Store {
             composer_backup: RefCell::new(String::new()),
             scheduled_edit: signal(None),
             scheduled_pending: signal(std::collections::HashSet::new()),
+            scheduled_server: signal(Vec::new()),
             total_unread: signal(0),
             typing_users: signal(Vec::new()),
             live_location: signal(Vec::new()),
@@ -2276,6 +2281,10 @@ impl Store {
     pub fn finish_image(&self, key: String) {
         self.image_pending.borrow_mut().remove(&key);
         self.image_failed.borrow_mut().insert(key);
+    }
+
+    pub fn finish_image_transient(&self, key: String) {
+        self.image_pending.borrow_mut().remove(&key);
     }
 
     pub fn image_loaded(&self, key: String, handle: ImageHandle) {
@@ -3852,6 +3861,16 @@ fn is_transient_network_error(e: &str) -> bool {
     .any(|needle| e.contains(needle))
 }
 
+fn spawn_server_scheduled(core: &sages_core::CoreClient, tx: &crossbeam_channel::Sender<Event>) {
+    let core = core.clone();
+    let tx = tx.clone();
+    spawn_detached(async move {
+        if let Ok(infos) = core.list_delayed_events().await {
+            let _ = tx.send(Event::ServerScheduled(infos));
+        }
+    });
+}
+
 async fn restore_active(
     base: &Path,
     tx: &EventSender,
@@ -4730,6 +4749,21 @@ async fn background(
                     let _ = tx.send(Event::ScheduledFinished(operation, outcome));
                 });
             }
+            Command::RefreshServerScheduled => {
+                if let Some((_, core)) = &session {
+                    let (core, tx) = (core.clone(), tx.clone());
+                    spawn_detached(async move {
+                        if let Ok(infos) = core.list_delayed_events().await {
+                            let _ = tx.send(Event::ServerScheduled(infos));
+                        }
+                    });
+                }
+            }
+            Command::RefreshServerScheduled => {
+                if let Some((_, core)) = &session {
+                    spawn_server_scheduled(core, &tx);
+                }
+            }
             Command::SetInviteBlocking(blocked) => {
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
@@ -4827,6 +4861,14 @@ async fn background(
                 .await;
                 if let Some((id, core, guard)) = result {
                     session_guard = Some(guard);
+                    {
+                        let (core, tx) = (core.clone(), tx.clone());
+                        spawn_detached(async move {
+                            if let Ok(infos) = core.list_delayed_events().await {
+                                let _ = tx.send(Event::ServerScheduled(infos));
+                            }
+                        });
+                    }
                     session = Some((id, core));
                 }
             }
@@ -4878,6 +4920,14 @@ async fn background(
                             &session_generation,
                         );
                         session_guard = Some(guard);
+                        {
+                            let (core, tx) = (core.clone(), tx.clone());
+                            spawn_detached(async move {
+                                if let Ok(infos) = core.list_delayed_events().await {
+                                    let _ = tx.send(Event::ServerScheduled(infos));
+                                }
+                            });
+                        }
                         session = Some((id, core));
                     }
                     Err(message) => {
@@ -5376,7 +5426,10 @@ async fn background(
                 tokio::task::spawn_blocking(move || {
                     let event = match local_thumbnail(&path) {
                         Some(bytes) => Event::ImageLoaded { key, bytes },
-                        None => Event::ImageFailed { key },
+                        None => Event::ImageFailed {
+                                key,
+                                not_found: false,
+                            },
                     };
                     let _ = tx.send(event);
                 });
@@ -5385,7 +5438,10 @@ async fn background(
                     let _ = spawn_detached(async move {
                         let event = match local_thumbnail(&path) {
                             Some(bytes) => Event::ImageLoaded { key, bytes },
-                            None => Event::ImageFailed { key },
+                            None => Event::ImageFailed {
+                                key,
+                                not_found: false,
+                            },
                         };
                         let _ = tx.send(event);
                     });
@@ -5421,12 +5477,17 @@ async fn background(
                             }
                             Err(e) => {
                                 log::warn!("image load failed for {key}: {e}");
-                                let _ = tx2.send(Event::ImageFailed { key });
+                                let not_found =
+                                    matches!(e, sages_core::FfiError::MediaNotFound);
+                                let _ = tx2.send(Event::ImageFailed { key, not_found });
                             }
                         }
                     });
                 } else {
-                    let _ = tx.send(Event::ImageFailed { key });
+                    let _ = tx.send(Event::ImageFailed {
+                        key,
+                        not_found: false,
+                    });
                 }
             }
             Command::SendMessage { room_id, body } => {
@@ -7592,6 +7653,7 @@ async fn background(
             }
             Command::SessionReady { id, core, guard } => {
                 session_guard = Some(guard);
+                spawn_server_scheduled(&core, &tx);
                 session = Some((id, core.clone()));
                 let _ = ensure_location_coordinator(
                     &mut location_coordinator,

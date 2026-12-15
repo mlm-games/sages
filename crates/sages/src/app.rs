@@ -604,8 +604,19 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 };
                 store.image_loaded(key, handle);
             }
-            Event::ImageFailed { key } => {
-                store.finish_image(key);
+            Event::ImageFailed { key, not_found } => {
+                if not_found {
+                    store.finish_image(key);
+                } else {
+                    store.finish_image_transient(key);
+                }
+            }
+            Event::ServerScheduled(infos) => {
+                if let Some(account) = store.active_account.get() {
+                    store.scheduled_server.set(
+                        crate::components::scheduled::server_entries(&account, &infos),
+                    );
+                }
             }
             Event::LocalNetworkGate { homeserver } => {
                 store.checking_server.set(false);
