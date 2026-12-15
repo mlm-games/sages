@@ -1526,8 +1526,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 return true;
             }
             #[cfg(feature = "calls")]
-            if back_store.call.peek().is_some() || back_store.call_connecting.peek().is_some() {
-                sages_call_repose::minimize_active_call();
+            if back_store.call.peek().is_some() && sages_call_repose::minimize_active_call() {
+                return true;
+            }
+            #[cfg(feature = "calls")]
+            if back_store.call_connecting.peek().is_some() {
                 return true;
             }
             back_store.pop_route();
