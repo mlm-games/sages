@@ -5426,9 +5426,9 @@ async fn background(
                     let event = match local_thumbnail(&path) {
                         Some(bytes) => Event::ImageLoaded { key, bytes },
                         None => Event::ImageFailed {
-                                key,
-                                not_found: false,
-                            },
+                            key,
+                            not_found: false,
+                        },
                     };
                     let _ = tx.send(event);
                 });
@@ -5476,8 +5476,7 @@ async fn background(
                             }
                             Err(e) => {
                                 log::warn!("image load failed for {key}: {e}");
-                                let not_found =
-                                    matches!(e, sages_core::FfiError::MediaNotFound);
+                                let not_found = matches!(e, sages_core::FfiError::MediaNotFound);
                                 let _ = tx2.send(Event::ImageFailed { key, not_found });
                             }
                         }

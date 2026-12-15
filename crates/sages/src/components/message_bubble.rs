@@ -1195,7 +1195,13 @@ fn meta_row(
         .justify_content(JustifyContent::END)
         .align_items(AlignItems::CENTER)
         .gap(Dp(4.0)))
-    .child(time_and_status(event, color, is_mine, is_pinned, use_24_hour))
+    .child(time_and_status(
+        event,
+        color,
+        is_mine,
+        is_pinned,
+        use_24_hour,
+    ))
 }
 
 fn content_and_time(body: View, timestamp: View, inline: bool) -> View {

@@ -482,17 +482,11 @@ pub fn active_entries(store: &Store) -> Vec<Entry> {
         .collect();
     let known: std::collections::HashSet<String> =
         entries.iter().map(|entry| entry.id.clone()).collect();
-    entries.extend(
-        store
-            .scheduled_server
-            .get()
-            .into_iter()
-            .filter(|entry| {
-                account.as_ref() == Some(&entry.account)
-                    && entry.send_at > now
-                    && !known.contains(&entry.id)
-            }),
-    );
+    entries.extend(store.scheduled_server.get().into_iter().filter(|entry| {
+        account.as_ref() == Some(&entry.account)
+            && entry.send_at > now
+            && !known.contains(&entry.id)
+    }));
     entries.sort_by_key(|entry| entry.send_at);
     entries
 }

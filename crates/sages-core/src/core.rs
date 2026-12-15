@@ -1114,10 +1114,16 @@ impl CoreClient {
         Ok(())
     }
 
-    pub async fn list_delayed_events(&self) -> Result<Vec<crate::types::DelayedEventInfo>, FfiError> {
+    pub async fn list_delayed_events(
+        &self,
+    ) -> Result<Vec<crate::types::DelayedEventInfo>, FfiError> {
         use matrix_sdk::ruma::api::client::delayed_events::get_all_delayed_events::msc4140::Request;
 
-        let response = self.sdk.send(Request::new()).await.map_err(FfiError::from)?;
+        let response = self
+            .sdk
+            .send(Request::new())
+            .await
+            .map_err(FfiError::from)?;
         Ok(response
             .delayed_events
             .into_iter()
