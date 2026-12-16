@@ -107,7 +107,7 @@ pub fn room_member_sheet(store: Rc<Store>) -> View {
     let ready = details_ready.get();
     let content = member.map_or_else(
         || Box(Modifier::new()),
-        |member| room_member_body(store, member, ready),
+        |member| room_member_body(store, member, ready, None),
     );
     let content = scroll_sheet_content(&state, content);
     ModalBottomSheet(state, Modifier::new(), content, Default::default())
@@ -117,6 +117,7 @@ pub(crate) fn room_member_body(
     store: Rc<Store>,
     member: RoomMemberTarget,
     details_ready: bool,
+    on_done: Option<Rc<dyn Fn()>>,
 ) -> View {
     use sages_core::ActionPresentation;
     let key = format!("room:member:{}:{}", member.room_id, member.user_id);
@@ -176,7 +177,10 @@ pub(crate) fn room_member_body(
         crate::request::Request::<Vec<sages_core::DeviceSummary>>::new,
     );
     let show_devices = remember_with_key(format!("{key}:devices-open"), || signal(false));
-    if show_devices.get() && !devices.pending() && devices.value().map_or(true, |v| v.is_err()) {
+    let devices_started = remember_with_key(format!("{key}:devices-started"), || Cell::new(false));
+    if !show_devices.get() {
+        devices_started.set(false);
+    } else if !devices_started.replace(true) {
         let user = member.user_id.clone();
         devices.start(&store, move |client| async move {
             client.user_devices(user).await
@@ -185,7 +189,11 @@ pub(crate) fn room_member_body(
     if let Some(result) = pending_dm.take() {
         match result {
             Ok(room) => {
-                store.clear_room_member();
+                if let Some(done) = &on_done {
+                    done();
+                } else {
+                    store.clear_room_member();
+                }
                 store.open_room(&room, None);
             }
             Err(message) => error.set(Some(crate::components::core::user_message(
@@ -201,7 +209,11 @@ pub(crate) fn room_member_body(
                 if let Some(kind) = kind {
                     crate::app::show_snackbar(l10n::text(kind.success_key()));
                 }
-                store.clear_room_member();
+                if let Some(done) = &on_done {
+                    done();
+                } else {
+                    store.clear_room_member();
+                }
             }
             Err(message) => {
                 let shown = crate::components::core::user_message(
@@ -628,7 +640,6 @@ pub(crate) fn room_member_body(
                             unban_pending.start(&unban_store, move |client| async move {
                                 client.unban_user(room, user, None).await
                             });
-                            unban_store.clear_room_member();
                         }),
                     ));
                 }

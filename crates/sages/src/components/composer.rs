@@ -516,6 +516,166 @@ fn emote_rank(shortcode: &str, body: Option<&str>, query: &str) -> Option<(u32, 
     Some((4, shortcode.find(query)?))
 }
 
+const MENTION_OPENERS: &[char] = &['(', '[', '{', '<', '"', '“', '‘', '*'];
+const MENTION_CLOSERS: &[char] = &[',', ';', '!', '?', ')', ']', '}', '>', '"', '”', '’', '*'];
+
+fn is_mention_opener(c: char) -> bool {
+    MENTION_OPENERS.contains(&c)
+}
+
+fn is_mention_closer(c: char) -> bool {
+    MENTION_CLOSERS.contains(&c)
+}
+
+fn find_mention_query(text: &str, cursor: usize) -> Option<(usize, usize, String)> {
+    if cursor == 0 || cursor > text.len() || !text.is_char_boundary(cursor) {
+        return None;
+    }
+    let mut start = cursor;
+    while start > 0 {
+        let Some(c) = text[..start].chars().next_back() else {
+            break;
+        };
+        if c.is_whitespace() || is_mention_opener(c) || is_mention_closer(c) {
+            break;
+        }
+        start -= c.len_utf8();
+    }
+    if text[start..].chars().next() != Some('@') || start == cursor {
+        return None;
+    }
+    if start > 0 {
+        let Some(prev) = text[..start].chars().next_back() else {
+            return None;
+        };
+        if !prev.is_whitespace() && !is_mention_opener(prev) {
+            return None;
+        }
+    }
+    let mut end = cursor;
+    if text[start..cursor].chars().all(|c| c == '@') {
+        while let Some(c) = text[end..].chars().next() {
+            if c == '@' {
+                end += c.len_utf8();
+            } else {
+                break;
+            }
+        }
+    }
+    while end < text.len() {
+        let Some(c) = text[end..].chars().next() else {
+            break;
+        };
+        if c.is_whitespace() || is_mention_opener(c) || is_mention_closer(c) || c == '@' {
+            break;
+        }
+        end += c.len_utf8();
+    }
+    while end > cursor {
+        let Some(c) = text[..end].chars().next_back() else {
+            break;
+        };
+        if c == '.' {
+            end -= c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    let query = text[start + 1..cursor].trim_start_matches('@');
+    if query.contains('@') {
+        return None;
+    }
+    Some((start, end, query.to_owned()))
+}
+
+fn find_slash_query(text: &str, cursor: usize) -> Option<(usize, usize, String)> {
+    if !text.starts_with('/') || cursor == 0 || cursor > text.len() {
+        return None;
+    }
+    let command_end = text.find(char::is_whitespace).unwrap_or(text.len());
+    if cursor > command_end {
+        return None;
+    }
+    let end = text[command_end..]
+        .char_indices()
+        .find(|(_, c)| !c.is_whitespace())
+        .map(|(index, _)| command_end + index)
+        .unwrap_or(text.len());
+    Some((0, end, text[1..command_end].to_owned()))
+}
+
+fn is_shortcode_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '-' || c == '_'
+}
+
+fn find_emote_query(text: &str, cursor: usize) -> Option<(usize, usize, String)> {
+    if cursor == 0 || cursor > text.len() || !text.is_char_boundary(cursor) {
+        return None;
+    }
+    let mut start = cursor;
+    while start > 0 {
+        let Some(c) = text[..start].chars().next_back() else {
+            break;
+        };
+        if is_shortcode_char(c) || c == ':' {
+            start -= c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    if text[start..].chars().next() != Some(':') || start >= cursor {
+        return None;
+    }
+    if start > 0 {
+        let Some(prev) = text[..start].chars().next_back() else {
+            return None;
+        };
+        if !prev.is_whitespace() {
+            return None;
+        }
+    }
+    let mut end = start + 1;
+    while end < text.len() {
+        let Some(c) = text[end..].chars().next() else {
+            break;
+        };
+        if is_shortcode_char(c) || c == ':' {
+            end += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    Some((start, end, text[start + 1..cursor].to_owned()))
+}
+
+fn finish_suggestion_insert(
+    store: &Store,
+    focus: &repose_core::runtime::FocusRequester,
+    room: &str,
+    draft_root: &Option<String>,
+    text: String,
+) {
+    store.message_text.set(text.clone());
+    if store.editing.get().is_none() && store.scheduled_edit.get().is_none() {
+        if let Some(root) = draft_root {
+            store.save_room_draft(&crate::store::thread_draft_key(room, root), &text);
+        } else {
+            store.save_room_draft(room, &text);
+        }
+    }
+    focus.request_focus();
+}
+
+fn mention_replacement(link: &str, next: Option<char>) -> String {
+    let add_space = next.is_none()
+        || next.is_some_and(|c| !c.is_whitespace() && !is_mention_closer(c) && c != '.');
+    if add_space {
+        format!("{link} ")
+    } else {
+        link.to_owned()
+    }
+}
+
 fn composer_suggestions(
     store: &Rc<Store>,
     room: &str,
@@ -531,46 +691,38 @@ fn composer_suggestions(
     if !selection.is_empty() {
         return Box(Modifier::new());
     }
-    let prefix = &value.text[..selection.start];
-    let start = prefix.rfind(char::is_whitespace).map_or(0, |index| {
-        index + prefix[index..].chars().next().map_or(0, char::len_utf8)
-    });
-    let fragment = &prefix[start..];
-    let Some((marker, query)) = fragment
-        .chars()
-        .next()
-        .map(|marker| (marker, &fragment[marker.len_utf8()..]))
-    else {
-        return Box(Modifier::new());
-    };
-    if !matches!(marker, '@' | ':' | '/')
-        || query.len() > 96
-        || query
-            .chars()
-            .any(|ch| matches!(ch, '(' | ')' | '[' | ']' | '\\' | '<' | '>'))
-    {
+    let cursor = selection.start;
+    if cursor > value.text.len() || !value.text.is_char_boundary(cursor) {
         return Box(Modifier::new());
     }
-    let normalized = query.to_lowercase();
-    let query_owned = query.to_string();
+    let (marker, query_owned, range_start, range_end) =
+        if let Some((start, end, query)) = find_slash_query(&value.text, cursor) {
+            ('/', query, start, end)
+        } else if let Some((start, end, query)) = find_mention_query(&value.text, cursor) {
+            ('@', query, start, end)
+        } else if let Some((start, end, query)) = find_emote_query(&value.text, cursor) {
+            (':', query, start, end)
+        } else {
+            return Box(Modifier::new());
+        };
+    let next_char = value.text[range_end..].chars().next();
+    let normalized = query_owned.to_lowercase();
     let needle = query_owned
         .trim()
         .strip_prefix('@')
         .unwrap_or_else(|| query_owned.trim())
         .trim()
         .to_lowercase();
-    let range = start..selection.start;
-    let range_start = range.start;
-    let range_end = range.end;
     let mut first_insert: Option<String> = None;
     drop(value);
-    let insert: Rc<dyn Fn(String)> = Rc::new({
+    let insert_raw: Rc<dyn Fn(String)> = Rc::new({
         let store = store.clone();
         let input = input.clone();
         let focus = focus.clone();
         let room = room.to_owned();
         let draft_root = thread_root.map(str::to_owned);
-        move |suggestion| {
+        let range = range_start..range_end;
+        move |replacement| {
             let mut state = input.borrow_mut();
             if range.end > state.text.len()
                 || !state.text.is_char_boundary(range.start)
@@ -579,17 +731,39 @@ fn composer_suggestions(
                 return;
             }
             state.selection = range.clone();
-            state.insert_text_atomic(&format!("{suggestion} "));
+            state.insert_text_atomic(&replacement);
             let text = state.text.clone();
-            store.message_text.set(text.clone());
-            if store.editing.get().is_none() && store.scheduled_edit.get().is_none() {
-                if let Some(root) = &draft_root {
-                    store.save_room_draft(&crate::store::thread_draft_key(&room, root), &text);
-                } else {
-                    store.save_room_draft(&room, &text);
-                }
+            drop(state);
+            finish_suggestion_insert(&store, &focus, &room, &draft_root, text);
+        }
+    });
+    let insert_mention: Rc<dyn Fn(String)> = Rc::new({
+        let store = store.clone();
+        let input = input.clone();
+        let focus = focus.clone();
+        let room = room.to_owned();
+        let draft_root = thread_root.map(str::to_owned);
+        let range = range_start..range_end;
+        move |link| {
+            let mut state = input.borrow_mut();
+            if range.end > state.text.len()
+                || !state.text.is_char_boundary(range.start)
+                || !state.text.is_char_boundary(range.end)
+            {
+                return;
             }
-            focus.request_focus();
+            let next = state.text[range.end..].chars().next();
+            let reuse_space = matches!(next, Some(' ' | '\t'));
+            let replacement = mention_replacement(&link, next);
+            state.selection = range.clone();
+            state.insert_text_atomic(&replacement);
+            if reuse_space {
+                let pos = state.selection.end + 1;
+                state.selection = pos..pos;
+            }
+            let text = state.text.clone();
+            drop(state);
+            finish_suggestion_insert(&store, &focus, &room, &draft_root, text);
         }
     });
     let mut rows = Vec::new();
@@ -599,7 +773,7 @@ fn composer_suggestions(
         for suggestion in
             super::slash_commands::suggestions_for(&normalized, in_thread, developer_mode)
         {
-            let insert = insert.clone();
+            let insert = insert_raw.clone();
             let command = suggestion.command.to_string();
             if first_insert.is_none() {
                 first_insert = Some(format!("{command} "));
@@ -632,9 +806,12 @@ fn composer_suggestions(
                 .iter()
                 .find(|entry| entry.room_id == room)
                 .and_then(|entry| entry.avatar_url.clone());
-            let insert = insert.clone();
+            let insert = insert_mention.clone();
             if first_insert.is_none() {
-                first_insert = Some(sages_core::ROOM_MENTION_LINK.into());
+                first_insert = Some(mention_replacement(
+                    sages_core::ROOM_MENTION_LINK,
+                    next_char,
+                ));
             }
             rows.push(repose_material::material3::ListItem(
                 l10n::text("everyone"),
@@ -723,14 +900,14 @@ fn composer_suggestions(
                 let name = member.display_name.clone().unwrap_or_else(|| {
                     crate::components::format::format_display_name(&member.user_id)
                 });
-                let insert = insert.clone();
+                let insert = insert_mention.clone();
                 let label = format!("@{}", name.trim_start_matches('@'))
                     .replace('\\', "\\\\")
                     .replace(']', "\\]");
                 let user = member.user_id.clone();
                 let markdown = format!("[{label}](https://matrix.to/#/{user})");
                 if first_insert.is_none() {
-                    first_insert = Some(markdown.clone());
+                    first_insert = Some(mention_replacement(&markdown, next_char));
                 }
                 rows.push(repose_material::material3::ListItem(
                     name.clone(),
@@ -812,36 +989,30 @@ fn composer_suggestions(
                     Image(Modifier::new().size(Dp(32.0), Dp(32.0)), handle)
                         .image_fit(repose_core::ImageFit::Contain)
                 });
-                let insert = insert.clone();
+                let insert = insert_raw.clone();
                 let label = format!(":{}:", image.shortcode);
                 let markdown = format!("![{label}]({})", image.mxc_url);
-                if first_insert.is_none() {
-                    first_insert = Some(markdown.clone());
-                }
                 rows.push(repose_material::material3::ListItem(
                     label,
                     None,
                     None,
                     preview,
                     None,
-                    Some(Rc::new(move || insert(markdown.clone()))),
+                    Some(Rc::new(move || insert(format!("{markdown} ")))),
                     None,
                     Default::default(),
                 ));
             }
         }
         for emoji in super::emoji_picker::search(&normalized, 12) {
-            let insert = insert.clone();
-            if first_insert.is_none() {
-                first_insert = Some(emoji.glyph.to_owned());
-            }
+            let insert = insert_raw.clone();
             rows.push(repose_material::material3::ListItem(
                 emoji.name.to_owned(),
                 None,
                 None,
                 Some(Text(emoji.glyph).size(Sp(22.0))),
                 None,
-                Some(Rc::new(move || insert(emoji.glyph.to_owned()))),
+                Some(Rc::new(move || insert(format!("{} ", emoji.glyph)))),
                 None,
                 Default::default(),
             ));
@@ -1154,8 +1325,10 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let edit_latest = settings.edit_latest_with_up_arrow
         && text.is_empty()
         && attachments.is_empty()
+        && upload_busy.is_none()
         && !editing_scheduled
-        && store.editing.get().is_none();
+        && store.editing.get().is_none()
+        && store.reply_to.get().is_none();
     let edit_store = store.clone();
     let edit_in_thread = thread_root.is_some();
     let last_typing = remember_with_key(format!("composer:typing:{room_id}"), || {
@@ -1377,7 +1550,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                 && state.text.is_char_boundary(end)
             {
                 state.selection = start..end;
-                state.insert_text_atomic(&format!("{suggestion} "));
+                state.insert_text_atomic(&suggestion);
                 let text = state.text.clone();
                 drop(state);
                 edit_store.message_text.set(text.clone());

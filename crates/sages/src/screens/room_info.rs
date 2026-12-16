@@ -238,6 +238,24 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let topic = remember_with_key(format!("room-info:topic:{room_id}"), || {
         signal(snapshot.profile.topic.clone().unwrap_or_default())
     });
+    let seen_profile = remember_with_key(format!("room-info:profile-fields:{room_id}"), || {
+        std::cell::RefCell::new((
+            snapshot.profile.name.clone(),
+            snapshot.profile.topic.clone().unwrap_or_default(),
+        ))
+    });
+    {
+        let current = (
+            snapshot.profile.name.clone(),
+            snapshot.profile.topic.clone().unwrap_or_default(),
+        );
+        let mut seen = seen_profile.borrow_mut();
+        if *seen != current {
+            *seen = current.clone();
+            name.set(current.0);
+            topic.set(current.1);
+        }
+    }
     let can_invite = allowed(&snapshot.action_state.invite);
     let details_can_invite =
         remember_with_key(format!("room-info:details-can-invite:{room_id}"), || {
@@ -267,6 +285,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 if matches!(panel.get(), Some(Panel::Invite)) {
                     invite_error.set(None);
                     dialog.dismiss();
+                    panel.set(Some(Panel::Members));
+                    members_sheet_state.show();
                 }
                 refresh();
             }
@@ -1416,9 +1436,20 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 member.avatar_url.clone(),
                 member.membership.clone(),
             );
+            let done_select = select.clone();
+            let done_refresh = refresh.clone();
+            let on_done: Rc<dyn Fn()> = Rc::new(move || {
+                done_refresh();
+                done_select(Panel::Members, String::new());
+            });
             (
                 "people",
-                crate::components::message_sheets::room_member_body(store.clone(), target, ready),
+                crate::components::message_sheets::room_member_body(
+                    store.clone(),
+                    target,
+                    ready,
+                    Some(on_done),
+                ),
                 no_button(),
             )
         }

@@ -535,7 +535,12 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     if current.is_some() && current != previous {
                         let _ = store
                             .commands
-                            .send(crate::store::Command::LoadChatPermissions { room_id });
+                            .send(crate::store::Command::LoadChatPermissions {
+                                room_id: room_id.clone(),
+                            });
+                        let _ = store
+                            .commands
+                            .send(crate::store::Command::LoadRoomProfile { room_id });
                     }
                 }
             }
