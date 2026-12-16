@@ -1,0 +1,10 @@
+/home/ymsr/Documents/Repos/sages/vendor/sages-call-repose/target/debug/deps/accesskit_consumer-7672bbf897827e45.d: /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/lib.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/tree.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/node.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/filters.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/iterators.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/text.rs
+
+/home/ymsr/Documents/Repos/sages/vendor/sages-call-repose/target/debug/deps/libaccesskit_consumer-7672bbf897827e45.rmeta: /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/lib.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/tree.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/node.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/filters.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/iterators.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/text.rs
+
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/lib.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/tree.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/node.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/filters.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/iterators.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/accesskit_consumer-0.39.3/src/text.rs:

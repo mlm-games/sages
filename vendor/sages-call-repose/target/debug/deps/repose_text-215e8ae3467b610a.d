@@ -1,0 +1,10 @@
+/home/ymsr/Documents/Repos/sages/vendor/sages-call-repose/target/debug/deps/repose_text-215e8ae3467b610a.d: /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/lib.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/fallback.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/fallback_data.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/mask.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/unresolved.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/assets/MaterialSymbolsOutlined.ttf
+
+/home/ymsr/Documents/Repos/sages/vendor/sages-call-repose/target/debug/deps/librepose_text-215e8ae3467b610a.rmeta: /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/lib.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/fallback.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/fallback_data.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/mask.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/unresolved.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/assets/MaterialSymbolsOutlined.ttf
+
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/lib.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/fallback.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/fallback_data.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/mask.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/unresolved.rs:
+/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/repose-text-0.39.60/src/assets/MaterialSymbolsOutlined.ttf:

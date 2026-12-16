@@ -1,0 +1,257 @@
+struct VSOut {
+    @builtin(position)
+    pos: vec4<f32>,
+    @location(0)
+    color0: vec4<f32>,
+    @location(1)
+    color1: vec4<f32>,
+    @location(2)
+    xywh: vec4<f32>,
+    @location(3)
+    radii: vec4<f32>,
+    @location(4)
+    fwd_mat: vec4<f32>,
+    @location(5)
+    grad: vec4<f32>,
+    @location(6)
+    pos_ndc: vec2<f32>,
+    @location(7) @interpolate(flat)
+    stroke_px: f32,
+    @location(8) @interpolate(flat)
+    bits: u32,
+    @location(9) @interpolate(flat)
+    dash: vec2<f32>
+}
+
+@vertex
+fn vs_main(@location(0) xywh: vec4<f32>, @location(1) radii: vec4<f32>, @location(2) color0: vec4<f32>, @location(3) color1: vec4<f32>, @location(4) fwd_mat: vec4<f32>, @location(5) grad: vec4<f32>, @location(6) bits: u32, @location(7) stroke_px: f32, @location(8) dash: vec2<f32>, @builtin(vertex_index) v: u32) -> VSOut {
+    var positions = array<vec2<f32>, 6>(vec2(0.0, 0.0), vec2(1.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 0.0), vec2(1.0, 1.0), vec2(0.0, 1.0));
+    let p = positions[v];
+    let half = 0.5 * xywh.zw;
+    let corner = (p * 2.0 - 1.0) * half;
+    let rotated = vec2(fwd_mat.x * corner.x + fwd_mat.y * corner.y, fwd_mat.z * corner.x + fwd_mat.w * corner.y);
+    let pos_ndc = xywh.xy + rotated;
+    var out: VSOut;
+    out.pos = vec4(pos_ndc, 0.0, 1.0);
+    out.color0 = color0;
+    out.color1 = color1;
+    out.xywh = xywh;
+    out.radii = radii;
+    out.fwd_mat = fwd_mat;
+    out.grad = grad;
+    out.pos_ndc = pos_ndc;
+    out.bits = bits;
+    out.stroke_px = stroke_px;
+    out.dash = dash;
+    return out;
+}
+
+@fragment
+fn fs_main(in: VSOut) -> @location(0) vec4<f32> {
+    let center_ndc = in.xywh.xy;
+    let p_px = (in.pos_ndc - center_ndc) * package_common_G.ndc_to_px;
+    let half_px = 0.5 * in.xywh.zw * package_common_G.ndc_to_px;
+    let det = max(in.fwd_mat.x * in.fwd_mat.w - in.fwd_mat.y * in.fwd_mat.z, 1e-6);
+    let unrotated_px = vec2((in.fwd_mat.w * p_px.x - in.fwd_mat.y * p_px.y) / det, (-in.fwd_mat.z * p_px.x + in.fwd_mat.x * p_px.y) / det);
+    let stroke = max(in.stroke_px, 0.0);
+    let radii_clamped = max(in.radii, vec4<f32>(0.0));
+    let d_outer = package_common__3sdf_round_box_px(unrotated_px, half_px, radii_clamped);
+    let half_inner = max(half_px - vec2<f32>(stroke, stroke), vec2<f32>(0.0));
+    let r_inner = max(radii_clamped - vec4<f32>(stroke), vec4<f32>(0.0));
+    let d_inner = package_common__3sdf_round_box_px(unrotated_px, half_inner, r_inner);
+    let w0 = max(fwidth(d_outer), 0.0001);
+    let w1 = max(fwidth(d_inner), 0.0001);
+    let taps = array<vec2<f32>, 4>(vec2(-0.25, -0.25), vec2(0.25, -0.25), vec2(-0.25, 0.25), vec2(0.25, 0.25));
+    var ring_sum = 0.0;
+    for (var i = 0; i < 4; i++) {
+        let p_tap = unrotated_px + taps[i] * vec2(w0, w1);
+        let d_o = package_common__3sdf_round_box_px(p_tap, half_px, radii_clamped);
+        let d_i = package_common__3sdf_round_box_px(p_tap, half_inner, r_inner);
+        let c_o = 1.0 - smoothstep(-w0, w0, d_o);
+        let c_i = 1.0 - smoothstep(-w1, w1, d_i);
+        ring_sum += max(c_o - c_i, 0.0);
+    }
+    let ring = ring_sum * 0.25;
+    let scale_px = vec2(length(vec2(in.fwd_mat.x, in.fwd_mat.z)), length(vec2(in.fwd_mat.y, in.fwd_mat.w)));
+    let local_px = vec2(unrotated_px.x * scale_px.x, -unrotated_px.y * scale_px.y) + half_px;
+    let base = package_common__2eval_brush_px(in.color0, in.color1, in.grad, in.bits, local_px);
+    var dash_factor = 1.0;
+    let period = in.dash.x + in.dash.y;
+    if (period > 0.0 && in.dash.x > 0.0) {
+        let p_screen = vec2(unrotated_px.x * scale_px.x, -unrotated_px.y * scale_px.y);
+        let hx = half_px.x;
+        let hy = half_px.y;
+        let rmax = min(hx, hy);
+        let r_tl = min(radii_clamped.x, rmax);
+        let r_tr = min(radii_clamped.y, rmax);
+        let r_br = min(radii_clamped.z, rmax);
+        let r_bl = min(radii_clamped.w, rmax);
+        let lt = 2.0 * hx - r_tl - r_tr;
+        let arc_tr = r_tr * 1.5707963;
+        let lr = 2.0 * hy - r_tr - r_br;
+        let arc_br = r_br * 1.5707963;
+        let lb = 2.0 * hx - r_br - r_bl;
+        let arc_bl = r_bl * 1.5707963;
+        let ll = 2.0 * hy - r_bl - r_tl;
+        var s = 0.0;
+        if (p_screen.x > hx - r_tr && p_screen.y < -hy + r_tr) {
+            let v = p_screen - vec2(hx - r_tr, -hy + r_tr);
+            s = lt + r_tr * atan2(v.x, -v.y);
+        }
+        else if (p_screen.x > hx - r_br && p_screen.y > hy - r_br) {
+            let v = p_screen - vec2(hx - r_br, hy - r_br);
+            s = lt + arc_tr + lr + r_br * atan2(v.y, v.x);
+        }
+        else if (p_screen.x < -hx + r_bl && p_screen.y > hy - r_bl) {
+            let v = p_screen - vec2(-hx + r_bl, hy - r_bl);
+            s = lt + arc_tr + lr + arc_br + lb + r_bl * atan2(-v.x, v.y);
+        }
+        else if (p_screen.x < -hx + r_tl && p_screen.y < -hy + r_tl) {
+            let v = p_screen - vec2(-hx + r_tl, -hy + r_tl);
+            s = lt + arc_tr + lr + arc_br + lb + arc_bl + ll + r_tl * atan2(-v.y, -v.x);
+        }
+        else {
+            let d_top = abs(p_screen.y + hy);
+            let d_right = abs(p_screen.x - hx);
+            let d_bottom = abs(p_screen.y - hy);
+            let d_left = abs(p_screen.x + hx);
+            if (d_top <= d_right && d_top <= d_bottom && d_top <= d_left) {
+                s = p_screen.x + hx - r_tl;
+            }
+            else if (d_right <= d_bottom && d_right <= d_left) {
+                s = lt + arc_tr + p_screen.y + hy - r_tr;
+            }
+            else if (d_bottom <= d_left) {
+                s = lt + arc_tr + lr + arc_br + (hx - r_br) - p_screen.x;
+            }
+            else {
+                s = lt + arc_tr + lr + arc_br + lb + arc_bl + (hy - r_bl) - p_screen.y;
+            }
+        }
+        let d = s - period * floor(s / period);
+        let aa = clamp(fwidth(s), 0.5, 2.0);
+        dash_factor = 1.0 - smoothstep(in.dash.x - aa, in.dash.x + aa, d);
+    }
+    let a = base.a * ring * dash_factor;
+    return vec4(base.rgb * a, a);
+}
+
+struct package_common_Globals {
+    ndc_to_px: vec2<f32>,
+    _pad: vec2<f32>
+}
+
+@group(0) @binding(0)
+var<uniform> package_common_G: package_common_Globals;
+
+@group(1) @binding(0)
+var package_common__1SHAPE_STOPS: texture_2d<f32>;
+
+fn package_common__2stop_color_at(table: u32, i: u32) -> vec4<f32> {
+    return textureLoad(package_common__1SHAPE_STOPS, vec2<i32>(i32(i), i32(table)), 0);
+}
+
+fn package_common__2stop_offset_at(table: u32, i: u32) -> f32 {
+    return textureLoad(package_common__1SHAPE_STOPS, vec2<i32>(8i + i32(i), i32(table)), 0).r;
+}
+
+fn package_common__1stop_count(table: u32) -> u32 {
+    return u32(textureLoad(package_common__1SHAPE_STOPS, vec2<i32>(16, i32(table)), 0).r + 0.5);
+}
+
+fn package_common__2brush_type_of(bits: u32) -> u32 {
+    return bits & 3u;
+}
+
+fn package_common__2grad_kind_of(bits: u32) -> u32 {
+    return (bits >> 2u) & 3u;
+}
+
+fn package_common__2tile_mode_of(bits: u32) -> u32 {
+    return (bits >> 4u) & 3u;
+}
+
+fn package_common__1apply_tile(t: f32, tile_mode: u32) -> f32 {
+    if tile_mode == 1u {
+        return t - floor(t);
+    }
+    if tile_mode == 2u {
+        let m = t - floor(t * 0.5) * 2.0;
+        return select(m, 2.0 - m, m > 1.0);
+    }
+    return clamp(t, 0.0, 1.0);
+}
+
+fn package_common__2stop_table_of(bits: u32) -> u32 {
+    return (bits >> 8u) & 4095u;
+}
+
+fn package_common__2eval_shape_stops(t: f32, table: u32) -> vec4<f32> {
+    let count = package_common__1stop_count(table);
+    if count == 0u {
+        return vec4<f32>(0.0);
+    }
+    if count == 1u || t <= package_common__2stop_offset_at(table, 0u) {
+        return package_common__2stop_color_at(table, 0u);
+    }
+    let last = count - 1u;
+    if t >= package_common__2stop_offset_at(table, last) {
+        return package_common__2stop_color_at(table, last);
+    }
+    for (var i = 0u; i < last; i = i + 1u) {
+        if t < package_common__2stop_offset_at(table, i + 1u) {
+            let lo = package_common__2stop_offset_at(table, i);
+            let span = max(package_common__2stop_offset_at(table, i + 1u) - lo, 1e-6);
+            let f = clamp((t - lo) / span, 0.0, 1.0);
+            return mix(package_common__2stop_color_at(table, i), package_common__2stop_color_at(table, i + 1u), f);
+        }
+    }
+    return package_common__2stop_color_at(table, last);
+}
+
+fn package_common__2eval_brush_px(color0: vec4<f32>, color1: vec4<f32>, grad: vec4<f32>, bits: u32, local_px: vec2<f32>) -> vec4<f32> {
+    if package_common__2brush_type_of(bits) == 0u {
+        return color0;
+    }
+    let tile_mode = package_common__2tile_mode_of(bits);
+    let grad_p0 = grad.xy;
+    let grad_p1 = grad.zw;
+    let kind = package_common__2grad_kind_of(bits);
+    var t: f32;
+    if kind == 1u {
+        let d = distance(local_px, grad_p0);
+        let radius = max(grad_p1.x, 0.001);
+        t = d / radius;
+    }
+    else if kind == 2u {
+        let rel = local_px - grad_p0;
+        var frac = atan2(rel.y, rel.x) / 6.2831853;
+        if frac < 0.0 {
+            frac += 1.0;
+        }
+        t = frac;
+    }
+    else {
+        let dir = grad_p1 - grad_p0;
+        let len2 = max(dot(dir, dir), 1e-6);
+        t = dot(local_px - grad_p0, dir) / len2;
+    }
+    t = package_common__1apply_tile(t, tile_mode);
+    if package_common__2brush_type_of(bits) == 2u {
+        return package_common__2eval_shape_stops(t, package_common__2stop_table_of(bits));
+    }
+    return mix(color0, color1, t);
+}
+
+fn package_common__1corner_radius(p: vec2<f32>, r: vec4<f32>) -> f32 {
+    return select(select(r[3], r[2], p.x >= 0.0), select(r[0], r[1], p.x >= 0.0), p.y >= 0.0);
+}
+
+fn package_common__3sdf_round_box_px(p_px: vec2<f32>, half_px: vec2<f32>, r: vec4<f32>) -> f32 {
+    let ri = package_common__1corner_radius(p_px, r);
+    let ri_clamped = max(ri, 0.0);
+    let q = abs(p_px) - (half_px - vec2<f32>(ri_clamped, ri_clamped));
+    let outside = max(q, vec2<f32>(0.0));
+    let inside = min(max(q.x, q.y), 0.0);
+    return length(outside) + inside - ri_clamped;
+}
