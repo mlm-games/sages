@@ -576,11 +576,22 @@ pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
     if open.is_none() {
         return Box(Modifier::new());
     }
-    let images: Vec<MessageEvent> = events.iter().filter(|e| is_viewable(e)).cloned().collect();
-    let total = images.len();
+    let viewable: Rc<Vec<usize>> = Rc::new(
+        events
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| is_viewable(e))
+            .map(|(index, _)| index)
+            .collect(),
+    );
+    let total = viewable.len();
     let index = open
         .as_ref()
-        .and_then(|id| images.iter().position(|event| &event.item_id == id))
+        .and_then(|id| {
+            viewable
+                .iter()
+                .position(|&source| &events[source].item_id == id)
+        })
         .unwrap_or(0);
     let pager = remember_with_key("viewer:pager", || PagerState::new(total.max(1)));
     pager.set_page_count(total);
@@ -598,7 +609,11 @@ pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
     } else {
         pager.current_page().min(total - 1)
     };
-    let Some(event) = images.get(displayed).cloned() else {
+    let Some(event) = viewable
+        .get(displayed)
+        .and_then(|&source| events.get(source))
+        .cloned()
+    else {
         store.viewer_event_id.set(None);
         return Box(Modifier::new());
     };
@@ -616,11 +631,16 @@ pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
     };
     let page = {
         let store = store.clone();
-        let images = Rc::new(images);
+        let events = events.clone();
+        let viewable = viewable.clone();
         let chrome = chrome.clone();
         let zoom_for = zoom_for.clone();
         move |page: usize| {
-            let Some(entry) = images.get(page).cloned() else {
+            let Some(entry) = viewable
+                .get(page)
+                .and_then(|&source| events.get(source))
+                .cloned()
+            else {
                 return Box(Modifier::new().fill_max_size());
             };
             let zoom = zoom_for(&entry.item_id);

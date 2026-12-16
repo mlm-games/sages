@@ -274,7 +274,7 @@ fn empty_thread_view(store: Rc<Store>) -> View {
 pub fn thread_screen(store: Rc<Store>) -> View {
     crate::components::location_map::pump_timeline_location_maps();
     let messages = store.thread_snapshot();
-    for event in &messages {
+    for event in messages.iter() {
         store.ensure_link_preview(event);
     }
     let root_id = store.thread_root_id.get();
@@ -291,15 +291,41 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         _ => None,
     };
     let me = store.active_user_id();
-    let mut items: Vec<Option<MessageEvent>> = messages.iter().cloned().map(Some).collect();
-    items.sort_by_key(|message| match message {
-        Some(m) => (Some(&m.event_id) != root_id.as_ref(), m.timestamp_ms),
-        None => (true, u64::MAX),
+    let items_cache = remember_with_key(format!("thread:items:{root_id:?}"), || {
+        RefCell::new(
+            None::<(
+                Rc<Vec<MessageEvent>>,
+                bool,
+                Rc<Vec<Option<Rc<MessageEvent>>>>,
+            )>,
+        )
     });
-    items.reverse();
-    if has_more {
-        items.push(None);
-    }
+    let items: Rc<Vec<Option<Rc<MessageEvent>>>> = {
+        let mut slot = items_cache.borrow_mut();
+        let stale = match &*slot {
+            Some((cached_source, cached_has_more, _)) => {
+                !Rc::ptr_eq(cached_source, &messages) || *cached_has_more != has_more
+            }
+            None => true,
+        };
+        if stale {
+            let mut next: Vec<Option<Rc<MessageEvent>>> = messages
+                .iter()
+                .cloned()
+                .map(|message| Some(Rc::new(message)))
+                .collect();
+            next.sort_by_key(|message| match message {
+                Some(m) => (Some(&m.event_id) != root_id.as_ref(), m.timestamp_ms),
+                None => (true, u64::MAX),
+            });
+            next.reverse();
+            if has_more {
+                next.push(None);
+            }
+            *slot = Some((messages.clone(), has_more, Rc::new(next)));
+        }
+        slot.as_ref().unwrap().2.clone()
+    };
     let list = remember_with_key(format!("thread:list:{root_id:?}"), LazyColumnState::new);
     let first_item = list.first_visible_item();
     let near_bottom = first_item.is_none_or(|(index, offset)| {
@@ -360,12 +386,12 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     let root_for_rows = root_id.clone();
     let render = store.clone();
     let thread = MeasuredLazyColumn(
-        items.clone(),
-        |item: &Option<MessageEvent>| match item {
+        (*items).clone(),
+        |item: &Option<Rc<MessageEvent>>| match item {
             Some(m) => key(m),
             None => load_more_key(),
         },
-        move |item: Option<MessageEvent>, index: usize| {
+        move |item: Option<Rc<MessageEvent>>, index: usize| {
             let Some(m) = item else {
                 let load_store = render.clone();
                 let is_loading = load_store.thread_loading.get();
@@ -631,7 +657,14 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         message_info_sheet(store.clone()),
         read_receipts_sheet(store.clone(), receipts),
         report_content_dialog(store.clone(), report),
-        crate::components::image_viewer::image_viewer(store.clone(), Rc::new(messages)),
+        crate::components::image_viewer::image_viewer(
+            store.clone(),
+            if store.viewer_event_id.get().is_some() {
+                messages.clone()
+            } else {
+                Rc::new(Vec::new())
+            },
+        ),
         crate::components::sticker_picker::sticker_picker(
             store.clone(),
             stickers,

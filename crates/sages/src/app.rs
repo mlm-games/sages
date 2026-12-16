@@ -149,10 +149,10 @@ fn apply_timeline_diff(messages: &Signal<Rc<Vec<MessageEvent>>>, diff: TimelineD
     messages.set(Rc::new(items));
 }
 
-fn apply_thread_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffKind) {
-    let mut items = messages.get();
+fn apply_thread_timeline_diff(messages: &Signal<Rc<Vec<MessageEvent>>>, diff: TimelineDiffKind) {
+    let mut items = (*messages.get()).clone();
     mutate_timeline_items(&mut items, diff);
-    messages.set(items);
+    messages.set(Rc::new(items));
 }
 
 pub fn show_snackbar(message: String) {
@@ -1146,7 +1146,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if same_thread {
                     store.thread_loading.set(false);
                     store.thread_error.set(None);
-                    let mut current = store.thread_messages.get();
+                    let mut current = (*store.thread_messages.get()).clone();
                     for message in messages {
                         if let Some(existing) = current
                             .iter_mut()
@@ -1158,7 +1158,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         }
                     }
                     current.sort_by_key(|message| message.timestamp_ms);
-                    store.thread_messages.set(current);
+                    store.thread_messages.set(Rc::new(current));
                     store.thread_next_batch.set(next_batch);
                 }
             }

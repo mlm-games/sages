@@ -1638,8 +1638,8 @@ pub struct Store {
     pub revealed_media: Signal<std::collections::HashSet<String>>,
     pub thread_root_id: Signal<Option<String>>,
     pub thread_room_id: Signal<Option<String>>,
-    pub thread_messages: Signal<Vec<MessageEvent>>,
-    pub thread_live_messages: Signal<Vec<MessageEvent>>,
+    pub thread_messages: Signal<Rc<Vec<MessageEvent>>>,
+    pub thread_live_messages: Signal<Rc<Vec<MessageEvent>>>,
     pub thread_loading: Signal<bool>,
     pub thread_error: Signal<Option<String>>,
     pub thread_next_batch: Signal<Option<String>>,
@@ -1715,6 +1715,13 @@ pub struct Store {
     image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
     image_failed: std::cell::RefCell<std::collections::HashSet<String>>,
     probe_generation: Arc<AtomicU64>,
+    thread_snapshot_cache: RefCell<
+        Option<(
+            Rc<Vec<MessageEvent>>,
+            Rc<Vec<MessageEvent>>,
+            Rc<Vec<MessageEvent>>,
+        )>,
+    >,
 }
 
 pub fn thread_draft_key(room_id: &str, root_event_id: &str) -> String {
@@ -1897,8 +1904,8 @@ impl Store {
             revealed_media: signal(Default::default()),
             thread_root_id: signal(None),
             thread_room_id: signal(None),
-            thread_messages: signal(Vec::new()),
-            thread_live_messages: signal(Vec::new()),
+            thread_messages: signal(Rc::new(Vec::new())),
+            thread_live_messages: signal(Rc::new(Vec::new())),
             thread_loading: signal(false),
             thread_error: signal(None),
             thread_next_batch: signal(None),
@@ -1975,6 +1982,7 @@ impl Store {
             render_cx: std::cell::OnceCell::new(),
             images: std::cell::RefCell::new(std::collections::HashMap::new()),
             images_order: std::cell::RefCell::new(std::collections::VecDeque::new()),
+            thread_snapshot_cache: RefCell::new(None),
             images_version: signal(0),
             image_pending: std::cell::RefCell::new(std::collections::HashSet::new()),
             image_failed: std::cell::RefCell::new(std::collections::HashSet::new()),
@@ -3166,18 +3174,27 @@ impl Store {
         });
     }
 
-    pub fn thread_snapshot(&self) -> Vec<MessageEvent> {
+    pub fn thread_snapshot(&self) -> Rc<Vec<MessageEvent>> {
         let live = self.thread_live_messages.get();
+        let loaded = self.thread_messages.get();
+        if let Some((cached_loaded, cached_live, result)) = &*self.thread_snapshot_cache.borrow()
+            && Rc::ptr_eq(cached_loaded, &loaded)
+            && Rc::ptr_eq(cached_live, &live)
+        {
+            return result.clone();
+        }
         let live_ids: std::collections::HashSet<_> = live
             .iter()
             .filter(|event| !event.event_id.is_empty())
             .map(|event| event.event_id.as_str())
             .collect();
-        let mut loaded = self.thread_messages.get();
-        loaded.retain(|event| !live_ids.contains(event.event_id.as_str()));
-        loaded.extend(live);
-        loaded.sort_by_key(|event| event.timestamp_ms);
-        loaded
+        let mut merged = (*loaded).clone();
+        merged.retain(|event| !live_ids.contains(event.event_id.as_str()));
+        merged.extend(live.iter().cloned());
+        merged.sort_by_key(|event| event.timestamp_ms);
+        let result = Rc::new(merged);
+        *self.thread_snapshot_cache.borrow_mut() = Some((loaded, live, result.clone()));
+        result
     }
 
     pub fn open_thread(
@@ -3189,8 +3206,8 @@ impl Store {
     ) {
         self.thread_room_id.set(Some(room_id.clone()));
         self.thread_root_id.set(Some(root_event_id.clone()));
-        self.thread_messages.set(Vec::new());
-        self.thread_live_messages.set(Vec::new());
+        self.thread_messages.set(Rc::new(Vec::new()));
+        self.thread_live_messages.set(Rc::new(Vec::new()));
         self.thread_loading.set(true);
         self.thread_error.set(None);
         self.thread_next_batch.set(None);
@@ -3225,8 +3242,8 @@ impl Store {
         else {
             return;
         };
-        self.thread_messages.set(Vec::new());
-        self.thread_live_messages.set(Vec::new());
+        self.thread_messages.set(Rc::new(Vec::new()));
+        self.thread_live_messages.set(Rc::new(Vec::new()));
         self.thread_loading.set(true);
         self.thread_error.set(None);
         self.thread_next_batch.set(None);

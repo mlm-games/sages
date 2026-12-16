@@ -1336,7 +1336,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         }
         if edit_latest && event.key == Key::ArrowUp {
             let messages = if edit_in_thread {
-                Rc::new(edit_store.thread_snapshot())
+                edit_store.thread_snapshot()
             } else {
                 edit_store.messages.get()
             };
