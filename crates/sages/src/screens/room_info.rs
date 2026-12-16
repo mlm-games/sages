@@ -1272,48 +1272,78 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     };
     let (title, body, confirm) = match panel_type {
         Panel::Members => {
-            let mut entries = Vec::new();
+            #[derive(Clone)]
+            enum MemberRow {
+                Member(MemberSummary),
+                BannedHeader(usize),
+                Loading,
+            }
+            let mut rows: Vec<MemberRow> = Vec::new();
             if let Some(data) = &data {
                 let mut members: Vec<&MemberSummary> = data.members.iter().collect();
                 members.sort_by(|a, b| sages_core::member_display_order(a, b));
                 for member in members {
-                    entries.push(member_entry(&store, &snapshot, &select, member));
+                    rows.push(MemberRow::Member(member.clone()));
                 }
                 if !data.banned_members.is_empty() {
-                    entries.push(
-                        Text(l10n::text_count(
-                            "banned_count",
-                            data.banned_members.len() as u64,
-                        ))
-                        .size(theme().typography.label_medium)
-                        .color(theme().error)
-                        .modifier(Modifier::new().padding_values(PaddingValues {
-                            left: Dp(16.0),
-                            right: Dp(16.0),
-                            top: Dp(8.0),
-                            bottom: Dp(8.0),
-                            ..PaddingValues::default()
-                        })),
-                    );
+                    rows.push(MemberRow::BannedHeader(data.banned_members.len()));
                     let mut banned: Vec<&MemberSummary> = data.banned_members.iter().collect();
                     banned.sort_by(|a, b| sages_core::member_display_order(a, b));
                     for member in banned {
-                        entries.push(member_entry(&store, &snapshot, &select, member));
+                        rows.push(MemberRow::Member(member.clone()));
                     }
                 }
             }
             if details.pending() {
-                entries.push(LinearProgressIndicator(None, Default::default()));
+                rows.push(MemberRow::Loading);
             }
-            (
-                "members_room",
-                panel_list_sized(
-                    "room-info:member-list",
-                    entries,
-                    (repose_core::locals::get_window_container_height() * 0.8 - 64.0).max(160.0),
-                ),
-                no_button(),
-            )
+            use repose_ui::lazy::MeasuredLazyColumn;
+            use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
+            use std::hash::{Hash, Hasher};
+            let list_state = remember_with_key(
+                format!("room-info:member-list-state:{room_id}"),
+                LazyColumnState::new,
+            );
+            let (row_store, row_snapshot, row_select) =
+                (store.clone(), snapshot.clone(), select.clone());
+            let max_height =
+                (repose_core::locals::get_window_container_height() * 0.8 - 64.0).max(160.0);
+            let body = MeasuredLazyColumn(
+                rows,
+                |row: &MemberRow| {
+                    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                    match row {
+                        MemberRow::Member(member) => member.user_id.hash(&mut hasher),
+                        MemberRow::BannedHeader(count) => count.hash(&mut hasher),
+                        MemberRow::Loading => "loading".hash(&mut hasher),
+                    }
+                    hasher.finish()
+                },
+                move |row: MemberRow, _index: usize| match row {
+                    MemberRow::Member(member) => {
+                        member_entry(&row_store, &row_snapshot, &row_select, &member)
+                    }
+                    MemberRow::BannedHeader(count) => {
+                        Text(l10n::text_count("banned_count", count as u64))
+                            .size(theme().typography.label_medium)
+                            .color(theme().error)
+                            .modifier(Modifier::new().padding_values(PaddingValues {
+                                left: Dp(16.0),
+                                right: Dp(16.0),
+                                top: Dp(8.0),
+                                bottom: Dp(8.0),
+                                ..PaddingValues::default()
+                            }))
+                    }
+                    MemberRow::Loading => LinearProgressIndicator(None, Default::default()),
+                },
+                LazyColumnConfig {
+                    state: list_state,
+                    modifier: Modifier::new().fill_max_width().height(Dp(max_height)),
+                    ..Default::default()
+                },
+            );
+            ("members_room", body, no_button())
         }
         Panel::Member(member) => {
             let details_ready = remember_with_key(

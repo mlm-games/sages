@@ -571,12 +571,12 @@ fn image_page(
     ))
 }
 
-pub fn image_viewer(store: Rc<Store>, events: Vec<MessageEvent>) -> View {
+pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
     let open = store.viewer_event_id.get();
     if open.is_none() {
         return Box(Modifier::new());
     }
-    let images: Vec<MessageEvent> = events.into_iter().filter(is_viewable).collect();
+    let images: Vec<MessageEvent> = events.iter().filter(|e| is_viewable(e)).cloned().collect();
     let total = images.len();
     let index = open
         .as_ref()

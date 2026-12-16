@@ -1590,7 +1590,7 @@ pub struct Store {
     pub create_room_error: Signal<Option<String>>,
     pub create_room_busy: Signal<bool>,
     alias_generation: Arc<AtomicU64>,
-    pub messages: Signal<Vec<MessageEvent>>,
+    pub messages: Signal<Rc<Vec<MessageEvent>>>,
     pub active_room: Signal<Option<String>>,
     pub active_room_name: Signal<String>,
     pub unread_retention_epoch: Signal<u64>,
@@ -1709,7 +1709,9 @@ pub struct Store {
     seen_by_fetched: std::cell::RefCell<std::collections::HashSet<String>>,
     pub data_dir: PathBuf,
     render_cx: std::cell::OnceCell<RenderContext>,
-    images: Signal<std::collections::HashMap<String, ImageHandle>>,
+    images: std::cell::RefCell<std::collections::HashMap<String, ImageHandle>>,
+    images_order: std::cell::RefCell<std::collections::VecDeque<String>>,
+    images_version: Signal<u64>,
     image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
     image_failed: std::cell::RefCell<std::collections::HashSet<String>>,
     probe_generation: Arc<AtomicU64>,
@@ -1845,7 +1847,7 @@ impl Store {
             create_room_error: signal(None),
             create_room_busy: signal(false),
             alias_generation: Arc::new(AtomicU64::new(0)),
-            messages: signal(Vec::new()),
+            messages: signal(Rc::new(Vec::new())),
             active_room: signal(None),
             active_room_name: signal(String::new()),
             unread_retention_epoch: signal(0),
@@ -1971,7 +1973,9 @@ impl Store {
             seen_by_fetched: std::cell::RefCell::new(std::collections::HashSet::new()),
             data_dir,
             render_cx: std::cell::OnceCell::new(),
-            images: signal(std::collections::HashMap::new()),
+            images: std::cell::RefCell::new(std::collections::HashMap::new()),
+            images_order: std::cell::RefCell::new(std::collections::VecDeque::new()),
+            images_version: signal(0),
             image_pending: std::cell::RefCell::new(std::collections::HashSet::new()),
             image_failed: std::cell::RefCell::new(std::collections::HashSet::new()),
             probe_generation,
@@ -2189,7 +2193,8 @@ impl Store {
     }
 
     pub fn image_handle(&self, key: &str) -> Option<ImageHandle> {
-        self.images.get().get(key).copied()
+        let _ = self.images_version.get();
+        self.images.borrow().get(key).copied()
     }
 
     pub fn image_loading(&self, key: &str) -> bool {
@@ -2222,7 +2227,7 @@ impl Store {
         } else {
             Self::image_key(mxc, max_px)
         };
-        if self.images.get().contains_key(&key)
+        if self.images.borrow().contains_key(&key)
             || self.image_pending.borrow().contains(&key)
             || self.image_failed.borrow().contains(&key)
         {
@@ -2289,9 +2294,20 @@ impl Store {
 
     pub fn image_loaded(&self, key: String, handle: ImageHandle) {
         self.image_pending.borrow_mut().remove(&key);
-        let mut map = self.images.get();
-        map.insert(key, handle);
-        self.images.set(map);
+        {
+            let mut map = self.images.borrow_mut();
+            if !map.contains_key(&key) {
+                self.images_order.borrow_mut().push_back(key.clone());
+            }
+            map.insert(key, handle);
+            while map.len() > 512 {
+                let Some(oldest) = self.images_order.borrow_mut().pop_front() else {
+                    break;
+                };
+                map.remove(&oldest);
+            }
+        }
+        self.images_version.set(self.images_version.get() + 1);
     }
 
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
@@ -3270,7 +3286,7 @@ impl Store {
         self.scheduled_edit.set(None);
         self.viewer_event_id.set(None);
         self.sticker_picker_open.set(false);
-        self.messages.set(Vec::new());
+        self.messages.set(Rc::new(Vec::new()));
         self.active_room.set(Some(room_id.to_string()));
         self.typing_users.set(Vec::new());
         self.reply_to.set(None);

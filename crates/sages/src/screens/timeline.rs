@@ -43,6 +43,29 @@ use repose_material::Icon;
 
 const GROUP_WINDOW_MS: u64 = 5 * 60 * 1000;
 
+#[derive(Clone, PartialEq)]
+struct TimelineCacheKey {
+    source_ptr: usize,
+    context_id: Option<String>,
+    me: Option<String>,
+    last_read: Option<u64>,
+    epoch: u64,
+    hide_deleted_bits: u64,
+    room_retention: Option<u64>,
+    is_dm: bool,
+    is_public: bool,
+    minute: u64,
+}
+
+struct TimelineDerived {
+    messages: Rc<Vec<Rc<MessageEvent>>>,
+    plain: Rc<Vec<MessageEvent>>,
+    chronological: Rc<Vec<MessageEvent>>,
+    grouping: Rc<Vec<(bool, bool, bool, bool, bool)>>,
+    sender_profiles: Rc<std::collections::HashMap<String, (Option<String>, Option<String>)>>,
+    item_ids: Rc<Vec<String>>,
+}
+
 fn grouped_with(prev: Option<&MessageEvent>, current: &MessageEvent) -> bool {
     let Some(prev) = prev else {
         return false;
@@ -870,11 +893,6 @@ struct TimelinePosition {
 pub fn timeline_screen(store: Rc<Store>) -> View {
     crate::components::location_map::pump_timeline_location_maps();
     let title = store.active_room_name.get();
-    let mut messages = store.messages.get();
-    messages.retain(|event| event.thread_root_event_id.is_none());
-    for event in &messages {
-        store.ensure_link_preview(event);
-    }
     let room_profile = store
         .room_info
         .get()
@@ -894,43 +912,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             room_version: None,
         });
     let settings_snapshot = store.settings.get();
-    messages.retain(|event| {
-        !hidden_by_system_visibility(
-            event,
-            &settings_snapshot,
-            room_profile.is_dm,
-            room_profile.is_public,
-        )
-    });
     let room_id = store.active_room.get().unwrap_or_default();
     let hide_deleted_after = settings_snapshot.hide_deleted_messages_after;
     let local_retention =
         (hide_deleted_after > 0.0).then_some((hide_deleted_after * 60_000.0) as u64);
-    if let Some(retention) = local_retention
-        .into_iter()
-        .chain(store.room_retention.get())
-        .min()
-    {
-        let now = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis() as u64;
-        messages.retain(|message| {
-            !message.is_redacted || message.timestamp_ms.saturating_add(retention) > now
-        });
-        if let Some(expires) = messages
-            .iter()
-            .filter(|message| message.is_redacted)
-            .map(|message| message.timestamp_ms.saturating_add(retention))
-            .min()
-        {
-            repose_core::timer::scoped_delay_with_key(
-                (room_id.clone(), expires),
-                std::time::Duration::from_millis(expires - now),
-                repose_core::request_frame,
-            );
-        }
-    }
+
     let verified = remember_with_key(format!("timeline:verified:{room_id}"), || signal(false));
     let verified_done = remember_with_key(format!("timeline:verified-done:{room_id}"), || {
         std::cell::Cell::new(false)
@@ -950,6 +936,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         verified.set(value);
         verified_done.set(true);
     }
+
     let target = match store.current_route() {
         Some(Route::Room { event_id, .. }) => event_id,
         _ => None,
@@ -973,12 +960,18 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             );
         }
     }
-    let context_target = target
-        .as_ref()
-        .filter(|id| !messages.iter().any(|message| &message.event_id == *id));
+
+    let context_target = target.as_ref().filter(|id| {
+        !store
+            .messages
+            .get()
+            .iter()
+            .any(|message| &message.event_id == *id)
+    });
     let has_context = context_target.is_some();
     let mut context_loading = false;
     let mut context_failure = None;
+    let mut context_source: Option<Vec<MessageEvent>> = None;
     if let Some(id) = context_target {
         let context = remember_with_key(
             format!("timeline:context:{room_id}:{id}"),
@@ -1000,11 +993,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         store.focus_room_event(&room_id, None);
                         store.open_thread(room_id.clone(), root, title.clone(), Some(id.clone()));
                     } else {
-                        messages = events
-                            .iter()
-                            .filter(|event| event.thread_root_event_id.is_none())
-                            .cloned()
-                            .collect();
+                        context_source = Some(
+                            events
+                                .iter()
+                                .filter(|event| event.thread_root_event_id.is_none())
+                                .cloned()
+                                .collect(),
+                        );
                     }
                     None
                 }
@@ -1030,6 +1025,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             }));
         }
     }
+
     let back = store.clone();
 
     let actions_state = remember_with_key("message_actions_sheet", || {
@@ -1069,58 +1065,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
 
     let me = store.active_user_id();
     let last_read = store.last_read_ts.get();
-    let latest_outgoing = messages
-        .iter()
-        .rev()
-        .find(|message| {
-            me.as_deref() == Some(message.sender.as_str())
-                && !is_system_like(message)
-                && !message.is_redacted
-        })
-        .map(|message| message.item_id.clone());
-    let sender_profiles: std::collections::HashMap<String, (Option<String>, Option<String>)> =
-        messages
-            .iter()
-            .fold(std::collections::HashMap::new(), |mut map, m| {
-                map.entry(m.sender.clone()).or_insert_with(|| {
-                    (m.sender_display_name.clone(), m.sender_avatar_url.clone())
-                });
-                map
-            });
-    let mut unread_found = false;
-    let mut grouping: Vec<_> = messages
-        .iter()
-        .enumerate()
-        .map(|(index, m)| {
-            let grouped_prev = index
-                .checked_sub(1)
-                .and_then(|prev| messages.get(prev))
-                .is_some_and(|prev| grouped_with(Some(prev), m));
-            let grouped_next = messages
-                .get(index + 1)
-                .is_some_and(|next| grouped_with(Some(m), next));
-            let prev = index.checked_sub(1).map(|i| &messages[i]);
-            let date = format::format_date(m.timestamp_ms);
-            let day = prev.is_none_or(|p| format::format_date(p.timestamp_ms) != date);
-            let next_day = messages
-                .get(index + 1)
-                .is_some_and(|next| format::format_date(next.timestamp_ms) != date);
-            let is_from_me = me.as_deref() == Some(m.sender.as_str());
-            let unread = !unread_found
-                && is_unread_candidate(m, me.as_deref())
-                && last_read.is_some_and(|t| m.timestamp_ms > t);
-            if unread {
-                unread_found = true;
-            }
-            (
-                is_from_me,
-                grouped_prev && !day,
-                grouped_next && !next_day,
-                day,
-                unread,
-            )
-        })
-        .collect();
     let retained_unread = remember_with_key(
         format!(
             "timeline:retained-unread:{room_id}:{}",
@@ -1128,27 +1072,162 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         ),
         || RefCell::new(None::<(String, u64)>),
     );
-    {
-        let mut retained = retained_unread.borrow_mut();
-        if let Some((_, retained_ts)) = &*retained
-            && last_read.is_some_and(|t| t < *retained_ts)
-        {
-            *retained = None;
-        }
-        if retained.is_none()
-            && let Some(pos) = grouping.iter().position(|g| g.4)
-            && pos > 0
-        {
-            *retained = Some((messages[pos].item_id.clone(), messages[pos].timestamp_ms));
-        }
-        if let Some((retained_id, _)) = &*retained {
-            for (index, group) in grouping.iter_mut().enumerate() {
-                group.4 = &messages[index].item_id == retained_id;
+
+    let derived_cache = remember_with_key(format!("timeline:derived:{room_id}"), || {
+        std::cell::RefCell::new(None::<(TimelineCacheKey, Rc<TimelineDerived>)>)
+    });
+    let source_rc = store.messages.get();
+    let now_ms = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as u64;
+    let cache_key = TimelineCacheKey {
+        source_ptr: Rc::as_ptr(&source_rc) as usize,
+        context_id: context_target.cloned(),
+        me: me.clone(),
+        last_read,
+        epoch: store.unread_retention_epoch.get(),
+        hide_deleted_bits: hide_deleted_after.to_bits(),
+        room_retention: store.room_retention.get(),
+        is_dm: room_profile.is_dm,
+        is_public: room_profile.is_public,
+        minute: now_ms / 60_000,
+    };
+    let derived = {
+        let mut slot = derived_cache.borrow_mut();
+        if slot.as_ref().is_some_and(|(k, _)| *k == cache_key) {
+            slot.as_ref().unwrap().1.clone()
+        } else {
+            let mut plain: Vec<MessageEvent> = match &context_source {
+                Some(events) => events.clone(),
+                None => (*source_rc).clone(),
+            };
+            plain.retain(|event| event.thread_root_event_id.is_none());
+            for event in &plain {
+                store.ensure_link_preview(event);
             }
+            plain.retain(|event| {
+                !hidden_by_system_visibility(
+                    event,
+                    &settings_snapshot,
+                    room_profile.is_dm,
+                    room_profile.is_public,
+                )
+            });
+            if let Some(retention) = local_retention
+                .into_iter()
+                .chain(store.room_retention.get())
+                .min()
+            {
+                plain.retain(|message| {
+                    !message.is_redacted || message.timestamp_ms.saturating_add(retention) > now_ms
+                });
+                if let Some(expires) = plain
+                    .iter()
+                    .filter(|message| message.is_redacted)
+                    .map(|message| message.timestamp_ms.saturating_add(retention))
+                    .min()
+                {
+                    repose_core::timer::scoped_delay_with_key(
+                        (room_id.clone(), expires),
+                        std::time::Duration::from_millis(expires.saturating_sub(now_ms)),
+                        repose_core::request_frame,
+                    );
+                }
+            }
+            let sender_profiles: std::collections::HashMap<
+                String,
+                (Option<String>, Option<String>),
+            > = plain
+                .iter()
+                .fold(std::collections::HashMap::new(), |mut map, m| {
+                    map.entry(m.sender.clone()).or_insert_with(|| {
+                        (m.sender_display_name.clone(), m.sender_avatar_url.clone())
+                    });
+                    map
+                });
+            let mut unread_found = false;
+            let mut grouping: Vec<(bool, bool, bool, bool, bool)> = plain
+                .iter()
+                .enumerate()
+                .map(|(index, m)| {
+                    let grouped_prev = index
+                        .checked_sub(1)
+                        .and_then(|prev| plain.get(prev))
+                        .is_some_and(|prev| grouped_with(Some(prev), m));
+                    let grouped_next = plain
+                        .get(index + 1)
+                        .is_some_and(|next| grouped_with(Some(m), next));
+                    let prev = index.checked_sub(1).map(|i| &plain[i]);
+                    let date = format::format_date(m.timestamp_ms);
+                    let day = prev.is_none_or(|p| format::format_date(p.timestamp_ms) != date);
+                    let next_day = plain
+                        .get(index + 1)
+                        .is_some_and(|next| format::format_date(next.timestamp_ms) != date);
+                    let is_from_me = me.as_deref() == Some(m.sender.as_str());
+                    let unread = !unread_found
+                        && is_unread_candidate(m, me.as_deref())
+                        && last_read.is_some_and(|t| m.timestamp_ms > t);
+                    if unread {
+                        unread_found = true;
+                    }
+                    (
+                        is_from_me,
+                        grouped_prev && !day,
+                        grouped_next && !next_day,
+                        day,
+                        unread,
+                    )
+                })
+                .collect();
+            {
+                let mut retained = retained_unread.borrow_mut();
+                if let Some((_, retained_ts)) = &*retained
+                    && last_read.is_some_and(|t| t < *retained_ts)
+                {
+                    *retained = None;
+                }
+                if retained.is_none()
+                    && let Some(pos) = grouping.iter().position(|g| g.4)
+                    && pos > 0
+                {
+                    *retained = Some((plain[pos].item_id.clone(), plain[pos].timestamp_ms));
+                }
+                if let Some((retained_id, _)) = &*retained {
+                    for (index, group) in grouping.iter_mut().enumerate() {
+                        group.4 = &plain[index].item_id == retained_id;
+                    }
+                }
+            }
+            grouping.reverse();
+            let chronological = Rc::new(plain.clone());
+            let plain_reversed: Vec<MessageEvent> = plain.iter().rev().cloned().collect();
+            let item_ids: Vec<String> = plain_reversed.iter().map(|m| m.item_id.clone()).collect();
+            let messages_rc: Vec<Rc<MessageEvent>> =
+                plain_reversed.iter().map(|m| Rc::new(m.clone())).collect();
+            let built = Rc::new(TimelineDerived {
+                messages: Rc::new(messages_rc),
+                plain: Rc::new(plain_reversed),
+                chronological,
+                grouping: Rc::new(grouping),
+                sender_profiles: Rc::new(sender_profiles),
+                item_ids: Rc::new(item_ids),
+            });
+            *slot = Some((cache_key.clone(), built.clone()));
+            built
         }
-    }
-    grouping.reverse();
-    messages.reverse();
+    };
+    let messages = derived.messages.clone();
+    let grouping = derived.grouping.clone();
+    let sender_profiles = derived.sender_profiles.clone();
+    let latest_outgoing = messages
+        .iter()
+        .find(|message| {
+            me.as_deref() == Some(message.sender.as_str())
+                && !is_system_like(message)
+                && !message.is_redacted
+        })
+        .map(|message| message.item_id.clone());
     let message_count = messages.len();
     let date_open = remember_with_key(format!("timeline:date-open:{room_id}"), || signal(None));
     let date_for_rows = date_open.clone();
@@ -1158,8 +1237,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .find(|message| !message.event_id.is_empty())
         .map(|message| message.event_id.clone());
     let render_store = store.clone();
-    let copy_messages = messages.clone();
-    let viewer_events = messages.iter().rev().cloned().collect();
+    let copy_messages = derived.plain.clone();
+    let viewer_events = derived.chronological.clone();
     let list = remember_with_key(format!("timeline:list:{room_id}"), LazyColumnState::new);
     let return_position = remember_with_key(format!("timeline:return:{room_id}"), || {
         signal(None::<TimelinePosition>)
@@ -1172,10 +1251,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let room_id = room_id.clone();
         let list = list.clone();
         let return_position = return_position.clone();
-        let item_ids: Vec<_> = messages
-            .iter()
-            .map(|message| message.item_id.clone())
-            .collect();
+        let item_ids = derived.item_ids.clone();
         move |event_id| {
             if return_position.peek().is_none()
                 && let Some((index, offset)) = list.first_visible_item()
@@ -1458,7 +1534,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     };
     let (scheduled_section, schedule_overlay) =
         crate::components::scheduled::timeline_section(&store, &room_id);
-    let mut list_items: Vec<Option<MessageEvent>> = messages.iter().cloned().map(Some).collect();
+    let mut list_items: Vec<Option<Rc<MessageEvent>>> =
+        messages.iter().cloned().map(Some).collect();
     if history_banner.is_some() || (list_items.is_empty() && scheduled_section.is_some()) {
         list_items.push(None);
     }
@@ -1505,7 +1582,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     }
     let banner_view = history_banner.clone();
     let render_profiles = sender_profiles.clone();
-    let render_row = move |item: Option<MessageEvent>, index: usize| {
+    let render_row = move |item: Option<Rc<MessageEvent>>, index: usize| {
         let Some(m) = item else {
             return banner_view.clone().unwrap_or_else(|| Box(Modifier::new()));
         };
@@ -1634,7 +1711,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     };
     let timeline = MeasuredLazyColumn(
         list_items,
-        |item: &Option<MessageEvent>| match item {
+        |item: &Option<Rc<MessageEvent>>| match item {
             Some(m) => stable_u64(&m.item_id),
             None => stable_u64("timeline:history-banner"),
         },

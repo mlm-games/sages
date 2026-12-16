@@ -631,7 +631,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         message_info_sheet(store.clone()),
         read_receipts_sheet(store.clone(), receipts),
         report_content_dialog(store.clone(), report),
-        crate::components::image_viewer::image_viewer(store.clone(), messages),
+        crate::components::image_viewer::image_viewer(store.clone(), Rc::new(messages)),
         crate::components::sticker_picker::sticker_picker(
             store.clone(),
             stickers,

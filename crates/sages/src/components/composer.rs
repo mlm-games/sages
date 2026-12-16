@@ -1338,7 +1338,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             let messages = if edit_in_thread {
                 edit_store.thread_snapshot()
             } else {
-                edit_store.messages.get()
+                (*edit_store.messages.get()).clone()
             };
             let me = edit_store.active_user_id();
             if let Some(candidate) = messages.into_iter().rev().find(|message| {

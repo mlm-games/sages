@@ -92,10 +92,9 @@ fn tgs_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     Some((frame.width, frame.height, frame.pixels))
 }
 
-fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffKind) {
-    let mut items = messages.get();
+fn mutate_timeline_items(items: &mut Vec<MessageEvent>, diff: TimelineDiffKind) {
     match diff {
-        TimelineDiffKind::Reset { values } => items = values,
+        TimelineDiffKind::Reset { values } => *items = values,
         TimelineDiffKind::Append { values } => items.extend(values),
         TimelineDiffKind::PushBack { value } => items.push(value),
         TimelineDiffKind::PushFront { value } => items.insert(0, value),
@@ -142,6 +141,17 @@ fn apply_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffK
         }
         TimelineDiffKind::RemoveByItemId { item_id } => items.retain(|m| m.item_id != item_id),
     }
+}
+
+fn apply_timeline_diff(messages: &Signal<Rc<Vec<MessageEvent>>>, diff: TimelineDiffKind) {
+    let mut items = (*messages.get()).clone();
+    mutate_timeline_items(&mut items, diff);
+    messages.set(Rc::new(items));
+}
+
+fn apply_thread_timeline_diff(messages: &Signal<Vec<MessageEvent>>, diff: TimelineDiffKind) {
+    let mut items = messages.get();
+    mutate_timeline_items(&mut items, diff);
     messages.set(items);
 }
 
@@ -266,7 +276,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 }
                 store.rooms_loading.set(true);
                 store.rooms.set(Vec::new());
-                store.messages.set(Vec::new());
+                store.messages.set(Rc::new(Vec::new()));
                 store.active_room.set(None);
                 store.parent_spaces.set(std::collections::HashMap::new());
                 store.room_heroes.set(std::collections::HashMap::new());
@@ -456,12 +466,12 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     let previous = store
                         .messages
                         .get()
-                        .into_iter()
+                        .iter()
                         .rev()
                         .find(|message| {
                             message.event_type == sages_core::EventType::RoomPowerLevels
                         })
-                        .map(|message| message.event_id);
+                        .map(|message| message.event_id.clone());
                     store.timeline_loading.set(false);
                     if store.app_in_background.get() {
                         let me = store.active_user_id();
@@ -513,12 +523,12 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     let current = store
                         .messages
                         .get()
-                        .into_iter()
+                        .iter()
                         .rev()
                         .find(|message| {
                             message.event_type == sages_core::EventType::RoomPowerLevels
                         })
-                        .map(|message| message.event_id);
+                        .map(|message| message.event_id.clone());
                     if current.is_some() && current != previous {
                         let _ = store
                             .commands
@@ -553,7 +563,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.total_unread.set(0);
                 store.reload_accounts();
                 store.rooms.set(Vec::new());
-                store.messages.set(Vec::new());
+                store.messages.set(Rc::new(Vec::new()));
                 store.active_room.set(None);
                 store.message_text.set(String::new());
                 store.status.set(None);
@@ -1122,7 +1132,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if store.thread_room_id.get().as_deref() == Some(room_id.as_str())
                     && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str())
                 {
-                    apply_timeline_diff(&store.thread_live_messages, diff);
+                    apply_thread_timeline_diff(&store.thread_live_messages, diff);
                 }
             }
             Event::ThreadLoaded {
