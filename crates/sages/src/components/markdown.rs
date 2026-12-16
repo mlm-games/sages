@@ -250,6 +250,17 @@ pub fn plain_body_to_html(text: &str) -> String {
     restore_spoilers(&render_html(&tokenized), &spoilers)
 }
 
+pub(crate) fn mention_link_ranges(text: &str) -> Vec<(usize, usize)> {
+    let mut ranges: Vec<(usize, usize)> = MENTION_MD
+        .find_iter(text)
+        .map(|found| (found.start(), found.end()))
+        .collect();
+    for (start, _) in text.match_indices(sages_core::ROOM_MENTION_LINK) {
+        ranges.push((start, start + sages_core::ROOM_MENTION_LINK.len()));
+    }
+    ranges
+}
+
 pub fn edit_draft(event: &sages_core::MessageEvent) -> String {
     let draft = if event.attachment.is_some() {
         super::format::media_caption(event).unwrap_or_default()

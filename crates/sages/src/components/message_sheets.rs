@@ -1,4 +1,7 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use super::sheets::{scroll_sheet_content, sync_sheet_request};
 use repose_core::prelude::*;
@@ -94,9 +97,27 @@ impl ModerationAction {
     }
 }
 
+pub(crate) fn clear_member_action_requests(key: &str) {
+    remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new).clear();
+    remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new).clear();
+}
+
 pub fn room_member_sheet(store: Rc<Store>) -> View {
     let state = remember_with_key("room:member-sheet", || SheetState::new(Dp(320.0)));
     let member = store.room_member_target.get();
+    let last_target = remember_with_key("room:member-sheet:last-target", || {
+        RefCell::new(None::<String>)
+    });
+    let target_key = member
+        .as_ref()
+        .map(|target| format!("room:member:{}:{}", target.room_id, target.user_id));
+    if last_target.borrow().as_deref() != target_key.as_deref() {
+        let previous = last_target.borrow().clone();
+        if let Some(previous) = previous {
+            clear_member_action_requests(&previous);
+        }
+        *last_target.borrow_mut() = target_key;
+    }
     let details_ready = remember_with_key("room:member-sheet:details-ready", || Cell::new(false));
     if member.is_none() {
         details_ready.set(false);

@@ -699,6 +699,12 @@ fn composer_suggestions(
         if let Some((start, end, query)) = find_slash_query(&value.text, cursor) {
             ('/', query, start, end)
         } else if let Some((start, end, query)) = find_mention_query(&value.text, cursor) {
+            if crate::components::markdown::mention_link_ranges(&value.text)
+                .iter()
+                .any(|&(link_start, link_end)| start < link_end && end > link_start)
+            {
+                return Box(Modifier::new());
+            }
             ('@', query, start, end)
         } else if let Some((start, end, query)) = find_emote_query(&value.text, cursor) {
             (':', query, start, end)

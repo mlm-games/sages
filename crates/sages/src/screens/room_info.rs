@@ -232,6 +232,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         remember_with_key(format!("room-info:invite-space-loaded:{room_id}"), || {
             std::cell::RefCell::new(false)
         });
+    let invite_space_ready =
+        remember_with_key(format!("room-info:invite-space-ready:{room_id}"), || {
+            signal(true)
+        });
     let name = remember_with_key(format!("room-info:name:{room_id}"), || {
         signal(snapshot.profile.name.clone())
     });
@@ -1315,6 +1319,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         _ => None,
     };
     if ready_member.borrow().as_deref() != current_member {
+        let previous = ready_member.borrow().clone();
+        if let Some(previous) = previous {
+            crate::components::message_sheets::clear_member_action_requests(&format!(
+                "room:member:{room_id}:{previous}"
+            ));
+        }
         *ready_member.borrow_mut() = current_member.map(str::to_owned);
         member_details_ready.set(false);
     }
@@ -1578,10 +1588,23 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         Panel::Addresses => ("room_addresses", Box(Modifier::new()), no_button()),
         Panel::Invite => {
             let invite_value = input.get();
-            if let Some(Ok(list)) = invite_space_members.take() {
-                *invite_space_members_list.borrow_mut() = (*list).clone();
+            match invite_space_members.take() {
+                Some(Ok(list)) => {
+                    *invite_space_members_list.borrow_mut() = (*list).clone();
+                }
+                Some(Err(_)) => {
+                    *invite_space_loaded.borrow_mut() = false;
+                    invite_space_ready.set(false);
+                    let ready = invite_space_ready.clone();
+                    repose_core::timer::scoped_delay_with_key(
+                        format!("room-info:invite-space-retry:{room_id}"),
+                        std::time::Duration::from_secs(2),
+                        move || ready.set(true),
+                    );
+                }
+                None => {}
             }
-            if !*invite_space_loaded.borrow() {
+            if !*invite_space_loaded.borrow() && invite_space_ready.get() {
                 *invite_space_loaded.borrow_mut() = true;
                 let pool_room = room_id.clone();
                 invite_space_members.start(&store, move |core| async move {
