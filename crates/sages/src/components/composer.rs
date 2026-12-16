@@ -1336,20 +1336,25 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         }
         if edit_latest && event.key == Key::ArrowUp {
             let messages = if edit_in_thread {
-                edit_store.thread_snapshot()
+                Rc::new(edit_store.thread_snapshot())
             } else {
-                (*edit_store.messages.get()).clone()
+                edit_store.messages.get()
             };
             let me = edit_store.active_user_id();
-            if let Some(candidate) = messages.into_iter().rev().find(|message| {
-                me.as_deref() == Some(message.sender.as_str())
-                    && !message.is_redacted
-                    && !message.event_id.is_empty()
-                    && message.utd.is_none()
-                    && message.poll_data.is_none()
-                    && message.sticker.is_none()
-                    && message.event_type == sages_core::EventType::Message
-            }) {
+            if let Some(candidate) = messages
+                .iter()
+                .rev()
+                .find(|message| {
+                    me.as_deref() == Some(message.sender.as_str())
+                        && !message.is_redacted
+                        && !message.event_id.is_empty()
+                        && message.utd.is_none()
+                        && message.poll_data.is_none()
+                        && message.sticker.is_none()
+                        && message.event_type == sages_core::EventType::Message
+                })
+                .cloned()
+            {
                 edit_store.begin_message_edit(candidate);
                 return true;
             }
