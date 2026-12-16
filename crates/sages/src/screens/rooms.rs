@@ -45,12 +45,12 @@ enum RoomListNode {
         icon: repose_material::Symbol,
     },
     Room {
-        entry: RoomListEntry,
+        entry: Rc<RoomListEntry>,
         low_priority: bool,
         divider: bool,
     },
     Invite {
-        entry: RoomListEntry,
+        entry: Rc<RoomListEntry>,
         divider: bool,
     },
 }
@@ -275,7 +275,7 @@ fn build_nodes(grouped: &GroupedRooms) -> Vec<RoomListNode> {
         });
         for (index, entry) in entries.iter().enumerate() {
             nodes.push(RoomListNode::Room {
-                entry: entry.clone(),
+                entry: Rc::new(entry.clone()),
                 low_priority,
                 divider: index > 0,
             });
@@ -305,7 +305,7 @@ fn build_nodes(grouped: &GroupedRooms) -> Vec<RoomListNode> {
                 .iter()
                 .enumerate()
                 .map(|(i, entry)| RoomListNode::Room {
-                    entry: entry.clone(),
+                    entry: Rc::new(entry.clone()),
                     low_priority: false,
                     divider: i > 0,
                 }),
@@ -328,7 +328,7 @@ fn build_nodes(grouped: &GroupedRooms) -> Vec<RoomListNode> {
         });
         for (index, entry) in grouped.invites.iter().enumerate() {
             nodes.push(RoomListNode::Invite {
-                entry: entry.clone(),
+                entry: Rc::new(entry.clone()),
                 divider: index > 0,
             });
         }
@@ -357,15 +357,90 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         unread_groups_count,
         unread_dms_count,
         spaces_unread_count,
-    ) = chip_counts(&rooms, &parent_spaces, &settings);
-    let grouped = group_rooms(
-        &rooms,
-        &parent_spaces,
-        &settings,
-        &search,
-        unread_only,
-        type_filter,
-    );
+    ) = chip_counts(rooms.as_slice(), parent_spaces.as_ref(), &settings);
+    let hide_space_rooms = settings.hide_space_rooms_in_room_list;
+    let include_silent_unread = settings.include_silent_unread_in_filter;
+    let sort_by_unread = settings.sort_by_unread;
+    let grouped_cache = remember_with_key("rooms:grouped", || {
+        std::cell::RefCell::new(
+            None::<(
+                Rc<Vec<RoomListEntry>>,
+                Rc<HashMap<String, Vec<sages_core::SpaceParentInfo>>>,
+                String,
+                bool,
+                RoomTypeFilter,
+                bool,
+                bool,
+                bool,
+                Rc<GroupedRooms>,
+            )>,
+        )
+    });
+    let grouped: Rc<GroupedRooms> = {
+        let mut slot = grouped_cache.borrow_mut();
+        let hit = slot.as_ref().is_some_and(
+            |(
+                cached_rooms,
+                cached_parents,
+                cached_search,
+                cached_unread,
+                cached_type,
+                cached_hide_space,
+                cached_silent,
+                cached_sort,
+                _,
+            )| {
+                Rc::ptr_eq(cached_rooms, &rooms)
+                    && Rc::ptr_eq(cached_parents, &parent_spaces)
+                    && cached_search == &search
+                    && *cached_unread == unread_only
+                    && *cached_type == type_filter
+                    && *cached_hide_space == hide_space_rooms
+                    && *cached_silent == include_silent_unread
+                    && *cached_sort == sort_by_unread
+            },
+        );
+        if hit {
+            slot.as_ref().unwrap().8.clone()
+        } else {
+            let built = Rc::new(group_rooms(
+                rooms.as_slice(),
+                parent_spaces.as_ref(),
+                &settings,
+                &search,
+                unread_only,
+                type_filter,
+            ));
+            *slot = Some((
+                rooms.clone(),
+                parent_spaces.clone(),
+                search.clone(),
+                unread_only,
+                type_filter,
+                hide_space_rooms,
+                include_silent_unread,
+                sort_by_unread,
+                built.clone(),
+            ));
+            built
+        }
+    };
+    let nodes: Rc<Vec<RoomListNode>> = {
+        let cache = remember_with_key("rooms:nodes", || {
+            std::cell::RefCell::new(None::<(Rc<GroupedRooms>, Rc<Vec<RoomListNode>>)>)
+        });
+        let mut slot = cache.borrow_mut();
+        let hit = slot
+            .as_ref()
+            .is_some_and(|(cached_grouped, _)| Rc::ptr_eq(cached_grouped, &grouped));
+        if hit {
+            slot.as_ref().unwrap().1.clone()
+        } else {
+            let built = Rc::new(build_nodes(&grouped));
+            *slot = Some((grouped.clone(), built.clone()));
+            built
+        }
+    };
     let has_any = if type_filter == RoomTypeFilter::SendLater {
         !scheduled.is_empty()
     } else {
@@ -563,9 +638,8 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                     },
                 )
             } else {
-                let nodes = build_nodes(&grouped);
                 MeasuredLazyColumn(
-                    nodes,
+                    (*nodes).clone(),
                     |node: &RoomListNode| node.key(),
                     {
                         let store = store.clone();

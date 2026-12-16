@@ -278,9 +278,14 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     let room_id = store.thread_room_id.get();
     let has_more = store.thread_next_batch.get().is_some();
     let preview_mode = store.settings.get().link_previews;
-    let room_encrypted = store
-        .active_room_profile_snapshot()
+    let thread_profile = store.room_profile_for(room_id.as_deref().unwrap_or_default());
+    let room_encrypted = thread_profile
+        .as_ref()
         .map(|profile| profile.is_encrypted)
+        .unwrap_or(false);
+    let thread_is_dm = thread_profile
+        .as_ref()
+        .map(|profile| profile.is_dm)
         .unwrap_or(false);
     let title = match store.current_route() {
         Some(Route::Thread { room_name, .. }) => room_name,
@@ -317,7 +322,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         };
         if stale {
             for event in messages.iter() {
-                store.ensure_link_preview(event);
+                store.ensure_link_preview(event, room_encrypted);
             }
             let mut next: Vec<Option<Rc<MessageEvent>>> = messages
                 .iter()
@@ -489,6 +494,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                 mine,
                 grouped_prev,
                 grouped_next,
+                thread_is_dm,
                 None,
                 None,
             );

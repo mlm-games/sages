@@ -1571,9 +1571,9 @@ pub struct Store {
     pub adding_account: Signal<bool>,
     pub accounts: Signal<Vec<StoredAccount>>,
     pub active_account: Signal<Option<String>>,
-    pub rooms: Signal<Vec<RoomListEntry>>,
+    pub rooms: Signal<Rc<Vec<RoomListEntry>>>,
     pub rooms_loading: Signal<bool>,
-    pub parent_spaces: Signal<std::collections::HashMap<String, Vec<SpaceParentInfo>>>,
+    pub parent_spaces: Signal<Rc<std::collections::HashMap<String, Vec<SpaceParentInfo>>>>,
     pub room_heroes: Signal<std::collections::HashMap<String, Vec<RoomHeroInfo>>>,
     meta_key: std::cell::RefCell<String>,
     pub room_search: Signal<String>,
@@ -1834,9 +1834,9 @@ impl Store {
             adding_account: signal(false),
             accounts: signal(accounts_file.accounts),
             active_account: signal(accounts_file.active_id),
-            rooms: signal(Vec::new()),
+            rooms: signal(Rc::new(Vec::new())),
             rooms_loading: signal(true),
-            parent_spaces: signal(std::collections::HashMap::new()),
+            parent_spaces: signal(Rc::new(std::collections::HashMap::new())),
             room_heroes: signal(std::collections::HashMap::new()),
             meta_key: std::cell::RefCell::new(String::new()),
             room_search: signal(String::new()),
@@ -2812,15 +2812,11 @@ impl Store {
         self.request_current_location();
     }
 
-    pub fn ensure_link_preview(&self, event: &sages_core::MessageEvent) {
+    pub fn ensure_link_preview(&self, event: &sages_core::MessageEvent, encrypted: bool) {
         if event.is_redacted || event.event_id.is_empty() {
             return;
         }
         let settings = self.settings.get();
-        let encrypted = self
-            .active_room_profile_snapshot()
-            .map(|profile| profile.is_encrypted)
-            .unwrap_or(false);
         let allowed = match settings.link_previews {
             crate::settings::LinkPreviewsMode::On => true,
             crate::settings::LinkPreviewsMode::UnencryptedOnly => !encrypted,
@@ -3183,8 +3179,7 @@ impl Store {
         });
     }
 
-    pub fn active_room_profile_snapshot(&self) -> Option<sages_core::RoomProfile> {
-        let room_id = self.active_room.get()?;
+    pub fn room_profile_for(&self, room_id: &str) -> Option<sages_core::RoomProfile> {
         if let Some(profile) = self
             .active_room_profile
             .get()
@@ -3192,33 +3187,29 @@ impl Store {
         {
             return Some(profile);
         }
-        if let Some(profile) = self
-            .room_info
+        self.rooms
             .get()
-            .filter(|snapshot| snapshot.room_id == room_id)
-            .map(|snapshot| snapshot.profile)
-        {
-            return Some(profile);
-        }
-        self.rooms.peek_with(|rooms| {
-            rooms
-                .iter()
-                .find(|room| room.room_id == room_id)
-                .map(|room| sages_core::RoomProfile {
-                    room_id: room.room_id.clone(),
-                    name: room.name.clone(),
-                    topic: room.topic.clone(),
-                    topic_html: None,
-                    member_count: room.member_count as u64,
-                    is_encrypted: room.is_encrypted,
-                    is_dm: room.is_dm,
-                    is_public: false,
-                    avatar_url: room.avatar_url.clone(),
-                    canonical_alias: None,
-                    alt_aliases: Vec::new(),
-                    room_version: None,
-                })
-        })
+            .iter()
+            .find(|room| room.room_id == room_id)
+            .map(|room| sages_core::RoomProfile {
+                room_id: room.room_id.clone(),
+                name: room.name.clone(),
+                topic: room.topic.clone(),
+                topic_html: None,
+                member_count: room.member_count as u64,
+                is_encrypted: room.is_encrypted,
+                is_dm: room.is_dm,
+                is_public: false,
+                avatar_url: room.avatar_url.clone(),
+                canonical_alias: None,
+                alt_aliases: Vec::new(),
+                room_version: None,
+            })
+    }
+
+    pub fn active_room_profile_snapshot(&self) -> Option<sages_core::RoomProfile> {
+        let room_id = self.active_room.get()?;
+        self.room_profile_for(&room_id)
     }
 
     pub fn thread_snapshot(&self) -> Rc<Vec<MessageEvent>> {

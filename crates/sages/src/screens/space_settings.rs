@@ -924,7 +924,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             let candidates: Vec<_> = store
                 .rooms
                 .get()
-                .into_iter()
+                .iter()
                 .filter(|candidate| {
                     !candidate.is_invited
                         && candidate.room_id != room
@@ -932,6 +932,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                             .iter()
                             .any(|child| child.room_id == candidate.room_id)
                 })
+                .cloned()
                 .collect();
             let mut choices = Vec::new();
             for candidate in candidates {

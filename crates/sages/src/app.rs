@@ -275,10 +275,12 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.homeserver.set(homeserver);
                 }
                 store.rooms_loading.set(true);
-                store.rooms.set(Vec::new());
+                store.rooms.set(Rc::new(Vec::new()));
                 store.messages.set(Rc::new(Vec::new()));
                 store.active_room.set(None);
-                store.parent_spaces.set(std::collections::HashMap::new());
+                store
+                    .parent_spaces
+                    .set(Rc::new(std::collections::HashMap::new()));
                 store.room_heroes.set(std::collections::HashMap::new());
                 store.offline_banner.set(None);
                 store.nav.set(vec![Route::Rooms]);
@@ -427,13 +429,13 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         );
                     }
                 }
-                store.rooms.set(items);
+                store.rooms.set(Rc::new(items));
                 store.maybe_fetch_room_meta(&ids);
             }
             Event::RoomsCached(items) => {
                 if store.rooms.get().is_empty() {
                     let ids: Vec<String> = items.iter().map(|room| room.room_id.clone()).collect();
-                    store.rooms.set(items);
+                    store.rooms.set(Rc::new(items));
                     store.maybe_fetch_room_meta(&ids);
                 }
             }
@@ -562,14 +564,16 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 clear_login_flow(&store);
                 store.total_unread.set(0);
                 store.reload_accounts();
-                store.rooms.set(Vec::new());
+                store.rooms.set(Rc::new(Vec::new()));
                 store.messages.set(Rc::new(Vec::new()));
                 store.active_room.set(None);
                 store.message_text.set(String::new());
                 store.status.set(None);
                 store.busy.set(false);
                 store.rooms_loading.set(true);
-                store.parent_spaces.set(std::collections::HashMap::new());
+                store
+                    .parent_spaces
+                    .set(Rc::new(std::collections::HashMap::new()));
                 store.room_heroes.set(std::collections::HashMap::new());
                 store.offline_banner.set(None);
                 store.nav.set(Vec::new());
@@ -722,7 +726,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .send(Command::ListImagePacks { refresh: false });
             }
             Event::ParentSpacesReady(map) => {
-                store.parent_spaces.set(map);
+                store.parent_spaces.set(Rc::new(map));
             }
             Event::RoomHeroesReady(map) => {
                 store.room_heroes.set(map);

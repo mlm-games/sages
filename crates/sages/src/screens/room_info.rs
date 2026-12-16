@@ -77,7 +77,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let (store, room) = (store.clone(), room_id.clone());
         let reload = details_reload.clone();
         move || {
-            store.room_info_loading.set(true);
             let _ = store.commands.send(Command::LoadRoomInfo {
                 room_id: room.clone(),
             });
@@ -240,6 +239,14 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         signal(snapshot.profile.topic.clone().unwrap_or_default())
     });
     let can_invite = allowed(&snapshot.action_state.invite);
+    let details_can_invite =
+        remember_with_key(format!("room-info:details-can-invite:{room_id}"), || {
+            std::cell::Cell::new(can_invite)
+        });
+    if details_can_invite.get() != can_invite {
+        details_can_invite.set(can_invite);
+        details.clear();
+    }
     if details.value().is_none() && !details.pending() {
         load_details(&store, &details, room_id.clone(), can_invite);
     }

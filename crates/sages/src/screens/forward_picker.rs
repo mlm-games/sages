@@ -393,12 +393,13 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
 
     let selected: Vec<String> = selected_ids.get();
     let mut forwardable: Vec<sages_core::RoomListEntry> = rooms
-        .into_iter()
+        .iter()
         .filter(|room| {
             room.membership == sages_core::RoomListMembership::Joined
                 && !room.is_space
                 && room.room_id != room_id
         })
+        .cloned()
         .collect();
     forwardable.sort_by(|a, b| b.last_ts.cmp(&a.last_ts));
     let filtered: Vec<&sages_core::RoomListEntry> = forwardable

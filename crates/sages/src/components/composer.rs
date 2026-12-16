@@ -629,9 +629,9 @@ fn composer_suggestions(
             let avatar = store
                 .rooms
                 .get()
-                .into_iter()
+                .iter()
                 .find(|entry| entry.room_id == room)
-                .and_then(|entry| entry.avatar_url);
+                .and_then(|entry| entry.avatar_url.clone());
             let insert = insert.clone();
             if first_insert.is_none() {
                 first_insert = Some(sages_core::ROOM_MENTION_LINK.into());

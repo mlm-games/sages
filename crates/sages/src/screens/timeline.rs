@@ -354,6 +354,7 @@ pub(super) fn message_row(
     is_mine: bool,
     grouped_prev: bool,
     grouped_next: bool,
+    is_dm: bool,
     on_reply_jump: Option<Rc<dyn Fn(String)>>,
     highlighted: Option<String>,
 ) -> View {
@@ -477,11 +478,6 @@ pub(super) fn message_row(
         MessageDoubleTapAction::Pin => Some(pin),
         _ => None,
     };
-    let is_dm = store
-        .rooms
-        .get()
-        .iter()
-        .any(|room| room.room_id == room_id && room.is_dm);
     let preview_blocked = match settings.media_previews {
         MediaPreviewsMode::On => false,
         MediaPreviewsMode::Private => !is_dm,
@@ -1165,7 +1161,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             };
             plain.retain(|event| event.thread_root_event_id.is_none());
             for event in &plain {
-                store.ensure_link_preview(event);
+                store.ensure_link_preview(event, room_profile.is_encrypted);
             }
             plain.retain(|event| {
                 !hidden_by_system_visibility(
@@ -1673,6 +1669,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             mine,
             prev,
             next,
+            is_dm,
             Some(reply_jump.clone()),
             highlight.get(),
         ));

@@ -81,7 +81,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
     let invited: Vec<_> = store
         .rooms
         .get()
-        .into_iter()
+        .iter()
         .filter(|r| {
             r.is_invited
                 && r.is_space
@@ -89,6 +89,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
                     || r.name.to_lowercase().contains(&filter)
                     || r.room_id.to_lowercase().contains(&filter))
         })
+        .cloned()
         .collect();
     let invited_count = invited.len();
     if invited_count > 0 {
