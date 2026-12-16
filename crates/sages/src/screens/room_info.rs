@@ -77,6 +77,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let (store, room) = (store.clone(), room_id.clone());
         let reload = details_reload.clone();
         move || {
+            store.room_info_loading.set(true);
             let _ = store.commands.send(Command::LoadRoomInfo {
                 room_id: room.clone(),
             });
@@ -261,7 +262,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     dialog.dismiss();
                 }
                 refresh();
-                load_details(&store, &details, room_id.clone(), can_invite);
             }
             Err(message) => {
                 let shown = crate::components::core::user_message(&message, action_error.get());
@@ -1275,6 +1275,16 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let is_report = matches!(&panel_type, Panel::Report);
     let is_members = matches!(&panel_type, Panel::Members);
     let is_member = matches!(&panel_type, Panel::Member(_));
+    let member_details_ready =
+        remember_with_key(format!("room-info:member-details-ready:{room_id}"), || {
+            std::cell::Cell::new(false)
+        });
+    if !is_member {
+        member_details_ready.set(false);
+    } else if member_sheet_state.current_anchor() == SheetAnchor::Expanded {
+        member_details_ready.set(true);
+    }
+    let member_details_ready = member_details_ready.get();
     let is_notifications = matches!(&panel_type, Panel::Notifications);
     let is_knocks = matches!(&panel_type, Panel::Knocks);
     let is_addresses = matches!(&panel_type, Panel::Addresses);
@@ -1379,19 +1389,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             ("members_room", body, no_button())
         }
         Panel::Member(member) => {
-            let details_ready = remember_with_key(
-                format!(
-                    "room-info:member-sheet-ready:{}:{}",
-                    room_id, member.user_id
-                ),
-                || std::cell::Cell::new(false),
-            );
-            if !is_member {
-                details_ready.set(false);
-            } else if member_sheet_state.current_anchor() == SheetAnchor::Expanded {
-                details_ready.set(true);
-            }
-            let ready = details_ready.get();
+            let ready = member_details_ready;
             let target = crate::components::message_sheets::RoomMemberTarget::new(
                 room_id.clone(),
                 member.user_id.clone(),

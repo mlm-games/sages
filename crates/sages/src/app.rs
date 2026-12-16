@@ -1442,6 +1442,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.room_info.set(Some(snapshot));
                 }
             }
+            Event::RoomProfileReady { room_id, profile } => {
+                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    store.active_room_profile.set(Some(profile));
+                }
+            }
             Event::RoomInfoFailed(message) => {
                 store.room_info_loading.set(false);
                 show_snackbar(message);

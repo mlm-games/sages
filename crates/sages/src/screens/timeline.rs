@@ -934,24 +934,23 @@ struct TimelinePosition {
 pub fn timeline_screen(store: Rc<Store>) -> View {
     crate::components::location_map::pump_timeline_location_maps();
     let title = store.active_room_name.get();
-    let room_profile = store
-        .room_info
-        .get()
-        .map(|snapshot| snapshot.profile)
-        .unwrap_or_else(|| sages_core::RoomProfile {
-            room_id: String::new(),
-            name: String::new(),
-            topic: None,
-            topic_html: None,
-            member_count: 0,
-            is_encrypted: false,
-            is_dm: false,
-            is_public: false,
-            avatar_url: None,
-            canonical_alias: None,
-            alt_aliases: Vec::new(),
-            room_version: None,
-        });
+    let room_profile =
+        store
+            .active_room_profile_snapshot()
+            .unwrap_or_else(|| sages_core::RoomProfile {
+                room_id: String::new(),
+                name: String::new(),
+                topic: None,
+                topic_html: None,
+                member_count: 0,
+                is_encrypted: false,
+                is_dm: false,
+                is_public: false,
+                avatar_url: None,
+                canonical_alias: None,
+                alt_aliases: Vec::new(),
+                room_version: None,
+            });
     let settings_snapshot = store.settings.get();
     let room_id = store.active_room.get().unwrap_or_default();
     let hide_deleted_after = settings_snapshot.hide_deleted_messages_after;

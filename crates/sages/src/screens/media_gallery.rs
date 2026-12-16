@@ -904,8 +904,24 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             })),
             vec![crate::components::core::icon_button(Symbols::select_all, {
                 let s = selected.clone();
-                let all_ids: Vec<String> = filtered.iter().map(|e| e.item_id.clone()).collect();
-                move || s.set(all_ids.clone())
+                let all_ids: Vec<String> = if chosen == Tab::Links {
+                    Vec::new()
+                } else {
+                    filtered
+                        .iter()
+                        .filter(|e| !e.event_id.is_empty())
+                        .map(|e| e.item_id.clone())
+                        .collect()
+                };
+                move || {
+                    let mut next = s.get();
+                    for id in &all_ids {
+                        if !next.contains(id) {
+                            next.push(id.clone());
+                        }
+                    }
+                    s.set(next);
+                }
             })],
             TopAppBarConfig {
                 colors: TopAppBarColors {

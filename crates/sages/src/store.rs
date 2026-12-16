@@ -480,6 +480,9 @@ pub enum Command {
         event_id: String,
         url: String,
     },
+    LoadRoomProfile {
+        room_id: String,
+    },
     FetchLastRead {
         room_id: String,
     },
@@ -894,6 +897,10 @@ pub enum Event {
         diff: TimelineDiffKind,
     },
     RoomInfoReady(sages_core::RoomInfoSnapshot),
+    RoomProfileReady {
+        room_id: String,
+        profile: sages_core::RoomProfile,
+    },
     RoomInfoFailed(String),
     NotificationRulesReady {
         rules: Vec<(String, bool)>,
@@ -1592,6 +1599,7 @@ pub struct Store {
     alias_generation: Arc<AtomicU64>,
     pub messages: Signal<Rc<Vec<MessageEvent>>>,
     pub active_room: Signal<Option<String>>,
+    pub active_room_profile: Signal<Option<sages_core::RoomProfile>>,
     pub active_room_name: Signal<String>,
     pub unread_retention_epoch: Signal<u64>,
     pub message_text: Signal<String>,
@@ -1856,6 +1864,7 @@ impl Store {
             alias_generation: Arc::new(AtomicU64::new(0)),
             messages: signal(Rc::new(Vec::new())),
             active_room: signal(None),
+            active_room_profile: signal(None),
             active_room_name: signal(String::new()),
             unread_retention_epoch: signal(0),
             message_text: signal(String::new()),
@@ -2809,9 +2818,8 @@ impl Store {
         }
         let settings = self.settings.get();
         let encrypted = self
-            .room_info
-            .get()
-            .map(|snapshot| snapshot.profile.is_encrypted)
+            .active_room_profile_snapshot()
+            .map(|profile| profile.is_encrypted)
             .unwrap_or(false);
         let allowed = match settings.link_previews {
             crate::settings::LinkPreviewsMode::On => true,
@@ -3175,6 +3183,43 @@ impl Store {
         });
     }
 
+    pub fn active_room_profile_snapshot(&self) -> Option<sages_core::RoomProfile> {
+        let room_id = self.active_room.get()?;
+        if let Some(profile) = self
+            .active_room_profile
+            .get()
+            .filter(|profile| profile.room_id == room_id)
+        {
+            return Some(profile);
+        }
+        if let Some(profile) = self
+            .room_info
+            .get()
+            .filter(|snapshot| snapshot.room_id == room_id)
+            .map(|snapshot| snapshot.profile)
+        {
+            return Some(profile);
+        }
+        self.rooms
+            .get()
+            .into_iter()
+            .find(|room| room.room_id == room_id)
+            .map(|room| sages_core::RoomProfile {
+                room_id: room.room_id,
+                name: room.name,
+                topic: room.topic,
+                topic_html: None,
+                member_count: room.member_count as u64,
+                is_encrypted: room.is_encrypted,
+                is_dm: room.is_dm,
+                is_public: false,
+                avatar_url: room.avatar_url,
+                canonical_alias: None,
+                alt_aliases: Vec::new(),
+                room_version: None,
+            })
+    }
+
     pub fn thread_snapshot(&self) -> Rc<Vec<MessageEvent>> {
         let live = self.thread_live_messages.get();
         let loaded = self.thread_messages.get();
@@ -3306,6 +3351,10 @@ impl Store {
         self.sticker_picker_open.set(false);
         self.messages.set(Rc::new(Vec::new()));
         self.active_room.set(Some(room_id.to_string()));
+        self.active_room_profile.set(None);
+        let _ = self.commands.send(Command::LoadRoomProfile {
+            room_id: room_id.to_string(),
+        });
         self.typing_users.set(Vec::new());
         self.reply_to.set(None);
         self.editing.set(None);
@@ -6908,6 +6957,17 @@ async fn background(
                             Err(e) => {
                                 let _ = tx2.send(Event::RoomInfoFailed(format!("{e}")));
                             }
+                        }
+                    });
+                }
+            }
+            Command::LoadRoomProfile { room_id } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    spawn_detached(async move {
+                        if let Ok(Some(profile)) = core.room_profile(room_id.clone()).await {
+                            let _ = tx2.send(Event::RoomProfileReady { room_id, profile });
                         }
                     });
                 }

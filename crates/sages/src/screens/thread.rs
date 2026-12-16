@@ -279,9 +279,8 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     let has_more = store.thread_next_batch.get().is_some();
     let preview_mode = store.settings.get().link_previews;
     let room_encrypted = store
-        .room_info
-        .get()
-        .map(|snapshot| snapshot.profile.is_encrypted)
+        .active_room_profile_snapshot()
+        .map(|profile| profile.is_encrypted)
         .unwrap_or(false);
     let title = match store.current_route() {
         Some(Route::Thread { room_name, .. }) => room_name,
