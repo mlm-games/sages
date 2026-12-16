@@ -760,9 +760,9 @@ pub(super) fn selected_message_bars(
                         destination: crate::store::AttachmentDownload::reveal(attachment),
                     });
                 }
-                if !share_texts.is_empty()
+                if attachments.is_empty()
+                    && !share_texts.is_empty()
                     && crate::platform::clipboard_write(&share_texts.join("\n\n")).is_ok()
-                    && attachments.is_empty()
                 {
                     crate::app::show_snackbar(l10n::text("copied_to_clipboard"));
                 }

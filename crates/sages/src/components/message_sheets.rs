@@ -100,6 +100,13 @@ impl ModerationAction {
 pub(crate) fn clear_member_action_requests(key: &str) {
     remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new).clear();
     remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new).clear();
+    remember_with_key(format!("{key}:error"), || signal(None::<String>)).set(None);
+    remember_with_key(format!("{key}:reason"), || signal(String::new())).set(String::new());
+    remember_with_key(format!("{key}:kind"), || signal(None::<ModerationAction>)).set(None);
+    remember_with_key(format!("{key}:action"), || signal(None::<ModerationAction>)).set(None);
+    remember_with_key(format!("{key}:devices-open"), || signal(false)).set(false);
+    remember_with_key(format!("{key}:devices-started"), || Cell::new(false)).set(false);
+    remember_with_key(format!("{key}:moderation-dialog"), DialogState::new).dismiss();
 }
 
 pub fn room_member_sheet(store: Rc<Store>) -> View {
@@ -1195,12 +1202,12 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let th = theme();
     let snapshot = store.message_actions.get();
     let mut children: Vec<View> = Vec::new();
+    let picker = remember_with_key("message:reaction-picker", || signal(None::<ReactionPicker>));
+    if snapshot.is_none() {
+        picker.set(None);
+    }
 
     if let Some(event) = snapshot {
-        let picker =
-            remember_with_key(format!("message:reaction-picker:{}", event.item_id), || {
-                signal(None)
-            });
         if let Some(mode) = picker.get() {
             let content = reaction_picker(store, &event, mode, picker);
             let content = scroll_sheet_content(&state, content);
@@ -1236,7 +1243,9 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
 
         let dismiss: Rc<dyn Fn()> = Rc::new({
             let s = store.clone();
+            let picker = picker.clone();
             move || {
+                picker.set(None);
                 s.message_actions.set(None);
             }
         });
@@ -1441,7 +1450,27 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 }
                 "Share" => {
                     let body = format::display_preview(&event);
-                    let attachment = event.attachment.clone();
+                    let sticker =
+                        event
+                            .sticker
+                            .as_ref()
+                            .map(|sticker| sages_core::AttachmentInfo {
+                                kind: sages_core::AttachmentKind::Image,
+                                mxc_uri: sticker.mxc_uri.clone(),
+                                file_name: None,
+                                mime: sticker.mime.clone(),
+                                size_bytes: sticker.size_bytes,
+                                width: sticker.width,
+                                height: sticker.height,
+                                duration_ms: None,
+                                thumbnail_mxc_uri: sticker.thumbnail_mxc_uri.clone(),
+                                encrypted: sticker.encrypted.clone(),
+                                thumbnail_encrypted: sticker.thumbnail_encrypted.clone(),
+                                waveform: None,
+                                is_voice: None,
+                                blurhash: sticker.blurhash.clone(),
+                            });
+                    let attachment = event.attachment.clone().or(sticker);
                     let share = store.clone();
                     add_action(
                         Symbols::share,
@@ -1585,10 +1614,10 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             }
         }
 
-        let can_delete = (is_mine || format::can_cancel_send(&event))
-            && (!event_id.is_empty()
-                || event.send_state == Some(SendState::Failed)
-                || format::can_cancel_send(&event));
+        let can_delete_others = permissions.as_ref().is_some_and(|permissions| {
+            permissions.redact_others.presentation == sages_core::ActionPresentation::Enabled
+        });
+        let can_delete = !event_id.is_empty() && (is_mine || can_delete_others);
         if can_delete || !event_id.is_empty() {
             children.push(HorizontalDivider(
                 repose_material::material3::DividerConfig {
@@ -1602,26 +1631,16 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         if can_delete {
             let rid = room_id.clone();
             let eid = event_id.clone();
-            let txn = event.txn_id.clone();
             let d_store = delete_store.clone();
             add_action(
                 Symbols::delete,
                 l10n::text("delete"),
                 th.error,
                 Rc::new(move || {
-                    if eid.is_empty() {
-                        if let Some(txn) = txn.clone().filter(|t| !t.is_empty()) {
-                            let _ = d_store.commands.send(Command::CancelSend {
-                                room_id: rid.clone(),
-                                txn_id: txn,
-                            });
-                        }
-                    } else {
-                        let _ = d_store.commands.send(Command::RedactEvent {
-                            room_id: rid.clone(),
-                            event_id: eid.clone(),
-                        });
-                    }
+                    let _ = d_store.commands.send(Command::RedactEvent {
+                        room_id: rid.clone(),
+                        event_id: eid.clone(),
+                    });
                 }),
             );
         }
@@ -1940,10 +1959,12 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                     let mut people: Vec<View> = Vec::new();
                     if show_reaction_avatars {
                         for user_id in reaction.user_ids.iter().take(3) {
+                            let avatar_url =
+                                crate::components::reactions::avatar_url_for_user(&store, user_id);
                             people.push(crate::components::avatar::palette_avatar(
                                 &store,
                                 user_id,
-                                None,
+                                avatar_url.as_deref(),
                                 Dp(20.0),
                                 user_id,
                             ));
@@ -1954,7 +1975,10 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                         .gap(theme::spacing::SM)
                         .align_items(AlignItems::CENTER))
                     .child((
-                        Text(reaction.key).size(Sp(20.0)),
+                        crate::components::reactions::reaction_key_view(
+                            store.clone(),
+                            &reaction.key,
+                        ),
                         Text(format!("{}", reaction.count)).size(th.typography.body_medium),
                         Row(Modifier::new().gap(Dp(2.0))).with_children(people),
                         Text(names.join(", "))

@@ -13,7 +13,7 @@ use crate::store::{Command, Store};
 
 const REACTION_PX: u32 = 48;
 
-fn reaction_key_view(store: Rc<Store>, key: &str) -> View {
+pub(crate) fn reaction_key_view(store: Rc<Store>, key: &str) -> View {
     let font_size = store.settings.get().font_size as f32;
     let label_dp = font_size * 1.25;
     if key.starts_with("mxc://") {
@@ -37,7 +37,7 @@ fn reaction_key_view(store: Rc<Store>, key: &str) -> View {
     )
 }
 
-fn avatar_url_for_user(store: &Store, user_id: &str) -> Option<String> {
+pub(crate) fn avatar_url_for_user(store: &Store, user_id: &str) -> Option<String> {
     store
         .messages
         .get()

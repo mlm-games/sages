@@ -366,11 +366,14 @@ pub fn is_media_caption(event: &MessageEvent) -> bool {
     let Some(info) = &event.attachment else {
         return false;
     };
-    let Some(file_name) = info.file_name.as_deref().map(str::trim) else {
-        return false;
-    };
     let body = event.body.trim();
-    !body.is_empty() && body != file_name
+    if body.is_empty() {
+        return false;
+    }
+    info.file_name
+        .as_deref()
+        .map(str::trim)
+        .is_none_or(|name| body != name)
 }
 
 pub fn media_caption(event: &MessageEvent) -> Option<String> {
@@ -381,6 +384,7 @@ pub fn is_forwardable(event: &MessageEvent) -> bool {
     matches!(
         event.event_type,
         sages_core::EventType::Message
+            | sages_core::EventType::Emote
             | sages_core::EventType::Sticker
             | sages_core::EventType::Location
     )

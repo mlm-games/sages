@@ -310,6 +310,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let select = {
         let (panel, dialog, input) = (panel.clone(), dialog.clone(), input.clone());
         let invite_space_loaded = invite_space_loaded.clone();
+        let invite_space_ready = invite_space_ready.clone();
         let sheet = permissions_sheet_state.clone();
         let report_sheet = report_sheet_state.clone();
         let members_sheet = members_sheet_state.clone();
@@ -327,6 +328,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             }
             if matches!(next, Panel::Invite) {
                 *invite_space_loaded.borrow_mut() = false;
+                invite_space_ready.set(true);
             }
             let is_permissions = matches!(next, Panel::Permissions);
             let is_power_levels = matches!(next, Panel::PowerLevels);
