@@ -1,8 +1,0 @@
-/home/ymsr/Documents/Repos/sages/vendor/sages-call-repose/target/debug/deps/icu_locale_fallback_data-60ea7cf413424fc8.d: /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/lib.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/mod.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/locale_likely_subtags_language_v1.rs.data /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/locale_parents_v1.rs.data
-
-/home/ymsr/Documents/Repos/sages/vendor/sages-call-repose/target/debug/deps/libicu_locale_fallback_data-60ea7cf413424fc8.rmeta: /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/lib.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/mod.rs /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/locale_likely_subtags_language_v1.rs.data /home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/locale_parents_v1.rs.data
-
-/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/lib.rs:
-/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/mod.rs:
-/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/locale_likely_subtags_language_v1.rs.data:
-/home/ymsr/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/icu_locale_fallback_data-2.4.0/src/../data/locale_parents_v1.rs.data:
