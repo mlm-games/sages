@@ -425,19 +425,28 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
             built
         }
     };
+    let language = settings.language;
     let nodes: Rc<Vec<RoomListNode>> = {
         let cache = remember_with_key("rooms:nodes", || {
-            std::cell::RefCell::new(None::<(Rc<GroupedRooms>, Rc<Vec<RoomListNode>>)>)
+            std::cell::RefCell::new(
+                None::<(
+                    Rc<GroupedRooms>,
+                    crate::settings::AppLanguage,
+                    Rc<Vec<RoomListNode>>,
+                )>,
+            )
         });
         let mut slot = cache.borrow_mut();
         let hit = slot
             .as_ref()
-            .is_some_and(|(cached_grouped, _)| Rc::ptr_eq(cached_grouped, &grouped));
+            .is_some_and(|(cached_grouped, cached_language, _)| {
+                Rc::ptr_eq(cached_grouped, &grouped) && *cached_language == language
+            });
         if hit {
-            slot.as_ref().unwrap().1.clone()
+            slot.as_ref().unwrap().2.clone()
         } else {
             let built = Rc::new(build_nodes(&grouped));
-            *slot = Some((grouped.clone(), built.clone()));
+            *slot = Some((grouped.clone(), language, built.clone()));
             built
         }
     };
