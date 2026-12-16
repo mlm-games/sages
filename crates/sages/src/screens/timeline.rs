@@ -47,14 +47,52 @@ const GROUP_WINDOW_MS: u64 = 5 * 60 * 1000;
 struct TimelineCacheKey {
     source_ptr: usize,
     context_id: Option<String>,
+    context_ready: bool,
     me: Option<String>,
     last_read: Option<u64>,
     epoch: u64,
     hide_deleted_bits: u64,
+    visibility_bits: u64,
     room_retention: Option<u64>,
     is_dm: bool,
     is_public: bool,
     minute: u64,
+}
+
+fn visibility_settings_bits(settings: &crate::settings::Settings) -> u64 {
+    use crate::settings::HideInRoomsMode;
+    let encode = |mode: HideInRoomsMode| -> u64 {
+        match mode {
+            HideInRoomsMode::Never => 0,
+            HideInRoomsMode::PublicRooms => 1,
+            HideInRoomsMode::NonDMs => 2,
+            HideInRoomsMode::Always => 3,
+        }
+    };
+    [
+        settings.compact_public_room_redacted_events,
+        settings.compact_public_room_membership_events,
+        settings.compact_public_room_profile_change_events,
+        settings.compact_public_room_topic_events,
+        settings.compact_public_room_room_name_events,
+        settings.compact_public_room_room_avatar_events,
+        settings.compact_public_room_room_encryption_events,
+        settings.compact_public_room_room_pinned_events,
+        settings.compact_public_room_room_power_levels_events,
+        settings.compact_public_room_room_canonical_alias_events,
+        settings.compact_public_room_join_rules_events,
+        settings.compact_public_room_history_visibility_events,
+        settings.compact_public_room_guest_access_events,
+        settings.compact_public_room_server_acl_events,
+        settings.compact_public_room_tombstone_events,
+        settings.compact_public_room_space_child_events,
+        settings.compact_public_room_other_state_events,
+    ]
+    .into_iter()
+    .enumerate()
+    .fold(0u64, |bits, (index, mode)| {
+        bits | (encode(mode) << (index * 2))
+    })
 }
 
 struct TimelineDerived {
@@ -64,6 +102,7 @@ struct TimelineDerived {
     grouping: Rc<Vec<(bool, bool, bool, bool, bool)>>,
     sender_profiles: Rc<std::collections::HashMap<String, (Option<String>, Option<String>)>>,
     item_ids: Rc<Vec<String>>,
+    next_retention_expiry: Option<u64>,
 }
 
 fn grouped_with(prev: Option<&MessageEvent>, current: &MessageEvent) -> bool {
@@ -1074,7 +1113,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     );
 
     let derived_cache = remember_with_key(format!("timeline:derived:{room_id}"), || {
-        std::cell::RefCell::new(None::<(TimelineCacheKey, Rc<TimelineDerived>)>)
+        std::cell::RefCell::new(
+            None::<(TimelineCacheKey, Rc<Vec<MessageEvent>>, Rc<TimelineDerived>)>,
+        )
     });
     let source_rc = store.messages.get();
     let now_ms = web_time::SystemTime::now()
@@ -1084,10 +1125,12 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let cache_key = TimelineCacheKey {
         source_ptr: Rc::as_ptr(&source_rc) as usize,
         context_id: context_target.cloned(),
+        context_ready: context_source.is_some(),
         me: me.clone(),
         last_read,
         epoch: store.unread_retention_epoch.get(),
         hide_deleted_bits: hide_deleted_after.to_bits(),
+        visibility_bits: visibility_settings_bits(&settings_snapshot),
         room_retention: store.room_retention.get(),
         is_dm: room_profile.is_dm,
         is_public: room_profile.is_public,
@@ -1095,8 +1138,23 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     };
     let derived = {
         let mut slot = derived_cache.borrow_mut();
-        if slot.as_ref().is_some_and(|(k, _)| *k == cache_key) {
-            slot.as_ref().unwrap().1.clone()
+        let cached_hit = slot.as_ref().is_some_and(|(k, source, derived)| {
+            *k == cache_key
+                && Rc::ptr_eq(source, &source_rc)
+                && derived
+                    .next_retention_expiry
+                    .is_none_or(|expires| now_ms < expires)
+        });
+        if cached_hit {
+            let derived = slot.as_ref().unwrap().2.clone();
+            if let Some(expires) = derived.next_retention_expiry {
+                repose_core::timer::scoped_delay_with_key(
+                    (room_id.clone(), expires),
+                    std::time::Duration::from_millis(expires.saturating_sub(now_ms)),
+                    repose_core::request_frame,
+                );
+            }
+            derived
         } else {
             let mut plain: Vec<MessageEvent> = match &context_source {
                 Some(events) => events.clone(),
@@ -1114,6 +1172,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     room_profile.is_public,
                 )
             });
+            let mut next_retention_expiry = None;
             if let Some(retention) = local_retention
                 .into_iter()
                 .chain(store.room_retention.get())
@@ -1128,6 +1187,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     .map(|message| message.timestamp_ms.saturating_add(retention))
                     .min()
                 {
+                    next_retention_expiry = Some(expires);
                     repose_core::timer::scoped_delay_with_key(
                         (room_id.clone(), expires),
                         std::time::Duration::from_millis(expires.saturating_sub(now_ms)),
@@ -1212,8 +1272,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 grouping: Rc::new(grouping),
                 sender_profiles: Rc::new(sender_profiles),
                 item_ids: Rc::new(item_ids),
+                next_retention_expiry,
             });
-            *slot = Some((cache_key.clone(), built.clone()));
+            *slot = Some((cache_key.clone(), source_rc.clone(), built.clone()));
             built
         }
     };
