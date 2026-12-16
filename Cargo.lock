@@ -3852,7 +3852,7 @@ dependencies = [
  "log",
  "presser",
  "thiserror 2.0.21",
- "windows 0.56.0",
+ "windows 0.62.2",
 ]
 
 [[package]]
@@ -4354,7 +4354,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.56.0",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -10192,7 +10192,7 @@ dependencies = [
  "sages-call",
  "tokio",
  "tracing",
- "wgpu 30.0.2",
+ "wgpu 31.0.1",
  "winit",
 ]
 
