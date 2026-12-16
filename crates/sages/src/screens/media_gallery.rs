@@ -808,14 +808,14 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
     {
         let share_store = store.clone();
         let share_ids = selected.clone();
-        let share_events = filtered.clone();
         bar_actions.push(action_button(
             Symbols::share,
             l10n::text("share"),
             Rc::new(move || {
                 let ids = share_ids.get();
                 let mut shared = false;
-                for event in share_events.iter().filter(|e| ids.contains(&e.item_id)) {
+                let gallery_events = share_store.media_gallery_events.get();
+                for event in gallery_events.iter().filter(|e| ids.contains(&e.item_id)) {
                     if let Some(att) = &event.attachment {
                         let _ = share_store.commands.send(Command::DownloadAttachment {
                             key: att.mxc_uri.clone(),

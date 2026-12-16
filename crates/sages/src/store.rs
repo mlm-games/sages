@@ -2302,6 +2302,7 @@ impl Store {
 
     pub fn image_loaded(&self, key: String, handle: ImageHandle) {
         self.image_pending.borrow_mut().remove(&key);
+        self.image_failed.borrow_mut().remove(&key);
         {
             let mut map = self.images.borrow_mut();
             if !map.contains_key(&key) {

@@ -274,12 +274,15 @@ fn empty_thread_view(store: Rc<Store>) -> View {
 pub fn thread_screen(store: Rc<Store>) -> View {
     crate::components::location_map::pump_timeline_location_maps();
     let messages = store.thread_snapshot();
-    for event in messages.iter() {
-        store.ensure_link_preview(event);
-    }
     let root_id = store.thread_root_id.get();
     let room_id = store.thread_room_id.get();
     let has_more = store.thread_next_batch.get().is_some();
+    let preview_mode = store.settings.get().link_previews;
+    let room_encrypted = store
+        .room_info
+        .get()
+        .map(|snapshot| snapshot.profile.is_encrypted)
+        .unwrap_or(false);
     let title = match store.current_route() {
         Some(Route::Thread { room_name, .. }) => room_name,
         _ => l10n::text("thread"),
@@ -296,6 +299,8 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             None::<(
                 Rc<Vec<MessageEvent>>,
                 bool,
+                crate::settings::LinkPreviewsMode,
+                bool,
                 Rc<Vec<Option<Rc<MessageEvent>>>>,
             )>,
         )
@@ -303,12 +308,18 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     let items: Rc<Vec<Option<Rc<MessageEvent>>>> = {
         let mut slot = items_cache.borrow_mut();
         let stale = match &*slot {
-            Some((cached_source, cached_has_more, _)) => {
-                !Rc::ptr_eq(cached_source, &messages) || *cached_has_more != has_more
+            Some((cached_source, cached_has_more, cached_mode, cached_encrypted, _)) => {
+                !Rc::ptr_eq(cached_source, &messages)
+                    || *cached_has_more != has_more
+                    || *cached_mode != preview_mode
+                    || *cached_encrypted != room_encrypted
             }
             None => true,
         };
         if stale {
+            for event in messages.iter() {
+                store.ensure_link_preview(event);
+            }
             let mut next: Vec<Option<Rc<MessageEvent>>> = messages
                 .iter()
                 .cloned()
@@ -322,9 +333,15 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             if has_more {
                 next.push(None);
             }
-            *slot = Some((messages.clone(), has_more, Rc::new(next)));
+            *slot = Some((
+                messages.clone(),
+                has_more,
+                preview_mode,
+                room_encrypted,
+                Rc::new(next),
+            ));
         }
-        slot.as_ref().unwrap().2.clone()
+        slot.as_ref().unwrap().4.clone()
     };
     let list = remember_with_key(format!("thread:list:{root_id:?}"), LazyColumnState::new);
     let first_item = list.first_visible_item();

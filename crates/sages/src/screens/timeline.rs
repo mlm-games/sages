@@ -56,6 +56,8 @@ struct TimelineCacheKey {
     room_retention: Option<u64>,
     is_dm: bool,
     is_public: bool,
+    link_previews: crate::settings::LinkPreviewsMode,
+    room_encrypted: bool,
     minute: u64,
 }
 
@@ -241,7 +243,6 @@ mod tests {
     use crate::settings::HideInRoomsMode as Mode;
 
     #[test]
-    #[test]
     fn live_location_banner_label_uses_plural_form() {
         let single = live_location_label(1, "Alice");
         assert!(single.contains("Alice"));
@@ -249,6 +250,7 @@ mod tests {
         assert!(many.contains('3'));
     }
 
+    #[test]
     fn system_event_visibility_matches_compose_rules() {
         assert!(!visibility_mode_matches(Mode::Never, false, true));
         assert!(visibility_mode_matches(Mode::PublicRooms, false, true));
@@ -1134,6 +1136,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         room_retention: store.room_retention.get(),
         is_dm: room_profile.is_dm,
         is_public: room_profile.is_public,
+        link_previews: settings_snapshot.link_previews,
+        room_encrypted: room_profile.is_encrypted,
         minute: now_ms / 60_000,
     };
     let derived = {
@@ -1647,7 +1651,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let Some(m) = item else {
             return banner_view.clone().unwrap_or_else(|| Box(Modifier::new()));
         };
-        let (mine, prev, next, day, unread) = grouping[index];
+        let (mine, prev, next, day, unread) = grouping
+            .get(index)
+            .copied()
+            .unwrap_or((false, false, false, false, false));
         let mut nodes = Vec::new();
         let bubble_like = !is_system_like(&m)
             && !matches!(m.event_type, EventType::Location | EventType::LiveLocation);

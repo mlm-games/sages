@@ -71,12 +71,16 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         allowed_spaces.set(result.map(|value| (*value).clone()).unwrap_or_default());
         allowed_done.set(true);
     }
+    let details_reload =
+        remember_with_key(format!("room-info:data-reload:{room_id}"), || signal(0u64));
     let refresh = {
         let (store, room) = (store.clone(), room_id.clone());
+        let reload = details_reload.clone();
         move || {
             let _ = store.commands.send(Command::LoadRoomInfo {
                 room_id: room.clone(),
             });
+            reload.set(reload.get() + 1);
         }
     };
     let bar = toolbar(
@@ -106,6 +110,15 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         format!("room-info:data:{room_id}"),
         Request::<RoomDetails>::new,
     );
+    let details_reload_seen =
+        remember_with_key(format!("room-info:data-reload-seen:{room_id}"), || {
+            std::cell::Cell::new(0u64)
+        });
+    let reload = details_reload.get();
+    if details_reload_seen.get() != reload {
+        details_reload_seen.set(reload);
+        details.clear();
+    }
     let action = remember_with_key(format!("room-info:action:{room_id}"), Request::<bool>::new);
     let action_success = remember_with_key(format!("room-info:action-success:{room_id}"), || {
         signal(None::<&'static str>)
@@ -1367,7 +1380,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         }
         Panel::Member(member) => {
             let details_ready = remember_with_key(
-                format!("room-info:member-sheet-ready:{}", member.user_id),
+                format!(
+                    "room-info:member-sheet-ready:{}:{}",
+                    room_id, member.user_id
+                ),
                 || std::cell::Cell::new(false),
             );
             if !is_member {

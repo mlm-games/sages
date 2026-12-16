@@ -136,6 +136,11 @@ impl<T: Send + 'static> Request<T> {
         self.result.borrow_mut().take()
     }
 
+    pub fn clear(&self) {
+        self.pending.borrow_mut().take();
+        self.result.borrow_mut().take();
+    }
+
     pub fn pending(&self) -> bool {
         self.pending.borrow().is_some()
     }
