@@ -957,6 +957,13 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             }),
             Some(action_bar),
         ),
-        crate::components::image_viewer::image_viewer(store.clone(), Rc::new(filtered.clone())),
+        crate::components::image_viewer::image_viewer(
+            store.clone(),
+            if store.viewer_event_id.get().is_some() {
+                Rc::new(filtered.clone())
+            } else {
+                Rc::new(Vec::new())
+            },
+        ),
     ])
 }
