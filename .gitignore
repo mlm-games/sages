@@ -3,3 +3,5 @@
 *.log
 /crates/sages/android/libwebrtc.jar
 *logcat*.txt
+
+vendor/*/target/
