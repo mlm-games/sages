@@ -224,6 +224,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.end_call();
                 log::info!("connected as {user_id} (restored={restored})");
                 clear_login_flow(&store);
+                store.clear_images();
                 store.password.set(String::new());
                 store.status.set(None);
                 store.adding_account.set(false);
@@ -562,6 +563,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::LoggedOut => {
                 clear_login_flow(&store);
+                store.clear_images();
                 store.total_unread.set(0);
                 store.reload_accounts();
                 store.rooms.set(Rc::new(Vec::new()));
@@ -1075,6 +1077,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 show_snackbar(crate::l10n::text("report_submitted"));
             }
             Event::AccountSwitched { user_id } => {
+                store.clear_images();
                 show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]))
             }
             Event::ImagePacksReady(packs) => {

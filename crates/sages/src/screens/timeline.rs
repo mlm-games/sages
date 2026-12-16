@@ -111,9 +111,15 @@ fn grouped_with(prev: Option<&MessageEvent>, current: &MessageEvent) -> bool {
     let Some(prev) = prev else {
         return false;
     };
-    prev.sender == current.sender
-        && current.timestamp_ms >= prev.timestamp_ms
-        && current.timestamp_ms - prev.timestamp_ms < GROUP_WINDOW_MS
+    if prev.sender != current.sender
+        || current.timestamp_ms < prev.timestamp_ms
+        || current.timestamp_ms - prev.timestamp_ms >= GROUP_WINDOW_MS
+    {
+        return false;
+    }
+    crate::components::format::local_from_epoch_ms(prev.timestamp_ms as i64).map(|d| d.date_naive())
+        == crate::components::format::local_from_epoch_ms(current.timestamp_ms as i64)
+            .map(|d| d.date_naive())
 }
 
 fn stable_u64(s: &str) -> u64 {

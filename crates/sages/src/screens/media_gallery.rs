@@ -96,7 +96,12 @@ fn find_urls(body: &str) -> Vec<String> {
                 end += c.len_utf8();
             }
             let cleaned = clean_url(&body[start..end]);
-            if cleaned.len() > "https://".len() {
+            let scheme_len = if cleaned.starts_with("https://") {
+                8
+            } else {
+                7
+            };
+            if cleaned.len() > scheme_len {
                 urls.push(cleaned.to_string());
             }
             index = end.max(start + 1);
@@ -638,7 +643,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         } else {
             let selection_mode = !selection.is_empty();
             let mut items = Vec::new();
-            for e in filtered.iter().rev() {
+            for e in filtered.iter() {
                 let Some(att) = e.attachment.clone() else {
                     continue;
                 };

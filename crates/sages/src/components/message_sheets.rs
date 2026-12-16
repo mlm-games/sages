@@ -589,7 +589,6 @@ pub(crate) fn room_member_body(
                     ignore_pending.start(&ignore_store, move |client| async move {
                         client.ignore_user(user).await
                     });
-                    ignore_store.clear_room_member();
                 }),
             ));
         }

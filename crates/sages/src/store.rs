@@ -2276,13 +2276,16 @@ impl Store {
             return;
         }
         self.image_pending.borrow_mut().insert(key.clone());
-        let _ = self.commands.send(Command::LoadImage {
-            key,
+        let sent = self.commands.send(Command::LoadImage {
+            key: key.clone(),
             mxc: mxc.to_string(),
             max_px,
             encrypted,
             as_file,
         });
+        if sent.is_err() {
+            self.image_pending.borrow_mut().remove(&key);
+        }
     }
 
     pub fn attachment_image(
@@ -2313,6 +2316,14 @@ impl Store {
             self.request_media_image(mxc, max_px, encrypted.cloned(), as_file);
         }
         handle
+    }
+
+    pub fn clear_images(&self) {
+        self.images.borrow_mut().clear();
+        self.images_order.borrow_mut().clear();
+        self.image_pending.borrow_mut().clear();
+        self.image_failed.borrow_mut().clear();
+        self.images_version.set(self.images_version.get() + 1);
     }
 
     pub fn finish_image(&self, key: String) {

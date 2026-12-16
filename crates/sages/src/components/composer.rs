@@ -521,8 +521,9 @@ fn composer_suggestions(
     room: &str,
     input: &Rc<RefCell<TextFieldState>>,
     focus: &repose_core::runtime::FocusRequester,
-    in_thread: bool,
+    thread_root: Option<&str>,
 ) -> View {
+    let in_thread = thread_root.is_some();
     let first_cell = first_suggestion_cell(room, in_thread);
     *first_cell.borrow_mut() = None;
     let value = input.borrow();
@@ -568,6 +569,7 @@ fn composer_suggestions(
         let input = input.clone();
         let focus = focus.clone();
         let room = room.to_owned();
+        let draft_root = thread_root.map(str::to_owned);
         move |suggestion| {
             let mut state = input.borrow_mut();
             if range.end > state.text.len()
@@ -581,10 +583,8 @@ fn composer_suggestions(
             let text = state.text.clone();
             store.message_text.set(text.clone());
             if store.editing.get().is_none() && store.scheduled_edit.get().is_none() {
-                if in_thread {
-                    if let Some(root) = store.thread_root_id.get() {
-                        store.save_room_draft(&crate::store::thread_draft_key(&room, &root), &text);
-                    }
+                if let Some(root) = &draft_root {
+                    store.save_room_draft(&crate::store::thread_draft_key(&room, root), &text);
                 } else {
                     store.save_room_draft(&room, &text);
                 }
@@ -1136,7 +1136,8 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         format!("composer:focused:{room_id}:{thread_root:?}"),
         || Cell::new(false),
     );
-    let suggestions = composer_suggestions(&store, &room_id, &input, &focus, thread_root.is_some());
+    let suggestions =
+        composer_suggestions(&store, &room_id, &input, &focus, thread_root.as_deref());
 
     let text_store = store.clone();
     let attachments = store.attachments.get();

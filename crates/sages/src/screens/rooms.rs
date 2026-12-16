@@ -198,9 +198,13 @@ fn chip_counts(
 ) -> (u64, u64, u64, u64, u64) {
     let include_silent = settings.include_silent_unread_in_filter;
     let exclude_low = settings.exclude_low_priority_from_unread_badge;
+    let hide_space_rooms = settings.hide_space_rooms_in_room_list;
     let chip_rooms: Vec<&RoomListEntry> = rooms
         .iter()
         .filter(|r| !r.is_invited && !r.is_space)
+        .filter(|r| {
+            !(hide_space_rooms && parent_spaces.get(&r.room_id).is_some_and(|p| !p.is_empty()))
+        })
         .filter(|r| !(exclude_low && r.is_low_priority))
         .collect();
     let has = |r: &&RoomListEntry| has_unread(r, include_silent);

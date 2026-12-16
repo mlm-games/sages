@@ -149,9 +149,7 @@ pub fn shaped_avatar(
 }
 
 pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
-    let Some((url, name)) = store.avatar_viewer.get() else {
-        return Box(Modifier::new());
-    };
+    let viewer = store.avatar_viewer.get();
     let th = theme();
     let scale: Rc<Cell<f32>> = remember_with_key("avatar-viewer:scale", || Cell::new(1.0));
     let offset: Rc<Cell<Vec2>> =
@@ -163,11 +161,20 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     let dragging: Rc<Cell<bool>> = remember_with_key("avatar-viewer:dragging", || Cell::new(false));
     let chrome: Rc<Signal<bool>> = remember_with_key("avatar-viewer:chrome", || signal(true));
     let was_open: Rc<Cell<bool>> = remember_with_key("avatar-viewer:was-open", || Cell::new(false));
-    if !was_open.replace(true) {
+    let reset_viewer = || {
         scale.set(1.0);
         offset.set(Vec2::ZERO);
         dismiss.set(0.0);
         chrome.set(true);
+    };
+    let Some((url, name)) = viewer else {
+        if was_open.replace(false) {
+            reset_viewer();
+        }
+        return Box(Modifier::new());
+    };
+    if !was_open.replace(true) {
+        reset_viewer();
     }
     let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
     let transforms = {

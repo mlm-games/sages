@@ -180,19 +180,27 @@ fn sticker_attachment(event: &MessageEvent) -> Option<sages_core::AttachmentInfo
 }
 
 fn preview_handle(store: &Rc<Store>, event: &MessageEvent) -> Option<repose_core::ImageHandle> {
-    let attachment = event.attachment.as_ref();
-    let full = attachment.and_then(|attachment| store.attachment_image(attachment, 2048, false));
-    full.or_else(|| attachment.and_then(|attachment| store.attachment_image(attachment, 512, true)))
-        .or_else(|| {
-            attachment.and_then(|attachment| store.attachment_image(attachment, 1024, true))
+    if let Some(attachment) = event.attachment.as_ref() {
+        if let Some(handle) = store.attachment_image(attachment, 2048, false) {
+            return Some(handle);
+        }
+        if attachment.thumbnail_mxc_uri.is_some()
+            && let Some(handle) = store.attachment_image(attachment, 512, true)
+        {
+            return Some(handle);
+        }
+        return None;
+    }
+    sticker_attachment(event).and_then(|as_attachment| {
+        let full = store.attachment_image(&as_attachment, 1024, false);
+        full.or_else(|| {
+            as_attachment
+                .thumbnail_mxc_uri
+                .is_some()
+                .then(|| store.attachment_image(&as_attachment, 512, true))
+                .flatten()
         })
-        .or_else(|| {
-            sticker_attachment(event).and_then(|as_attachment| {
-                store
-                    .attachment_image(&as_attachment, 1024, false)
-                    .or_else(|| store.attachment_image(&as_attachment, 512, true))
-            })
-        })
+    })
 }
 
 fn icon_button(icon: Symbol, click: impl Fn() + 'static) -> View {
@@ -572,8 +580,10 @@ fn image_page(
 }
 
 pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
+    let synced = remember_with_key("viewer:synced", || RefCell::new(None::<String>));
     let open = store.viewer_event_id.get();
     if open.is_none() {
+        synced.borrow_mut().take();
         return Box(Modifier::new());
     }
     let viewable: Rc<Vec<usize>> = Rc::new(
@@ -596,7 +606,6 @@ pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
     let pager = remember_with_key("viewer:pager", || PagerState::new(total.max(1)));
     pager.set_page_count(total);
     let chrome = remember_with_key("viewer:chrome", || signal(true));
-    let synced = remember_with_key("viewer:synced", || RefCell::new(None::<String>));
     if let Some(id) = &open {
         if synced.borrow().as_deref() != Some(id.as_str()) {
             pager.scroll_to_page(index);
