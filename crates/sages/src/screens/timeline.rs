@@ -1484,12 +1484,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let info_id = room_id.clone();
     let search = store.clone();
     let search_id = room_id.clone();
-    let room = store.rooms.get().into_iter().find(|r| r.room_id == room_id);
-    let is_dm = room.as_ref().is_some_and(|room| room.is_dm);
+    let is_dm = room_profile.is_dm;
     let image = avatar(
         &store,
         &title,
-        room.as_ref().and_then(|r| r.avatar_url.as_deref()),
+        room_profile.avatar_url.as_deref(),
         Dp(40.0),
         theme().primary_container,
         theme().on_primary_container,
@@ -2090,7 +2089,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 .and_then(Result::ok)
                 .and_then(|state| (*state).clone())
                 .filter(|state| state.has_active_call);
-            let member_count = room.as_ref().map_or(0, |room| room.member_count);
+            let member_count = room_profile.member_count;
             #[cfg(feature = "calls")]
             if let Some(active) = &active_call {
                 let join_store = store.clone();

@@ -3200,24 +3200,25 @@ impl Store {
         {
             return Some(profile);
         }
-        self.rooms
-            .get()
-            .into_iter()
-            .find(|room| room.room_id == room_id)
-            .map(|room| sages_core::RoomProfile {
-                room_id: room.room_id,
-                name: room.name,
-                topic: room.topic,
-                topic_html: None,
-                member_count: room.member_count as u64,
-                is_encrypted: room.is_encrypted,
-                is_dm: room.is_dm,
-                is_public: false,
-                avatar_url: room.avatar_url,
-                canonical_alias: None,
-                alt_aliases: Vec::new(),
-                room_version: None,
-            })
+        self.rooms.peek_with(|rooms| {
+            rooms
+                .iter()
+                .find(|room| room.room_id == room_id)
+                .map(|room| sages_core::RoomProfile {
+                    room_id: room.room_id.clone(),
+                    name: room.name.clone(),
+                    topic: room.topic.clone(),
+                    topic_html: None,
+                    member_count: room.member_count as u64,
+                    is_encrypted: room.is_encrypted,
+                    is_dm: room.is_dm,
+                    is_public: false,
+                    avatar_url: room.avatar_url.clone(),
+                    canonical_alias: None,
+                    alt_aliases: Vec::new(),
+                    room_version: None,
+                })
+        })
     }
 
     pub fn thread_snapshot(&self) -> Rc<Vec<MessageEvent>> {

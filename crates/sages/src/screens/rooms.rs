@@ -36,13 +36,6 @@ use crate::store::{Command, RoomTypeFilter, Route, Store};
 use crate::symbols::Symbols;
 use crate::theme;
 
-fn stable_u64(s: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    s.hash(&mut hasher);
-    hasher.finish()
-}
-
 #[derive(Clone)]
 enum RoomListNode {
     Header {
@@ -63,9 +56,16 @@ enum RoomListNode {
 }
 
 impl RoomListNode {
+    fn hash_parts(parts: &[&str]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        parts.hash(&mut hasher);
+        hasher.finish()
+    }
+
     fn key(&self) -> u64 {
         match self {
-            RoomListNode::Header { key, .. } => stable_u64(&format!("header_{key}")),
+            RoomListNode::Header { key, .. } => Self::hash_parts(&["header", key]),
             RoomListNode::Room {
                 entry,
                 low_priority,
@@ -78,9 +78,9 @@ impl RoomListNode {
                 } else {
                     "room"
                 };
-                stable_u64(&format!("{section}_{}", entry.room_id))
+                Self::hash_parts(&[section, &entry.room_id])
             }
-            RoomListNode::Invite { entry, .. } => stable_u64(&format!("invite_{}", entry.room_id)),
+            RoomListNode::Invite { entry, .. } => Self::hash_parts(&["invite", &entry.room_id]),
         }
     }
 
@@ -372,19 +372,22 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         grouped.has_any
     };
     let invite_count = grouped.invites.len();
-    let selectable_ids: Vec<String> = {
+    let selectable_ids: Vec<String> = if selection_mode {
         let mut ids: Vec<String> = Vec::new();
+        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
         for entry in grouped
             .favourites
             .iter()
             .chain(grouped.normal.iter())
             .chain(grouped.low_priority.iter())
         {
-            if !ids.contains(&entry.room_id) {
+            if seen.insert(entry.room_id.as_str()) {
                 ids.push(entry.room_id.clone());
             }
         }
         ids
+    } else {
+        Vec::new()
     };
 
     let scroll = remember_with_key("rooms-list", LazyColumnState::new);
