@@ -272,13 +272,12 @@ pub(crate) fn sender_role_text(store: &Store, sender_id: &str) -> Option<String>
     if !store.settings.get().show_sender_role {
         return None;
     }
-    let info = store.room_info.get()?;
-    let level = info
-        .power_levels
+    let levels = store.active_room_power_levels.get()?;
+    let level = levels
         .users
         .get(sender_id)
         .copied()
-        .unwrap_or(info.power_levels.users_default);
+        .unwrap_or(levels.users_default);
     if level >= 150 {
         Some(l10n::text("owner"))
     } else if level >= 100 {

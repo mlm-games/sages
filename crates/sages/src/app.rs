@@ -1442,6 +1442,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::RoomInfoReady(snapshot) => {
                 if matches!(store.current_route(), Some(Route::RoomInfo { room_id } | Route::SpaceSettings { space_id: room_id }) if room_id == snapshot.room_id)
                 {
+                    if store.active_room.get().as_deref() == Some(snapshot.room_id.as_str()) {
+                        store
+                            .active_room_power_levels
+                            .set(Some(Rc::new(snapshot.power_levels.clone())));
+                    }
                     store.room_info_loading.set(false);
                     store.room_info.set(Some(snapshot));
                 }
@@ -1449,6 +1454,11 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::RoomProfileReady { room_id, profile } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
                     store.active_room_profile.set(Some(profile));
+                }
+            }
+            Event::RoomPowerLevelsReady { room_id, levels } => {
+                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    store.active_room_power_levels.set(Some(Rc::new(levels)));
                 }
             }
             Event::RoomInfoFailed(message) => {

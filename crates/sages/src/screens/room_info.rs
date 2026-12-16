@@ -1286,6 +1286,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         remember_with_key(format!("room-info:member-details-ready:{room_id}"), || {
             std::cell::Cell::new(false)
         });
+    let ready_member =
+        remember_with_key(format!("room-info:member-details-member:{room_id}"), || {
+            std::cell::RefCell::new(None::<String>)
+        });
+    let current_member = match &panel_type {
+        Panel::Member(member) => Some(member.user_id.as_str()),
+        _ => None,
+    };
+    if ready_member.borrow().as_deref() != current_member {
+        *ready_member.borrow_mut() = current_member.map(str::to_owned);
+        member_details_ready.set(false);
+    }
     if !is_member {
         member_details_ready.set(false);
     } else if member_sheet_state.current_anchor() == SheetAnchor::Expanded {

@@ -901,6 +901,10 @@ pub enum Event {
         room_id: String,
         profile: sages_core::RoomProfile,
     },
+    RoomPowerLevelsReady {
+        room_id: String,
+        levels: sages_core::RoomPowerLevels,
+    },
     RoomInfoFailed(String),
     NotificationRulesReady {
         rules: Vec<(String, bool)>,
@@ -1600,6 +1604,7 @@ pub struct Store {
     pub messages: Signal<Rc<Vec<MessageEvent>>>,
     pub active_room: Signal<Option<String>>,
     pub active_room_profile: Signal<Option<sages_core::RoomProfile>>,
+    pub active_room_power_levels: Signal<Option<Rc<sages_core::RoomPowerLevels>>>,
     pub active_room_name: Signal<String>,
     pub unread_retention_epoch: Signal<u64>,
     pub message_text: Signal<String>,
@@ -1865,6 +1870,7 @@ impl Store {
             messages: signal(Rc::new(Vec::new())),
             active_room: signal(None),
             active_room_profile: signal(None),
+            active_room_power_levels: signal(None),
             active_room_name: signal(String::new()),
             unread_retention_epoch: signal(0),
             message_text: signal(String::new()),
@@ -3344,6 +3350,7 @@ impl Store {
         self.messages.set(Rc::new(Vec::new()));
         self.active_room.set(Some(room_id.to_string()));
         self.active_room_profile.set(None);
+        self.active_room_power_levels.set(None);
         let _ = self.commands.send(Command::LoadRoomProfile {
             room_id: room_id.to_string(),
         });
@@ -6959,7 +6966,13 @@ async fn background(
                     let tx2 = tx.clone();
                     spawn_detached(async move {
                         if let Ok(Some(profile)) = core.room_profile(room_id.clone()).await {
-                            let _ = tx2.send(Event::RoomProfileReady { room_id, profile });
+                            let _ = tx2.send(Event::RoomProfileReady {
+                                room_id: room_id.clone(),
+                                profile,
+                            });
+                        }
+                        if let Ok(levels) = core.room_power_levels(room_id.clone()).await {
+                            let _ = tx2.send(Event::RoomPowerLevelsReady { room_id, levels });
                         }
                     });
                 }
