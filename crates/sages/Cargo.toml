@@ -135,6 +135,7 @@ foreground_service_type = "location"
 [features]
 default = []
 calls = ["dep:sages-call", "dep:sages-call-repose"]
+map = ["dep:mln-rs", "dep:wgpu"]
 
 [dependencies]
 game-utils = "0.4"
@@ -154,8 +155,8 @@ repose-render-wgpu.workspace = true
 repose-text.workspace = true
 repose-canvas.workspace = true
 repame-l10n.workspace = true
-mln-rs = { version = "0.0.24", default-features = false, features = ["webgpu", "memory-cache"] }
-wgpu = { version = "30", features = ["webgl"] }
+mln-rs = { version = "0.0.24", default-features = false, features = ["webgpu", "memory-cache"], optional = true }
+wgpu = { version = "30", features = ["webgl"], optional = true }
 chrono = { version = "0.4", default-features = false, features = [
     "clock",
     "std",

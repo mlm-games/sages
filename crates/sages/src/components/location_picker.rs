@@ -1,6 +1,9 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+#[cfg(not(feature = "map"))]
+use super::map_host::GesturePhase;
+#[cfg(feature = "map")]
 use mln_rs::mln_engine::camera::GesturePhase;
 use repose_core::gesture::TransformableState;
 use repose_core::input::{PointerButton, PointerEventKind, PointerId};

@@ -4,11 +4,15 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+#[cfg(feature = "map")]
 use mln_rs::mln_engine::camera::{
     AnimationOptions, CameraDelta, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
 };
+#[cfg(feature = "map")]
 use mln_rs::mln_engine::geo::EdgeInsets;
+#[cfg(feature = "map")]
 use mln_rs::mln_style::geo::LatLng;
+#[cfg(feature = "map")]
 use mln_rs::{
     AcquiredFrame, AttachOptions, BorrowedRing, ConsumerSync, DemandMode, Device, FrameDemand,
     FrameTextureKind, GpuSync, Map, RenderSession, RenderTarget, Runtime, RuntimeOptions, SyncKind,
@@ -24,8 +28,10 @@ pub const FALLBACK_LON: f64 = 133.209639;
 const PIN_SOURCE: &str = "sages-location-pins";
 const PIN_LAYER: &str = "sages-location-pins-layer";
 
+#[cfg(feature = "map")]
 fn discard(_: mln_rs::Error) {}
 
+#[cfg(feature = "map")]
 pub fn shared_runtime() -> Runtime {
     static RUNTIME: OnceLock<Runtime> = OnceLock::new();
     RUNTIME
@@ -33,6 +39,7 @@ pub fn shared_runtime() -> Runtime {
         .clone()
 }
 
+#[cfg(feature = "map")]
 pub fn wake() -> mln_rs::Wake {
     Arc::new(|| {
         #[cfg(target_arch = "wasm32")]
@@ -62,6 +69,7 @@ pub fn is_dark_surface(th: &repose_core::Theme) -> bool {
     (0.299 * c.0 as f32 + 0.587 * c.1 as f32 + 0.114 * c.2 as f32) / 255.0 < 0.5
 }
 
+#[cfg(feature = "map")]
 fn ring_textures(device: &wgpu::Device, width: u32, height: u32) -> Vec<wgpu::Texture> {
     (0..2)
         .map(|_| {
@@ -84,6 +92,7 @@ fn ring_textures(device: &wgpu::Device, width: u32, height: u32) -> Vec<wgpu::Te
         .collect()
 }
 
+#[cfg(feature = "map")]
 fn borrowed_ring(textures: &[wgpu::Texture], width: u32, height: u32) -> BorrowedRing {
     BorrowedRing::webgpu(mln_rs::mln_webgpu::BorrowedTextures {
         textures: textures.to_vec(),
@@ -92,10 +101,12 @@ fn borrowed_ring(textures: &[wgpu::Texture], width: u32, height: u32) -> Borrowe
     })
 }
 
+#[cfg(feature = "map")]
 fn point(x: f64, y: f64) -> mln_rs::mln_style::geometry::Point<f64> {
     mln_rs::mln_style::geometry::Point::new(x, y)
 }
 
+#[cfg(feature = "map")]
 fn release_frame(frame: AcquiredFrame) {
     let _ = frame.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder)));
 }
@@ -114,6 +125,7 @@ pub fn pins_feature_collection(pins: &[(f64, f64, String)]) -> String {
     serde_json::json!({"type": "FeatureCollection", "features": features}).to_string()
 }
 
+#[cfg(feature = "map")]
 fn pin_layer_json() -> String {
     let mut json = String::from("{\"id\":\"");
     json.push_str(PIN_LAYER);
@@ -125,6 +137,7 @@ fn pin_layer_json() -> String {
     json
 }
 
+#[cfg(feature = "map")]
 pub struct MapHost {
     held: VecDeque<AcquiredFrame>,
     session: Option<RenderSession>,
@@ -147,12 +160,14 @@ pub struct MapHost {
     pub error: Option<String>,
 }
 
+#[cfg(feature = "map")]
 impl Drop for MapHost {
     fn drop(&mut self) {
         self.rc.remove_image(self.handle);
     }
 }
 
+#[cfg(feature = "map")]
 impl MapHost {
     pub fn new(
         rc: &RenderContext,
@@ -445,6 +460,7 @@ impl MapHost {
     }
 }
 
+#[cfg(feature = "map")]
 pub fn jump(map: &Map, lat: f64, lon: f64, zoom: f64, ease: bool) {
     let _ = map.update_camera(CameraUpdate {
         mode: if ease {
@@ -468,6 +484,75 @@ pub fn jump(map: &Map, lat: f64, lon: f64, zoom: f64, ease: bool) {
         phase: GesturePhase::None,
     });
     repose_core::request_frame();
+}
+
+#[cfg(not(feature = "map"))]
+#[derive(Clone, Copy)]
+pub enum GesturePhase {
+    None,
+    Begin,
+    Update,
+    End,
+}
+
+#[cfg(not(feature = "map"))]
+pub struct MapHost {
+    pub handle: ImageHandle,
+    pub logical_w: u32,
+    pub logical_h: u32,
+    pub pixel_ratio: f32,
+    pub dark: bool,
+    pub error: Option<String>,
+    center: (f64, f64),
+    zoom: f64,
+}
+
+#[cfg(not(feature = "map"))]
+impl MapHost {
+    pub fn new(
+        _rc: &RenderContext,
+        _logical_w: u32,
+        _logical_h: u32,
+        _pixel_ratio: f32,
+        _dark: bool,
+        _initial: Option<(f64, f64)>,
+        _zoom: f64,
+        _pins: &[(f64, f64, String)],
+    ) -> Result<Self, String> {
+        Err("map unavailable".to_string())
+    }
+
+    pub fn set_pins(&self, _pins: &[(f64, f64, String)]) {}
+
+    pub fn pump(&mut self) {}
+
+    pub fn resize(&mut self, logical_w: u32, logical_h: u32, pixel_ratio: f32) {
+        self.logical_w = logical_w;
+        self.logical_h = logical_h;
+        self.pixel_ratio = pixel_ratio;
+    }
+
+    pub fn set_dark(&mut self, dark: bool) {
+        self.dark = dark;
+    }
+
+    pub fn jump_to(&self, _lat: f64, _lon: f64, _zoom: f64, _ease: bool) {}
+
+    pub fn center(&self) -> (f64, f64) {
+        self.center
+    }
+
+    pub fn project(&self, _lat: f64, _lon: f64) -> Option<(f64, f64)> {
+        None
+    }
+
+    pub fn zoom(&self) -> f64 {
+        self.zoom
+    }
+
+    pub fn apply_pan(&self, _dx: f64, _dy: f64, _phase: GesturePhase) {}
+
+    pub fn apply_pinch(&self, _scale: f64, _cx: f64, _cy: f64, _dx: f64, _dy: f64) {}
 }
 
 pub struct MapGestureState {
