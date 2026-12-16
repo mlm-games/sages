@@ -189,11 +189,7 @@ pub(crate) fn room_member_body(
     if let Some(result) = pending_dm.take() {
         match result {
             Ok(room) => {
-                if let Some(done) = &on_done {
-                    done();
-                } else {
-                    store.clear_room_member();
-                }
+                store.clear_room_member();
                 store.open_room(&room, None);
             }
             Err(message) => error.set(Some(crate::components::core::user_message(
@@ -596,6 +592,9 @@ pub(crate) fn room_member_body(
                 th.on_surface,
                 true,
                 Rc::new(move || {
+                    if ignore_pending.pending() {
+                        return;
+                    }
                     let user = ignore_user.clone();
                     ignore_kind.set(Some(ModerationAction::Ignore));
                     ignore_pending.start(&ignore_store, move |client| async move {
@@ -635,6 +634,9 @@ pub(crate) fn room_member_body(
                         th.on_surface,
                         unban_enabled,
                         Rc::new(move || {
+                            if unban_pending.pending() {
+                                return;
+                            }
                             let (room, user) = (unban_room.clone(), unban_user.clone());
                             unban_kind.set(Some(ModerationAction::Unban));
                             unban_pending.start(&unban_store, move |client| async move {
@@ -1296,7 +1298,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         for action in menu_order {
             match action {
                 "Reply" => {
-                    if !is_redacted {
+                    if !is_redacted && !event_id.is_empty() {
                         let ev = event.clone();
                         let r_store = reply_store.clone();
                         add_action(

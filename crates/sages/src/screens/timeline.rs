@@ -423,7 +423,7 @@ pub(super) fn message_row(
         let (room_id, event_id) = (room_id.clone(), event_id.clone());
         let redacted = m.is_redacted;
         Rc::new(move || {
-            if can_pin && !event_id.is_empty() && !redacted {
+            if can_pin && !event_id.is_empty() && (!redacted || pinned) {
                 let _ = store.commands.send(Command::PinEvent {
                     room_id: room_id.clone(),
                     event_id: event_id.clone(),
@@ -479,9 +479,9 @@ pub(super) fn message_row(
             let emoji = settings.message_double_tap_reaction.clone();
             Some(Rc::new(move || react(emoji.clone())) as Rc<dyn Fn()>)
         }
-        MessageDoubleTapAction::Copy => Some(copy),
-        MessageDoubleTapAction::Reply => Some(reply),
-        MessageDoubleTapAction::Pin => Some(pin),
+        MessageDoubleTapAction::Copy => Some(copy.clone()),
+        MessageDoubleTapAction::Reply => Some(reply.clone()),
+        MessageDoubleTapAction::Pin => Some(pin.clone()),
         _ => None,
     };
     let preview_blocked = match settings.media_previews {
@@ -519,10 +519,11 @@ pub(super) fn message_row(
     } else {
         on_long_press.clone()
     };
+    let modifier_long_press = row_long_press.clone();
     let mut row_modifier = secondary_click(
         ripple_clickable(theme().on_surface)
             .fill_max_width()
-            .on_long_click(move || row_long_press()),
+            .on_long_click(move || modifier_long_press()),
         on_secondary_click.clone(),
     );
     if let Some(on_double_click) = on_double_click.clone() {
@@ -544,7 +545,7 @@ pub(super) fn message_row(
         show_thread_count: settings.show_thread_reply_count,
         thread_unread: store.thread_unread.get().get(&m.event_id).cloned(),
         thread_unread_indicator: settings.thread_unread_indicator,
-        on_long_press,
+        on_long_press: row_long_press,
         on_secondary_click,
         on_double_click,
         on_react,
@@ -635,27 +636,17 @@ pub(super) fn message_row(
         )
     };
     let visual = crate::components::core::message_swipe_visual;
+    let swipe_reply = reply.clone();
+    let swipe_pin = pin.clone();
     let action = Rc::new({
         let store = store.clone();
         let event = m.clone();
-        let room = room_id.clone();
-        let id = event_id.clone();
         move |is_right: bool| {
             let action = if is_right { right } else { left };
             match action {
-                MessageSwipeAction::Reply => {
-                    store.cancel_message_edit();
-                    store.reply_to.set(Some(event.clone()));
-                }
+                MessageSwipeAction::Reply => swipe_reply(),
                 MessageSwipeAction::React => store.message_actions.set(Some(event.clone())),
-                MessageSwipeAction::Pin => {
-                    let pinned = store.pinned_ids.get().contains(&id);
-                    let _ = store.commands.send(Command::PinEvent {
-                        room_id: room.clone(),
-                        event_id: id.clone(),
-                        pin: !pinned,
-                    });
-                }
+                MessageSwipeAction::Pin => swipe_pin(),
                 MessageSwipeAction::Copy => {
                     let _ = crate::platform::clipboard_write(&event.body);
                 }

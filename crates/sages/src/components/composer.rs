@@ -897,9 +897,25 @@ fn composer_suggestions(
                 });
             }
             for member in ranked.into_iter().take(5) {
-                let name = member.display_name.clone().unwrap_or_else(|| {
-                    crate::components::format::format_display_name(&member.user_id)
-                });
+                let name = member
+                    .display_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        let local = member
+                            .user_id
+                            .trim_start_matches('@')
+                            .split(':')
+                            .next()
+                            .unwrap_or_default();
+                        if local.is_empty() {
+                            member.user_id.clone()
+                        } else {
+                            local.to_owned()
+                        }
+                    });
                 let insert = insert_mention.clone();
                 let label = format!("@{}", name.trim_start_matches('@'))
                     .replace('\\', "\\\\")
@@ -981,7 +997,7 @@ fn composer_suggestions(
                 }
             }
             ranked.sort_by_key(|(tier, offset, len, index, _)| (*tier, *offset, *len, *index));
-            for (_, _, _, _, image) in ranked.into_iter().take(16) {
+            for (_, _, _, _, image) in ranked.into_iter().take(24) {
                 let source = image.thumbnail_mxc_uri.as_deref().unwrap_or(&image.mxc_url);
                 let handle = store.image_handle(&format!("{source}@64"));
                 store.request_image(source, 64);
