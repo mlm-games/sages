@@ -1274,29 +1274,49 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         Panel::Members => {
             #[derive(Clone)]
             enum MemberRow {
-                Member(MemberSummary),
+                Member(Rc<MemberSummary>),
                 BannedHeader(usize),
                 Loading,
             }
-            let mut rows: Vec<MemberRow> = Vec::new();
-            if let Some(data) = &data {
-                let mut members: Vec<&MemberSummary> = data.members.iter().collect();
-                members.sort_by(|a, b| sages_core::member_display_order(a, b));
-                for member in members {
-                    rows.push(MemberRow::Member(member.clone()));
-                }
-                if !data.banned_members.is_empty() {
-                    rows.push(MemberRow::BannedHeader(data.banned_members.len()));
-                    let mut banned: Vec<&MemberSummary> = data.banned_members.iter().collect();
-                    banned.sort_by(|a, b| sages_core::member_display_order(a, b));
-                    for member in banned {
-                        rows.push(MemberRow::Member(member.clone()));
+            let pending = details.pending();
+            let rows_cache = remember_with_key(format!("room-info:member-rows:{room_id}"), || {
+                std::cell::RefCell::new(None::<(Option<Rc<RoomDetails>>, bool, Rc<Vec<MemberRow>>)>)
+            });
+            let rows: Rc<Vec<MemberRow>> = {
+                let mut slot = rows_cache.borrow_mut();
+                let same = slot.as_ref().is_some_and(|(source, cached_pending, _)| {
+                    *cached_pending == pending
+                        && match (source, &data) {
+                            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                });
+                if same {
+                    slot.as_ref().unwrap().2.clone()
+                } else {
+                    let mut next: Vec<MemberRow> = Vec::new();
+                    if let Some(data) = &data {
+                        let mut members: Vec<Rc<MemberSummary>> =
+                            data.members.iter().cloned().map(Rc::new).collect();
+                        members.sort_by(|a, b| sages_core::member_display_order(a, b));
+                        next.extend(members.into_iter().map(MemberRow::Member));
+                        if !data.banned_members.is_empty() {
+                            next.push(MemberRow::BannedHeader(data.banned_members.len()));
+                            let mut banned: Vec<Rc<MemberSummary>> =
+                                data.banned_members.iter().cloned().map(Rc::new).collect();
+                            banned.sort_by(|a, b| sages_core::member_display_order(a, b));
+                            next.extend(banned.into_iter().map(MemberRow::Member));
+                        }
                     }
+                    if pending {
+                        next.push(MemberRow::Loading);
+                    }
+                    let built = Rc::new(next);
+                    *slot = Some((data.clone(), pending, built.clone()));
+                    built
                 }
-            }
-            if details.pending() {
-                rows.push(MemberRow::Loading);
-            }
+            };
             use repose_ui::lazy::MeasuredLazyColumn;
             use repose_ui::lazy_states::{LazyColumnConfig, LazyColumnState};
             use std::hash::{Hash, Hasher};
@@ -1309,7 +1329,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let max_height =
                 (repose_core::locals::get_window_container_height() * 0.8 - 64.0).max(160.0);
             let body = MeasuredLazyColumn(
-                rows,
+                (*rows).clone(),
                 |row: &MemberRow| {
                     let mut hasher = std::collections::hash_map::DefaultHasher::new();
                     match row {
