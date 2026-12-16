@@ -262,8 +262,9 @@ fn request_preview(store: &Store, mxc: &str) -> Option<repose_core::ImageHandle>
 fn preview_thumbnail(
     store: &std::rc::Rc<Store>,
     entry: &RoomListEntry,
+    media_previews: crate::settings::MediaPreviewsMode,
 ) -> Option<(repose_core::ImageHandle, ImageFit)> {
-    if !allows_media_previews(store.settings.get().media_previews, entry.is_dm) {
+    if !allows_media_previews(media_previews, entry.is_dm) {
         return None;
     }
     let latest = entry.latest_event.as_ref()?;
@@ -364,10 +365,11 @@ pub fn room_list_item(
     draft: Option<String>,
 ) -> View {
     let th = theme();
+    let settings = store.settings.get();
     let has_unread = entry.messages > 0 || entry.marked_unread;
     let unread = entry.notifications;
-    let show_count = store.settings.get().show_silent_unread_count;
-    let parent_spaces = if store.settings.get().show_space_badge_in_room_list {
+    let show_count = settings.show_silent_unread_count;
+    let parent_spaces = if settings.show_space_badge_in_room_list {
         store
             .parent_spaces
             .get()
@@ -377,17 +379,16 @@ pub fn room_list_item(
     } else {
         Vec::new()
     };
-    let heroes: Vec<sages_core::RoomHeroInfo> =
-        if store.settings.get().show_room_list_heroes && !entry.is_dm {
-            store
-                .room_heroes
-                .get()
-                .get(&entry.room_id)
-                .cloned()
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
+    let heroes: Vec<sages_core::RoomHeroInfo> = if settings.show_room_list_heroes && !entry.is_dm {
+        store
+            .room_heroes
+            .get()
+            .get(&entry.room_id)
+            .cloned()
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
 
     let avatar_badge: Option<View> = if show_count && unread > 0 {
         Some(unread_badge_count(unread))
@@ -582,7 +583,7 @@ pub fn room_list_item(
         ))
     } else {
         let mut children: Vec<View> = Vec::new();
-        let thumbnail = preview_thumbnail(store, entry);
+        let thumbnail = preview_thumbnail(store, entry, settings.media_previews);
         if let Some((handle, fit)) = thumbnail {
             children.push(
                 Image(
@@ -624,7 +625,7 @@ pub fn room_list_item(
     let time_str = entry
         .latest_event
         .as_ref()
-        .map(|e| format_relative_time(e.timestamp, store.settings.get().use_24_hour_time))
+        .map(|e| format_relative_time(e.timestamp, settings.use_24_hour_time))
         .unwrap_or_default();
 
     let mut trailing: Vec<View> = Vec::new();
@@ -684,7 +685,6 @@ pub fn room_list_item(
     if selection_mode {
         return row;
     }
-    let settings = store.settings.get();
     let unread = entry.messages > 0 || entry.marked_unread || entry.notifications > 0;
     let action = Rc::new({
         let store = store.clone();
