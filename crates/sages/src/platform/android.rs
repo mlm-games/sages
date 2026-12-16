@@ -45,6 +45,7 @@ pub fn initialize_android(app: &AndroidApp) -> Result<(), Box<dyn std::error::Er
         .ok_or_else(|| std::io::Error::other("Android app data directory is unavailable"))?;
     let _ = DATA_DIR.set(dir);
     rlobkit_dialogs::init();
+    #[cfg(feature = "map")]
     let _ = with_context(|env, context| {
         let _ = unsafe {
             mln_rs::mln_engine::storage::android::init(
