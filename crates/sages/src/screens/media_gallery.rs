@@ -144,6 +144,13 @@ fn empty_tab(icon: repose_material::Symbol, text: String) -> View {
 }
 
 /// The grid a tab renders: adaptive square tiles for media, rows for files.
+struct GalleryDerived {
+    links: Rc<Vec<ExtractedLink>>,
+    counts: [usize; 4],
+    filtered: Rc<Vec<MessageEvent>>,
+    grouped: Rc<Vec<(String, Rc<Vec<MessageEvent>>, AttachmentKind)>>,
+}
+
 enum GridBody {
     MonthTiles(Vec<MessageEvent>, AttachmentKind),
     Files,
@@ -194,7 +201,7 @@ fn media_tile_size(width: Dp, min: Dp) -> Dp {
 fn month_tiles(
     store: &Rc<Store>,
     selected: &Rc<Signal<Vec<String>>>,
-    events: Vec<MessageEvent>,
+    events: &[MessageEvent],
     kind: Option<AttachmentKind>,
     tile: Dp,
     blocked: bool,
@@ -209,7 +216,7 @@ fn month_tiles(
         let viewer_store = store.clone();
         let id = event.item_id.clone();
         let is_image = kind.is_some_and(|k| k == AttachmentKind::Image);
-        let handle = thumb(store, &event, blocked);
+        let handle = thumb(store, event, blocked);
         let image = match handle {
             Some(h) => {
                 Image(Modifier::new().fill_max_size(), h).image_fit(repose_core::ImageFit::Cover)
@@ -364,22 +371,75 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
     let tab_values = [Tab::Images, Tab::Videos, Tab::Files, Tab::Links];
     let chosen = tab_values[current];
     let selection = selected.get();
-    let links = extract_links(&events);
-    let counts = [
-        events
-            .iter()
-            .filter(|e| media_kind(e) == Some(AttachmentKind::Image))
-            .count(),
-        events
-            .iter()
-            .filter(|e| media_kind(e) == Some(AttachmentKind::Video))
-            .count(),
-        events
-            .iter()
-            .filter(|e| media_kind(e) == Some(AttachmentKind::File))
-            .count(),
-        links.len(),
-    ];
+    let derived_cache = remember_with_key(format!("gallery:derived:{room_id}"), || {
+        std::cell::RefCell::new(None::<(Rc<Vec<MessageEvent>>, Tab, Rc<GalleryDerived>)>)
+    });
+    let derived = {
+        let mut slot = derived_cache.borrow_mut();
+        let hit = slot
+            .as_ref()
+            .is_some_and(|(source, tab, _)| Rc::ptr_eq(source, &events) && *tab == chosen);
+        if hit {
+            slot.as_ref().unwrap().2.clone()
+        } else {
+            let links = extract_links(&events);
+            let counts = [
+                events
+                    .iter()
+                    .filter(|e| media_kind(e) == Some(AttachmentKind::Image))
+                    .count(),
+                events
+                    .iter()
+                    .filter(|e| media_kind(e) == Some(AttachmentKind::Video))
+                    .count(),
+                events
+                    .iter()
+                    .filter(|e| media_kind(e) == Some(AttachmentKind::File))
+                    .count(),
+                links.len(),
+            ];
+            let filtered: Vec<MessageEvent> = events
+                .iter()
+                .filter(|e| match chosen {
+                    Tab::Images => media_kind(e) == Some(AttachmentKind::Image),
+                    Tab::Videos => media_kind(e) == Some(AttachmentKind::Video),
+                    Tab::Files => media_kind(e) == Some(AttachmentKind::File),
+                    Tab::Links => {
+                        e.attachment.is_none()
+                            && (e.body.contains("http://") || e.body.contains("https://"))
+                    }
+                })
+                .cloned()
+                .collect();
+            let grouped: Vec<(String, Rc<Vec<MessageEvent>>, AttachmentKind)> =
+                gallery_grid_items(filtered.clone())
+                    .into_iter()
+                    .map(|body| match body {
+                        GridBody::MonthTiles(events, kind) => {
+                            let month = events
+                                .first()
+                                .map(|event| month_label(event.timestamp_ms))
+                                .unwrap_or_default();
+                            (month, Rc::new(events), kind)
+                        }
+                        GridBody::Files | GridBody::Links => {
+                            (String::new(), Rc::new(Vec::new()), AttachmentKind::File)
+                        }
+                    })
+                    .filter(|(_, events, _)| !events.is_empty())
+                    .collect();
+            let built = Rc::new(GalleryDerived {
+                links: Rc::new(links),
+                counts,
+                filtered: Rc::new(filtered),
+                grouped: Rc::new(grouped),
+            });
+            *slot = Some((events.clone(), chosen, built.clone()));
+            built
+        }
+    };
+    let links = derived.links.clone();
+    let counts = derived.counts;
     let tab_labels = [
         "media_tab_images",
         "media_tab_videos",
@@ -407,18 +467,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         },
         SecondaryTabRow,
     );
-    let filtered: Vec<MessageEvent> = events
-        .into_iter()
-        .filter(|e| match chosen {
-            Tab::Images => media_kind(e) == Some(AttachmentKind::Image),
-            Tab::Videos => media_kind(e) == Some(AttachmentKind::Video),
-            Tab::Files => media_kind(e) == Some(AttachmentKind::File),
-            Tab::Links => {
-                e.attachment.is_none()
-                    && (e.body.contains("http://") || e.body.contains("https://"))
-            }
-        })
-        .collect();
+    let filtered = derived.filtered.clone();
     let shows_thumbnails = matches!(chosen, Tab::Images | Tab::Videos);
     let previews_enabled =
         remember_with_key(format!("gallery:previews-on:{room_id}"), || signal(false));
@@ -426,24 +475,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         == crate::settings::MediaPreviewsMode::Off
         && !previews_enabled.get();
     let gallery_loading = store.media_gallery_loading.get();
-    let grouped: Rc<Vec<(String, Vec<MessageEvent>, AttachmentKind)>> = Rc::new(
-        gallery_grid_items(filtered.clone())
-            .into_iter()
-            .map(|body| match body {
-                GridBody::MonthTiles(events, kind) => {
-                    let month = events
-                        .first()
-                        .map(|event| month_label(event.timestamp_ms))
-                        .unwrap_or_default();
-                    (month, events, kind)
-                }
-                GridBody::Files | GridBody::Links => {
-                    (String::new(), Vec::new(), AttachmentKind::File)
-                }
-            })
-            .filter(|(_, events, _)| !events.is_empty())
-            .collect(),
-    );
+    let grouped = derived.grouped.clone();
     let grid_store = store.clone();
     let grid_selected = selected.clone();
     let body: View = if shows_thumbnails {
@@ -468,7 +500,8 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                             let tile =
                                 media_tile_size(Dp((row.max_width.0 - 16.0).max(0.0)), Dp(110.0));
                             let mut children = Vec::new();
-                            for (month, events, kind) in grouped.iter().cloned() {
+                            for (month, events, kind) in grouped.iter() {
+                                let month_text = month.clone();
                                 children.push(Surface(
                                     SurfaceConfig {
                                         color: theme().surface,
@@ -478,7 +511,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                                         ..Default::default()
                                     },
                                     move || {
-                                        Text(month.clone())
+                                        Text(month_text.clone())
                                             .size(theme().typography.title_small)
                                             .color(theme().on_surface_variant)
                                             .modifier(Modifier::new().padding_values(
@@ -492,8 +525,8 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                                 children.push(month_tiles(
                                     &grid_store,
                                     &grid_selected,
-                                    events,
-                                    Some(kind),
+                                    events.as_slice(),
+                                    Some(*kind),
                                     tile,
                                     previews_blocked,
                                 ));
@@ -524,7 +557,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             }
         } else {
             let mut items = Vec::new();
-            for link in &links {
+            for link in links.iter() {
                 let url = link.url.clone();
                 items.push(ElevatedCard(
                     CardConfig {
@@ -811,12 +844,11 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             l10n::text("forward"),
             Rc::new(move || {
                 let selected = forward_ids.get();
-                let ids: Vec<_> = forward_store
-                    .media_gallery_events
-                    .get()
-                    .into_iter()
+                let gallery_events = forward_store.media_gallery_events.get();
+                let ids: Vec<_> = gallery_events
+                    .iter()
                     .filter(|event| selected.contains(&event.item_id) && !event.event_id.is_empty())
-                    .map(|event| event.event_id)
+                    .map(|event| event.event_id.clone())
                     .collect();
                 if !ids.is_empty() {
                     forward_store.push_route(crate::store::Route::ForwardPicker {
@@ -960,7 +992,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         crate::components::image_viewer::image_viewer(
             store.clone(),
             if store.viewer_event_id.get().is_some() {
-                Rc::new(filtered.clone())
+                filtered.clone()
             } else {
                 Rc::new(Vec::new())
             },

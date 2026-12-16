@@ -1315,7 +1315,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     |r| matches!(r, Route::MediaGallery { room_id: id } if id == room_id),
                 ) {
                     store.media_gallery_loading.set(false);
-                    let mut merged = store.media_gallery_events.get();
+                    let mut merged = (*store.media_gallery_events.get()).clone();
                     let mut seen: std::collections::HashSet<String> = merged
                         .iter()
                         .map(|e| {
@@ -1337,7 +1337,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         }
                     }
                     merged.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
-                    store.media_gallery_events.set(merged);
+                    store.media_gallery_events.set(Rc::new(merged));
                 }
             }
             Event::MediaGalleryFailed(message) => {

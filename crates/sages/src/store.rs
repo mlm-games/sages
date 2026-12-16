@@ -1666,7 +1666,7 @@ pub struct Store {
     pub media_items: Signal<Vec<sages_core::MediaItem>>,
     pub media_overview: Signal<Option<sages_core::MediaCacheOverview>>,
     pub media_cache_loading: Signal<bool>,
-    pub media_gallery_events: Signal<Vec<sages_core::MessageEvent>>,
+    pub media_gallery_events: Signal<Rc<Vec<sages_core::MessageEvent>>>,
     pub media_gallery_loading: Signal<bool>,
     pub viewer_event_id: Signal<Option<String>>,
     pub sticker_picker_open: Signal<bool>,
@@ -1937,7 +1937,7 @@ impl Store {
             media_items: signal(Vec::new()),
             media_overview: signal(None),
             media_cache_loading: signal(false),
-            media_gallery_events: signal(Vec::new()),
+            media_gallery_events: signal(Rc::new(Vec::new())),
             media_gallery_loading: signal(false),
             viewer_event_id: signal(None),
             sticker_picker_open: signal(false),
@@ -3039,7 +3039,7 @@ impl Store {
             });
         }
         if let Route::MediaGallery { .. } = &route {
-            self.media_gallery_events.set(Vec::new());
+            self.media_gallery_events.set(Rc::new(Vec::new()));
         }
         if matches!(route, Route::Bookmarks) && !self.bookmarks_loading.get() {
             self.bookmarks_loading.set(true);
