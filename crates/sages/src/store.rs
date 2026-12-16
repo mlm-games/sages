@@ -2228,6 +2228,15 @@ impl Store {
         format!("{mxc}@{max_px}")
     }
 
+    fn encrypted_image_key(mxc: &str, encrypted: &sages_core::EncFile) -> String {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        mxc.hash(&mut hasher);
+        encrypted.url.hash(&mut hasher);
+        encrypted.json.hash(&mut hasher);
+        format!("encrypted:{mxc}:{:x}", hasher.finish())
+    }
+
     /// Kick off an mxc thumbnail download unless it is cached or in flight.
     pub fn request_image(&self, mxc: &str, max_px: u32) {
         self.request_media_image(mxc, max_px, None, false);
@@ -2245,8 +2254,8 @@ impl Store {
         encrypted: Option<sages_core::EncFile>,
         as_file: bool,
     ) {
-        let key = if encrypted.is_some() {
-            format!("encrypted:{mxc}")
+        let key = if let Some(encrypted) = &encrypted {
+            Self::encrypted_image_key(mxc, encrypted)
         } else {
             Self::image_key(mxc, max_px)
         };
@@ -2294,8 +2303,8 @@ impl Store {
                 false,
             )
         };
-        let key = if encrypted.is_some() {
-            format!("encrypted:{mxc}")
+        let key = if let Some(encrypted) = encrypted {
+            Self::encrypted_image_key(mxc, encrypted)
         } else {
             Self::image_key(mxc, max_px)
         };
