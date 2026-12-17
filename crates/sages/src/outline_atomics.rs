@@ -1,6 +1,12 @@
 use core::sync::atomic::{AtomicU8, AtomicU16, AtomicU32, AtomicU64, Ordering};
 
 macro_rules! ldop {
+    ($name:ident, $t:ty, $atomic:ident, fetch_and_not, $ord:expr) => {
+        #[unsafe(no_mangle)]
+        pub extern "C" fn $name(val: $t, ptr: *mut $t) -> $t {
+            unsafe { $atomic::from_ptr(ptr) }.fetch_and(!val, $ord)
+        }
+    };
     ($name:ident, $t:ty, $atomic:ident, $op:ident, $ord:expr) => {
         #[unsafe(no_mangle)]
         pub extern "C" fn $name(val: $t, ptr: *mut $t) -> $t {
@@ -147,112 +153,112 @@ ldop!(
     __aarch64_ldclr1_acq,
     u8,
     AtomicU8,
-    fetch_and,
+    fetch_and_not,
     Ordering::Acquire
 );
 ldop!(
     __aarch64_ldclr1_acq_rel,
     u8,
     AtomicU8,
-    fetch_and,
+    fetch_and_not,
     Ordering::AcqRel
 );
 ldop!(
     __aarch64_ldclr1_rel,
     u8,
     AtomicU8,
-    fetch_and,
+    fetch_and_not,
     Ordering::Release
 );
 ldop!(
     __aarch64_ldclr1_relax,
     u8,
     AtomicU8,
-    fetch_and,
+    fetch_and_not,
     Ordering::Relaxed
 );
 ldop!(
     __aarch64_ldclr2_acq,
     u16,
     AtomicU16,
-    fetch_and,
+    fetch_and_not,
     Ordering::Acquire
 );
 ldop!(
     __aarch64_ldclr2_acq_rel,
     u16,
     AtomicU16,
-    fetch_and,
+    fetch_and_not,
     Ordering::AcqRel
 );
 ldop!(
     __aarch64_ldclr2_rel,
     u16,
     AtomicU16,
-    fetch_and,
+    fetch_and_not,
     Ordering::Release
 );
 ldop!(
     __aarch64_ldclr2_relax,
     u16,
     AtomicU16,
-    fetch_and,
+    fetch_and_not,
     Ordering::Relaxed
 );
 ldop!(
     __aarch64_ldclr4_acq,
     u32,
     AtomicU32,
-    fetch_and,
+    fetch_and_not,
     Ordering::Acquire
 );
 ldop!(
     __aarch64_ldclr4_acq_rel,
     u32,
     AtomicU32,
-    fetch_and,
+    fetch_and_not,
     Ordering::AcqRel
 );
 ldop!(
     __aarch64_ldclr4_rel,
     u32,
     AtomicU32,
-    fetch_and,
+    fetch_and_not,
     Ordering::Release
 );
 ldop!(
     __aarch64_ldclr4_relax,
     u32,
     AtomicU32,
-    fetch_and,
+    fetch_and_not,
     Ordering::Relaxed
 );
 ldop!(
     __aarch64_ldclr8_acq,
     u64,
     AtomicU64,
-    fetch_and,
+    fetch_and_not,
     Ordering::Acquire
 );
 ldop!(
     __aarch64_ldclr8_acq_rel,
     u64,
     AtomicU64,
-    fetch_and,
+    fetch_and_not,
     Ordering::AcqRel
 );
 ldop!(
     __aarch64_ldclr8_rel,
     u64,
     AtomicU64,
-    fetch_and,
+    fetch_and_not,
     Ordering::Release
 );
 ldop!(
     __aarch64_ldclr8_relax,
     u64,
     AtomicU64,
-    fetch_and,
+    fetch_and_not,
     Ordering::Relaxed
 );
 

@@ -2332,6 +2332,20 @@ impl Store {
         self.images_version.set(self.images_version.get() + 1);
     }
 
+    pub fn reset_account_state(&self) {
+        self.clear_images();
+        self.bookmarks.set(Vec::new());
+        self.image_packs.set(Vec::new());
+        self.spaces.set(Vec::new());
+        self.thread_unread.set(std::collections::HashMap::new());
+        self.pinned_details.set(std::collections::HashMap::new());
+        self.notification_rules.set(Vec::new());
+        self.search_results.set(Vec::new());
+        self.verification.set(None);
+        self.incoming_calls.set(Vec::new());
+        self.live_sharing_rooms.set(Vec::new());
+    }
+
     pub fn finish_image(&self, key: String) {
         self.image_pending.borrow_mut().remove(&key);
         self.image_failed.borrow_mut().insert(key);
@@ -2414,7 +2428,7 @@ impl Store {
     }
 
     pub fn clear_room_member(&self) {
-        self.clear_room_member();
+        self.room_member_target.set(None);
     }
 
     pub fn active_user_id(&self) -> Option<String> {
@@ -4052,6 +4066,14 @@ async fn restore_active(
                 .or_else(|| file.accounts.first().map(|a| a.id.clone())),
         }
     }?;
+    let file = {
+        let mut file = file;
+        if file.active_id.as_deref() != Some(active.as_str()) {
+            file.active_id = Some(active.clone());
+            accounts::save_accounts(base, &file);
+        }
+        file
+    };
     let store_dir = accounts::account_store_dir(base, &active);
     if !sages_core::has_session_file(&store_dir) {
         log::warn!("no session file for account {}", active);

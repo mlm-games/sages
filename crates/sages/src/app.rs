@@ -576,7 +576,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::LoggedOut => {
                 clear_login_flow(&store);
-                store.clear_images();
+                store.reset_account_state();
                 store.total_unread.set(0);
                 store.reload_accounts();
                 store.rooms.set(Rc::new(Vec::new()));
@@ -1099,7 +1099,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 show_snackbar(crate::l10n::text("report_submitted"));
             }
             Event::AccountSwitched { user_id } => {
-                store.clear_images();
+                store.reset_account_state();
                 show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]))
             }
             Event::ImagePacksReady(packs) => {
@@ -1329,6 +1329,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 message,
             } => {
                 if ok {
+                    if matches!(store.current_route(), Some(Route::JoinRoom(_))) {
+                        store.pop_route();
+                    }
                     store.open_room(&room_id, None);
                 } else if let Some(message) = message {
                     let shown = if message.trim().is_empty() {

@@ -598,13 +598,12 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
             }
         }
         let seq = store.picker_center_seq.get();
-        if seq != last_center_seq.get() {
-            last_center_seq.set(seq);
-            if let (Some((lat, lon)), Some(created)) =
+        if seq != last_center_seq.get()
+            && let (Some((lat, lon)), Some(created)) =
                 (store.picker_initial.peek(), host.borrow().as_ref())
-            {
-                created.jump_to(lat, lon, VIEWER_ZOOM, true);
-            }
+        {
+            last_center_seq.set(seq);
+            created.jump_to(lat, lon, VIEWER_ZOOM, true);
         }
     }
 

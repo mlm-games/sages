@@ -169,8 +169,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     let password_available = details.as_ref().is_some_and(|d| d.supports_password);
     let server_known = details.is_some();
     let on_web = cfg!(target_family = "wasm");
-    let qr_available =
-        oauth_available && details.as_ref().is_some_and(|d| d.supports_qr_login) && !on_web;
+    let qr_available = details.as_ref().is_some_and(|d| d.supports_qr_login) && !on_web;
     let primary = primary_auth(oauth_available, sso_available);
 
     let can_submit_password = !busy

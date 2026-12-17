@@ -26,6 +26,7 @@ fn capture_frame(filename: String) -> Result<PathBuf, String> {
         RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestResolution),
     )
     .map_err(|error| error.to_string())?;
+    camera.open_stream().map_err(|error| error.to_string())?;
     let frame = camera.frame().map_err(|error| error.to_string())?;
     let resolution = frame.resolution();
     let buffer: ImageBuffer<image::Rgb<u8>, Vec<u8>> = ImageBuffer::from_raw(
