@@ -118,6 +118,10 @@ fn preference(
                     && !crate::platform::app_lock_available()
                 {
                     crate::app::show_snackbar(crate::l10n::text("app_lock_requires_device_lock"));
+                } else if id == "app_lock_enabled" && checked {
+                    let _ = link
+                        .commands
+                        .send(crate::store::Command::RequestDisableAppLock);
                 } else {
                     link.update_settings(|s| s.set_bool_field(id, !checked));
                 }

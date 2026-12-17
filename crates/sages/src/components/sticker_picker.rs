@@ -322,6 +322,7 @@ pub fn sticker_picker(
                             &room_id,
                             thread_root_event_id.as_deref(),
                             image,
+                            cell,
                         ))
                     })
                     .collect();
@@ -436,6 +437,7 @@ fn sticker_tile(
     room_id: &str,
     thread_root: Option<&str>,
     image: &ImagePackImageEntry,
+    cell: Dp,
 ) -> View {
     let source = image.thumbnail_mxc_uri.as_deref().unwrap_or(&image.mxc_url);
     let handle = store.image_handle(&format!("{source}@128"));
@@ -449,7 +451,7 @@ fn sticker_tile(
         thread_root.map(str::to_owned),
     );
     Box(Modifier::new()
-        .size(Dp(56.0), Dp(56.0))
+        .size(cell, cell)
         .clip_rounded(Dp(8.0))
         .background(theme().surface_variant)
         .align_items(AlignItems::CENTER)

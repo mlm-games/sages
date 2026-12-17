@@ -233,6 +233,14 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if let Some(endpoint) = crate::platform::unified_push_endpoint() {
                     dispatch_register_pusher(&store, &endpoint);
                 }
+                {
+                    let settings = store.settings.get();
+                    let _ = store.commands.send(Command::SetPresence {
+                        state: settings.presence,
+                        status_msg: (!settings.status_message.trim().is_empty())
+                            .then(|| settings.status_message.clone()),
+                    });
+                }
                 let remembered = store
                     .accounts
                     .get()
@@ -910,6 +918,15 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.app_unlock_inflight.set(false);
                 if ok {
                     store.app_locked.set(false);
+                }
+            }
+            Event::AppLockDisableVerified(ok) => {
+                if ok {
+                    store.update_settings(|settings| settings.app_lock_enabled = false);
+                } else {
+                    show_snackbar(crate::l10n::text(
+                        "authentication_required_to_disable_app_lock",
+                    ));
                 }
             }
             Event::ThemeChanged => {

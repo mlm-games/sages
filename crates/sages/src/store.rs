@@ -424,6 +424,11 @@ pub enum Command {
     AppBackgrounded(crate::platform::LifecycleInstant),
     AppForegrounded(crate::platform::LifecycleInstant),
     AppUnlockResult(bool),
+    RequestDisableAppLock,
+    SetPresence {
+        state: crate::settings::PresenceMode,
+        status_msg: Option<String>,
+    },
     SetLiveLocationMinDistance(f64),
     ThemeChanged,
     NotificationPermissionResult(bool),
@@ -800,6 +805,7 @@ pub enum Event {
     AppWentToBackground(crate::platform::LifecycleInstant),
     AppWentToForeground(crate::platform::LifecycleInstant),
     AppUnlockResult(bool),
+    AppLockDisableVerified(bool),
     ThemeChanged,
     NotificationPermissionReady(bool),
     RecordAudioPermissionReady(bool),
@@ -2372,6 +2378,16 @@ impl Store {
             let _ = self.commands.send(Command::SetScreenSecurity(
                 self.settings.get().screen_security_enabled,
             ));
+        }
+        if before.presence != self.settings.get().presence
+            || before.status_message != self.settings.get().status_message
+        {
+            let settings = self.settings.get();
+            let _ = self.commands.send(Command::SetPresence {
+                state: settings.presence,
+                status_msg: (!settings.status_message.trim().is_empty())
+                    .then(|| settings.status_message.clone()),
+            });
         }
         if font_changed {
             if matches!(
@@ -5912,6 +5928,33 @@ async fn background(
             }
             Command::AppUnlockResult(ok) => {
                 let _ = tx.send(Event::AppUnlockResult(ok));
+            }
+            Command::RequestDisableAppLock => {
+                let tx2 = tx.clone();
+                let title = crate::l10n::text("sages_is_locked");
+                let subtitle = crate::l10n::text("unlock_with_biometrics_or_device_pin");
+                #[cfg(not(target_family = "wasm"))]
+                std::thread::spawn(move || {
+                    let ok = crate::platform::request_app_unlock(&title, &subtitle);
+                    let _ = tx2.send(Event::AppLockDisableVerified(ok));
+                });
+                #[cfg(target_family = "wasm")]
+                let _ = tx2.send(Event::AppLockDisableVerified(true));
+            }
+            Command::SetPresence { state, status_msg } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    spawn_detached(async move {
+                        let presence = match state {
+                            crate::settings::PresenceMode::Online => sages_core::Presence::Online,
+                            crate::settings::PresenceMode::Offline => sages_core::Presence::Offline,
+                            crate::settings::PresenceMode::Unavailable => {
+                                sages_core::Presence::Unavailable
+                            }
+                        };
+                        let _ = core.set_presence(presence, status_msg).await;
+                    });
+                }
             }
             Command::SendTypedMessage {
                 room_id,
