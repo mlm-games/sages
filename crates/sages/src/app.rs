@@ -184,6 +184,27 @@ fn connection_banner(state: &ConnectionState) -> Option<ConnectionState> {
 }
 
 pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
+    let settings = store.settings.get();
+    let variation =
+        (settings.app_font == crate::settings::AppFontFamily::GoogleSansFlex).then(|| {
+            format!(
+                "\"wdth\" {}, \"ROND\" {}",
+                settings.app_font_width, settings.app_font_roundness
+            )
+        });
+    match variation {
+        Some(variation) => {
+            let style = repose_core::TextStyle {
+                font_variation_settings: Some(variation),
+                ..Default::default()
+            };
+            repose_core::locals::with_text_style(style, || root_view_inner(store, render_cx))
+        }
+        None => root_view_inner(store, render_cx),
+    }
+}
+
+fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     store.set_render_cx(render_cx.clone());
     #[cfg(target_os = "android")]
     crate::platform::complete_picker();
