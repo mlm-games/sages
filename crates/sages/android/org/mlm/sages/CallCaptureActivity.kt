@@ -168,6 +168,9 @@ private object CallCaptureEngine {
 
     fun change(context: Context, id: Long, source: Int, enabled: Boolean) {
         if (!enabled) {
+            if (source == CallCaptureActivity.SOURCE_CAMERA) {
+                CallForegroundService.setCamera(context, false)
+            }
             stopSource(context, source)
             notify(id, source, false)
             return
@@ -196,9 +199,12 @@ private object CallCaptureEngine {
         activeId = id
         when (source) {
             CallCaptureActivity.SOURCE_MICROPHONE -> {
+                CallForegroundService.start(context)
                 notify(id, source, true)
             }
             CallCaptureActivity.SOURCE_CAMERA -> {
+                CallForegroundService.start(context)
+                CallForegroundService.setCamera(context, true)
                 synchronized(lock) {
                     if (cameraOn) return
                     cameraOn = true
@@ -213,6 +219,7 @@ private object CallCaptureEngine {
         if (activeId != id) return
         activeId = CallCaptureActivity.NO_ID
         stopCamera()
+        CallForegroundService.stop(context)
         synchronized(lock) { screenOn = false }
         context.stopService(Intent(context, CallProjectionService::class.java))
     }

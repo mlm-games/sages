@@ -113,6 +113,12 @@ name = "android.permission.FOREGROUND_SERVICE"
 name = "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
 
 [[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE_MICROPHONE"
+
+[[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE_CAMERA"
+
+[[package.metadata.android.uses_permission]]
 name = "android.permission.ACCESS_FINE_LOCATION"
 
 [[package.metadata.android.uses_permission]]
@@ -135,6 +141,11 @@ theme = "@android:style/Theme.Translucent.NoTitleBar"
 name = "org.mlm.sages.CallProjectionService"
 exported = false
 foreground_service_type = "mediaProjection"
+
+[[package.metadata.android.application.service]]
+name = "org.mlm.sages.CallForegroundService"
+exported = false
+foreground_service_type = "microphone|camera"
 
 [[package.metadata.android.application.service]]
 name = "rust.rlobkit.LiveLocationForegroundService"
