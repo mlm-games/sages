@@ -178,7 +178,7 @@ pulldown-cmark = "0.13.6"
 regex = "1.13.1"
 rodio = "0.22.2"
 cpal = "0.18"
-miniter-audio = { git = "https://github.com/mlm-games/Miniter", rev = "3bfa73ebfa46586a45e73e890cb37f43c60e58cb", optional = true, default-features = false, features = ["output", "resample"] }
+miniter-audio = { git = "https://github.com/mlm-games/Miniter", rev = "571e4824313cebad01bd468b44deefd510c5a5ce", optional = true, default-features = false, features = ["output", "resample"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(not(any(target_os = "android", target_family = "wasm")))'.dependencies]
