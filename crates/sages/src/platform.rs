@@ -12,11 +12,67 @@ mod android;
 pub use android::*;
 
 #[cfg(not(target_os = "android"))]
-pub fn share_file(path: &std::path::Path, _mime: &str, _subject: &str) {
+pub fn share_file(path: &std::path::Path, mime: &str, _subject: &str) {
     #[cfg(not(target_family = "wasm"))]
     {
         let _ = open::that_detached(path);
     }
+    #[cfg(target_family = "wasm")]
+    {
+        use wasm_bindgen::JsCast;
+        let Some(url) = blob_object_url(path, mime) else {
+            return;
+        };
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        let Some(document) = window.document() else {
+            return;
+        };
+        let Ok(element) = document.create_element("a") else {
+            return;
+        };
+        let Ok(anchor) = element.dyn_into::<web_sys::HtmlAnchorElement>() else {
+            return;
+        };
+        anchor.set_href(&url);
+        anchor.set_download(
+            path.file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("download"),
+        );
+        let _ = anchor.click();
+        keep_object_url(url);
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn blob_object_url(path: &std::path::Path, mime: &str) -> Option<String> {
+    use game_utils::storage::{FsStorage, Storage};
+    let bytes = FsStorage.read(path).ok().flatten()?;
+    let bytes = js_sys::Uint8Array::from(bytes.as_slice());
+    let parts = js_sys::Array::new();
+    parts.push(&bytes);
+    let options = web_sys::BlobPropertyBag::new();
+    let mime = if mime.is_empty() {
+        crate::store::mime_from_extension(path)
+    } else {
+        mime.to_owned()
+    };
+    options.set_type(&mime);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).ok()?;
+    web_sys::Url::create_object_url_with_blob(&blob).ok()
+}
+
+#[cfg(target_family = "wasm")]
+fn keep_object_url(url: String) {
+    OPEN_URLS.with(|urls| {
+        let mut urls = urls.borrow_mut();
+        for old in urls.drain(..) {
+            let _ = web_sys::Url::revoke_object_url(&old);
+        }
+        urls.push(url);
+    });
 }
 
 #[cfg(not(target_os = "android"))]
@@ -27,38 +83,12 @@ pub fn open_file(path: &std::path::Path, mime: &str) {
     }
     #[cfg(target_family = "wasm")]
     {
-        use game_utils::storage::{FsStorage, Storage};
-        let Ok(Some(bytes)) = FsStorage.read(path) else {
-            return;
-        };
-        let bytes = js_sys::Uint8Array::from(bytes.as_slice());
-        let parts = js_sys::Array::new();
-        parts.push(&bytes);
-        let options = web_sys::BlobPropertyBag::new();
-        let mime = if mime.is_empty() {
-            crate::store::mime_from_extension(path)
-        } else {
-            mime.to_owned()
-        };
-        options.set_type(&mime);
-        let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
-        else {
-            return;
-        };
-        let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+        let Some(url) = blob_object_url(path, mime) else {
             return;
         };
         if let Some(window) = web_sys::window() {
             match window.open_with_url_and_target(&url, "_blank") {
-                Ok(Some(_)) => {
-                    OPEN_URLS.with(|urls| {
-                        let mut urls = urls.borrow_mut();
-                        for old in urls.drain(..) {
-                            let _ = web_sys::Url::revoke_object_url(&old);
-                        }
-                        urls.push(url);
-                    });
-                }
+                Ok(Some(_)) => keep_object_url(url),
                 _ => {
                     let _ = web_sys::Url::revoke_object_url(&url);
                 }
