@@ -109,11 +109,12 @@ pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) ->
     let mut rows = vec![field];
     let searching = !value.trim().is_empty();
     if !searching {
-        let mut categories = ENTRIES
-            .iter()
-            .map(|entry| entry.category)
-            .collect::<Vec<_>>();
-        categories.dedup();
+        let mut categories: Vec<_> = Vec::new();
+        for entry in ENTRIES.iter() {
+            if !categories.contains(&entry.category) {
+                categories.push(entry.category);
+            }
+        }
         let mut labels: Vec<String> = Vec::new();
         if !recent_glyphs.is_empty() {
             labels.push(l10n::text("recent"));
@@ -192,7 +193,7 @@ pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) ->
             FlowRow(Modifier::new().fill_max_width(), Default::default()).with_children(tiles);
         rows.push(ScrollArea(
             Modifier::new().fill_max_width().max_height(Dp(360.0)),
-            remember_scroll_state(format!("{key}:results:{}", group.get())),
+            remember_scroll_state(format!("{key}:results:{}:{}", group.get(), value.trim())),
             Box(Modifier::new().padding_values(repose_core::PaddingValues {
                 top: theme::spacing::SM,
                 bottom: theme::spacing::XL,

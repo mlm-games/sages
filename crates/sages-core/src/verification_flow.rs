@@ -55,7 +55,7 @@ impl CoreClient {
             }
         } else {
             let (flow, req) = match device {
-                Some(id) => self.start_device_verification(id).await?,
+                Some(id) => self.start_device_verification(user, id).await?,
                 None => self.start_user_verification(user).await?,
             };
             let stream = drive_verification_request(req, true).await;
@@ -68,17 +68,17 @@ impl CoreClient {
     }
     pub async fn start_device_verification(
         &self,
+        user: String,
         device_id: String,
     ) -> Result<(String, VerificationRequest), FfiError> {
-        let me = self
-            .sdk
-            .user_id()
-            .ok_or_else(|| FfiError::Msg("No user session".into()))?;
+        let uid: OwnedUserId = user
+            .parse()
+            .map_err(|_| FfiError::Msg("Invalid user ID".into()))?;
         let device_id = OwnedDeviceId::from(device_id);
         let device = self
             .sdk
             .encryption()
-            .get_device(me, &device_id)
+            .get_device(&uid, &device_id)
             .await
             .map_err(|e| FfiError::Msg(format!("Failed to get device: {e}")))?
             .ok_or_else(|| FfiError::Msg("Device not found".into()))?;

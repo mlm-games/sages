@@ -297,6 +297,9 @@ async fn run_sync_state_once(
 ) {
     core.ensure_sync_service().await;
     let svc = loop {
+        if !guard.is_current() {
+            return;
+        }
         if let Some(s) = core
             .sync_service
             .lock()

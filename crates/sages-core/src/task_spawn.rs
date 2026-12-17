@@ -21,7 +21,14 @@ impl DetachedHandle {
     }
 
     pub fn is_finished(&self) -> bool {
-        self.finished.load(Ordering::SeqCst)
+        #[cfg(not(target_family = "wasm"))]
+        {
+            self.inner.is_finished()
+        }
+        #[cfg(target_family = "wasm")]
+        {
+            self.finished.load(Ordering::SeqCst)
+        }
     }
 }
 

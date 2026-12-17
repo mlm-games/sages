@@ -141,16 +141,22 @@ pub fn suggest_image_shortcodes(bases: &[String], taken: &[String]) -> Vec<Strin
     let mut used: HashSet<String> = taken.iter().cloned().collect();
     let mut out = Vec::with_capacity(bases.len());
     for base in bases {
-        let cleaned = if valid_shortcode(base) {
+        let mut cleaned = if valid_shortcode(base) {
             base.clone()
         } else {
-            let slug = slugify_shortcode(base);
-            if valid_shortcode(&slug) {
-                slug
-            } else {
-                continue;
-            }
+            slugify_shortcode(base)
         };
+        if !valid_shortcode(&cleaned) {
+            cleaned.truncate(
+                (0..=cleaned.len().min(100))
+                    .rev()
+                    .find(|&end| cleaned.is_char_boundary(end))
+                    .unwrap_or(0),
+            );
+        }
+        if !valid_shortcode(&cleaned) {
+            cleaned = "sticker".to_owned();
+        }
         let mut candidate = cleaned.clone();
         if used.contains(&candidate) {
             candidate = suffixed(&cleaned, |c| used.contains(c));
@@ -284,14 +290,14 @@ pub(crate) async fn write_room_image_pack(
         Some(key) => {
             let client = room.client();
             let mut cache = StateCache::new(&client);
-            if let Some((_, current)) = cache
+            if let Ok(found) = cache
                 .by_key::<RoomImagePackEventContent>(
                     &room.room_id().to_owned(),
                     &ROOM_IMAGE_PACK,
                     &key,
                 )
                 .await
-                .pop()
+                && let Some((_, current)) = found.into_iter().next()
             {
                 content.pack.avatar_url = current.pack.avatar_url;
                 content.pack.attribution = current.pack.attribution;
@@ -299,7 +305,7 @@ pub(crate) async fn write_room_image_pack(
             key
         }
         None => {
-            let taken = existing_state_keys(room).await;
+            let taken = existing_state_keys(room).await?;
             assign_state_key(&taken, content.pack.display_name.as_deref().unwrap_or(""))
         }
     };
@@ -312,13 +318,12 @@ pub(crate) async fn write_room_image_pack(
 
 /// Every state key already carrying a pack in this room, so a new pack can be
 /// given a free one.
-async fn existing_state_keys(room: &Room) -> BTreeSet<String> {
+async fn existing_state_keys(room: &Room) -> Result<BTreeSet<String>, FfiError> {
     let request = state_events::Request::new(room.room_id().to_owned());
-    let Ok(resp) = room.client().send(request).await else {
-        return BTreeSet::new();
-    };
+    let resp = room.client().send(request).await.ffi()?;
     let wanted = ROOM_IMAGE_PACK.clone();
-    resp.room_state
+    Ok(resp
+        .room_state
         .iter()
         .filter_map(|raw| serde_json::from_str::<serde_json::Value>(raw.json().get()).ok())
         .filter(|event| {
@@ -333,7 +338,7 @@ async fn existing_state_keys(room: &Room) -> BTreeSet<String> {
                 .and_then(|k| k.as_str())
                 .map(str::to_owned)
         })
-        .collect()
+        .collect())
 }
 
 /// Empty a pack's `images` map. A state event cannot be deleted, only emptied,
@@ -603,19 +608,19 @@ impl<'a> StateCache<'a> {
         room: &OwnedRoomId,
         wanted: &StateEventType,
         state_key: &str,
-    ) -> Vec<(String, T)> {
+    ) -> Result<Vec<(String, T)>, FfiError> {
         if state_key.is_empty() {
-            return self
+            return Ok(self
                 .of_type::<T>(room, wanted)
                 .await
                 .into_iter()
                 .filter(|(k, _)| k.is_empty())
-                .collect();
+                .collect());
         }
 
         let req =
             state_event_for_key::Request::new(room.clone(), wanted.clone(), state_key.to_string());
-        match self.client.send(req).await {
+        Ok(match self.client.send(req).await {
             // StateEventFormat::Content is the endpoint default, so the body is
             // the event content directly.
             Ok(resp) => match serde_json::from_str::<T>(resp.event_or_content.get()) {
@@ -626,10 +631,11 @@ impl<'a> StateCache<'a> {
                 }
             },
             Err(e) => {
-                warn!("image pack {room}/{state_key}: state fetch failed: {e}");
-                Vec::new()
+                return Err(FfiError::Msg(format!(
+                    "image pack {room}/{state_key}: state fetch failed: {e}"
+                )));
             }
-        }
+        })
     }
 }
 
@@ -716,9 +722,10 @@ pub(crate) async fn list_image_packs(
         let found: Vec<(String, RoomImagePackEventContent)> = match &wanted_keys {
             // A single non-empty key is cheaper to address directly than to
             // pull the room's whole state for.
-            Some(keys) if keys.len() == 1 && !keys[0].is_empty() => {
-                cache.by_key(&source_room, &ROOM_IMAGE_PACK, &keys[0]).await
-            }
+            Some(keys) if keys.len() == 1 && !keys[0].is_empty() => cache
+                .by_key(&source_room, &ROOM_IMAGE_PACK, &keys[0])
+                .await
+                .unwrap_or_default(),
             Some(keys) => {
                 let all = cache.of_type(&source_room, &ROOM_IMAGE_PACK).await;
                 all.into_iter()

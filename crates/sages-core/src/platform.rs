@@ -290,6 +290,14 @@ pub(crate) async fn load_session(store_dir: &Path) -> Option<SessionInfo> {
             }
         }
 
+        let bak_path = session_bak_file(store_dir);
+        if let Ok(txt) = tokio::fs::read_to_string(&bak_path).await
+            && let Ok(info) = serde_json::from_str::<SessionInfo>(&txt)
+        {
+            warn!("session file corrupt; recovered from backup");
+            return Some(info);
+        }
+
         let old_path = store_dir.join("session.json");
         if let Ok(txt) = tokio::fs::read_to_string(&old_path).await {
             match serde_json::from_str::<SessionInfo>(&txt) {

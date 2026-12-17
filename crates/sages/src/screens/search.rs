@@ -25,13 +25,6 @@ use crate::theme;
 
 const MIN_QUERY: usize = 2;
 
-fn stable_u64(s: &str) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    s.hash(&mut hasher);
-    hasher.finish()
-}
-
 fn submit_query(store: &Rc<Store>, query: String, append_from: Option<u32>) {
     let trimmed = query.trim().to_string();
     store.search_error.set(None);
@@ -49,18 +42,27 @@ fn submit_query(store: &Rc<Store>, query: String, append_from: Option<u32>) {
     }
     let scoped = store.search_scoped_room.get();
     if let Some(offset) = append_from {
-        let _ = store.commands.send(Command::LoadMoreSearch {
+        let sent = store.commands.send(Command::LoadMoreSearch {
             query: trimmed,
             room_id: scoped,
             offset,
             generation,
         });
+        if sent.is_err() {
+            store.search_appending.set(false);
+            store.search_error.set(Some(l10n::text("no_connection")));
+            return;
+        }
     } else {
-        let _ = store.commands.send(Command::SearchMessages {
+        let sent = store.commands.send(Command::SearchMessages {
             query: trimmed,
             room_id: scoped,
             generation,
         });
+        if sent.is_err() {
+            store.search_error.set(Some(l10n::text("no_connection")));
+            return;
+        }
     }
     store.search_loading.set(true);
 }
@@ -394,6 +396,17 @@ pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
 
 pub fn search_screen(store: Rc<Store>) -> View {
     let query = store.search_query.get();
+    let debounced = repose_core::debounce::debounced_signal_with_key(
+        "search-query",
+        store.search_query.clone(),
+        Duration::from_millis(300),
+    )
+    .get();
+    let searched = remember_with_key("search-submitted", || RefCell::new(String::new()));
+    if debounced == query && *searched.borrow() != debounced {
+        *searched.borrow_mut() = debounced.clone();
+        submit_query(&store, debounced, None);
+    }
     let results = store.search_results.get();
     let loading = store.search_loading.get();
     let fresh_loading = loading && !store.search_appending.get();
@@ -438,8 +451,7 @@ pub fn search_screen(store: Rc<Store>) -> View {
         l10n::text("search_messages_placeholder"),
         query.clone(),
         Rc::new(move |value| {
-            change.set_search_query(value.clone());
-            submit_query(&change, value, None);
+            change.set_search_query(value);
         }),
         false,
         SearchBarInputFieldConfig {
@@ -556,7 +568,12 @@ pub fn search_screen(store: Rc<Store>) -> View {
         }
         let list_view = MeasuredLazyColumn(
             results.clone(),
-            |hit: &SearchHit| stable_u64(&format!("{}_{}", hit.room_id, hit.event_id)),
+            |hit: &SearchHit| {
+                use std::hash::{Hash, Hasher};
+                let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                (&hit.room_id, &hit.event_id).hash(&mut hasher);
+                hasher.finish()
+            },
             {
                 let store = store.clone();
                 move |hit: SearchHit, _index: usize| {
@@ -581,22 +598,7 @@ pub fn search_screen(store: Rc<Store>) -> View {
                 ..Default::default()
             },
         );
-        if fresh_loading && !results.is_empty() {
-            Column(Modifier::new().fill_max_size()).child((
-                Box(Modifier::new().fill_max_width().height(Dp(2.0))).child(
-                    LinearProgressIndicator(
-                        None,
-                        LinearProgressIndicatorConfig {
-                            modifier: Modifier::new().fill_max_width().height(Dp(2.0)),
-                            ..Default::default()
-                        },
-                    ),
-                ),
-                Box(Modifier::new().fill_max_width().weight(1.0)).child(list_view),
-            ))
-        } else {
-            list_view
-        }
+        list_view
     };
 
     let title = match scoped.clone() {

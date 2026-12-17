@@ -322,17 +322,31 @@ pub fn system_is_dark() -> bool {
         Some(text.contains("prefer-dark") || text.contains("breeze-dark") || text.contains("dark"))
     }
 
+    fn gsettings_scheme_is_dark() -> Option<bool> {
+        let out = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", "color-scheme"])
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        if text.contains("prefer-dark") {
+            Some(true)
+        } else if text.contains("prefer-light") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     if let Ok(gtk) = std::env::var("GTK_THEME") {
         let lower = gtk.to_lowercase();
         if lower.contains("dark") {
             return true;
         }
     }
-    if let Some(dark) = out_is_dark(std::process::Command::new("gsettings").args([
-        "get",
-        "org.gnome.desktop.interface",
-        "color-scheme",
-    ])) {
+    if let Some(dark) = gsettings_scheme_is_dark() {
         return dark;
     }
     if let Some(dark) = out_is_dark(std::process::Command::new("kreadconfig5").args([
