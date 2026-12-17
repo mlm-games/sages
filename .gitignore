@@ -5,3 +5,5 @@
 *logcat*.txt
 
 vendor/*/target/
+
+crates/sages/target-sages-*.mp4
