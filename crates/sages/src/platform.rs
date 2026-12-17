@@ -323,7 +323,10 @@ pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String
         }
         if popup.0.closed().unwrap_or(false) {
             closed_polls += 1;
-            if closed_polls > 5 {
+            // The redirect can write the callback to storage just before the
+            // popup window goes away, so keep polling for it after close
+            // instead of failing on the first closed poll.
+            if closed_polls > 900 {
                 return Err("OAuth popup closed or blocked".to_string());
             }
             continue;
