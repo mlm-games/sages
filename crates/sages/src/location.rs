@@ -202,11 +202,19 @@ impl LocationCoordinator {
         }
         self.ensure_started().await?;
         let duration_ms = duration_minutes as u64 * 60_000;
-        let event_id = self
+        let event_id = match self
             .core
             .start_live_location(room_id.to_string(), duration_ms, None)
             .await
-            .map_err(|error| error.to_string())?;
+        {
+            Ok(event_id) => event_id,
+            Err(error) => {
+                if self.sharing_rooms().is_empty() {
+                    self.stop_source();
+                }
+                return Err(error.to_string());
+            }
+        };
         self.confirm_share(room_id, &event_id, duration_minutes)
             .await;
         Ok(event_id)
@@ -430,13 +438,12 @@ impl LocationCoordinator {
 
     fn schedule_timeout(self: &Arc<Self>, room_id: String, expires_at: u64) {
         let delay_ms = expires_at.saturating_sub(now_ms());
-        if delay_ms == 0 {
-            return;
-        }
         let this = self.clone();
         let room = room_id.clone();
         let handle = crate::store::spawn_detached(async move {
-            matrix_sdk::sleep::sleep(Duration::from_millis(delay_ms)).await;
+            if delay_ms > 0 {
+                matrix_sdk::sleep::sleep(Duration::from_millis(delay_ms)).await;
+            }
             this.stop_share(&room).await;
         });
         let mut state = self.lock_state();

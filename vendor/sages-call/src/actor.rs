@@ -918,6 +918,8 @@ impl Actor {
         if self.backend.is_some() {
             return Err(CallError::AlreadyJoined);
         }
+        self.slots.lock().await.clear();
+        self.mixer.lock().await.reset();
         self.diagnostics.clear();
         self.set_connection(match intent {
             CallIntent::StartCall | CallIntent::StartCallVoiceDm => ConnectionState::OpeningSlot,
@@ -976,20 +978,8 @@ impl Actor {
         };
         // Publications first: leaving with a live camera can otherwise put one
         // more unmuted frame on the wire after the leave.
-        self.publications = Publications::default();
-        self.pumps.clear();
-        self.writes.clear();
-        self.events = None;
-        self.tiles = None;
-        self.status = None;
-        self.levels.clear();
-        self.active_speakers.clear();
-        self.reactions.clear();
-        self.capture_seen.lock().expect("capture seen").clear();
-        self.pending_video.lock().expect("pending video").clear();
+        self.drop_backend();
         self.slots.lock().await.clear();
-        self.playback_muted.clear();
-        self.playback_volumes.clear();
         self.mixer.lock().await.reset();
 
         let result = backend.leave().await;
@@ -1400,6 +1390,11 @@ impl Actor {
         self.status = None;
         self.levels.clear();
         self.active_speakers.clear();
+        self.reactions.clear();
+        self.capture_seen.lock().expect("capture seen").clear();
+        self.pending_video.lock().expect("pending video").clear();
+        self.playback_muted.clear();
+        self.playback_volumes.clear();
     }
 
     fn after(&mut self, result: &Result<(), CallError>) {

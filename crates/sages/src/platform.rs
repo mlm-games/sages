@@ -274,33 +274,38 @@ pub fn publish_oauth_callback_if_present() -> bool {
 
 #[cfg(target_family = "wasm")]
 pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String, String> {
+    struct CloseOnDrop(web_sys::Window);
+    impl Drop for CloseOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.close();
+        }
+    }
     let popup = OAUTH_POPUP
         .with(|stored| stored.borrow_mut().take())
         .ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
-    popup.location().set_href(url);
+    let popup = CloseOnDrop(popup);
+    popup.0.location().set_href(url);
     let mut closed_polls = 0u32;
     loop {
         matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
         if let Some(callback) = take_oauth_callback() {
-            let _ = popup.close();
             return Ok(callback);
         }
-        if popup.closed().unwrap_or(false) {
+        if popup.0.closed().unwrap_or(false) {
             closed_polls += 1;
-            if closed_polls > 900 {
+            if closed_polls > 5 {
                 return Err("OAuth popup closed or blocked".to_string());
             }
             continue;
         }
         closed_polls = 0;
-        let location = popup.location();
+        let location = popup.0.location();
         if location
             .origin()
             .is_ok_and(|origin| origin == redirect_origin)
         {
             let href = location.href().unwrap_or_default();
             if oauth_callback_href(&href) {
-                let _ = popup.close();
                 return Ok(href);
             }
         }
@@ -363,7 +368,7 @@ pub fn home_screen_shortcut_supported() -> bool {
 
 #[cfg(not(target_os = "android"))]
 pub fn add_home_screen_shortcut(_label: &str, _room_id: &str) -> Result<(), String> {
-    Err(String::new())
+    Err("Shortcuts are not available on this platform".to_string())
 }
 
 #[cfg(not(target_os = "android"))]

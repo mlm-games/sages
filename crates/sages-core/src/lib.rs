@@ -1645,8 +1645,10 @@ pub(crate) async fn collect_media_items(
         media_store_uris(sources.iter().flat_map(|item| {
             std::iter::once(item.uri.as_str()).chain(item.thumbnail_uri.as_deref())
         }));
-    let sizes: HashMap<String, u64> = media_sizes_of(sdk, &uris)
-        .await
+    let sizes_result = media_sizes_of(sdk, &uris).await;
+    let sized = sizes_result.is_some();
+    let sizes: HashMap<String, u64> = sizes_result
+        .unwrap_or_default()
         .into_iter()
         .map(|(uri, size)| (uri.to_string(), size))
         .collect();
@@ -1671,7 +1673,7 @@ pub(crate) async fn collect_media_items(
                 timestamp_ms: item.timestamp_ms,
             }
         })
-        .filter(|item| item.size > 0)
+        .filter(|item| !sized || item.size > 0)
         .collect();
 
     items.sort_by(|a, b| b.size.cmp(&a.size).then_with(|| a.body.cmp(&b.body)));
@@ -1728,19 +1730,21 @@ pub fn media_store_uris<'a>(uris: impl IntoIterator<Item = &'a str>) -> Vec<Owne
 pub(crate) async fn media_sizes_of(
     sdk: &SdkClient,
     uris: &[OwnedMxcUri],
-) -> Vec<(OwnedMxcUri, u64)> {
+) -> Option<Vec<(OwnedMxcUri, u64)>> {
     if uris.is_empty() {
-        return Vec::new();
+        return Some(Vec::new());
     }
 
     match sdk.media_store().lock().await {
-        Ok(store) => store
-            .media_sizes(uris)
-            .await
-            .unwrap_or_default()
-            .into_iter()
-            .collect(),
-        Err(_) => Vec::new(),
+        Ok(store) => Some(
+            store
+                .media_sizes(uris)
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+        ),
+        Err(_) => None,
     }
 }
 
@@ -1782,7 +1786,7 @@ fn media_of(
                         MediaSource::Encrypted(file) => file.url.to_string(),
                     }),
             );
-            Some((MediaKind::Other, uris))
+            Some((MediaKind::Image, uris))
         }
         _ => None,
     }

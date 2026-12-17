@@ -1059,6 +1059,11 @@ impl CoreClient {
     }
 
     pub async fn rebuild_search_index(&self) -> Result<(), FfiError> {
+        if self.sdk.event_cache().is_none() {
+            return Err(FfiError::Msg(
+                "search index backfill is unavailable without an event cache".into(),
+            ));
+        }
         self.clear_search_index().await?;
         self.run_search_backfill().await
     }
@@ -6858,7 +6863,7 @@ impl CoreClient {
             .await
             .map_err(FfiError::from)?;
         policy.last_access_expiry =
-            keep_days.map(|days| std::time::Duration::from_secs(days * 86_400));
+            keep_days.map(|days| std::time::Duration::from_secs(days.min(3650) * 86_400));
         policy.max_cache_size = max_cache_bytes;
         policy.max_file_size = max_file_bytes;
         self.sdk

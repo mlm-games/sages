@@ -112,7 +112,7 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
                 let _ = store.commands.send(store::Command::OpenMatrixLink(link));
             }
             let content = app::root_view(store.clone(), context);
-            if pending_link.is_some() && link_can_open() {
+            if pending_link.is_some() {
                 repose_core::request_frame();
             }
             let login = matches!(store.current_route(), None | Some(store::Route::Connect));

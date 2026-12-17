@@ -885,6 +885,18 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::SlashLeftRoom => store.pop_route(),
             Event::AppWentToBackground(at) => {
                 store.app_in_background.set(true);
+                #[cfg(feature = "calls")]
+                if let Some(session) = store.call.get() {
+                    session
+                        .active
+                        .handle
+                        .set_lifecycle(sages_call::SessionLifecycle {
+                            foreground_service: true,
+                            app_in_foreground: false,
+                            screen_off: false,
+                            network_changed: false,
+                        });
+                }
                 store.persist_room_drafts();
                 let settings = store.settings.get();
                 log::info!(
@@ -901,6 +913,18 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::AppWentToForeground(at) => {
                 store.app_in_background.set(false);
+                #[cfg(feature = "calls")]
+                if let Some(session) = store.call.get() {
+                    session
+                        .active
+                        .handle
+                        .set_lifecycle(sages_call::SessionLifecycle {
+                            foreground_service: true,
+                            app_in_foreground: true,
+                            screen_off: false,
+                            network_changed: false,
+                        });
+                }
                 log::info!("app foregrounded");
                 let settings = store.settings.get();
                 if !settings.app_lock_enabled {
