@@ -1843,11 +1843,18 @@ pub fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
 }
 
 fn animate(store: Rc<Store>, key: String, generation: u64) {
+    let settings = store.settings.get();
+    let animate_all = settings.animate_list_avatars && !settings.reduce_motion;
     let viewing = store
         .avatar_viewer
         .get()
-        .map(|(url, _)| format!("{url}@512"));
-    if viewing.as_deref() != Some(key.as_str()) {
+        .map(|(url, _)| Store::file_image_key(&url, 512));
+    if viewing.as_deref() != Some(key.as_str()) && !animate_all {
+        let mut animations = store.animations.borrow_mut();
+        if let Some(animation) = animations.get_mut(&key) {
+            animation.running = false;
+            animation.generation = animation.generation.wrapping_add(1);
+        }
         return;
     }
     let delay_ms = {
@@ -2386,6 +2393,10 @@ impl Store {
         format!("{mxc}@{max_px}")
     }
 
+    pub fn file_image_key(mxc: &str, max_px: u32) -> String {
+        format!("{mxc}@{max_px}:file")
+    }
+
     fn encrypted_image_key(mxc: &str, encrypted: &sages_core::EncFile) -> String {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2414,6 +2425,8 @@ impl Store {
     ) {
         let key = if let Some(encrypted) = &encrypted {
             Self::encrypted_image_key(mxc, encrypted)
+        } else if as_file {
+            Self::file_image_key(mxc, max_px)
         } else {
             Self::image_key(mxc, max_px)
         };
@@ -2466,6 +2479,8 @@ impl Store {
         };
         let key = if let Some(encrypted) = encrypted {
             Self::encrypted_image_key(mxc, encrypted)
+        } else if as_file {
+            Self::file_image_key(mxc, max_px)
         } else {
             Self::image_key(mxc, max_px)
         };

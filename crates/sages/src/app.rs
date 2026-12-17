@@ -1696,6 +1696,15 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
     if last_navigation_hidden.replace(hide_navigation_bar) != hide_navigation_bar {
         crate::platform::set_navigation_bar_hidden(hide_navigation_bar);
     }
+    let animate_list_avatars = store.settings.get().animate_list_avatars;
+    let last_animate_list = remember_with_key("system:animate-list-avatars", || {
+        std::cell::Cell::new(animate_list_avatars)
+    });
+    if last_animate_list.replace(animate_list_avatars) != animate_list_avatars
+        && animate_list_avatars
+    {
+        store.resume_animations();
+    }
     let active_room_now = store.active_room.get().unwrap_or_default();
     let last_clear_room = remember_state_with_key("notif-clear-room", String::new);
     if last_clear_room.replace(active_room_now.clone()) != active_room_now

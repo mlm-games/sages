@@ -101,12 +101,22 @@ pub fn shaped_avatar(
 ) -> View {
     if let Some(url) = avatar_url {
         if url.starts_with("mxc://") {
-            let key = format!("{url}@{AVATAR_PX}");
+            let animate_all =
+                store.settings.get().animate_list_avatars && !store.settings.get().reduce_motion;
+            let key = if animate_all {
+                Store::file_image_key(url, AVATAR_PX)
+            } else {
+                format!("{url}@{AVATAR_PX}")
+            };
             if let Some(handle) = store.image_handle(&key) {
                 return Image(Modifier::new().size(size, size).clip_rounded(clip), handle)
                     .image_fit(repose_core::ImageFit::Cover);
             }
-            store.request_image(url, AVATAR_PX);
+            if animate_all {
+                store.request_image_file(url, AVATAR_PX);
+            } else {
+                store.request_image(url, AVATAR_PX);
+            }
         }
     }
 
@@ -170,7 +180,9 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     let Some((url, name)) = viewer else {
         if was_open.replace(false) {
             reset_viewer();
-            store.pause_animations();
+            if !store.settings.get().animate_list_avatars {
+                store.pause_animations();
+            }
         }
         return Box(Modifier::new());
     };
@@ -230,7 +242,8 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     );
     let anim_dismiss =
         animate_f32_snapping("avatar-viewer:dismiss", dismiss.get(), dragging.get(), spec);
-    let handle = store.image_handle(&format!("{url}@512")).or_else(|| {
+    let viewer_key = Store::file_image_key(&url, 512);
+    let handle = store.image_handle(&viewer_key).or_else(|| {
         store.request_image_file(&url, 512);
         None
     });
