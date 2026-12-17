@@ -20,10 +20,36 @@ pub fn share_file(path: &std::path::Path, _mime: &str, _subject: &str) {
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn open_file(path: &std::path::Path, _mime: &str) {
+pub fn open_file(path: &std::path::Path, mime: &str) {
     #[cfg(not(target_family = "wasm"))]
     {
         let _ = open::that_detached(path);
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        use game_utils::storage::{FsStorage, Storage};
+        let Ok(Some(bytes)) = FsStorage.read(path) else {
+            return;
+        };
+        let bytes = js_sys::Uint8Array::from(bytes.as_slice());
+        let parts = js_sys::Array::new();
+        parts.push(&bytes);
+        let options = web_sys::BlobPropertyBag::new();
+        options.set_type(if mime.is_empty() {
+            "application/octet-stream"
+        } else {
+            mime
+        });
+        let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
+        else {
+            return;
+        };
+        let Ok(url) = web_sys::Url::create_object_url_with_blob(&blob) else {
+            return;
+        };
+        if let Some(window) = web_sys::window() {
+            let _ = window.open_with_url_and_target(&url, "_blank");
+        }
     }
 }
 
