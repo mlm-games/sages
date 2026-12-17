@@ -263,6 +263,12 @@ impl AudioMixer {
             return;
         }
         let resampler = self.resamplers.entry(member_id.to_owned()).or_default();
+        if resampler.in_rate != 0
+            && (resampler.in_rate != frame.sample_rate || resampler.in_channels != frame.channels)
+        {
+            resampler.position = 0.0;
+            resampler.carry.clear();
+        }
         if resampler.in_rate == 0 {
             resampler.in_rate = frame.sample_rate;
             resampler.in_channels = frame.channels;
@@ -379,9 +385,11 @@ impl AudioMixer {
 
         // Keep what the next chunk needs; everything before the next output
         // sample's source index is dead.
-        let next_index = (position.floor() as usize).saturating_sub(1);
+        let next_index = (position.floor() as usize)
+            .saturating_sub(1)
+            .min(input.len());
         state.position = position - next_index as f64;
-        state.carry = input.split_off(next_index.min(input.len()));
+        state.carry = input.split_off(next_index);
         out
     }
 }
@@ -405,7 +413,10 @@ fn to_sink_layout(frame: &PcmFrame, out_channels: u16) -> Vec<i16> {
         return frame
             .data
             .chunks(ch)
-            .map(|c| c.iter().copied().sum::<i16>() / ch as i16)
+            .map(|c| {
+                let sum: i32 = c.iter().map(|s| *s as i32).sum();
+                (sum / ch as i32).clamp(i16::MIN as i32, i16::MAX as i32) as i16
+            })
             .collect();
     }
     frame.data.clone()

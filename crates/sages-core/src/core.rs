@@ -620,6 +620,14 @@ impl TimelineManager {
         }
     }
 
+    pub fn cached_timeline_for(&self, room_id: &OwnedRoomId) -> Option<Arc<Timeline>> {
+        self.timelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(room_id)
+            .cloned()
+    }
+
     pub async fn timeline_for(&self, room_id: &OwnedRoomId) -> Option<Arc<Timeline>> {
         if let Some(tl) = self
             .timelines
@@ -1367,19 +1375,15 @@ impl CoreClient {
         formatted_body: Option<String>,
     ) -> Result<(), FfiError> {
         use matrix_sdk::room::edit::EditedContent;
-        let tl = self
-            .timeline(&room_id)
-            .await
-            .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
+        let room = self
+            .room(&room_id)
+            .ok_or_else(|| FfiError::Msg("room not found".into()))?;
         let eid = EventId::parse(&target_event_id)
             .map_err(|_| FfiError::Msg("invalid event id".into()))?;
-        let item = tl
-            .item_by_event_id(&eid)
-            .await
-            .ok_or_else(|| FfiError::Msg("event not found".into()))?;
         let edited =
             EditedContent::RoomMessage(text_content_no_rel(&new_body, formatted_body.as_deref()));
-        tl.edit(&item.identifier(), edited).await.ffi()
+        let content = room.make_edit_event(&eid, edited).await.ffi()?;
+        room.send_queue().send(content).await.ffi().map(|_| ())
     }
 
     pub async fn edit_caption(
@@ -1516,25 +1520,24 @@ impl CoreClient {
         latest_event_id: Option<String>,
         formatted_body: Option<String>,
     ) -> Result<(), FfiError> {
-        let tl = self
-            .timeline(&room_id)
-            .await
-            .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
+        let rid = OwnedRoomId::try_from(room_id.as_str())
+            .map_err(|_| FfiError::Msg("invalid room id".into()))?;
         let root = OwnedEventId::try_from(root_event_id)
             .map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        let tl = self
+            .timeline_mgr
+            .thread_timeline_for(&rid, &root)
+            .await
+            .ok_or_else(|| FfiError::Msg("thread timeline not found".into()))?;
         let mut content = text_content(&body, formatted_body.as_deref());
         let relation = if let Some(reply_to) = reply_to_event_id {
-            if let Ok(eid) = OwnedEventId::try_from(reply_to) {
-                MsgRelation::Thread(ThreadRel::reply(root, eid))
-            } else {
-                MsgRelation::Thread(ThreadRel::without_fallback(root))
-            }
+            let eid = OwnedEventId::try_from(reply_to)
+                .map_err(|_| FfiError::Msg("invalid event id".into()))?;
+            MsgRelation::Thread(ThreadRel::reply(root, eid))
         } else if let Some(latest) = latest_event_id {
-            if let Ok(eid) = OwnedEventId::try_from(latest) {
-                MsgRelation::Thread(ThreadRel::plain(root, eid))
-            } else {
-                MsgRelation::Thread(ThreadRel::without_fallback(root))
-            }
+            let eid = OwnedEventId::try_from(latest)
+                .map_err(|_| FfiError::Msg("invalid event id".into()))?;
+            MsgRelation::Thread(ThreadRel::plain(root, eid))
         } else {
             MsgRelation::Thread(ThreadRel::without_fallback(root))
         };
@@ -1553,18 +1556,9 @@ impl CoreClient {
         room_id: String,
         send_public_receipt: bool,
     ) -> Result<(), FfiError> {
-        let tl = self
-            .timeline(&room_id)
+        self.mark_room_seen_latest(room_id, send_public_receipt)
             .await
-            .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
-        let receipt_type = if send_public_receipt {
-            ReceiptType::Read
-        } else {
-            ReceiptType::ReadPrivate
-        };
-        tl.mark_as_read(receipt_type).await.ffi().map(|_| ())?;
-        self.clear_unread_flag(&room_id).await;
-        Ok(())
+            .map(|_| ())
     }
 
     pub async fn mark_read_at(
@@ -1604,9 +1598,6 @@ impl CoreClient {
             .map_err(|_| FfiError::Msg("invalid thread root event id".into()))?;
         let eid =
             EventId::parse(&event_id).map_err(|_| FfiError::Msg("invalid event id".into()))?;
-        if eid == thread_id {
-            return Ok(());
-        }
         let room = self
             .sdk
             .get_room(&rid)
@@ -1616,13 +1607,14 @@ impl CoreClient {
         } else {
             ReceiptType::ReadPrivate
         };
-        room.send_single_receipt(
-            receipt_type,
-            ReceiptThread::Thread(thread_id.to_owned()),
-            eid,
-        )
-        .await
-        .ffi()
+        let thread = if eid == thread_id {
+            ReceiptThread::Unthreaded
+        } else {
+            ReceiptThread::Thread(thread_id.to_owned())
+        };
+        room.send_single_receipt(receipt_type, thread, eid)
+            .await
+            .ffi()
     }
 
     pub async fn mark_fully_read_at(
@@ -1699,19 +1691,33 @@ impl CoreClient {
         let Ok(rid) = OwnedRoomId::try_from(room_id) else {
             return empty;
         };
-        let Some(tl) = self.timeline_mgr.timeline_for(&rid).await else {
-            return empty;
-        };
         let Some(me) = self.sdk.user_id() else {
             return empty;
         };
-        if let Some((eid, receipt)) = tl.latest_user_read_receipt(me).await {
-            OwnReceipt {
+        if let Some(tl) = self.timeline_mgr.cached_timeline_for(&rid) {
+            if let Some((eid, receipt)) = tl.latest_user_read_receipt(me).await {
+                return OwnReceipt {
+                    event_id: Some(eid.to_string()),
+                    ts_ms: receipt.ts.map(|t| t.0.into()),
+                };
+            }
+        }
+        let Some(room) = self.sdk.get_room(&rid) else {
+            return empty;
+        };
+        match room
+            .load_user_receipt(
+                matrix_sdk::ruma::events::receipt::ReceiptType::Read,
+                &ReceiptThread::Unthreaded,
+                me,
+            )
+            .await
+        {
+            Ok(Some((eid, receipt))) => OwnReceipt {
                 event_id: Some(eid.to_string()),
                 ts_ms: receipt.ts.map(|t| t.0.into()),
-            }
-        } else {
-            empty
+            },
+            _ => empty,
         }
     }
 
@@ -6552,13 +6558,15 @@ impl CoreClient {
                 let mut names = Vec::new();
                 for uid in user_ids {
                     if let Some(n) = cache.get(&uid) { names.push(n.clone()); continue; }
-                    let name = match room.get_member(&uid).await {
-                        Ok(Some(m)) => m.display_name().map(|s| s.to_string()).unwrap_or_else(|| uid.localpart().to_string()),
-                        _ => uid.localpart().to_string(),
-                    };
-                    cache.insert(uid.clone(), name.clone());
-                    names.push(name);
+                    if let Ok(Some(m)) = room.get_member(&uid).await {
+                        let name = m.display_name().map(|s| s.to_string()).unwrap_or_else(|| uid.localpart().to_string());
+                        cache.insert(uid.clone(), name.clone());
+                        names.push(name);
+                    } else {
+                        names.push(uid.localpart().to_string());
+                    }
                 }
+                if names.is_empty() { cache.clear(); }
                 names.sort(); names.dedup();
                 yield names;
             }
@@ -6570,8 +6578,7 @@ impl CoreClient {
         &self,
         room_id: &OwnedRoomId,
     ) -> Option<impl futures_util::Stream<Item = ()>> {
-        let room = self.sdk.get_room(room_id)?;
-        let tl = room.timeline().await.ok()?;
+        let tl = self.timeline_mgr.timeline_for(room_id).await?;
         Some(tl.subscribe_own_user_read_receipts_changed().await)
     }
 

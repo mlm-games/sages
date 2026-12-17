@@ -231,8 +231,7 @@ pub(crate) fn start_microphone(
         cpal::SampleFormat::I16 => device.build_input_stream(
             config.into(),
             move |data: &[i16], _| {
-                let samples: Vec<f32> = data.iter().map(|s| f32::from(*s) / 32768.0).collect();
-                let mono = mono_i16(&samples, channels);
+                let mono = mono_i16(data, channels);
                 push_audio(&handle, mono, rate, &stop);
             },
             |error| log::warn!("call microphone: {error}"),
@@ -256,13 +255,12 @@ fn mono_i16<T: SizedSample>(data: &[T], channels: usize) -> Vec<i16>
 where
     f32: FromSample<T>,
 {
-    data.iter()
-        .collect::<Vec<_>>()
-        .chunks(channels.max(1))
+    let channels = channels.max(1);
+    data.chunks(channels)
         .map(|chunk| {
             let sum: f32 = chunk
                 .iter()
-                .map(|sample| Sample::to_sample::<f32>(**sample))
+                .map(|sample| Sample::to_sample::<f32>(*sample))
                 .sum();
             let value = sum / chunk.len() as f32;
             i16::from_sample(value.clamp(-1.0, 1.0))
