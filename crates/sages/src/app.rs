@@ -624,7 +624,14 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.qr_phase.set(QrPhase::SyncingSecrets);
             }
             Event::ImageLoaded { key, bytes } => {
-                if let Some(animation) = crate::store::decode_animation(&bytes) {
+                const MAX_AVATAR_MEDIA_BYTES: usize = 4 * 1024 * 1024;
+                let viewer_image = store
+                    .avatar_viewer
+                    .get()
+                    .is_some_and(|(url, _)| format!("{url}@512") == key);
+                let animate = !store.settings.get().reduce_motion
+                    && !(viewer_image && bytes.len() > MAX_AVATAR_MEDIA_BYTES);
+                if animate && let Some(animation) = crate::store::decode_animation(&bytes) {
                     let handle = render_cx.alloc_image_handle();
                     render_cx.set_image_rgba8(
                         handle,
