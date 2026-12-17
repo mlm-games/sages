@@ -7055,21 +7055,22 @@ impl CoreClient {
         }
 
         for (root, indices) in thread_roots {
-            let Some(tl) = self.thread_timeline(rid.as_str(), root.as_str()).await else {
-                continue;
-            };
-            let items = tl.items().await;
-            for index in indices {
-                let Ok(eid) = OwnedEventId::try_from(event_ids[index].as_str()) else {
-                    continue;
-                };
-                if let Some(item) = items
-                    .iter()
-                    .find(|item| item.as_event().and_then(|ev| ev.event_id()) == Some(eid.as_ref()))
-                {
-                    slots[index] = map_timeline_item(item, &rid, &tl, &me);
+            self.timeline_mgr.retain_thread_timeline(&rid, &root);
+            let tl = self.thread_timeline(rid.as_str(), root.as_str()).await;
+            if let Some(tl) = tl {
+                let items = tl.items().await;
+                for index in indices {
+                    let Ok(eid) = OwnedEventId::try_from(event_ids[index].as_str()) else {
+                        continue;
+                    };
+                    if let Some(item) = items.iter().find(|item| {
+                        item.as_event().and_then(|ev| ev.event_id()) == Some(eid.as_ref())
+                    }) {
+                        slots[index] = map_timeline_item(item, &rid, &tl, &me);
+                    }
                 }
             }
+            self.timeline_mgr.release_thread_timeline(&rid, &root);
         }
 
         for (index, raw) in event_ids.iter().enumerate() {

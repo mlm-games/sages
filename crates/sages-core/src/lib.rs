@@ -1992,11 +1992,8 @@ pub(crate) async fn latest_room_event_for(
     let latest = room.latest_event().await;
     let me = room.own_user_id().to_string();
 
-    match latest {
-        LatestEventValue::None => {
-            let rid = room.room_id().to_owned();
-            latest_room_event_from_timeline_scan(mgr, &rid).await
-        }
+    let mapped = match latest {
+        LatestEventValue::None => None,
         LatestEventValue::Remote {
             timestamp,
             sender,
@@ -2031,7 +2028,12 @@ pub(crate) async fn latest_room_event_for(
             content,
             state: _,
         } => map_latest_event_from_content(content, timestamp, sender, &profile, &me),
+    };
+    if mapped.is_some() {
+        return mapped;
     }
+    let rid = room.room_id().to_owned();
+    latest_room_event_from_timeline_scan(mgr, &rid).await
 }
 
 fn map_latest_event_from_content(
