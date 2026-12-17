@@ -97,6 +97,72 @@ impl ModerationAction {
     }
 }
 
+struct MemberActionHandles {
+    pending_dm: Rc<crate::request::Request<String>>,
+    pending_edit: Rc<crate::request::Request<()>>,
+    pending_kind: Rc<Signal<Option<ModerationAction>>>,
+    error: Rc<Signal<Option<String>>>,
+}
+
+fn member_action_handles(key: &str) -> MemberActionHandles {
+    MemberActionHandles {
+        pending_dm: remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new),
+        pending_edit: remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new),
+        pending_kind: remember_with_key(format!("{key}:kind"), || signal(None::<ModerationAction>)),
+        error: remember_with_key(format!("{key}:error"), || signal(None::<String>)),
+    }
+}
+
+fn poll_member_action(
+    store: &Rc<Store>,
+    handles: &MemberActionHandles,
+    on_done: Option<&Rc<dyn Fn()>>,
+) {
+    if let Some(result) = handles.pending_dm.take() {
+        match result {
+            Ok(room) => {
+                store.clear_room_member();
+                store.open_room(&room, None);
+            }
+            Err(message) => handles
+                .error
+                .set(Some(crate::components::core::user_message(
+                    &message,
+                    Some("failed_to_start_conversation"),
+                ))),
+        }
+    }
+    if let Some(result) = handles.pending_edit.take() {
+        let kind = handles.pending_kind.get();
+        match result {
+            Ok(_) => {
+                if let Some(kind) = kind {
+                    crate::app::show_snackbar(l10n::text(kind.success_key()));
+                }
+                if let Some(done) = on_done {
+                    done();
+                } else {
+                    store.clear_room_member();
+                }
+            }
+            Err(message) => {
+                let shown = crate::components::core::user_message(
+                    &message,
+                    kind.map(|kind| kind.error_key()),
+                );
+                crate::app::show_snackbar(shown.clone());
+                handles.error.set(Some(shown));
+            }
+        }
+        handles.pending_kind.set(None);
+    }
+}
+
+pub(crate) fn poll_member_action_key(store: &Rc<Store>, key: &str, on_done: Option<&Rc<dyn Fn()>>) {
+    let handles = member_action_handles(key);
+    poll_member_action(store, &handles, on_done);
+}
+
 pub(crate) fn clear_member_action_requests(key: &str) {
     remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new).clear();
     remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new).clear();
@@ -118,12 +184,18 @@ pub fn room_member_sheet(store: Rc<Store>) -> View {
     let target_key = member
         .as_ref()
         .map(|target| format!("room:member:{}:{}", target.room_id, target.user_id));
-    if last_target.borrow().as_deref() != target_key.as_deref() {
-        let previous = last_target.borrow().clone();
-        if let Some(previous) = previous {
-            clear_member_action_requests(&previous);
+    if let Some(target_key) = &target_key {
+        if last_target.borrow().as_deref() != Some(target_key.as_str()) {
+            let previous = last_target.borrow().clone();
+            if let Some(previous) = previous {
+                clear_member_action_requests(&previous);
+            }
+            *last_target.borrow_mut() = Some(target_key.clone());
         }
-        *last_target.borrow_mut() = target_key;
+    }
+    let active_key = target_key.or_else(|| last_target.borrow().clone());
+    if let Some(active_key) = &active_key {
+        poll_member_action_key(&store, active_key, None);
     }
     let details_ready = remember_with_key("room:member-sheet:details-ready", || Cell::new(false));
     if member.is_none() {
@@ -192,14 +264,14 @@ pub(crate) fn room_member_body(
             Ok(client.is_user_verified(user).await)
         });
     }
-    let pending_dm = remember_with_key(format!("{key}:dm"), crate::request::Request::<String>::new);
-    let pending_edit = remember_with_key(format!("{key}:edit"), crate::request::Request::<()>::new);
-    let pending_kind =
-        remember_with_key(format!("{key}:kind"), || signal(None::<ModerationAction>));
+    let action_handles = member_action_handles(&key);
+    let pending_dm = action_handles.pending_dm.clone();
+    let pending_edit = action_handles.pending_edit.clone();
+    let pending_kind = action_handles.pending_kind.clone();
     let action = remember_with_key(format!("{key}:action"), || signal(None::<ModerationAction>));
     let moderation_dialog = remember_with_key(format!("{key}:moderation-dialog"), DialogState::new);
     let reason = remember_with_key(format!("{key}:reason"), || signal(String::new()));
-    let error = remember_with_key(format!("{key}:error"), || signal(None::<String>));
+    let error = action_handles.error.clone();
     let devices = remember_with_key(
         format!("{key}:devices"),
         crate::request::Request::<Vec<sages_core::DeviceSummary>>::new,
@@ -214,42 +286,7 @@ pub(crate) fn room_member_body(
             client.user_devices(user).await
         });
     }
-    if let Some(result) = pending_dm.take() {
-        match result {
-            Ok(room) => {
-                store.clear_room_member();
-                store.open_room(&room, None);
-            }
-            Err(message) => error.set(Some(crate::components::core::user_message(
-                &message,
-                Some("failed_to_start_conversation"),
-            ))),
-        }
-    }
-    if let Some(result) = pending_edit.take() {
-        let kind = pending_kind.get();
-        match result {
-            Ok(_) => {
-                if let Some(kind) = kind {
-                    crate::app::show_snackbar(l10n::text(kind.success_key()));
-                }
-                if let Some(done) = &on_done {
-                    done();
-                } else {
-                    store.clear_room_member();
-                }
-            }
-            Err(message) => {
-                let shown = crate::components::core::user_message(
-                    &message,
-                    kind.map(|kind| kind.error_key()),
-                );
-                crate::app::show_snackbar(shown.clone());
-                error.set(Some(shown));
-            }
-        }
-        pending_kind.set(None);
-    }
+    poll_member_action(&store, &action_handles, on_done.as_ref());
     let th = theme();
     let name = member
         .name

@@ -1321,14 +1321,36 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         _ => None,
     };
     if ready_member.borrow().as_deref() != current_member {
-        let previous = ready_member.borrow().clone();
-        if let Some(previous) = previous {
-            crate::components::message_sheets::clear_member_action_requests(&format!(
-                "room:member:{room_id}:{previous}"
-            ));
-        }
         *ready_member.borrow_mut() = current_member.map(str::to_owned);
         member_details_ready.set(false);
+    }
+    let active_member =
+        remember_with_key(format!("room-info:member-details-active:{room_id}"), || {
+            std::cell::RefCell::new(None::<String>)
+        });
+    if let Some(current) = current_member {
+        if active_member.borrow().as_deref() != Some(current) {
+            let previous = active_member.borrow().clone();
+            if let Some(previous) = previous {
+                crate::components::message_sheets::clear_member_action_requests(&format!(
+                    "room:member:{room_id}:{previous}"
+                ));
+            }
+            *active_member.borrow_mut() = Some(current.to_owned());
+        }
+    }
+    if let Some(member_id) = active_member.borrow().clone() {
+        let key = format!("room:member:{room_id}:{member_id}");
+        let still_same = current_member == Some(member_id.as_str());
+        let done_select = select.clone();
+        let done_refresh = refresh.clone();
+        let on_done: Rc<dyn Fn()> = Rc::new(move || {
+            done_refresh();
+            if still_same {
+                done_select(Panel::Members, String::new());
+            }
+        });
+        crate::components::message_sheets::poll_member_action_key(&store, &key, Some(&on_done));
     }
     if !is_member {
         member_details_ready.set(false);
