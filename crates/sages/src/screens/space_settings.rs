@@ -38,6 +38,92 @@ enum Action {
     MemberRole,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct NotificationScope {
+    mode: FfiRoomNotificationMode,
+    rooms: Vec<String>,
+}
+
+fn notification_scopes(json: &str) -> std::collections::HashMap<String, NotificationScope> {
+    serde_json::from_str(json).unwrap_or_default()
+}
+
+struct NotificationCascade {
+    space_updated: bool,
+    failed: usize,
+    applied: Vec<String>,
+}
+
+async fn cascade_notification_mode(
+    core: &CoreClient,
+    space_id: &str,
+    mode: FfiRoomNotificationMode,
+    previous: Option<NotificationScope>,
+) -> NotificationCascade {
+    let space_updated = core
+        .set_room_notification_mode(space_id.to_owned(), mode.clone())
+        .await
+        .is_ok();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut pending = std::collections::VecDeque::new();
+    pending.push_back(space_id.to_owned());
+    let mut descendants: Vec<String> = Vec::new();
+    while let Some(id) = pending.pop_front() {
+        let mut from: Option<String> = None;
+        loop {
+            let Ok(page) = core
+                .space_hierarchy(id.clone(), from.clone(), 100, Some(1), false)
+                .await
+            else {
+                break;
+            };
+            for child in &page.children {
+                if child.room_id == id || !seen.insert(child.room_id.clone()) {
+                    continue;
+                }
+                descendants.push(child.room_id.clone());
+                if child.is_space {
+                    pending.push_back(child.room_id.clone());
+                }
+            }
+            match page.next_batch {
+                Some(next) if Some(next.clone()) != from => from = Some(next),
+                _ => break,
+            }
+        }
+    }
+    let previous_mode = previous.as_ref().map(|scope| scope.mode.clone());
+    let mut failed = 0usize;
+    let mut applied: Vec<String> = Vec::new();
+    for room_id in descendants {
+        let current = core
+            .user_defined_room_notification_mode(room_id.clone())
+            .await
+            .ok()
+            .flatten();
+        let owned_before = match (previous_mode.as_ref(), current.as_ref()) {
+            (Some(a), Some(b)) => mode_key(a) == mode_key(b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !owned_before && current.is_some() {
+            continue;
+        }
+        match core
+            .set_room_notification_mode(room_id.clone(), mode.clone())
+            .await
+        {
+            Ok(()) => applied.push(room_id),
+            Err(_) => failed += 1,
+        }
+    }
+    NotificationCascade {
+        space_updated,
+        failed,
+        applied,
+    }
+}
+
 pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: String) -> View {
     let snapshot = store
         .room_info
@@ -195,6 +281,55 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         .map(|data| data.0.as_slice())
         .unwrap_or_default();
     let mode = members_and_mode.as_ref().and_then(|data| data.1.as_ref());
+    let cascade_request = remember_with_key(
+        format!("space-settings:notify-cascade:{space_id}"),
+        Request::<NotificationCascade>::new,
+    );
+    let pending_notification_mode =
+        remember_with_key(format!("space-settings:notify-pending:{space_id}"), || {
+            signal(None::<FfiRoomNotificationMode>)
+        });
+    let notification_mode_override =
+        remember_with_key(format!("space-settings:notify-shown:{space_id}"), || {
+            signal(None::<FfiRoomNotificationMode>)
+        });
+    match cascade_request.take() {
+        Some(Ok(result)) => {
+            if result.space_updated {
+                if let Some(chosen) = pending_notification_mode.get() {
+                    notification_mode_override.set(Some(chosen.clone()));
+                    let mut scopes =
+                        notification_scopes(&store.settings.get().space_notification_scopes_json);
+                    scopes.insert(
+                        space_id.clone(),
+                        NotificationScope {
+                            mode: chosen,
+                            rooms: result.applied.clone(),
+                        },
+                    );
+                    let json = serde_json::to_string(&scopes).unwrap_or_default();
+                    store
+                        .update_settings(|settings| settings.space_notification_scopes_json = json);
+                }
+                if result.failed == 0 {
+                    show_snackbar(l10n::text("notification_updated"));
+                } else {
+                    show_snackbar(l10n::text_with(
+                        "notifications_partially_updated",
+                        &[&result.failed.to_string()],
+                    ));
+                }
+            } else {
+                show_snackbar(l10n::text("failed_to_update_notifications"));
+            }
+            pending_notification_mode.set(None);
+        }
+        Some(Err(_)) => {
+            show_snackbar(l10n::text("failed_to_update_notifications"));
+            pending_notification_mode.set(None);
+        }
+        None => {}
+    }
     let mut items = Vec::new();
     if busy || data.pending() || children_request.pending() {
         items.push(
@@ -841,43 +976,38 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         Action::Roles => ("roles_and_permissions", member_picker(true), blank()),
         Action::Notifications => {
             let mut options = Vec::new();
+            let shown_mode: Option<FfiRoomNotificationMode> =
+                notification_mode_override.get().or_else(|| mode.cloned());
             for option in [
                 FfiRoomNotificationMode::AllMessages,
                 FfiRoomNotificationMode::MentionsAndKeywordsOnly,
                 FfiRoomNotificationMode::Mute,
             ] {
-                let (store, mutation, dialog, room) = (
-                    store.clone(),
-                    mutation.clone(),
-                    dialog.clone(),
-                    room.clone(),
-                );
-                let (success, error) = (action_success.clone(), action_error.clone());
+                let (room, cascade) = (room.clone(), cascade_request.clone());
+                let pending_mode = pending_notification_mode.clone();
+                let scope =
+                    notification_scopes(&store.settings.get().space_notification_scopes_json)
+                        .get(&room)
+                        .cloned();
+                let click_store = store.clone();
                 options.push(action_row(
                     l10n::text(mode_key(&option)),
                     None,
-                    if mode.map(mode_key) == Some(mode_key(&option)) {
+                    if shown_mode.as_ref().map(mode_key) == Some(mode_key(&option)) {
                         Symbols::check_circle
                     } else {
                         Symbols::circle
                     },
                     move || {
+                        if cascade.pending() {
+                            return;
+                        }
                         let (room, option) = (room.clone(), option.clone());
-                        start_msg(
-                            &store,
-                            &mutation,
-                            &dialog,
-                            &success,
-                            &error,
-                            Some("notification_updated"),
-                            Some("failed_to_update_notifications"),
-                            move |core| {
-                                Box::pin(async move {
-                                    core.set_room_notification_mode(room, option).await?;
-                                    Ok(false)
-                                })
-                            },
-                        );
+                        pending_mode.set(Some(option.clone()));
+                        let scope = scope.clone();
+                        cascade.start(&click_store, move |core| async move {
+                            Ok(cascade_notification_mode(&core, &room, option, scope).await)
+                        });
                     },
                 ));
             }

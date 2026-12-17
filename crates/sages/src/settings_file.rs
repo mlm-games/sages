@@ -45,7 +45,14 @@ pub fn save_settings_to(path: &Path, settings: &Settings) {
         let _ = FsStorage.create_dir_all(parent);
     }
     if FsStorage.exists(path) {
-        let _ = FsStorage.copy(path, &bak_path(path));
+        let primary_is_valid = FsStorage
+            .read(path)
+            .ok()
+            .flatten()
+            .is_some_and(|bytes| serde_json::from_slice::<Settings>(&bytes).is_ok());
+        if primary_is_valid {
+            let _ = FsStorage.copy(path, &bak_path(path));
+        }
     }
     let tmp = path.with_extension("json.tmp");
     if FsStorage.write(&tmp, json.as_bytes()).is_ok() {

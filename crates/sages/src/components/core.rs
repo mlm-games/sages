@@ -474,8 +474,14 @@ pub fn swipe_row(
     let cap = f32::max(
         threshold * 1.2,
         f32::max(
-            reveal_width_px(icon_only, right.map_or("", |visual| visual.label)),
-            reveal_width_px(icon_only, left.map_or("", |visual| visual.label)),
+            reveal_width_px(
+                icon_only,
+                &right.map_or(String::new(), |visual| crate::l10n::text(visual.label)),
+            ),
+            reveal_width_px(
+                icon_only,
+                &left.map_or(String::new(), |visual| crate::l10n::text(visual.label)),
+            ),
         ),
     );
 

@@ -170,13 +170,17 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
                         .send(Command::ListImagePacks { refresh: false });
                 }
             }
-            Err(message) => show_snackbar(message),
+            Err(message) => {
+                saving_packs.set(std::collections::HashSet::new());
+                uploading.set(false);
+                show_snackbar(message);
+            }
         }
     }
 
     let drafts = packs.get();
     let saving = work.pending();
-    let editable = loaded.get() == Some(true);
+    let editable = loaded.get() == Some(true) && !saving;
     let dirty = drafts.iter().any(|pack| pack.dirty);
     let close = {
         let store = store.clone();

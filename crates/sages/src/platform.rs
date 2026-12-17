@@ -93,8 +93,11 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     }
     #[cfg(target_family = "wasm")]
     {
-        let _ = url;
-        Ok(())
+        let window = web_sys::window().ok_or_else(|| std::io::Error::other("no browser window"))?;
+        window
+            .open_with_url_and_target(url, "_blank")
+            .map(|_| ())
+            .map_err(|_| std::io::Error::other("could not open the link"))
     }
 }
 
@@ -209,7 +212,7 @@ pub fn publish_oauth_callback_if_present() -> bool {
     if let Some(storage) = oauth_storage() {
         let _ = storage.set_item(OAUTH_CALLBACK_KEY, &href);
     }
-    let clean = href.split('?').next().unwrap_or(&href);
+    let clean = href.split(['?', '#']).next().unwrap_or(&href);
     if let Ok(history) = window.history() {
         let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(clean));
     }
