@@ -61,21 +61,31 @@ class CallCaptureActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_PERMISSION) {
+            finish()
+            return
+        }
         val id = intent.getLongExtra(EXTRA_ID, NO_ID)
         val source = intent.getIntExtra(EXTRA_SOURCE, SOURCE_MICROPHONE)
         val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            CallCaptureEngine.enableSource(this, id, source)
-        } else if (id != NO_ID) {
-            CallCaptureEngine.notify(id, source, false)
+        if (id != NO_ID) {
+            if (granted) {
+                CallCaptureEngine.enableSource(this, id, source)
+            } else {
+                CallCaptureEngine.notify(id, source, false)
+            }
         }
         finish()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_PROJECTION) {
+            finish()
+            return
+        }
         val id = intent.getLongExtra(EXTRA_ID, NO_ID)
-        if (requestCode == REQUEST_PROJECTION && resultCode == RESULT_OK && data != null && id != NO_ID) {
+        if (resultCode == RESULT_OK && data != null && id != NO_ID) {
             val service = Intent(this, CallProjectionService::class.java).apply {
                 putExtra(EXTRA_ID, id)
                 putExtra(EXTRA_RESULT_CODE, resultCode)
@@ -157,7 +167,6 @@ private object CallCaptureEngine {
     private var screenOn = false
 
     fun change(context: Context, id: Long, source: Int, enabled: Boolean) {
-        activeId = id
         if (!enabled) {
             stopSource(context, source)
             notify(id, source, false)
@@ -183,6 +192,7 @@ private object CallCaptureEngine {
     }
 
     fun enableSource(context: Context, id: Long, source: Int) {
+        if (activeId != CallCaptureActivity.NO_ID && activeId != id) return
         activeId = id
         when (source) {
             CallCaptureActivity.SOURCE_MICROPHONE -> {
@@ -324,37 +334,41 @@ private object CallCaptureEngine {
         try {
             manager.openCamera(cameraId, object : CameraDevice.StateCallback() {
                 override fun onOpened(device: CameraDevice) {
-                    synchronized(lock) {
-                        if (!cameraOn) {
-                            device.close()
-                            return
-                        }
-                        cameraDevice = device
-                    }
-                    val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                        addTarget(newReader.surface)
-                    }
-                    @Suppress("DEPRECATION")
-                    device.createCaptureSession(listOf(newReader.surface), object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(captureSession: CameraCaptureSession) {
-                            synchronized(lock) {
-                                if (!cameraOn || cameraDevice !== device) {
-                                    captureSession.close()
-                                    return
-                                }
-                                session = captureSession
+                    try {
+                        synchronized(lock) {
+                            if (!cameraOn) {
+                                device.close()
+                                return
                             }
-                            try {
-                                captureSession.setRepeatingRequest(request.build(), null, handler)
-                            } catch (e: Exception) {
+                            cameraDevice = device
+                        }
+                        val request = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                            addTarget(newReader.surface)
+                        }
+                        @Suppress("DEPRECATION")
+                        device.createCaptureSession(listOf(newReader.surface), object : CameraCaptureSession.StateCallback() {
+                            override fun onConfigured(captureSession: CameraCaptureSession) {
+                                synchronized(lock) {
+                                    if (!cameraOn || cameraDevice !== device) {
+                                        captureSession.close()
+                                        return
+                                    }
+                                    session = captureSession
+                                }
+                                try {
+                                    captureSession.setRepeatingRequest(request.build(), null, handler)
+                                } catch (e: Exception) {
+                                    notifyCameraFailed(id, generation)
+                                }
+                            }
+
+                            override fun onConfigureFailed(captureSession: CameraCaptureSession) {
                                 notifyCameraFailed(id, generation)
                             }
-                        }
-
-                        override fun onConfigureFailed(captureSession: CameraCaptureSession) {
-                            notifyCameraFailed(id, generation)
-                        }
-                    }, handler)
+                        }, handler)
+                    } catch (e: Exception) {
+                        notifyCameraFailed(id, generation)
+                    }
                 }
 
                 override fun onDisconnected(device: CameraDevice) {
@@ -518,7 +532,11 @@ class CallProjectionService : Service() {
         projection?.stop()
         projection = null
         val manager = getSystemService(MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        val newProjection = manager.getMediaProjection(resultCode, data)
+        val newProjection = try {
+            manager.getMediaProjection(resultCode, data)
+        } catch (e: Exception) {
+            null
+        }
         if (newProjection == null) {
             stopSelf()
             return START_NOT_STICKY
@@ -534,6 +552,7 @@ class CallProjectionService : Service() {
         val scale = minOf(1280.0 / metrics.widthPixels, 720.0 / metrics.heightPixels, 1.0)
         val width = ((metrics.widthPixels * scale).toInt() and -2).coerceAtLeast(2)
         val height = ((metrics.heightPixels * scale).toInt() and -2).coerceAtLeast(2)
+        screenThread?.quitSafely()
         val thread = android.os.HandlerThread("sages-call-screen").apply { start() }
         screenThread = thread
         val handler = Handler(thread.looper)
@@ -556,16 +575,21 @@ class CallProjectionService : Service() {
                 image.close()
             }
         }, handler)
-        display = newProjection.createVirtualDisplay(
-            "sages-screen",
-            width,
-            height,
-            metrics.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            newReader.surface,
-            null,
-            null,
-        )
+        display = try {
+            newProjection.createVirtualDisplay(
+                "sages-screen",
+                width,
+                height,
+                metrics.densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                newReader.surface,
+                null,
+                null,
+            )
+        } catch (e: Exception) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         CallCaptureEngine.noteScreenStarted()
         CallCaptureEngine.notify(callId, CallCaptureActivity.SOURCE_SCREEN_SHARE, true)
         return START_NOT_STICKY
@@ -592,7 +616,8 @@ class CallProjectionService : Service() {
                 NotificationChannel(channelId, "Calls", NotificationManager.IMPORTANCE_LOW)
             )
         }
-        val launch = Intent(this, CallCaptureActivity::class.java)
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+            ?: Intent(this, CallCaptureActivity::class.java)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val pending = PendingIntent.getActivity(this, 0, launch, flags)
         val notification = android.app.Notification.Builder(this, channelId)

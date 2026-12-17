@@ -87,7 +87,12 @@ internal object CertificateVerifier {
     private fun makeLazyTrustManager(keystore: KeyStore?): Lazy<X509TrustManagerExtensions?> {
         // Ensure the keystore is loaded. Since all of the trust managers are initialized in a
         // `Lazy`, this will only run once.
-        keystore?.load(null)
+        try {
+            keystore?.load(null)
+        } catch (e: Exception) {
+            Log.w(TAG, "exception thrown loading the keystore: $e")
+            return lazyOf(null)
+        }
 
         return lazy { createTrustManager(keystore) }
     }
@@ -409,6 +414,7 @@ internal object CertificateVerifier {
     // Known means installed in root CA store, either a preset public CA or a custom one installed by an enterprise/user.
     //
     // Ref: https://source.chromium.org/chromium/chromium/src/+/main:net/android/java/src/org/chromium/net/X509Util.java;l=351
+    @Synchronized
     fun isKnownRoot(root: X509Certificate): Boolean {
         // System keystore and cert directory must be non-null to perform checking
         systemKeystore?.let { loadedSystemKeystore ->
