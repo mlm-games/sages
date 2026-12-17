@@ -580,7 +580,7 @@ fn image_page(
 }
 
 pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
-    let synced = remember_with_key("viewer:synced", || RefCell::new(None::<String>));
+    let synced = remember_with_key("viewer:synced", || RefCell::new(None::<(String, usize)>));
     let open = store.viewer_event_id.get();
     if open.is_none() {
         synced.borrow_mut().take();
@@ -607,10 +607,11 @@ pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
     pager.set_page_count(total);
     let chrome = remember_with_key("viewer:chrome", || signal(true));
     if let Some(id) = &open {
-        if synced.borrow().as_deref() != Some(id.as_str()) {
+        let target = (id.clone(), index);
+        if synced.borrow().as_ref() != Some(&target) {
             pager.scroll_to_page(index);
             chrome.set(true);
-            *synced.borrow_mut() = Some(id.clone());
+            *synced.borrow_mut() = Some(target);
         }
     }
     let displayed = if total == 0 {

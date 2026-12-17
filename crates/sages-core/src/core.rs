@@ -5723,9 +5723,6 @@ impl CoreClient {
         let mut suggested: HashMap<String, bool> = HashMap::new();
         let mut via_by_child: HashMap<String, Vec<String>> = HashMap::new();
         for chunk in &resp.rooms {
-            if chunk.summary.room_id != rid {
-                continue;
-            }
             for raw in &chunk.children_state {
                 if let Ok(child) = raw.deserialize() {
                     let room_id = child.state_key.to_string();
