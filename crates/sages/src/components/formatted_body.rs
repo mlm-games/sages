@@ -512,7 +512,28 @@ impl<'a> Builder<'a> {
     }
 
     fn walk_children(&mut self, node: &NodeRef<'_, Node>) {
+        let block_parent = matches!(
+            node.value(),
+            Node::Element(element) if {
+                let tag = element.name().to_ascii_lowercase();
+                BLOCK_TAGS.contains(&tag.as_str())
+                    || BLOCKQUOTE_TAGS.contains(&tag.as_str())
+                    || TABLE_CONTAINER_TAGS.contains(&tag.as_str())
+                    || matches!(
+                        tag.as_str(),
+                        "table" | "tr" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                    )
+            }
+        );
         for child in node.children() {
+            if block_parent && !self.in_pre {
+                if let Node::Text(text) = child.value() {
+                    let raw: &str = text;
+                    if raw.contains('\n') && raw.chars().all(char::is_whitespace) {
+                        continue;
+                    }
+                }
+            }
             self.walk(&child);
         }
     }

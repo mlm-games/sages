@@ -70,12 +70,20 @@ fn render_html(source: &str) -> String {
     let parser = Parser::new_ext(source, options);
     let mut html = String::with_capacity(source.len() + 64);
     let mut link_stack: Vec<bool> = Vec::new();
+    let mut image_stack: Vec<Option<String>> = Vec::new();
+    let mut image_alt = String::new();
     let mut last_paragraph_end = false;
 
     for event in parser {
         let is_paragraph_end = matches!(event, Event::End(TagEnd::Paragraph));
         match event {
-            Event::Text(text) => html.push_str(&escape_text(&text)),
+            Event::Text(text) => {
+                if image_stack.last().is_some_and(Option::is_some) {
+                    image_alt.push_str(&text);
+                } else {
+                    html.push_str(&escape_text(&text));
+                }
+            }
             Event::Code(text) => {
                 html.push_str("<code>");
                 html.push_str(&escape_text(&text));
@@ -130,13 +138,16 @@ fn render_html(source: &str) -> String {
                         html.push_str(&format!("<a href=\"{}\">", escape_attr(&url)));
                     }
                 }
-                Tag::Image { dest_url, .. } => {
+                Tag::Image {
+                    dest_url, title, ..
+                } => {
                     let url = dest_url.to_string();
-                    if url.starts_with("mxc://") {
-                        html.push_str(&format!(
-                            "<img src=\"{}\" alt=\"emote\" height=\"32\">",
-                            escape_attr(&url)
-                        ));
+                    let is_mxc = url.starts_with("mxc://");
+                    image_stack.push(is_mxc.then_some(url));
+                    image_alt.clear();
+                    if is_mxc {
+                        image_alt.push_str(title.as_ref());
+                        image_alt.push('\u{0}');
                     }
                 }
                 Tag::Table(_) => html.push_str("<table>"),
@@ -175,7 +186,34 @@ fn render_html(source: &str) -> String {
                         html.push_str("</a>");
                     }
                 }
-                TagEnd::Image => {}
+                TagEnd::Image => {
+                    if let Some(Some(url)) = image_stack.pop() {
+                        let raw = std::mem::take(&mut image_alt);
+                        let (title, alt) = match raw.split_once('\u{0}') {
+                            Some((title, alt)) => (title.to_owned(), alt.to_owned()),
+                            None => (String::new(), raw),
+                        };
+                        let alt = if alt.trim().is_empty() {
+                            "emote".to_owned()
+                        } else {
+                            alt
+                        };
+                        if title.trim().is_empty() {
+                            html.push_str(&format!(
+                                "<img src=\"{}\" alt=\"{}\" height=\"32\">",
+                                escape_attr(&url),
+                                escape_attr(&alt)
+                            ));
+                        } else {
+                            html.push_str(&format!(
+                                "<img data-mx-emoticon src=\"{}\" alt=\"{}\" title=\"{}\" height=\"32\">",
+                                escape_attr(&url),
+                                escape_attr(&alt),
+                                escape_attr(title.trim())
+                            ));
+                        }
+                    }
+                }
                 TagEnd::Table => html.push_str("</table>"),
                 TagEnd::TableHead | TagEnd::TableRow => html.push_str("</tr>"),
                 TagEnd::TableCell => html.push_str("</td>"),

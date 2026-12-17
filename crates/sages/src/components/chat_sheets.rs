@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use repose_core::FontWeight;
@@ -120,6 +121,18 @@ pub fn create_room_sheet(
     let room_alias = remember_with_key("create_room_alias", || signal(String::new()));
     let invitee_input = remember_with_key("create_room_invitee", || signal(String::new()));
     let invitees = remember_with_key("create_room_invitees", || signal(Vec::<String>::new()));
+    let was_open = remember_with_key("create_room_was_open", || Cell::new(false));
+    let open_now = state.is_visible();
+    if open_now && !was_open.replace(true) && !is_busy {
+        name.set(String::new());
+        topic.set(String::new());
+        is_public.set(false);
+        room_alias.set(String::new());
+        invitee_input.set(String::new());
+        invitees.set(Vec::new());
+    } else if !open_now {
+        was_open.set(false);
+    }
 
     let name_text = name.get();
     let topic_text = topic.get();
