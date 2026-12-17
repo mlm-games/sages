@@ -300,6 +300,15 @@ pub fn cancel_room_notifications(room_id: &str) {
     rlobkit_app_events::notifications::cancel_room_keep_bubbled(room_id);
 }
 
+pub fn set_navigation_bar_hidden(hide: bool) {
+    rlobkit_app_events::system_bars::set_system_bars_visible(
+        rlobkit_app_events::system_bars::SystemBars {
+            status: true,
+            navigation: !hide,
+        },
+    );
+}
+
 const MAIN_ACTIVITY_CLASS: &str = "rust.rlobkit.RlobKitMainActivity";
 
 pub fn home_screen_shortcut_supported() -> bool {

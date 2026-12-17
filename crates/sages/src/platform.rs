@@ -12,6 +12,9 @@ mod android;
 pub use android::*;
 
 #[cfg(not(target_os = "android"))]
+pub fn set_navigation_bar_hidden(_hide: bool) {}
+
+#[cfg(not(target_os = "android"))]
 pub fn share_file(path: &std::path::Path, mime: &str, _subject: &str) {
     #[cfg(not(target_family = "wasm"))]
     {

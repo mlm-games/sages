@@ -1440,6 +1440,8 @@
         "setting_room_list_swipe_right_description": "Action performed when swiping a room to the right in the room list",
         "setting_screen_security": "Screen security",
         "setting_screen_security_description": "Block screenshots and hide content in the app switcher",
+        "setting_hide_navigation_bar": "Hide navigation bar",
+        "setting_hide_navigation_bar_description": "Hide the system navigation bar for more screen space",
         "app_lock_requires_device_lock": "Set a device lockscreen PIN or biometric first",
         "setting_select_unified_push_distributor": "Select UnifiedPush distributor",
         "setting_select_unified_push_distributor_description": "Choose the app that delivers pushes (gcompat/sunup/ntfy/etc.)",

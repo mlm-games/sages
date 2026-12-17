@@ -1682,6 +1682,13 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }));
         }
     }
+    let hide_navigation_bar = store.settings.get().hide_navigation_bar;
+    let last_navigation_hidden = remember_with_key("system:navigation-hidden", || {
+        std::cell::Cell::new(!hide_navigation_bar)
+    });
+    if last_navigation_hidden.replace(hide_navigation_bar) != hide_navigation_bar {
+        crate::platform::set_navigation_bar_hidden(hide_navigation_bar);
+    }
     let active_room_now = store.active_room.get().unwrap_or_default();
     let last_clear_room = remember_state_with_key("notif-clear-room", String::new);
     if last_clear_room.replace(active_room_now.clone()) != active_room_now
