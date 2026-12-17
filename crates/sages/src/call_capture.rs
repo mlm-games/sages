@@ -3,11 +3,13 @@
 //! Frames are pushed into the call actor for peers and into a local `FrameSlot`
 //! for the self-tile preview. Remote audio is played through a cpal sink.
 
-use std::num::{NonZeroU16, NonZeroU32};
+use miniter_audio::playback::{
+    FrameClock, Gain, OutputDevice, OutputStream, SampleSender, StreamResampler, output_devices,
+    sample_queue,
+};
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
-    mpsc::{Receiver, SyncSender, sync_channel},
 };
 use std::time::Duration;
 
@@ -269,23 +271,19 @@ where
 }
 
 pub(crate) struct CpalAudioSink {
-    tx: SyncSender<i16>,
-    rx: Arc<Mutex<Receiver<i16>>>,
     output: Mutex<Option<AudioOutputStream>>,
 }
 
 struct AudioOutputStream {
     id: String,
-    stream: cpal::Stream,
-    healthy: Arc<AtomicBool>,
+    stream: OutputStream,
+    tx: SampleSender,
+    converter: StreamResampler,
 }
 
 impl CpalAudioSink {
     pub(crate) fn new() -> Self {
-        let (tx, rx) = sync_channel::<i16>(4096);
         let sink = Self {
-            tx,
-            rx: Arc::new(Mutex::new(rx)),
             output: Mutex::new(None),
         };
         if let Err(error) = sink.select_output(String::new()) {
@@ -300,25 +298,23 @@ impl CpalAudioSink {
             .lock()
             .expect("call audio output")
             .as_ref()
-            .filter(|output| output.healthy.load(Ordering::Relaxed))
-            .map(|output| output.id.clone());
-        let host = cpal::default_host();
+            .filter(|out| out.stream.is_healthy())
+            .map(|out| out.id.clone());
         let mut outputs = vec![sages_call_repose::AudioOutput {
             id: String::new(),
             name: "System default".into(),
             selected: selected.as_ref().is_some_and(String::is_empty),
         }];
-        if let Ok(devices) = host.output_devices() {
-            outputs.extend(devices.filter_map(|device| {
-                let id = device.id().ok().map(|device_id| device_id.to_string())?;
-                let name = device.description().ok()?.name().to_owned();
-                Some(sages_call_repose::AudioOutput {
-                    name,
-                    selected: selected.as_ref() == Some(&id),
-                    id,
-                })
-            }));
-        }
+        outputs.extend(
+            output_devices()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|device| sages_call_repose::AudioOutput {
+                    selected: selected.as_ref() == Some(&device.id),
+                    name: device.name,
+                    id: device.id,
+                }),
+        );
         outputs
     }
 
@@ -326,60 +322,25 @@ impl CpalAudioSink {
         let mut output = self.output.lock().expect("call audio output");
         if output
             .as_ref()
-            .is_some_and(|active| active.id == id && active.healthy.load(Ordering::Relaxed))
+            .is_some_and(|out| out.id == id && out.stream.is_healthy())
         {
             return Ok(());
         }
-        let host = cpal::default_host();
-        let device = if id.is_empty() {
-            host.default_output_device()
-        } else {
-            id.parse::<cpal::DeviceId>()
-                .ok()
-                .and_then(|device_id| host.device_by_id(&device_id))
-        }
-        .ok_or_else(|| "This audio output is no longer available".to_owned())?;
-        let default = device
-            .default_output_config()
-            .map_err(|error| error.to_string())?;
         let rate = SinkFormat::DEFAULT.sample_rate;
-        let preferred = device
-            .supported_output_configs()
-            .ok()
-            .and_then(|mut configs| {
-                configs
-                    .find(|config| {
-                        config.sample_format() == default.sample_format()
-                            && config.channels() == default.channels()
-                            && (config.min_sample_rate()..=config.max_sample_rate()).contains(&rate)
-                    })
-                    .map(|config| config.with_sample_rate(rate))
-            });
-        let supported = preferred.unwrap_or(default);
-        let config = supported.config();
-        let healthy = Arc::new(AtomicBool::new(true));
-        use cpal::SampleFormat::*;
-        macro_rules! open {
-            ($sample:ty) => {
-                playback_stream::<$sample>(&device, &config, self.rx.clone(), healthy.clone())
-            };
-        }
-        let stream = match supported.sample_format() {
-            F32 => open!(f32),
-            F64 => open!(f64),
-            I8 => open!(i8),
-            I16 => open!(i16),
-            I24 => open!(cpal::I24),
-            I32 => open!(i32),
-            I64 => open!(i64),
-            U8 => open!(u8),
-            U16 => open!(u16),
-            U24 => open!(cpal::U24),
-            U32 => open!(u32),
-            U64 => open!(u64),
-            format => return Err(format!("Unsupported audio output format: {format}")),
-        }
-        .map_err(|error| error.to_string())?;
+        let device = OutputDevice::select(Some(&id), Some(rate)).map_err(|e| e.to_string())?;
+        let format = device.format();
+        let converter =
+            StreamResampler::new(rate, format.sample_rate, usize::from(format.channels))
+                .map_err(|e| e.to_string())?;
+        let (tx, rx) = sample_queue(format.samples_for_seconds(4096.0 / rate as f32));
+        let stream = device
+            .open_queue(
+                rx,
+                Gain::default(),
+                FrameClock::new(),
+                Arc::new(AtomicBool::new(true)),
+            )
+            .map_err(|e| e.to_string())?;
         if let Some(previous) = output.as_ref() {
             let _ = previous.stream.pause();
         }
@@ -392,7 +353,8 @@ impl CpalAudioSink {
         *output = Some(AudioOutputStream {
             id,
             stream,
-            healthy,
+            tx,
+            converter,
         });
         Ok(())
     }
@@ -402,51 +364,23 @@ impl CpalAudioSink {
     }
 }
 
-fn playback_stream<T: SizedSample + FromSample<f32>>(
-    device: &cpal::Device,
-    config: &cpal::StreamConfig,
-    queue: Arc<Mutex<Receiver<i16>>>,
-    healthy: Arc<AtomicBool>,
-) -> Result<cpal::Stream, cpal::Error> {
-    let channels = usize::from(config.channels);
-    let source = std::iter::repeat_with(move || {
-        let sample = queue
-            .try_lock()
-            .ok()
-            .and_then(|queue| queue.try_recv().ok())
-            .unwrap_or(0);
-        f32::from(sample) / 32_768.0
-    });
-    let mut resampled = rodio::conversions::SampleRateConverter::new(
-        source,
-        NonZeroU32::new(SinkFormat::DEFAULT.sample_rate).unwrap(),
-        NonZeroU32::new(config.sample_rate).expect("valid audio sample rate"),
-        NonZeroU16::MIN,
-    );
-    device.build_output_stream(
-        config.clone(),
-        move |data: &mut [T], _| {
-            for frame in data.chunks_mut(channels) {
-                frame.fill(T::from_sample(resampled.next().unwrap_or(0.0)));
-            }
-        },
-        move |error| {
-            healthy.store(false, Ordering::Relaxed);
-            log::warn!("call audio output: {error}");
-        },
-        None,
-    )
-}
-
 impl AudioSink for CpalAudioSink {
     fn format(&self) -> SinkFormat {
         SinkFormat::DEFAULT
     }
 
     fn write(&self, samples: &[i16]) -> Result<(), CaptureError> {
-        for sample in samples {
-            let _ = self.tx.try_send(*sample);
-        }
+        let mut output = self.output.lock().expect("call audio output");
+        let out = output
+            .as_mut()
+            .filter(|out| out.stream.is_healthy())
+            .ok_or_else(|| CaptureError::DeviceUnavailable("no call audio output".into()))?;
+        let mono: Vec<_> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
+        let pcm = out
+            .converter
+            .process(&mono, 1)
+            .map_err(|e| CaptureError::Rejected(e.to_string()))?;
+        out.tx.push_frames(&pcm, out.converter.channels());
         Ok(())
     }
 
