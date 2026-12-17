@@ -162,6 +162,30 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
     if result.is_none() && !data.pending() {
         reload();
     }
+    let local_invite = store
+        .rooms
+        .get()
+        .iter()
+        .find(|entry| entry.is_invited && entry.room_id == target)
+        .cloned();
+    let result = match result {
+        Some(Err(error)) => match local_invite {
+            Some(entry) => Some(Ok(Rc::new(RoomPreview {
+                room_id: entry.room_id,
+                canonical_alias: None,
+                name: Some(entry.name),
+                topic: entry.topic,
+                avatar_url: entry.avatar_url,
+                member_count: u64::from(entry.member_count),
+                world_readable: None,
+                join_rule: Some(RoomJoinRule::Invite),
+                membership: Some(Membership::Invited),
+                heroes: Vec::new(),
+            }))),
+            None => Some(Err(error)),
+        },
+        other => other,
+    };
     let mut bottom = None;
     let is_space = store.spaces.get().iter().any(|s| s.room_id == target)
         || store
@@ -174,6 +198,20 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
             .get()
             .iter()
             .any(|r| r.room_id == target && r.is_space);
+    let space_check = remember_with_key(format!("preview:is-space:{target}"), Request::<bool>::new);
+    let space_checked = remember_with_key(format!("preview:is-space-checked:{target}"), || {
+        std::cell::Cell::new(false)
+    });
+    if !is_space && !space_checked.get() && result.as_ref().is_some_and(|preview| preview.is_ok()) {
+        space_checked.set(true);
+        let t = target.clone();
+        space_check.start(&store, move |c| async move { c.is_space(t).await });
+    }
+    let is_space = is_space
+        || space_check
+            .value()
+            .and_then(Result::ok)
+            .is_some_and(|value| *value);
     let title = result
         .as_ref()
         .and_then(|r| r.as_ref().ok())
