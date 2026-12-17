@@ -239,6 +239,32 @@ fn load_once<T: Send + 'static, F, Fut>(
     }
 }
 
+const BIOGRAPHY_FIELD: &str = "gay.fomx.biography";
+
+fn biography_body(value: Option<&str>) -> String {
+    let Some(value) = value.filter(|value| !value.trim().is_empty()) else {
+        return String::new();
+    };
+    let Ok(element) = serde_json::from_str::<serde_json::Value>(value) else {
+        return value.to_owned();
+    };
+    if let Some(text) = element.as_str() {
+        return text.to_owned();
+    }
+    element
+        .get("m.text")
+        .and_then(|text| text.as_array())
+        .and_then(|list| list.first())
+        .and_then(|item| item.get("body"))
+        .and_then(|body| body.as_str())
+        .unwrap_or_default()
+        .to_owned()
+}
+
+fn biography_json(text: &str) -> String {
+    serde_json::json!({ "m.text": [{ "body": text }] }).to_string()
+}
+
 #[cfg(target_family = "wasm")]
 fn load_once<T: Send + 'static, F, Fut>(
     loaded: &Rc<Cell<bool>>,
@@ -1197,7 +1223,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     load_once(&fields_loaded, &failed, &fields, s, |c| async move {
         c.own_profile_fields().await
     });
-    if let Some(Ok(list)) = fields.take() {
+    if matches!(fields.value(), Some(Ok(_))) {
         fields_loaded.set(true);
     }
     let field_dialog = remember_with_key("security:profile-field-dialog", DialogState::new);
@@ -1698,6 +1724,83 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         );
     }
     let open_field_dialog = field_dialog.clone();
+    let biography = remember_with_key("security:biography", || signal(String::new()));
+    let biography_value = fields.value().and_then(Result::ok).and_then(|list| {
+        list.iter()
+            .find(|field| field.name == BIOGRAPHY_FIELD)
+            .map(|field| field.value.clone())
+    });
+    let biography_seen = remember_with_key("security:biography-seen", || {
+        RefCell::new(None::<Option<String>>)
+    });
+    if biography_seen.borrow().as_ref() != Some(&biography_value) {
+        *biography_seen.borrow_mut() = Some(biography_value.clone());
+        biography.set(biography_body(biography_value.as_deref()));
+    }
+    if can_fields.get() {
+        let has_biography = biography_value.is_some();
+        let text_now = biography.get();
+        let dirty = text_now.trim() != biography_body(biography_value.as_deref()).trim();
+        let save_biography = {
+            let (st, text, save_req, delete_req) = (
+                s.clone(),
+                biography.clone(),
+                field_save_req.clone(),
+                field_delete_req.clone(),
+            );
+            move || {
+                let value = text.get().trim().to_owned();
+                if value.is_empty() {
+                    if has_biography && !delete_req.pending() {
+                        delete_req.start(&st, move |c| async move {
+                            c.delete_profile_field(BIOGRAPHY_FIELD.to_owned()).await
+                        });
+                    }
+                } else if !save_req.pending() {
+                    save_req.start(&st, move |c| async move {
+                        c.set_profile_field(BIOGRAPHY_FIELD.to_owned(), biography_json(&value))
+                            .await
+                    });
+                }
+            }
+        };
+        items.push(
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(16.0),
+                        ..PaddingValues::default()
+                    })
+                    .gap(Dp(8.0)),
+            )
+            .child((
+                OutlinedTextField(
+                    Modifier::new().fill_max_width(),
+                    text_now,
+                    {
+                        let biography = biography.clone();
+                        move |value| biography.set(value)
+                    },
+                    OutlinedTextFieldConfig {
+                        label: Some(l10n::text("profile_biography")),
+                        max_lines: 6,
+                        ..Default::default()
+                    },
+                ),
+                Button(
+                    Modifier::new().fill_max_width(),
+                    save_biography,
+                    ButtonConfig {
+                        enabled: dirty,
+                        ..Default::default()
+                    },
+                    || Text(l10n::text("save")),
+                ),
+            )),
+        );
+    }
     if can_fields.get() {
         items.push(
             Row(Modifier::new()
@@ -1726,7 +1829,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             )),
         );
         if let Some(Ok(list)) = fields.value() {
-            for f in list.iter() {
+            for f in list.iter().filter(|field| field.name != BIOGRAPHY_FIELD) {
                 let (n, v) = (f.name.clone(), f.value.clone());
                 let (name, value, dialog, editing) = (
                     field_name.clone(),
