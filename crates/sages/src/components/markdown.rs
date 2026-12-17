@@ -75,15 +75,19 @@ fn render_html(source: &str) -> String {
     let mut last_paragraph_end = false;
 
     for event in parser {
+        if image_stack.last().is_some_and(Option::is_some)
+            && !matches!(event, Event::End(TagEnd::Image))
+        {
+            match event {
+                Event::Text(text) | Event::Code(text) => image_alt.push_str(&text),
+                Event::SoftBreak | Event::HardBreak => image_alt.push(' '),
+                _ => {}
+            }
+            continue;
+        }
         let is_paragraph_end = matches!(event, Event::End(TagEnd::Paragraph));
         match event {
-            Event::Text(text) => {
-                if image_stack.last().is_some_and(Option::is_some) {
-                    image_alt.push_str(&text);
-                } else {
-                    html.push_str(&escape_text(&text));
-                }
-            }
+            Event::Text(text) => html.push_str(&escape_text(&text)),
             Event::Code(text) => {
                 html.push_str("<code>");
                 html.push_str(&escape_text(&text));

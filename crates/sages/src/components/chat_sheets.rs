@@ -123,7 +123,7 @@ pub fn create_room_sheet(
     let invitees = remember_with_key("create_room_invitees", || signal(Vec::<String>::new()));
     let was_open = remember_with_key("create_room_was_open", || Cell::new(false));
     let open_now = state.is_visible();
-    if open_now && !was_open.replace(true) && !is_busy {
+    if open_now && !was_open.replace(true) {
         name.set(String::new());
         topic.set(String::new());
         is_public.set(false);

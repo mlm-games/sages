@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use repose_core::prelude::*;
@@ -94,11 +95,29 @@ pub fn developer_tools_screen(store: Rc<Store>) -> View {
     let bar = toolbar(&store, l10n::text("developer_tools_title"), Vec::new());
     let settings = store.settings.get();
     let push_rules = remember_with_key("devtools:push-rules", Request::<Vec<FfiPushRule>>::new);
+    let push_attempts = remember_with_key("devtools:push-rules-attempts", || Cell::new(0u32));
     let sizes = remember_with_key("devtools:store-sizes", Request::<FfiStoreSizes>::new);
     let device = remember_with_key("devtools:device-id", Request::<String>::new);
     let optimize = remember_with_key("devtools:optimize", Request::<()>::new);
     let clear_index = remember_with_key("devtools:clear-index", Request::<()>::new);
-    if !push_rules.pending() && push_rules.value().is_none() {
+    let revision = store.push_rules_revision.get();
+    let seen_revision = remember_with_key("devtools:push-rules-revision", || Cell::new(revision));
+    if seen_revision.get() != revision {
+        seen_revision.set(revision);
+        push_attempts.set(0);
+        push_rules.clear();
+        remember_with_key("devtools:push-rule-overrides", || {
+            signal(std::collections::HashMap::<String, bool>::new())
+        })
+        .set(std::collections::HashMap::new());
+    }
+    let push_needs_fetch = match push_rules.value() {
+        None => push_attempts.get() == 0,
+        Some(Err(_)) => push_attempts.get() < 3,
+        Some(Ok(_)) => false,
+    };
+    if push_needs_fetch && !push_rules.pending() {
+        push_attempts.set(push_attempts.get() + 1);
         push_rules.start(&store, |core| async move { core.push_rules().await });
     }
     if !sizes.pending() && sizes.value().is_none() {

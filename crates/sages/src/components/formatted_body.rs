@@ -521,7 +521,7 @@ impl<'a> Builder<'a> {
                     || TABLE_CONTAINER_TAGS.contains(&tag.as_str())
                     || matches!(
                         tag.as_str(),
-                        "table" | "tr" | "li" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
+                        "table" | "tr" | "ul" | "ol" | "h1" | "h2" | "h3" | "h4" | "h5" | "h6"
                     )
             }
         );

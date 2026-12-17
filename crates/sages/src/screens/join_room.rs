@@ -199,13 +199,21 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
             .iter()
             .any(|r| r.room_id == target && r.is_space);
     let space_check = remember_with_key(format!("preview:is-space:{target}"), Request::<bool>::new);
-    let space_checked = remember_with_key(format!("preview:is-space-checked:{target}"), || {
-        std::cell::Cell::new(false)
+    let space_attempts = remember_with_key(format!("preview:is-space-attempts:{target}"), || {
+        std::cell::Cell::new(0u32)
     });
-    if !is_space && !space_checked.get() && result.as_ref().is_some_and(|preview| preview.is_ok()) {
-        space_checked.set(true);
-        let t = target.clone();
-        space_check.start(&store, move |c| async move { c.is_space(t).await });
+    if !is_space && !space_check.pending() {
+        let wants_check = match space_check.value() {
+            None => space_attempts.get() == 0,
+            Some(Err(_)) => space_attempts.get() < 3,
+            Some(Ok(_)) => false,
+        };
+        if wants_check {
+            space_attempts.set(space_attempts.get() + 1);
+            space_check.clear();
+            let t = target.clone();
+            space_check.start(&store, move |c| async move { c.is_space(t).await });
+        }
     }
     let is_space = is_space
         || space_check

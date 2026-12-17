@@ -1210,6 +1210,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.notification_rules_loading.set(false);
             }
             Event::PushRuleToggleFailed(_) => {
+                store
+                    .push_rules_revision
+                    .set(store.push_rules_revision.get() + 1);
                 let _ = store.commands.send(Command::LoadNotificationSettings);
             }
             Event::NotificationKeywordAddFailed(_) => {
@@ -1234,6 +1237,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.notification_defaults.set(defaults);
             }
             Event::PushRuleToggled { rule_id, enabled } => {
+                store
+                    .push_rules_revision
+                    .set(store.push_rules_revision.get() + 1);
                 let mut rules = store.notification_rules.get();
                 for rule in rules.iter_mut() {
                     if rule.0 == rule_id {
