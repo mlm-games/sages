@@ -628,7 +628,10 @@ impl Actor {
             }
 
             self.settle_pending_publications();
-            self.drain_events();
+            if self.drain_events() {
+                let _ = self.teardown().await;
+                self.refresh();
+            }
             self.drain_status().await;
             self.check_tiles_changed();
             self.reap_writes();
@@ -658,15 +661,16 @@ impl Actor {
     /// Take everything the engine has broadcast since the last pass. One
     /// `Lagged` is a resynchronise, not an exit: the roster is the truth and one
     /// read away, so a missed event must not leave the UI showing a stale roster.
-    fn drain_events(&mut self) {
+    fn drain_events(&mut self) -> bool {
         let mut lagged: Option<u64> = None;
+        let mut closed = false;
         loop {
             // The receiver is taken out for the read and put back each round, so
             // `apply_event` can take `&mut self`. Holding it across the call is
             // the borrow the compiler will not allow, and the events are cheap.
             let outcome = match self.events.as_mut() {
                 Some(events) => events.try_recv(),
-                None => return,
+                None => return closed,
             };
             match outcome {
                 Ok(event) => {
@@ -686,8 +690,7 @@ impl Actor {
                         DiagnosticKind::NetworkLost,
                         "the call ended".to_owned(),
                     ));
-                    self.drop_backend();
-                    self.set_connection(ConnectionState::Ended);
+                    closed = true;
                     break;
                 }
             }
@@ -699,6 +702,7 @@ impl Actor {
                 format!("missed {missed} call events; resynchronised from the roster"),
             ));
         }
+        closed
     }
 
     /// v0.5 reports end reasons and degraded media on the join lifecycle rather
