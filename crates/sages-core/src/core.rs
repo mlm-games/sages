@@ -669,10 +669,13 @@ impl TimelineManager {
                 .ok()?,
         );
 
-        self.timelines
+        let stored = self
+            .timelines
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(room_id.clone(), tl.clone());
+            .entry(room_id.clone())
+            .or_insert_with(|| tl.clone())
+            .clone();
 
         {
             let mut s = self
@@ -681,14 +684,14 @@ impl TimelineManager {
                 .unwrap_or_else(|e| e.into_inner());
             if !s.contains(room_id) {
                 s.insert(room_id.clone());
-                let tlc = tl.clone();
+                let tlc = stored.clone();
                 spawn_detached_core!(async move {
                     let _ = tlc.fetch_members().await;
                 });
             }
         }
 
-        Some(tl)
+        Some(stored)
     }
 }
 
@@ -715,6 +718,24 @@ async fn room_topic_html(room: &Room) -> Option<String> {
         .find_html()
         .filter(|html| !html.trim().is_empty())
         .map(ToOwned::to_owned)
+}
+
+fn thread_relation<C>(
+    root: OwnedEventId,
+    reply_to_event_id: Option<String>,
+    latest_event_id: Option<String>,
+) -> Result<MsgRelation<C>, FfiError> {
+    if let Some(reply_to) = reply_to_event_id {
+        let eid = OwnedEventId::try_from(reply_to)
+            .map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        return Ok(MsgRelation::Thread(ThreadRel::reply(root, eid)));
+    }
+    if let Some(latest) = latest_event_id {
+        let eid =
+            OwnedEventId::try_from(latest).map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        return Ok(MsgRelation::Thread(ThreadRel::plain(root, eid)));
+    }
+    Ok(MsgRelation::Thread(ThreadRel::without_fallback(root)))
 }
 
 fn ffi_notification_mode(mode: RoomNotificationMode) -> FfiRoomNotificationMode {
@@ -1543,18 +1564,7 @@ impl CoreClient {
             .await
             .ok_or_else(|| FfiError::Msg("thread timeline not found".into()))?;
         let mut content = text_content(&body, formatted_body.as_deref());
-        let relation = if let Some(reply_to) = reply_to_event_id {
-            let eid = OwnedEventId::try_from(reply_to)
-                .map_err(|_| FfiError::Msg("invalid event id".into()))?;
-            MsgRelation::Thread(ThreadRel::reply(root, eid))
-        } else if let Some(latest) = latest_event_id {
-            let eid = OwnedEventId::try_from(latest)
-                .map_err(|_| FfiError::Msg("invalid event id".into()))?;
-            MsgRelation::Thread(ThreadRel::plain(root, eid))
-        } else {
-            MsgRelation::Thread(ThreadRel::without_fallback(root))
-        };
-        content.relates_to = Some(relation);
+        content.relates_to = Some(thread_relation(root, reply_to_event_id, latest_event_id)?);
         tl.send(content.into()).await.ffi().map(|_| ())
     }
 
@@ -2346,7 +2356,10 @@ impl CoreClient {
                 ActionAvailability::hidden(),
                 ActionAvailability::hidden(),
                 ActionAvailability::hidden(),
-                "join".to_string(),
+                target_member
+                    .as_ref()
+                    .map(|m| m.membership().to_string())
+                    .unwrap_or_else(|| "join".to_string()),
             )
         } else {
             let min_kick_level: i64 = power_levels.kick.into();
@@ -3381,7 +3394,7 @@ impl CoreClient {
             .homeserver_capabilities()
             .forgets_room_when_leaving()
             .await
-            .unwrap_or(true);
+            .unwrap_or(false);
         if !server_forgets {
             let _ = room.forget().await;
         }
@@ -4828,7 +4841,11 @@ impl CoreClient {
         } else {
             let resp = self
                 .sdk
-                .public_rooms(Some(limit), since.as_deref(), server_name.as_deref())
+                .public_rooms(
+                    (limit > 0).then_some(limit),
+                    since.as_deref(),
+                    server_name.as_deref(),
+                )
                 .await
                 .ffi()?;
             Ok(PublicRoomsPage {
@@ -6368,8 +6385,9 @@ impl CoreClient {
         };
         let resp = self.sdk.send(req).await.ffi()?;
         let mut out = Vec::new();
-        if let Some(root_ev) =
-            map_event_id_via_timeline(&self.timeline_mgr, &self.sdk, &rid, &root).await
+        if from.is_none()
+            && let Some(root_ev) =
+                map_event_id_via_timeline(&self.timeline_mgr, &self.sdk, &rid, &root).await
         {
             out.push(root_ev);
         }
@@ -6944,29 +6962,17 @@ impl CoreClient {
         formatted_body: Option<String>,
         send_type: MessageSendType,
     ) -> Result<(), FfiError> {
-        let tl = self
-            .timeline(&room_id)
-            .await
-            .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
+        let rid = OwnedRoomId::try_from(room_id.as_str())
+            .map_err(|_| FfiError::Msg("invalid room id".into()))?;
         let root = OwnedEventId::try_from(root_event_id)
             .map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        let tl = self
+            .timeline_mgr
+            .thread_timeline_for(&rid, &root)
+            .await
+            .ok_or_else(|| FfiError::Msg("thread timeline not found".into()))?;
         let mut content = typed_content(&body, formatted_body.as_deref(), send_type);
-        let relation = if let Some(reply_to) = reply_to_event_id {
-            if let Ok(eid) = OwnedEventId::try_from(reply_to) {
-                MsgRelation::Thread(ThreadRel::reply(root, eid))
-            } else {
-                MsgRelation::Thread(ThreadRel::without_fallback(root))
-            }
-        } else if let Some(latest) = latest_event_id {
-            if let Ok(eid) = OwnedEventId::try_from(latest) {
-                MsgRelation::Thread(ThreadRel::plain(root, eid))
-            } else {
-                MsgRelation::Thread(ThreadRel::without_fallback(root))
-            }
-        } else {
-            MsgRelation::Thread(ThreadRel::without_fallback(root))
-        };
-        content.relates_to = Some(relation);
+        content.relates_to = Some(thread_relation(root, reply_to_event_id, latest_event_id)?);
         tl.send(content.into()).await.ffi().map(|_| ())
     }
 
