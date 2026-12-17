@@ -1347,6 +1347,10 @@ struct BookmarksContent {
 pub const WALLPAPER_EVENT_TYPE: &str = "org.mlm.mages.wallpaper";
 pub const WALLPAPER_ROOMS_EVENT_TYPE: &str = "org.mlm.mages.wallpaper.rooms";
 
+/// Serialises wallpaper read-modify-write cycles: concurrent commands would
+/// otherwise overwrite each other's account-data updates.
+static WALLPAPER_WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub const WALLPAPER_DEFAULT_OPACITY: f32 = 0.35;
 pub const WALLPAPER_MIN_OPACITY: f32 = 0.05;
 pub const WALLPAPER_MAX_OPACITY: f32 = 1.0;
@@ -7512,6 +7516,7 @@ async fn background(
                     let tx2 = tx.clone();
                     let command = cmd;
                     spawn_detached(async move {
+                        let _write_guard = WALLPAPER_WRITE_LOCK.lock().await;
                         let global = core
                             .account_data(WALLPAPER_EVENT_TYPE.to_string())
                             .await
