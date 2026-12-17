@@ -331,6 +331,7 @@ pub(crate) async fn drive_timeline(
 
     while let Some(diffs) = stream.next().await {
         for diff in diffs {
+            let mut resynced = false;
             let insert_neighbors = match &diff {
                 VectorDiff::Insert { index, .. } => Some((
                     index.checked_sub(1).and_then(|i| item_ids.get(i).cloned()),
@@ -355,6 +356,20 @@ pub(crate) async fn drive_timeline(
                 VectorDiff::Set { index, value } => {
                     if let Some(id) = item_ids.get_mut(*index) {
                         *id = value.unique_id().0.to_string();
+                    } else {
+                        tracing::warn!(
+                            index = *index,
+                            length = item_ids.len(),
+                            "timeline diff Set is out of range; resynchronising from the timeline"
+                        );
+                        let values = tl.items().await;
+                        item_ids = values
+                            .iter()
+                            .map(|it| it.unique_id().0.to_string())
+                            .collect();
+                        let mapped = map_timeline_items_to_events(&values, room_id, &tl, me);
+                        safe_call(|| obs.on_diff(TimelineDiffKind::Reset { values: mapped }));
+                        resynced = true;
                     }
                 }
                 VectorDiff::Remove { index } => {
@@ -391,6 +406,10 @@ pub(crate) async fn drive_timeline(
                     item_ids.clear();
                 }
                 VectorDiff::Reset { .. } => {}
+            }
+
+            if resynced {
+                continue;
             }
 
             match diff {
