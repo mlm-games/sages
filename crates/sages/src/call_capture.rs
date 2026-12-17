@@ -270,6 +270,11 @@ where
         .collect()
 }
 
+/// How much mixed call audio may wait in the output queue before pushes are
+/// shortened. Keeps playback about 85 ms behind the network without blocking
+/// the mixer on a slow device.
+const QUEUE_SECONDS: f32 = 0.085;
+
 pub(crate) struct CpalAudioSink {
     output: Mutex<Option<AudioOutputStream>>,
 }
@@ -319,8 +324,10 @@ impl CpalAudioSink {
     }
 
     pub(crate) fn select_output(&self, id: String) -> Result<(), String> {
-        let mut output = self.output.lock().expect("call audio output");
-        if output
+        if self
+            .output
+            .lock()
+            .expect("call audio output")
             .as_ref()
             .is_some_and(|out| out.id == id && out.stream.is_healthy())
         {
@@ -332,7 +339,7 @@ impl CpalAudioSink {
         let converter =
             StreamResampler::new(rate, format.sample_rate, usize::from(format.channels))
                 .map_err(|e| e.to_string())?;
-        let (tx, rx) = sample_queue(format.samples_for_seconds(4096.0 / rate as f32));
+        let (tx, rx) = sample_queue(format.samples_for_seconds(QUEUE_SECONDS));
         let stream = device
             .open_queue(
                 rx,
@@ -341,21 +348,25 @@ impl CpalAudioSink {
                 Arc::new(AtomicBool::new(true)),
             )
             .map_err(|e| e.to_string())?;
-        if let Some(previous) = output.as_ref() {
-            let _ = previous.stream.pause();
-        }
-        if let Err(error) = stream.play() {
-            if let Some(previous) = output.as_ref() {
-                let _ = previous.stream.play();
-            }
-            return Err(error.to_string());
-        }
-        *output = Some(AudioOutputStream {
+        let next = AudioOutputStream {
             id,
             stream,
             tx,
             converter,
-        });
+        };
+        let mut output = self.output.lock().expect("call audio output");
+        let previous = output.take();
+        if let Some(previous) = &previous {
+            let _ = previous.stream.pause();
+        }
+        if let Err(error) = next.stream.play() {
+            if let Some(previous) = previous {
+                let _ = previous.stream.play();
+                *output = Some(previous);
+            }
+            return Err(error.to_string());
+        }
+        *output = Some(next);
         Ok(())
     }
 
@@ -380,7 +391,15 @@ impl AudioSink for CpalAudioSink {
             .converter
             .process(&mono, 1)
             .map_err(|e| CaptureError::Rejected(e.to_string()))?;
-        out.tx.push_frames(&pcm, out.converter.channels());
+        let channels = out.converter.channels();
+        let frames = pcm.len() / channels;
+        let pushed = out.tx.push_frames(&pcm, channels);
+        if pushed < frames {
+            log::warn!(
+                "call audio queue full: dropped {} of {frames} frames",
+                frames - pushed
+            );
+        }
         Ok(())
     }
 
