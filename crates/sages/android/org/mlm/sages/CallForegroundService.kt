@@ -80,10 +80,10 @@ class CallForegroundService : Service() {
             }
         }
 
-        private fun post(context: Context, camera: Boolean) {
+        private fun post(context: Context, cameraEnabled: Boolean) {
             try {
                 val intent = Intent(context, CallForegroundService::class.java)
-                intent.putExtra(EXTRA_CAMERA, camera)
+                intent.putExtra(EXTRA_CAMERA, cameraEnabled)
                 context.startForegroundService(intent)
             } catch (e: Exception) {
                 running = false
