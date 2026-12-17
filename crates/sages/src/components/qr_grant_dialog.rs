@@ -218,10 +218,13 @@ async fn start_grant(core: std::sync::Arc<CoreClient>, path: PathBuf) -> Result<
     let (confirm, mut confirmations) = tokio::sync::mpsc::unbounded_channel();
     let session = QrGrantSession::start(core, qr, events_tx)?;
     crate::store::spawn_detached(async move {
+        let mut confirmed = false;
         loop {
             tokio::select! {
                 choice = confirmations.recv() => {
                     if choice.is_none() { break; }
+                    if confirmed { continue; }
+                    confirmed = true;
                     if let Err(error) = session.confirm().await {
                         let _ = updates_tx.send(QrGrantEvent::Error { message: error.to_string() });
                         crate::platform::wake_event_loop();

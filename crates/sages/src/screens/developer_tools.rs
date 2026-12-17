@@ -289,7 +289,7 @@ pub fn developer_tools_screen(store: Rc<Store>) -> View {
             ListItemConfig::default(),
         ),
         ListItem(
-            "Clear search index".to_owned(),
+            l10n::text("clear_search_index"),
             None,
             None,
             None,
@@ -310,19 +310,32 @@ pub fn developer_tools_screen(store: Rc<Store>) -> View {
     ];
 
     let rules = push_rules.value().and_then(Result::ok).unwrap_or_default();
+    let rule_overrides = remember_with_key("devtools:push-rule-overrides", || {
+        signal(std::collections::HashMap::<String, bool>::new())
+    });
     let push_rule_rows: Vec<View> = rules
         .iter()
         .map(|rule| {
             let (kind, rule_id, enabled) = (rule.kind.clone(), rule.rule_id.clone(), rule.enabled);
             let store = store.clone();
+            let override_key = format!("{:?}:{}", kind, rule_id);
+            let shown = rule_overrides
+                .get()
+                .get(&override_key)
+                .copied()
+                .unwrap_or(enabled);
+            let overrides = rule_overrides.clone();
             ListItem(
                 rule_id.clone(),
                 Some(format!("{:?} · {}", kind, rule.actions.join(", "))),
                 None,
                 None,
                 Some(Switch(
-                    enabled,
+                    shown,
                     move |value| {
+                        let mut map = overrides.get();
+                        map.insert(override_key.clone(), value);
+                        overrides.set(map);
                         let _ = store.commands.send(Command::SetPushRuleEnabled {
                             kind: kind.clone(),
                             rule_id: rule_id.clone(),

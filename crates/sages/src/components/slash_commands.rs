@@ -378,7 +378,7 @@ pub fn parse(raw: &str, enabled: bool, in_thread: bool, developer_mode: bool) ->
         .unwrap_or_default()
         .to_lowercase();
     let args = input[token.len()..].trim();
-    if matches!(token.as_str(), "/later" | "/latercancel") {
+    if matches!(token.as_str(), "/later" | "/latercancel") && !in_thread {
         return ParsedSlash::NotCommand;
     }
     let Some(spec) = SPECS
@@ -693,7 +693,16 @@ pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>)
                 }
                 SlashAction::Rainbow { message, send_type } => {
                     let formatted = rainbow_html(&message);
-                    if !send_typed(store, room, message, Some(formatted), send_type, None, None) {
+                    let reply_to = store.reply_to.get().map(|event| event.event_id);
+                    if !send_typed(
+                        store,
+                        room,
+                        message,
+                        Some(formatted),
+                        send_type,
+                        thread_root,
+                        reply_to,
+                    ) {
                         return true;
                     }
                 }

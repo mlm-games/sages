@@ -70,6 +70,9 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         if error.peek().is_some() {
             error.set(None);
         }
+        if !logout.peek() {
+            logout.set(true);
+        }
         if !current.peek().is_empty()
             || !replacement.peek().is_empty()
             || !confirmation.peek().is_empty()
