@@ -170,11 +170,13 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     let Some((url, name)) = viewer else {
         if was_open.replace(false) {
             reset_viewer();
+            store.pause_animations();
         }
         return Box(Modifier::new());
     };
     if !was_open.replace(true) {
         reset_viewer();
+        store.resume_animations();
     }
     let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
     let transforms = {
@@ -229,7 +231,7 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     let anim_dismiss =
         animate_f32_snapping("avatar-viewer:dismiss", dismiss.get(), dragging.get(), spec);
     let handle = store.image_handle(&format!("{url}@512")).or_else(|| {
-        store.request_image(&url, 512);
+        store.request_image_file(&url, 512);
         None
     });
     let content: View = if let Some(handle) = handle {

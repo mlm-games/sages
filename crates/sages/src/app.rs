@@ -624,15 +624,33 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.qr_phase.set(QrPhase::SyncingSecrets);
             }
             Event::ImageLoaded { key, bytes } => {
-                let handle = match tgs_raster(&bytes) {
-                    Some((width, height, rgba)) => {
-                        let handle = render_cx.alloc_image_handle();
-                        render_cx.set_image_rgba8(handle, width, height, rgba, true);
-                        handle
-                    }
-                    None => render_cx.image_from_encoded(bytes, true),
-                };
-                store.image_loaded(key, handle);
+                if let Some(animation) = crate::store::decode_animation(&bytes) {
+                    let handle = render_cx.alloc_image_handle();
+                    render_cx.set_image_rgba8(
+                        handle,
+                        animation.width,
+                        animation.height,
+                        animation.frames[0].0.clone(),
+                        true,
+                    );
+                    repose_core::set_image_intrinsic_size(
+                        handle,
+                        animation.width,
+                        animation.height,
+                    );
+                    store.image_loaded(key.clone(), handle);
+                    store.install_animation(&key, handle, true, animation);
+                } else {
+                    let handle = match tgs_raster(&bytes) {
+                        Some((width, height, rgba)) => {
+                            let handle = render_cx.alloc_image_handle();
+                            render_cx.set_image_rgba8(handle, width, height, rgba, true);
+                            handle
+                        }
+                        None => render_cx.image_from_encoded(bytes, true),
+                    };
+                    store.image_loaded(key, handle);
+                }
             }
             Event::ImageFailed { key, not_found } => {
                 if not_found {

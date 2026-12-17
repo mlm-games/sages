@@ -1733,6 +1733,7 @@ pub struct Store {
     images: std::cell::RefCell<std::collections::HashMap<String, ImageHandle>>,
     images_order: std::cell::RefCell<std::collections::VecDeque<String>>,
     images_version: Signal<u64>,
+    animations: RefCell<HashMap<String, AnimatedImage>>,
     image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
     image_failed: std::cell::RefCell<std::collections::HashSet<String>>,
     probe_generation: Arc<AtomicU64>,
@@ -1747,6 +1748,153 @@ pub struct Store {
 
 pub fn thread_draft_key(room_id: &str, root_event_id: &str) -> String {
     format!("thread:{room_id}\u{1f}{root_event_id}")
+}
+
+struct AnimatedFrame {
+    rgba: Vec<u8>,
+    delay_ms: u32,
+}
+
+struct AnimatedImage {
+    handle: ImageHandle,
+    width: u32,
+    height: u32,
+    srgb: bool,
+    frames: Vec<AnimatedFrame>,
+    started: web_time::Instant,
+    index: usize,
+    running: bool,
+    generation: u64,
+    bytes: u64,
+}
+
+const MAX_ANIMATED_IMAGES: usize = 8;
+const MAX_ANIMATION_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ANIMATION_FRAMES: usize = 512;
+
+pub struct DecodedAnimation {
+    pub width: u32,
+    pub height: u32,
+    pub frames: Vec<(Vec<u8>, u32)>,
+}
+
+fn animation_bytes(animations: &HashMap<String, AnimatedImage>) -> u64 {
+    animations.values().map(|animation| animation.bytes).sum()
+}
+
+pub fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
+    use image::AnimationDecoder;
+    use std::io::Cursor;
+
+    let format = image::guess_format(bytes).ok()?;
+    let mut decoded: Vec<image::Frame> = Vec::new();
+    match format {
+        image::ImageFormat::Gif => {
+            let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).ok()?;
+            for frame in decoder.into_frames().take(MAX_ANIMATION_FRAMES) {
+                decoded.push(frame.ok()?);
+            }
+        }
+        image::ImageFormat::Png => {
+            let decoder = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).ok()?;
+            if !decoder.is_apng().ok()? {
+                return None;
+            }
+            let decoder = decoder.apng().ok()?;
+            for frame in decoder.into_frames().take(MAX_ANIMATION_FRAMES) {
+                decoded.push(frame.ok()?);
+            }
+        }
+        _ => return None,
+    }
+    if decoded.len() < 2 {
+        return None;
+    }
+    let first = decoded[0].buffer();
+    let (width, height) = (first.width(), first.height());
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let mut frames = Vec::with_capacity(decoded.len());
+    let mut total = 0u64;
+    for frame in decoded {
+        let (numer, denom) = frame.delay().numer_denom_ms();
+        let buffer = frame.into_buffer();
+        if buffer.width() != width || buffer.height() != height {
+            return None;
+        }
+        let delay_ms = if denom == 0 {
+            100
+        } else {
+            (numer / denom).clamp(10, 10_000)
+        };
+        let rgba = buffer.into_raw();
+        total = total.saturating_add(rgba.len() as u64);
+        if total > MAX_ANIMATION_BYTES {
+            return None;
+        }
+        frames.push((rgba, delay_ms));
+    }
+    Some(DecodedAnimation {
+        width,
+        height,
+        frames,
+    })
+}
+
+fn animate(store: Rc<Store>, key: String, generation: u64) {
+    let viewing = store
+        .avatar_viewer
+        .get()
+        .map(|(url, _)| format!("{url}@512"));
+    if viewing.as_deref() != Some(key.as_str()) {
+        return;
+    }
+    let delay_ms = {
+        let mut animations = store.animations.borrow_mut();
+        let Some(animation) = animations.get_mut(&key) else {
+            return;
+        };
+        if !animation.running || animation.generation != generation {
+            return;
+        }
+        let total: u32 = animation.frames.iter().map(|frame| frame.delay_ms).sum();
+        if total == 0 {
+            return;
+        }
+        let elapsed = animation.started.elapsed().as_millis() as u32 % total;
+        let mut accumulated = 0u32;
+        let mut index = 0usize;
+        for (candidate, frame) in animation.frames.iter().enumerate() {
+            if elapsed < accumulated + frame.delay_ms {
+                index = candidate;
+                break;
+            }
+            accumulated += frame.delay_ms;
+        }
+        if index != animation.index {
+            animation.index = index;
+            if let Some(cx) = store.render_context() {
+                let frame = &animation.frames[index];
+                cx.set_image_rgba8(
+                    animation.handle,
+                    animation.width,
+                    animation.height,
+                    frame.rgba.clone(),
+                    animation.srgb,
+                );
+            }
+        }
+        animation.frames[(index + 1) % animation.frames.len()]
+            .delay_ms
+            .max(10)
+    };
+    repose_core::timer::delay(
+        std::time::Duration::from_millis(delay_ms as u64),
+        move || {
+            animate(store, key, generation);
+        },
+    );
 }
 
 pub fn base_store_dir() -> PathBuf {
@@ -2008,6 +2156,7 @@ impl Store {
             images_order: std::cell::RefCell::new(std::collections::VecDeque::new()),
             thread_snapshot_cache: RefCell::new(None),
             images_version: signal(0),
+            animations: RefCell::new(HashMap::new()),
             image_pending: std::cell::RefCell::new(std::collections::HashSet::new()),
             image_failed: std::cell::RefCell::new(std::collections::HashSet::new()),
             probe_generation,
@@ -2376,6 +2525,84 @@ impl Store {
             }
         }
         self.images_version.set(self.images_version.get() + 1);
+    }
+
+    pub fn install_animation(
+        self: &Rc<Self>,
+        key: &str,
+        handle: ImageHandle,
+        srgb: bool,
+        decoded: DecodedAnimation,
+    ) {
+        let bytes: u64 = decoded
+            .frames
+            .iter()
+            .map(|(rgba, _)| rgba.len() as u64)
+            .sum();
+        {
+            let mut animations = self.animations.borrow_mut();
+            animations.remove(key);
+            while !animations.is_empty()
+                && (animations.len() >= MAX_ANIMATED_IMAGES
+                    || animation_bytes(&animations) + bytes > MAX_ANIMATION_BYTES)
+            {
+                let Some(oldest) = animations
+                    .iter()
+                    .min_by_key(|(_, animation)| animation.started)
+                    .map(|(key, _)| key.clone())
+                else {
+                    break;
+                };
+                animations.remove(&oldest);
+            }
+        }
+        if bytes > MAX_ANIMATION_BYTES {
+            return;
+        }
+        let mut animation = AnimatedImage {
+            handle,
+            width: decoded.width,
+            height: decoded.height,
+            srgb,
+            frames: decoded
+                .frames
+                .into_iter()
+                .map(|(rgba, delay_ms)| AnimatedFrame { rgba, delay_ms })
+                .collect(),
+            started: web_time::Instant::now(),
+            index: 0,
+            running: true,
+            generation: 0,
+            bytes,
+        };
+        animation.generation = 1;
+        let generation = animation.generation;
+        self.animations
+            .borrow_mut()
+            .insert(key.to_owned(), animation);
+        animate(self.clone(), key.to_owned(), generation);
+    }
+
+    pub fn pause_animations(&self) {
+        for animation in self.animations.borrow_mut().values_mut() {
+            animation.running = false;
+            animation.generation = animation.generation.wrapping_add(1);
+        }
+    }
+
+    pub fn resume_animations(self: &Rc<Self>) {
+        let mut started = Vec::new();
+        for (key, animation) in self.animations.borrow_mut().iter_mut() {
+            if animation.running {
+                continue;
+            }
+            animation.running = true;
+            animation.generation = animation.generation.wrapping_add(1);
+            started.push((key.clone(), animation.generation));
+        }
+        for (key, generation) in started {
+            animate(self.clone(), key, generation);
+        }
     }
 
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
