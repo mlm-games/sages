@@ -81,22 +81,35 @@ fn language_tag(language: crate::settings::AppLanguage) -> Option<&'static str> 
     }
 }
 
+fn system_locale_tags() -> Vec<String> {
+    let prefs = std::env::var("LANGUAGE")
+        .ok()
+        .or_else(|| std::env::var("LC_ALL").ok())
+        .or_else(|| std::env::var("LANG").ok())
+        .unwrap_or_else(|| "en".to_string());
+    prefs
+        .split(':')
+        .map(|tag| {
+            tag.split(['.', '@'])
+                .next()
+                .unwrap_or("en")
+                .replace('_', "-")
+        })
+        .filter(|tag| !tag.is_empty())
+        .collect()
+}
+
 pub fn set_locale_tag(language: crate::settings::AppLanguage) {
-    let mut guard = translator().write().unwrap();
+    let mut guard = match translator().write() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    };
     match language_tag(language) {
         Some(tag) => guard.set_locale(tag),
         None => {
-            let prefs = std::env::var("LANGUAGE")
-                .ok()
-                .or_else(|| std::env::var("LC_ALL").ok())
-                .or_else(|| std::env::var("LANG").ok())
-                .unwrap_or_else(|| "en".to_string());
-            let tags: Vec<&str> = prefs
-                .split(':')
-                .map(|t| t.split(['.', '@']).next().unwrap_or("en"))
-                .filter(|t| !t.is_empty())
-                .collect();
-            let _ = guard.set_locale_from(if tags.is_empty() { &["en"] } else { &tags });
+            let tags = system_locale_tags();
+            let refs: Vec<&str> = tags.iter().map(String::as_str).collect();
+            let _ = guard.set_locale_from(if refs.is_empty() { &["en"] } else { &refs });
         }
     }
     let resolved = guard.locale().to_string();
@@ -108,31 +121,28 @@ pub fn tag_for(language: crate::settings::AppLanguage) -> String {
     if let Some(tag) = language_tag(language) {
         return tag.to_string();
     }
-    std::env::var("LANG")
-        .ok()
-        .and_then(|value| {
-            value
-                .split(['.', '@'])
-                .next()
-                .map(str::to_string)
-                .filter(|tag| !tag.is_empty())
-        })
+    system_locale_tags()
+        .into_iter()
+        .next()
         .unwrap_or_else(|| "en".to_string())
 }
 
+fn read_translator() -> std::sync::RwLockReadGuard<'static, Translator> {
+    match translator().read() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 pub fn text(key: &str) -> String {
-    translator()
-        .read()
-        .unwrap()
+    read_translator()
         .tr(key, &Args::new())
         .map(|c| c.into_owned())
         .unwrap_or_else(|_| key.to_string())
 }
 
 pub fn text_with(key: &str, args: &[&str]) -> String {
-    translator()
-        .read()
-        .unwrap()
+    read_translator()
         .tr(key, &Args::positional(args))
         .map(|c| c.into_owned())
         .unwrap_or_else(|_| key.to_string())
@@ -140,9 +150,7 @@ pub fn text_with(key: &str, args: &[&str]) -> String {
 
 pub fn text_count(key: &str, count: u64) -> String {
     let formatted = count.to_string();
-    translator()
-        .read()
-        .unwrap()
+    read_translator()
         .trn(key, count, &Args::positional(&[&formatted]))
         .map(|c| c.into_owned())
         .unwrap_or_else(|_| key.to_string())

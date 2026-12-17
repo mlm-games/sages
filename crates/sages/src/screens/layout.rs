@@ -145,11 +145,13 @@ pub fn settings_section(title: String, rows: Vec<View>) -> View {
 }
 
 pub fn platform_name() -> &'static str {
+    if cfg!(target_family = "wasm") {
+        return "WEB";
+    }
     match std::env::consts::OS {
         "android" => "ANDROID",
         "ios" => "IOS",
-        "linux" | "windows" | "macos" => "JVM",
-        _ => "WEB",
+        _ => "DESKTOP",
     }
 }
 

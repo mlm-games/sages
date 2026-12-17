@@ -102,7 +102,13 @@ pub fn action_icon(action: &str) -> repose_material::Symbol {
         "Edit" => Symbols::edit,
         "Copy" => Symbols::content_copy,
         "Forward" => Symbols::forward,
-        "Share" => Symbols::share,
+        "Share" => {
+            if cfg!(target_family = "wasm") {
+                Symbols::download
+            } else {
+                Symbols::share
+            }
+        }
         "Pin" => Symbols::push_pin,
         "Bookmark" => Symbols::bookmark,
         "MarkRead" => Symbols::done,

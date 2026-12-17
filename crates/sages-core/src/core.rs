@@ -934,7 +934,11 @@ impl CoreClient {
     /// Same as [`Self::subscribe_room_full_timeline`], but waits until the
     /// sync service exists before subscribing.
     pub async fn subscribe_room_full_timeline_when_ready(&self, rid: &OwnedRoomId) {
+        if self.sdk.session_meta().is_none() {
+            return;
+        }
         self.ensure_sync_service().await;
+        let mut waited = 0u32;
         let svc = loop {
             let s = {
                 self.sync_service
@@ -946,6 +950,10 @@ impl CoreClient {
             if let Some(s) = s {
                 break s;
             }
+            if waited >= 75 {
+                return;
+            }
+            waited += 1;
             matrix_sdk::sleep::sleep(Duration::from_millis(200)).await;
         };
         let rls = svc.room_list_service();
@@ -2784,11 +2792,8 @@ impl CoreClient {
             .sdk
             .get_room(&rid)
             .ok_or_else(|| FfiError::Msg("room not found".into()))?;
-        let mode = room
-            .notification_mode()
-            .await
-            .ok_or_else(|| FfiError::Msg("notification mode unavailable".into()))?;
-        Ok(Some(ffi_notification_mode(mode)))
+        let mode = room.notification_mode().await;
+        Ok(mode.map(ffi_notification_mode))
     }
 
     pub async fn user_defined_room_notification_mode(
@@ -6667,8 +6672,9 @@ impl CoreClient {
                     }
                 }
                 VectorDiff::PopBack => {
-                    items.pop_back();
-                    changed = true;
+                    if items.pop_back().is_some() {
+                        changed = true;
+                    }
                 }
                 VectorDiff::Insert { index, value } => {
                     if index <= items.len() {
@@ -6689,8 +6695,10 @@ impl CoreClient {
                     }
                 }
                 VectorDiff::Truncate { length } => {
-                    items.truncate(length);
-                    changed = true;
+                    if length < items.len() {
+                        items.truncate(length);
+                        changed = true;
+                    }
                 }
                 VectorDiff::Append { values } => {
                     items.append(values);

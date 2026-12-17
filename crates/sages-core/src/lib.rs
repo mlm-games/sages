@@ -988,7 +988,7 @@ fn map_timeline_event(
             state_event_type = Some(state.content().event_type().to_string());
         }
         TimelineItemContent::CallInvite => {
-            body = String::new();
+            body = "Call".to_owned();
             event_type = EventType::CallInvite;
             call_is_ring = true;
         }
@@ -3389,8 +3389,15 @@ async fn paginate_backwards_visible(
 
     let mut hit_start = false;
 
+    if want_more_visible == 0 {
+        return false;
+    }
+
     for _ in 0..MAX_ROUNDS {
-        hit_start = tl.paginate_backwards(CHUNK).await.unwrap_or(false);
+        match tl.paginate_backwards(CHUNK).await {
+            Ok(start) => hit_start = start,
+            Err(_) => break,
+        }
 
         let after = count_visible_room_view(tl, rid, me).await;
         if after >= target || hit_start {
