@@ -261,6 +261,9 @@ pub enum Command {
         homeserver: String,
     },
     CancelQrLogin,
+    QrFinished {
+        discard: bool,
+    },
     SubmitQrCheckCode {
         code: u8,
     },
@@ -4945,7 +4948,11 @@ async fn background(
     let mut thread_task: Option<DetachedHandle> = None;
     let mut room_observers_task: Option<DetachedHandle> = None;
     let mut timeline_tasks: Option<(DetachedHandle, DetachedHandle)> = None;
-    let mut qr_session: Option<(String, QrLoginSession)> = None;
+    let mut qr_session: Option<(
+        String,
+        QrLoginSession,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+    )> = None;
     let mut voice_control: Option<VoiceControl> = None;
     let mut location_coordinator: Option<Arc<crate::location::LocationCoordinator>> = None;
     let mut live_min_distance_m = if cfg!(target_os = "android") {
@@ -5352,6 +5359,10 @@ async fn background(
                                 let account_id2 = account_id.clone();
                                 let session_generation_qr = session_generation.clone();
                                 let cmd_tx_qr = cmd_tx_holder.clone();
+                                let qr_done =
+                                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                #[cfg(not(target_family = "wasm"))]
+                                let qr_done_native = qr_done.clone();
                                 #[cfg(not(target_family = "wasm"))]
                                 tokio::task::spawn_blocking(move || {
                                     while let Ok(evt) = qr_rx.recv() {
@@ -5376,6 +5387,9 @@ async fn background(
                                                             "qr_login_failed_no_user_id",
                                                         ),
                                                     ));
+                                                    let _ = cmd_tx_qr.send(Command::QrFinished {
+                                                        discard: true,
+                                                    });
                                                     continue;
                                                 }
                                                 let (core, guard) = finish_login_account(
@@ -5386,18 +5400,25 @@ async fn background(
                                                     &tx2,
                                                     &session_generation_qr,
                                                 );
+                                                qr_done_native.store(true, Ordering::SeqCst);
                                                 let _ = cmd_tx_qr.send(Command::SessionReady {
                                                     id: account_id2.clone(),
                                                     core,
                                                     guard,
                                                 });
+                                                let _ = cmd_tx_qr
+                                                    .send(Command::QrFinished { discard: false });
                                             }
                                             QrLoginEvent::Error { message } => {
                                                 let _ = tx2.send(Event::QrFailed(message));
+                                                let _ = cmd_tx_qr
+                                                    .send(Command::QrFinished { discard: true });
                                             }
                                         }
                                     }
                                 });
+                                #[cfg(target_family = "wasm")]
+                                let qr_done_wasm = qr_done.clone();
                                 #[cfg(target_family = "wasm")]
                                 {
                                     let _ = spawn_detached(async move {
@@ -5426,6 +5447,11 @@ async fn background(
                                                                     "qr_login_failed_no_user_id",
                                                                 ),
                                                             ));
+                                                            let _ = cmd_tx_qr.send(
+                                                                Command::QrFinished {
+                                                                    discard: true,
+                                                                },
+                                                            );
                                                             continue;
                                                         }
                                                         let (core, guard) = finish_login_account(
@@ -5436,15 +5462,24 @@ async fn background(
                                                             &tx2,
                                                             &session_generation_qr,
                                                         );
+                                                        qr_done_wasm.store(true, Ordering::SeqCst);
                                                         let _ =
                                                             cmd_tx_qr.send(Command::SessionReady {
                                                                 id: account_id2.clone(),
                                                                 core,
                                                                 guard,
                                                             });
+                                                        let _ =
+                                                            cmd_tx_qr.send(Command::QrFinished {
+                                                                discard: false,
+                                                            });
                                                     }
                                                     QrLoginEvent::Error { message } => {
                                                         let _ = tx2.send(Event::QrFailed(message));
+                                                        let _ =
+                                                            cmd_tx_qr.send(Command::QrFinished {
+                                                                discard: true,
+                                                            });
                                                     }
                                                 },
                                                 Err(
@@ -5462,7 +5497,7 @@ async fn background(
                                         }
                                     });
                                 }
-                                qr_session = Some((account_id, qr));
+                                qr_session = Some((account_id, qr, qr_done));
                             }
                             Err(e) => {
                                 let _ = remove_account_data(&base, &account_id);
@@ -5478,14 +5513,21 @@ async fn background(
                 }
             }
             Command::CancelQrLogin => {
-                if let Some((account_id, qr)) = qr_session.take() {
-                    if qr.cancel().await {
+                if let Some((account_id, qr, done)) = qr_session.take() {
+                    if qr.cancel().await && !done.load(Ordering::SeqCst) {
+                        let _ = remove_account_data(&base, &account_id);
+                    }
+                }
+            }
+            Command::QrFinished { discard } => {
+                if let Some((account_id, _, done)) = qr_session.take() {
+                    if discard && !done.load(Ordering::SeqCst) {
                         let _ = remove_account_data(&base, &account_id);
                     }
                 }
             }
             Command::SubmitQrCheckCode { code } => {
-                if let Some((_, qr)) = &qr_session {
+                if let Some((_, qr, _)) = &qr_session {
                     if let Err(e) = qr.submit_check_code(code).await {
                         let _ = tx.send(Event::QrFailed(format!("{e}")));
                     }
