@@ -948,6 +948,7 @@ pub enum Event {
     SpacesFailed(String),
     SpaceCreated {
         room_id: String,
+        name: String,
     },
     SpaceHierarchyReady {
         space_id: String,
@@ -2336,6 +2337,7 @@ impl Store {
 
     pub fn reset_account_state(&self) {
         self.clear_images();
+        self.total_unread.set(0);
         self.bookmarks.set(Vec::new());
         self.image_packs.set(Vec::new());
         self.spaces.set(Vec::new());
@@ -7137,14 +7139,20 @@ async fn background(
                     spawn_detached(async move {
                         const MAX: u64 = 8 * 1024 * 1024;
                         let meta = match std::fs::metadata(&path) {
-                            Ok(meta) if meta.len() <= MAX => meta,
-                            _ => {
+                            Ok(meta) => meta,
+                            Err(_) => {
                                 let _ = tx2.send(Event::WallpaperFailed(
-                                    "wallpaper_image_too_large".to_string(),
+                                    "wallpaper_upload_failed".to_string(),
                                 ));
                                 return;
                             }
                         };
+                        if meta.len() > MAX {
+                            let _ = tx2.send(Event::WallpaperFailed(
+                                "wallpaper_image_too_large".to_string(),
+                            ));
+                            return;
+                        }
                         if !mime.starts_with("image/") {
                             let _ = tx2.send(Event::WallpaperFailed(
                                 "wallpaper_pick_image_only".to_string(),
@@ -7160,7 +7168,6 @@ async fn background(
                                 return;
                             }
                         };
-                        let _ = meta;
                         let mxc = match core.upload_bytes(bytes, mime).await {
                             Ok(mxc) => mxc,
                             Err(e) => {
@@ -7468,9 +7475,12 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        match core.create_space(name, topic, is_public, invitees).await {
+                        match core
+                            .create_space(name.clone(), topic, is_public, invitees)
+                            .await
+                        {
                             Ok(room_id) => {
-                                let _ = tx2.send(Event::SpaceCreated { room_id });
+                                let _ = tx2.send(Event::SpaceCreated { room_id, name });
                             }
                             Err(e) => {
                                 let _ = tx2.send(Event::SpacesFailed(format!("{e}")));

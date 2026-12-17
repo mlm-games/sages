@@ -228,7 +228,6 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.password.set(String::new());
                 store.status.set(None);
                 store.adding_account.set(false);
-                store.total_unread.set(0);
                 store.reload_accounts();
                 if let Some(endpoint) = crate::platform::unified_push_endpoint() {
                     dispatch_register_pusher(&store, &endpoint);
@@ -610,6 +609,8 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::QrReady(matrix) => {
                 store.qr_phase.set(QrPhase::Ready);
                 store.qr_matrix.set(Some(matrix));
+                store.qr_user_code.set(None);
+                store.qr_check_code.set(String::new());
             }
             Event::QrScanned => {
                 store.qr_phase.set(QrPhase::Scanned);
@@ -1257,7 +1258,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     (true, false) => 3,
                 };
                 let mut defaults = store.notification_defaults.get();
-                defaults[slot] = mode;
+                if let Some(slot_mode) = defaults.get_mut(slot) {
+                    *slot_mode = mode;
+                }
                 store.notification_defaults.set(defaults);
             }
             Event::PushRuleToggled { rule_id, enabled } => {
@@ -1434,14 +1437,14 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     Some("failed_to_create_space"),
                 ));
             }
-            Event::SpaceCreated { room_id } => {
+            Event::SpaceCreated { room_id, name } => {
                 show_snackbar(crate::l10n::text("space_created"));
                 store.create_room_open.set(false);
                 store.spaces_loading.set(true);
                 let _ = store.commands.send(Command::LoadSpaces);
                 store.push_route(Route::SpaceDetail {
-                    space_id: room_id.clone(),
-                    name: room_id,
+                    space_id: room_id,
+                    name,
                 });
             }
             Event::SpaceHierarchyReady {

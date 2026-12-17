@@ -972,6 +972,10 @@ impl CoreClient {
                 break s;
             }
             if waited >= 75 {
+                tracing::warn!(
+                    room_id = %rid,
+                    "sync service did not become ready; room subscription skipped"
+                );
                 return;
             }
             waited += 1;

@@ -137,9 +137,17 @@ impl CoreClient {
             return;
         };
         let (_guard, mut rx) = room.subscribe_to_call_decline_events(notification_event_id);
+        let mut reported: Option<String> = None;
         loop {
             match rx.recv().await {
-                Ok(decliner) => safe_call(|| obs.on_decline(decliner.to_string())),
+                Ok(decliner) => {
+                    let decliner = decliner.to_string();
+                    if reported.as_deref() == Some(decliner.as_str()) {
+                        continue;
+                    }
+                    reported = Some(decliner.clone());
+                    safe_call(|| obs.on_decline(decliner));
+                }
                 // Lagged means we may have missed a decline: keep listening
                 // (future declines still arrive). The ringing timeout and the
                 // room call-state observer remain as backstops. Only Closed

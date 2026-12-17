@@ -87,14 +87,14 @@ pub fn insert(settings: &mut WebSettings, section: &SpaceSection) -> Result<(), 
     if !is_section_tag(&section.tag) {
         return Err(format!("not a section tag: {}", section.tag));
     }
-    let data = data_mut(settings)?;
+    order_mut(settings)?;
     let mut entry = Map::new();
     entry.insert("tag".into(), json!(section.tag));
     entry.insert("name".into(), json!(section.name));
     if let Some(space_id) = &section.space_id {
         entry.insert("spaceId".into(), json!(space_id));
     }
-    data.insert(section.tag.clone(), Value::Object(entry));
+    data_mut(settings)?.insert(section.tag.clone(), Value::Object(entry));
 
     let order = order_mut(settings)?;
     order.retain(|entry| entry.as_str() != Some(section.tag.as_str()));
@@ -117,14 +117,13 @@ pub fn rename(settings: &mut WebSettings, tag: &str, name: &str) -> Result<(), S
 }
 
 pub fn remove(settings: &mut WebSettings, tag: &str) -> Result<(), String> {
+    order_mut(settings)?;
     let removed = data_mut(settings)?.remove(tag).is_some();
-    let order = order_mut(settings)?;
-    order.retain(|entry| entry.as_str() != Some(tag));
-    if removed {
-        Ok(())
-    } else {
-        Err(format!("unknown section: {tag}"))
+    if !removed {
+        return Err(format!("unknown section: {tag}"));
     }
+    order_mut(settings)?.retain(|entry| entry.as_str() != Some(tag));
+    Ok(())
 }
 
 pub fn move_section(settings: &mut WebSettings, tag: &str, index: usize) -> Result<(), String> {
@@ -142,19 +141,24 @@ pub fn move_section(settings: &mut WebSettings, tag: &str, index: usize) -> Resu
     moved.insert(index.min(moved.len()), tag.to_owned());
 
     let order = order_mut(settings)?;
-    let anchor = order
+    let positions: Vec<usize> = order
         .iter()
-        .position(|entry| entry.as_str().is_some_and(is_section_tag));
-    order.retain(|entry| !entry.as_str().is_some_and(is_section_tag));
-    let at = match anchor {
-        Some(at) => at.min(order.len()),
-        None => order
+        .enumerate()
+        .filter(|(_, entry)| entry.as_str().is_some_and(is_section_tag))
+        .map(|(position, _)| position)
+        .collect();
+    for (position, entry) in positions.iter().zip(moved.iter()) {
+        order[*position] = json!(entry);
+    }
+    let extra = moved.len().saturating_sub(positions.len());
+    if extra > 0 {
+        let at = order
             .iter()
             .position(|entry| entry.as_str() == Some(CHATS_TAG))
-            .unwrap_or(order.len()),
-    };
-    for (offset, entry) in moved.iter().enumerate() {
-        order.insert(at + offset, json!(entry));
+            .unwrap_or(order.len());
+        for (offset, entry) in moved[positions.len()..].iter().enumerate() {
+            order.insert(at + offset, json!(entry));
+        }
     }
     Ok(())
 }
