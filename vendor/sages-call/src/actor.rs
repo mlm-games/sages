@@ -420,6 +420,7 @@ pub fn spawn(rt: tokio::runtime::Handle, sink: Arc<dyn AudioSink>) -> CallHandle
                 redraw: Default::default(),
                 capture_seen: Default::default(),
                 last_stale_check: Instant::now(),
+                dirty: false,
             };
             let local = tokio::task::LocalSet::new();
             rt.block_on(local.run_until(actor.run(rx)));
@@ -520,19 +521,10 @@ impl Publications {
         }
     }
 
-    fn set(
-        &mut self,
-        source: CaptureSource,
-        handle: Arc<dyn matrix_rtc_media::LocalTrackHandle>,
-        on: bool,
-    ) {
+    fn set(&mut self, source: CaptureSource, handle: Arc<dyn matrix_rtc_media::LocalTrackHandle>) {
         let slot = Publication {
             handle,
-            state: if on {
-                PubState::Live
-            } else {
-                PubState::Pending
-            },
+            state: PubState::Pending,
         };
         match source {
             CaptureSource::Camera => self.camera = Some(slot),
@@ -601,6 +593,7 @@ struct Actor {
     /// own thread and never held across an await.
     capture_seen: std::sync::Mutex<std::collections::HashSet<CaptureSource>>,
     last_stale_check: Instant,
+    dirty: bool,
 }
 
 impl Actor {
@@ -643,7 +636,12 @@ impl Actor {
             // frame would write each member separately and lose the sum.
             let _ = self.mixer.lock().await.flush();
             ticker.tick().await;
+            let stale_due =
+                Instant::now().duration_since(self.last_stale_check) >= NO_MEDIA_THRESHOLD;
             if self.state_dirty() {
+                if stale_due {
+                    self.last_stale_check = Instant::now();
+                }
                 self.refresh();
             }
         }
@@ -671,12 +669,16 @@ impl Actor {
                 None => return,
             };
             match outcome {
-                Ok(event) => self.apply_event(event),
+                Ok(event) => {
+                    self.apply_event(event);
+                    self.dirty = true;
+                }
                 Err(broadcast::error::TryRecvError::Empty) => break,
                 Err(broadcast::error::TryRecvError::Lagged(missed)) => {
                     // Keep draining: `Lagged` means the events are gone, not that
                     // the channel is finished.
                     lagged = Some(missed);
+                    self.dirty = true;
                 }
                 Err(broadcast::error::TryRecvError::Closed) => {
                     self.events = None;
@@ -741,13 +743,21 @@ impl Actor {
 
     /// Whether the engine's roster has moved since the last snapshot.
     fn check_tiles_changed(&mut self) {
-        let Some(tiles) = self.tiles.as_ref() else {
+        let Some(tiles) = self.tiles.as_mut() else {
             return;
         };
-        if tiles.has_changed().is_err() {
-            // The engine is gone. Commands keep working, so a redial can start a
-            // fresh subscription.
-            self.tiles = None;
+        match tiles.has_changed() {
+            Ok(true) => {
+                let _ = tiles.borrow_and_update();
+                self.dirty = true;
+            }
+            Ok(false) => {}
+            Err(_) => {
+                // The engine is gone. Commands keep working, so a redial can
+                // start a fresh subscription.
+                self.tiles = None;
+                self.dirty = true;
+            }
         }
     }
 
@@ -755,12 +765,7 @@ impl Actor {
     ///
     /// Cheap on purpose: called every tick, so it must not clone a roster.
     fn state_dirty(&self) -> bool {
-        self.events.is_some()
-            || self
-                .tiles
-                .as_ref()
-                .is_some_and(|tiles| tiles.has_changed().is_ok_and(|changed| changed))
-            || Instant::now().duration_since(self.last_stale_check) >= NO_MEDIA_THRESHOLD
+        self.dirty || Instant::now().duration_since(self.last_stale_check) >= NO_MEDIA_THRESHOLD
     }
 
     /// `false` when the actor should stop.
@@ -1029,6 +1034,10 @@ impl Actor {
             // call rather than a finished share.
             (Some(handle), false) if source == CaptureSource::ScreenShare => {
                 self.publications.clear(source);
+                self.capture_seen
+                    .lock()
+                    .expect("capture seen")
+                    .remove(&source);
                 backend.unpublish(handle).await
             }
             // Camera and microphone stay published, muted. The handle is kept so
@@ -1057,7 +1066,11 @@ impl Actor {
                 // Still off: the actor unmutes on the tick after the host's first
                 // captured frame, not here. Waiting here would block the command
                 // loop on the very frames that would unblock it.
-                self.publications.set(source, handle, false);
+                self.publications.set(source, handle);
+                self.capture_seen
+                    .lock()
+                    .expect("capture seen")
+                    .remove(&source);
                 Ok(())
             }
             (None, false) => Ok(()),
@@ -1096,16 +1109,16 @@ impl Actor {
     }
 
     fn push_capture(&mut self, source: CaptureSource, payload: CapturePayload) {
-        self.capture_seen
-            .lock()
-            .expect("capture seen")
-            .insert(source);
         let Some(handle) = self.publications.for_source(source) else {
             // Nothing published for this source: the host is pushing frames for a
             // stream that is off. Dropping is correct — the state the UI shows is
             // already "off" — and beats queueing frames nobody consumes.
             return;
         };
+        self.capture_seen
+            .lock()
+            .expect("capture seen")
+            .insert(source);
         match payload {
             CapturePayload::Video(frame) => {
                 // `capture_video` is synchronous and latest-frame-wins, so this is
@@ -1214,6 +1227,7 @@ impl Actor {
     /// released: `reconcile_pumps` mutates the actor, and holding a borrow of
     /// `self.backend` across it is not possible.
     fn refresh(&mut self) {
+        self.dirty = false;
         if self.backend.is_none() {
             let mut state = self.state.borrow().clone();
             state.tiles.clear();
@@ -1303,7 +1317,8 @@ impl Actor {
     /// skip exactly the audio-only participants.
     fn reconcile_pumps(&mut self, state: &CallState) {
         let wanted = crate::backend::wanted_streams(state);
-        self.pumps.retain(|key, _| wanted.contains(key));
+        self.pumps
+            .retain(|key, task| wanted.contains(key) && !task.0.is_finished());
 
         for key in wanted {
             if self.pumps.contains_key(&key) {
