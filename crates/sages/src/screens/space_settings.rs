@@ -45,7 +45,19 @@ struct NotificationScope {
 }
 
 fn notification_scopes(json: &str) -> std::collections::HashMap<String, NotificationScope> {
-    serde_json::from_str(json).unwrap_or_default()
+    let Ok(values) =
+        serde_json::from_str::<std::collections::HashMap<String, serde_json::Value>>(json)
+    else {
+        return std::collections::HashMap::new();
+    };
+    values
+        .into_iter()
+        .filter_map(|(key, value)| {
+            serde_json::from_value::<NotificationScope>(value)
+                .ok()
+                .map(|scope| (key, scope))
+        })
+        .collect()
 }
 
 struct NotificationCascade {
@@ -59,11 +71,8 @@ async fn cascade_notification_mode(
     space_id: &str,
     mode: FfiRoomNotificationMode,
     previous: Option<NotificationScope>,
-) -> NotificationCascade {
-    let space_updated = core
-        .set_room_notification_mode(space_id.to_owned(), mode.clone())
-        .await
-        .is_ok();
+    current_space_mode: Option<FfiRoomNotificationMode>,
+) -> Result<NotificationCascade, FfiError> {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut pending = std::collections::VecDeque::new();
     pending.push_back(space_id.to_owned());
@@ -71,12 +80,9 @@ async fn cascade_notification_mode(
     while let Some(id) = pending.pop_front() {
         let mut from: Option<String> = None;
         loop {
-            let Ok(page) = core
+            let page = core
                 .space_hierarchy(id.clone(), from.clone(), 100, Some(1), false)
-                .await
-            else {
-                break;
-            };
+                .await?;
             for child in &page.children {
                 if child.room_id == id || !seen.insert(child.room_id.clone()) {
                     continue;
@@ -92,15 +98,27 @@ async fn cascade_notification_mode(
             }
         }
     }
-    let previous_mode = previous.as_ref().map(|scope| scope.mode.clone());
+    let space_updated = core
+        .set_room_notification_mode(space_id.to_owned(), mode.clone())
+        .await
+        .is_ok();
+    let previous_mode = previous
+        .as_ref()
+        .map(|scope| scope.mode.clone())
+        .or(current_space_mode);
     let mut failed = 0usize;
     let mut applied: Vec<String> = Vec::new();
     for room_id in descendants {
-        let current = core
+        let current = match core
             .user_defined_room_notification_mode(room_id.clone())
             .await
-            .ok()
-            .flatten();
+        {
+            Ok(mode) => mode,
+            Err(_) => {
+                failed += 1;
+                continue;
+            }
+        };
         let owned_before = match (previous_mode.as_ref(), current.as_ref()) {
             (Some(a), Some(b)) => mode_key(a) == mode_key(b),
             (None, None) => true,
@@ -117,11 +135,11 @@ async fn cascade_notification_mode(
             Err(_) => failed += 1,
         }
     }
-    NotificationCascade {
+    Ok(NotificationCascade {
         space_updated,
         failed,
         applied,
-    }
+    })
 }
 
 pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: String) -> View {
@@ -281,6 +299,10 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         .map(|data| data.0.as_slice())
         .unwrap_or_default();
     let mode = members_and_mode.as_ref().and_then(|data| data.1.as_ref());
+    let scope_key = format!(
+        "{}:{space_id}",
+        store.active_account.get().unwrap_or_default()
+    );
     let cascade_request = remember_with_key(
         format!("space-settings:notify-cascade:{space_id}"),
         Request::<NotificationCascade>::new,
@@ -293,34 +315,43 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         remember_with_key(format!("space-settings:notify-shown:{space_id}"), || {
             signal(None::<FfiRoomNotificationMode>)
         });
+    let shown_data = remember_with_key("space-settings:notify-data", || {
+        std::cell::Cell::new(None::<usize>)
+    });
+    if let Some(loaded) = members_and_mode.as_ref() {
+        let ptr = Rc::as_ptr(loaded) as *const () as usize;
+        if shown_data.get() != Some(ptr) {
+            shown_data.set(Some(ptr));
+            notification_mode_override.set(None);
+        }
+    }
     match cascade_request.take() {
         Some(Ok(result)) => {
-            if result.space_updated {
-                if let Some(chosen) = pending_notification_mode.get() {
-                    notification_mode_override.set(Some(chosen.clone()));
-                    let mut scopes =
-                        notification_scopes(&store.settings.get().space_notification_scopes_json);
-                    scopes.insert(
-                        space_id.clone(),
-                        NotificationScope {
-                            mode: chosen,
-                            rooms: result.applied.clone(),
-                        },
-                    );
-                    let json = serde_json::to_string(&scopes).unwrap_or_default();
-                    store
-                        .update_settings(|settings| settings.space_notification_scopes_json = json);
+            if let Some(chosen) = pending_notification_mode.get() {
+                let mut scopes =
+                    notification_scopes(&store.settings.get().space_notification_scopes_json);
+                scopes.insert(
+                    scope_key.clone(),
+                    NotificationScope {
+                        mode: chosen.clone(),
+                        rooms: result.applied.clone(),
+                    },
+                );
+                let json = serde_json::to_string(&scopes).unwrap_or_default();
+                store.update_settings(|settings| settings.space_notification_scopes_json = json);
+                if result.space_updated {
+                    notification_mode_override.set(Some(chosen));
                 }
-                if result.failed == 0 {
-                    show_snackbar(l10n::text("notification_updated"));
-                } else {
-                    show_snackbar(l10n::text_with(
-                        "notifications_partially_updated",
-                        &[&result.failed.to_string()],
-                    ));
-                }
-            } else {
+            }
+            if !result.space_updated {
                 show_snackbar(l10n::text("failed_to_update_notifications"));
+            } else if result.failed == 0 {
+                show_snackbar(l10n::text("notification_updated"));
+            } else {
+                show_snackbar(l10n::text_with(
+                    "notifications_partially_updated",
+                    &[&result.failed.to_string()],
+                ));
             }
             pending_notification_mode.set(None);
         }
@@ -987,8 +1018,9 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 let pending_mode = pending_notification_mode.clone();
                 let scope =
                     notification_scopes(&store.settings.get().space_notification_scopes_json)
-                        .get(&room)
+                        .get(&scope_key)
                         .cloned();
+                let current_mode = mode.cloned();
                 let click_store = store.clone();
                 options.push(action_row(
                     l10n::text(mode_key(&option)),
@@ -1004,9 +1036,10 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                         }
                         let (room, option) = (room.clone(), option.clone());
                         pending_mode.set(Some(option.clone()));
-                        let scope = scope.clone();
+                        let (scope, current_mode) = (scope.clone(), current_mode.clone());
                         cascade.start(&click_store, move |core| async move {
-                            Ok(cascade_notification_mode(&core, &room, option, scope).await)
+                            cascade_notification_mode(&core, &room, option, scope, current_mode)
+                                .await
                         });
                     },
                 ));

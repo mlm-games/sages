@@ -8079,7 +8079,7 @@ fn attachment_extension(attachment: &AttachmentInfo) -> String {
     }
 }
 
-fn mime_from_extension(path: &Path) -> String {
+pub(crate) fn mime_from_extension(path: &Path) -> String {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())

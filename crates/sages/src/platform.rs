@@ -35,11 +35,12 @@ pub fn open_file(path: &std::path::Path, mime: &str) {
         let parts = js_sys::Array::new();
         parts.push(&bytes);
         let options = web_sys::BlobPropertyBag::new();
-        options.set_type(if mime.is_empty() {
-            "application/octet-stream"
+        let mime = if mime.is_empty() {
+            crate::store::mime_from_extension(path)
         } else {
-            mime
-        });
+            mime.to_owned()
+        };
+        options.set_type(&mime);
         let Ok(blob) = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options)
         else {
             return;
@@ -48,9 +49,27 @@ pub fn open_file(path: &std::path::Path, mime: &str) {
             return;
         };
         if let Some(window) = web_sys::window() {
-            let _ = window.open_with_url_and_target(&url, "_blank");
+            match window.open_with_url_and_target(&url, "_blank") {
+                Ok(Some(_)) => {
+                    OPEN_URLS.with(|urls| {
+                        let mut urls = urls.borrow_mut();
+                        for old in urls.drain(..) {
+                            let _ = web_sys::Url::revoke_object_url(&old);
+                        }
+                        urls.push(url);
+                    });
+                }
+                _ => {
+                    let _ = web_sys::Url::revoke_object_url(&url);
+                }
+            }
         }
     }
+}
+
+#[cfg(target_family = "wasm")]
+thread_local! {
+    static OPEN_URLS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 #[cfg(not(target_os = "android"))]

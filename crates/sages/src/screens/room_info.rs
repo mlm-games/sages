@@ -580,7 +580,18 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             .display_name
             .clone()
             .unwrap_or_else(|| profile.name.clone());
-        if !dm_verified_started.replace(true) {
+        let verifying_now = store.verification.get().is_some();
+        let seen_verifying = remember_with_key(format!("room-info:verifying:{room_id}"), || {
+            std::cell::Cell::new(verifying_now)
+        });
+        if seen_verifying.get() != verifying_now {
+            seen_verifying.set(verifying_now);
+            if !verifying_now && !dm_verified.pending() {
+                dm_verified_started.set(false);
+                dm_verified.clear();
+            }
+        }
+        if !dm_verified_started.replace(true) && !dm_verified.pending() {
             let verify_user = user.clone();
             dm_verified.start(&store, move |client| async move {
                 Ok(client.is_user_verified(verify_user).await)
