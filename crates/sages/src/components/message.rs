@@ -57,8 +57,10 @@ pub fn message_annotated(
     content: Color,
 ) -> AnnotatedString {
     match &event.formatted_body {
-        Some(html) => parse_formatted_body(&body_request(html, container, content)),
-        None => {
+        Some(html) if !html.trim().is_empty() => {
+            parse_formatted_body(&body_request(html, container, content))
+        }
+        _ => {
             let html = plain_body_to_html(event.body.trim_end());
             parse_formatted_body(&body_request(&html, container, content))
         }

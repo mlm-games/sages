@@ -49,7 +49,7 @@ fn blocked_scheme(url: &str) -> bool {
 }
 
 fn absolute_url(url: &str) -> String {
-    if url.len() >= 4 && url[..4].eq_ignore_ascii_case("www.") {
+    if url.len() >= 4 && url.as_bytes()[..4].eq_ignore_ascii_case(b"www.") {
         format!("http://{url}")
     } else {
         url.to_string()

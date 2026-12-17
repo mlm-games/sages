@@ -87,7 +87,10 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
                 && r.is_space
                 && (filter.is_empty()
                     || r.name.to_lowercase().contains(&filter)
-                    || r.room_id.to_lowercase().contains(&filter))
+                    || r.room_id.to_lowercase().contains(&filter)
+                    || r.topic
+                        .as_deref()
+                        .is_some_and(|topic| topic.to_lowercase().contains(&filter)))
         })
         .cloned()
         .collect();
@@ -126,6 +129,9 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
             filter.is_empty()
                 || s.name.to_lowercase().contains(&filter)
                 || s.room_id.to_lowercase().contains(&filter)
+                || s.topic
+                    .as_deref()
+                    .is_some_and(|topic| topic.to_lowercase().contains(&filter))
         })
         .collect();
     if store.spaces_loading.get() && spaces_empty && invited_count == 0 {

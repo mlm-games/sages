@@ -320,7 +320,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                     let (s, invite_id, invite_name) = (store.clone(), id.clone(), name.clone());
                     let accept = {
                         let s = store.clone();
-                        let target = target.clone();
+                        let target = invite_id.clone();
                         let action = action.clone();
                         let pending_kind = pending_kind.clone();
                         let action_error = action_error.clone();

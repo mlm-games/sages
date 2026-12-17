@@ -1409,14 +1409,17 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         store.space_children.update(|children| {
                             let mut seen: std::collections::HashSet<_> =
                                 children.iter().map(|child| child.room_id.clone()).collect();
-                            children.extend(
-                                page.children
-                                    .into_iter()
-                                    .filter(|child| seen.insert(child.room_id.clone())),
-                            );
+                            children.extend(page.children.into_iter().filter(|child| {
+                                child.room_id != space_id && seen.insert(child.room_id.clone())
+                            }));
                         });
                     } else {
-                        store.space_children.set(page.children);
+                        store.space_children.set(
+                            page.children
+                                .into_iter()
+                                .filter(|child| child.room_id != space_id)
+                                .collect(),
+                        );
                     }
                 }
             }

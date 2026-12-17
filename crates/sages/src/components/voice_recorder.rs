@@ -118,6 +118,9 @@ impl Recorder {
     }
 
     fn start(&self) {
+        if self.capture.borrow().is_some() {
+            return;
+        }
         #[cfg(target_os = "android")]
         if !crate::platform::record_audio_granted() {
             self.pending_start.set(true);

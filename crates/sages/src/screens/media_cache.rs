@@ -625,8 +625,14 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
     let older_days = remember_with_key("media:clear-older-days", || signal(30u64));
     let above_mb = remember_with_key("media:clear-above-mb", || signal(25u64));
     let media_list_state = remember_with_key("media:list-dialog", DialogState::new);
+    let media_list_was_visible =
+        remember_with_key("media:list-was-visible", || std::cell::Cell::new(false));
     let media_filter = remember_with_key("media:list-filter", || signal(None::<MediaFilter>));
     let selected_uris = remember_with_key("media:list-selected", || signal(Vec::<String>::new()));
+    let media_list_visible = media_list_state.is_visible();
+    if media_list_was_visible.replace(media_list_visible) && !media_list_visible {
+        selected_uris.set(Vec::new());
+    }
     let delete_confirm = remember_with_key("media:list-delete-confirm", DialogState::new);
     let clear_type_state = remember_with_key("media:clear-type-dialog", DialogState::new);
     let pending_type = remember_with_key("media:pending-type", || signal(None::<String>));
@@ -718,6 +724,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
             }
             let open_filter = media_filter.clone();
             let open_list = media_list_state.clone();
+            let open_selected = selected_uris.clone();
             let open_kind = kind.clone();
             let pending = pending_type.clone();
             let dialog = clear_type_state.clone();
@@ -732,6 +739,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                 *bytes,
                 total,
                 Rc::new(move || {
+                    open_selected.set(Vec::new());
                     open_filter.set(Some(MediaFilter::Kind(open_kind.clone())));
                     open_list.show();
                 }),
@@ -769,6 +777,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
             }
             let open_filter = media_filter.clone();
             let open_list = media_list_state.clone();
+            let open_selected = selected_uris.clone();
             let open_room = id.clone();
             let pending = pending_chat.clone();
             let dialog = clear_chat_state.clone();
@@ -781,6 +790,7 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
                 *bytes,
                 total,
                 Rc::new(move || {
+                    open_selected.set(Vec::new());
                     open_filter.set(Some(MediaFilter::Room(open_room.clone())));
                     open_list.show();
                 }),

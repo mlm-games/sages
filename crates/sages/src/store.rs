@@ -7473,9 +7473,10 @@ async fn background(
                 }
             }
             Command::ClearMediaCache { room_id } => {
-                if let Some((_, core)) = &session {
+                if let Some((account_id, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
+                    let store_dir = base_store_dir().join("accounts").join(account_id);
                     spawn_detached(async move {
                         let items = core.collect_media_items_public(room_id.clone()).await;
                         let uris: Vec<String> = items
@@ -7494,13 +7495,16 @@ async fn background(
                         }
                         let items = core.collect_media_items_public(room_id).await;
                         let _ = tx2.send(Event::MediaCacheReady(items));
+                        let overview = core.media_cache_overview_public(&store_dir).await;
+                        let _ = tx2.send(Event::MediaCacheOverviewReady(overview));
                     });
                 }
             }
             Command::ClearMediaType { kind } => {
-                if let Some((_, core)) = &session {
+                if let Some((account_id, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
+                    let store_dir = base_store_dir().join("accounts").join(account_id);
                     spawn_detached(async move {
                         if let Err(e) = core.clear_media_type_public(&kind).await {
                             let _ = tx2.send(Event::MediaCacheFailed(format!("{e}")));
@@ -7508,13 +7512,16 @@ async fn background(
                         }
                         let items = core.collect_media_items_public(None).await;
                         let _ = tx2.send(Event::MediaCacheReady(items));
+                        let overview = core.media_cache_overview_public(&store_dir).await;
+                        let _ = tx2.send(Event::MediaCacheOverviewReady(overview));
                     });
                 }
             }
             Command::ClearMediaUris { uris } => {
-                if let Some((_, core)) = &session {
+                if let Some((account_id, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
+                    let store_dir = base_store_dir().join("accounts").join(account_id);
                     spawn_detached(async move {
                         if let Err(e) = core.clear_media_uris_public(uris).await {
                             let _ = tx2.send(Event::MediaCacheFailed(format!("{e}")));
@@ -7522,6 +7529,8 @@ async fn background(
                         }
                         let items = core.collect_media_items_public(None).await;
                         let _ = tx2.send(Event::MediaCacheReady(items));
+                        let overview = core.media_cache_overview_public(&store_dir).await;
+                        let _ = tx2.send(Event::MediaCacheOverviewReady(overview));
                     });
                 }
             }

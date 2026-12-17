@@ -674,8 +674,7 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
 
     let enabled = !is_submitting && !rooms_loading && !selected.is_empty();
     let comment_text = comment.get();
-    let current_attachments = attachments.get();
-    let can_send = enabled && (!comment_text.trim().is_empty() || !current_attachments.is_empty());
+    let can_send = enabled && !event_ids.is_empty();
     let submit_store = store.clone();
     let submit_room = room_id.clone();
     let submit_events = event_ids.clone();
@@ -776,7 +775,7 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
                 center_content_vertically: true,
                 shape_radius: Some(Dp(24.0)),
                 colors: Some(field_colors),
-                enabled,
+                enabled: !is_submitting,
                 ..Default::default()
             },
         ),

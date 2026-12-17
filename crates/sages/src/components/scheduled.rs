@@ -867,7 +867,8 @@ pub fn composer_controls(
     };
     let overlay = if available {
         let (store, room) = (store.clone(), room.to_owned());
-        schedule_sheet(sheet, move |schedule| {
+        let use_24_hour = store.settings.get().use_24_hour_time;
+        schedule_sheet(sheet, use_24_hour, move |schedule| {
             let attachments = store.attachments.get();
             if attachments.len() > 1 {
                 crate::app::show_snackbar(l10n::text("schedule_one_attachment"));
@@ -910,12 +911,13 @@ pub fn poll_schedule_overlay(
     definition: &sages_core::PollDefinition,
 ) -> View {
     let (store, room) = (store.clone(), room.to_owned());
+    let use_24_hour = store.settings.get().use_24_hour_time;
     let (question, answers, max_selections) = (
         definition.question.clone(),
         definition.answers.clone(),
         definition.max_selections,
     );
-    schedule_sheet(state, move |schedule| {
+    schedule_sheet(state, use_24_hour, move |schedule| {
         start(
             &store,
             &room,
@@ -931,6 +933,7 @@ pub fn poll_schedule_overlay(
                 schedule,
             },
         );
+        store.poll_editor.set(None);
     })
 }
 
@@ -942,7 +945,8 @@ pub fn location_schedule_overlay(
     on_chosen: Rc<dyn Fn()>,
 ) -> View {
     let (store, room) = (store.clone(), room.to_owned());
-    schedule_sheet(state, move |schedule| {
+    let use_24_hour = store.settings.get().use_24_hour_time;
+    schedule_sheet(state, use_24_hour, move |schedule| {
         let content = serde_json::json!({
             "msgtype": "m.location",
             "body": "Location",
@@ -977,7 +981,8 @@ pub fn timeline_section(store: &Rc<Store>, room: &str) -> (Option<View>, View) {
     });
     let overlay = if let Some(entry) = selected.get() {
         let (store, room) = (store.clone(), room.to_owned());
-        schedule_sheet(reschedule.clone(), move |schedule| {
+        let use_24_hour = store.settings.get().use_24_hour_time;
+        schedule_sheet(reschedule.clone(), use_24_hour, move |schedule| {
             start(
                 &store,
                 &room,
@@ -1202,7 +1207,11 @@ fn scheduled_card(
     ZStack(Modifier::new().fill_max_width()).child((card_row, action_sheet))
 }
 
-fn schedule_sheet(state: Rc<SheetState>, choose: impl Fn(Schedule) + 'static) -> View {
+fn schedule_sheet(
+    state: Rc<SheetState>,
+    use_24_hour: bool,
+    choose: impl Fn(Schedule) + 'static,
+) -> View {
     let cancel_on_reply = remember_with_key(state.key("cancel-on-reply"), || signal(true));
     let now = crate::components::format::local_now();
     let today = now.date_naive();
@@ -1261,7 +1270,7 @@ fn schedule_sheet(state: Rc<SheetState>, choose: impl Fn(Schedule) + 'static) ->
                 l10n::text(label),
                 Some(format::format_time(
                     (now.timestamp_millis() + delay as i64) as u64,
-                    true,
+                    use_24_hour,
                 )),
                 None,
                 Some(Icon(icon)),

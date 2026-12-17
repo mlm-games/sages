@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::rc::Rc;
 
 use repose_core::prelude::*;
@@ -28,21 +29,30 @@ pub fn poll_editor_sheet(store: Rc<Store>, room_id: &str) -> View {
     let state = remember_with_key("room:poll-editor", || SheetState::new(Dp(360.0)));
     let schedule_open = remember_with_key("poll:editor:schedule-open", || signal(false));
     let editor = store.poll_editor.get();
+    let was_open = remember_with_key("poll:editor:was-open", || Cell::new(false));
+    let session = remember_with_key("poll:editor:session", || Cell::new(0u64));
+    let editor_open = editor.is_some();
+    if editor_open && !was_open.replace(true) {
+        session.set(session.get() + 1);
+    } else if !editor_open {
+        was_open.set(false);
+    }
+    let session = session.get();
     if schedule_open.get() {
         return editor.map_or_else(
             || Box(Modifier::new()),
-            |editor| poll_editor_body(store, room_id, editor),
+            |editor| poll_editor_body(store, room_id, editor, session),
         );
     }
     super::sheets::sync_sheet_request(&state, editor.is_some(), || store.poll_editor.set(None));
     let content = editor.map_or_else(
         || Box(Modifier::new()),
-        |editor| poll_editor_body(store, room_id, editor),
+        |editor| poll_editor_body(store, room_id, editor, session),
     );
     ModalBottomSheet(state, Modifier::new(), content, Default::default())
 }
 
-fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View {
+fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor, session: u64) -> View {
     let schedule_store = store.clone();
     let event = match &editor {
         PollEditor::Edit(event) => Some(event),
@@ -50,14 +60,14 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
     };
     let initial = event.and_then(|event| event.poll_data.as_ref());
     let draft_id = event.map(|event| event.item_id.as_str()).unwrap_or("new");
-    let question = remember_with_key(format!("poll:{draft_id}:question"), || {
+    let question = remember_with_key(format!("poll:{draft_id}:{session}:question"), || {
         signal(
             initial
                 .map(|poll| poll.question.clone())
                 .unwrap_or_default(),
         )
     });
-    let answers = remember_with_key(format!("poll:{draft_id}:answers"), || {
+    let answers = remember_with_key(format!("poll:{draft_id}:{session}:answers"), || {
         signal(
             initial
                 .map(|poll| {
@@ -69,11 +79,11 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor) -> View
                 .unwrap_or_else(|| vec![String::new(), String::new()]),
         )
     });
-    let multiple = remember_with_key(format!("poll:{draft_id}:multiple"), || {
+    let multiple = remember_with_key(format!("poll:{draft_id}:{session}:multiple"), || {
         signal(initial.is_some_and(|poll| poll.max_selections > 1))
     });
     let request = remember_with_key(
-        format!("poll:{draft_id}:submit"),
+        format!("poll:{draft_id}:{session}:submit"),
         crate::request::Request::<()>::new,
     );
     if let Some(result) = request.take() {

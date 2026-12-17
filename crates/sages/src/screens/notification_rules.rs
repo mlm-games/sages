@@ -218,8 +218,8 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
     let dm_labels = [
         ("default_for_dms_unencrypted", 0usize),
         ("default_for_dms_encrypted", 1usize),
-        ("default_for_group_rooms_unencrypted", 2usize),
-        ("default_for_group_rooms_encrypted", 3usize),
+        ("default_for_groups_unencrypted", 2usize),
+        ("default_for_groups_encrypted", 3usize),
     ];
     for (index, (key, slot)) in dm_labels.iter().enumerate() {
         let is_dm = index < 2;

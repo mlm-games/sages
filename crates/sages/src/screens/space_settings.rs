@@ -90,14 +90,11 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     let allowed_spaces = remember_with_key(format!("space-settings:allowed:{space_id}"), || {
         signal(Vec::<String>::new())
     });
-    let allowed_done = remember_with_key(format!("space-settings:allowed-done:{space_id}"), || {
-        std::cell::Cell::new(false)
-    });
     let allowed_request = remember_with_key(
         format!("space-settings:allowed-request:{space_id}"),
         Request::<Vec<String>>::new,
     );
-    if !allowed_done.get() && !allowed_request.pending() {
+    if allowed_request.value().is_none() && !allowed_request.pending() {
         let room = space_id.clone();
         allowed_request.start(&store, move |client| async move {
             client.room_join_rule_allow_list(room).await
@@ -105,7 +102,6 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     }
     if let Some(result) = allowed_request.take() {
         allowed_spaces.set(result.map(|value| (*value).clone()).unwrap_or_default());
-        allowed_done.set(true);
     }
     let join_rule_picker_state = remember_with_key(
         format!("space-settings:join-rule-picker:{space_id}"),
@@ -140,6 +136,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                     action_success.set(None);
                     show_snackbar(l10n::text(key));
                 }
+                allowed_request.clear();
                 reload(&store, &data, &children_request, &space_id);
             }
             Err(message) => {
@@ -147,6 +144,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 action_success.set(None);
                 action_error.set(None);
                 show_snackbar(shown);
+                allowed_request.clear();
                 reload(&store, &data, &children_request, &space_id);
             }
         }
@@ -168,7 +166,11 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                 {
                     let (store, data, room) = (store.clone(), data.clone(), space_id.clone());
                     let children = children_request.clone();
-                    move || reload(&store, &data, &children, &room)
+                    let allowed = allowed_request.clone();
+                    move || {
+                        allowed.clear();
+                        reload(&store, &data, &children, &room)
+                    }
                 },
                 IconButtonConfig {
                     enabled: !store.room_info_loading.get() && !data.pending(),
