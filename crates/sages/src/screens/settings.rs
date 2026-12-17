@@ -647,7 +647,10 @@ fn settings_editor(
         }
         _ => {
             options.push(field(row.title_key, &editor.text));
-            valid = preferences::set_text(prefs, id, editor.text.get());
+            valid = matches!(
+                id,
+                "message_double_tap_reaction" | "status_message" | "proxy_url" | "element_call_url"
+            );
             "ok"
         }
     };
@@ -678,6 +681,7 @@ fn settings_editor(
                         .send(crate::store::Command::SetMediaPreviews(mode));
                 }
                 edit.state.dismiss();
+                edit.row.set(None);
                 return;
             }
             store.update_settings(|settings| match row.control {
@@ -698,6 +702,7 @@ fn settings_editor(
                     preferences::set_text(settings, id, edit.text.get());
                 }
             });
+            edit.row.set(None);
             edit.state.dismiss();
         },
         ButtonConfig {
@@ -707,6 +712,7 @@ fn settings_editor(
         move || Text(l10n::text(confirm_label)),
     );
     let cancel = editor.state.clone();
+    let cancel_row = editor.row.clone();
     AlertDialog(
         editor.state.clone(),
         Text(l10n::text(row.title_key)).size(theme().typography.headline_small),
@@ -714,7 +720,10 @@ fn settings_editor(
         ok,
         Some(TextButton(
             Modifier::new(),
-            move || cancel.dismiss(),
+            move || {
+                cancel_row.set(None);
+                cancel.dismiss();
+            },
             Default::default(),
             || Text(l10n::text("cancel")),
         )),

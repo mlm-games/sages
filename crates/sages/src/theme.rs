@@ -142,6 +142,10 @@ pub fn apply(settings: &crate::settings::Settings) {
     apply_log_level(settings);
     repose_core::animation::set_reduce_motion(settings.reduce_motion);
     crate::l10n::set_locale_tag(settings.language);
+    #[cfg(not(any(target_os = "android", target_family = "wasm")))]
+    repose_core::locals::set_ui_scale_default(repose_core::locals::UiScale(
+        settings.ui_scale_index.clamp(0, 3) as f32 + 1.0,
+    ));
     let dark = resolve_dark(settings.theme_mode, system_is_dark());
     #[cfg(target_os = "android")]
     set_android_bar_icons(dark);

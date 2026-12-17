@@ -6118,7 +6118,9 @@ impl CoreClient {
     }
 
     pub async fn account_management_url(&self) -> Result<Option<String>, FfiError> {
-        let metadata = self.sdk.oauth().cached_server_metadata().await.ffi()?;
+        let Ok(metadata) = self.sdk.oauth().cached_server_metadata().await else {
+            return Ok(None);
+        };
         Ok(metadata.account_management_uri.map(|u| u.to_string()))
     }
 

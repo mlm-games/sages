@@ -73,7 +73,7 @@ fn choice<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut dyn Choice> {
 }
 pub(super) fn index(s: &mut Settings, id: &str) -> usize {
     if id == "ui_scale_index" {
-        s.ui_scale_index as usize
+        usize::try_from(s.ui_scale_index).unwrap_or(0)
     } else if id == "hide_deleted_messages_after" {
         [0.0, 1.0, 5.0, 15.0, 60.0]
             .iter()

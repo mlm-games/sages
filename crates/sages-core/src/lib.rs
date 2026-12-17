@@ -3938,6 +3938,11 @@ pub async fn open_account(
         })
         .dm_room_definition(matrix_sdk_base::DmRoomDefinition::TwoMembers)
         .handle_refresh_tokens();
+        if enable_share_history_on_invite.unwrap_or(true) {
+            builder = builder.with_enable_share_history_on_invite(true);
+        } else {
+            builder = builder.with_enable_share_history_on_invite(false);
+        }
         if !is_probe {
             builder = builder.indexeddb_store(&store_dir_path.to_string_lossy(), None);
         }
@@ -4230,6 +4235,9 @@ pub async fn password_login(
     };
 
     let trimmed = identifier.trim();
+    if trimmed.is_empty() {
+        return Err(FfiError::Msg("enter your user id".to_string()));
+    }
     let device_name = default_device_display_name();
     let builder = match kind {
         PasswordLoginKind::Username => core
@@ -4249,7 +4257,7 @@ pub async fn password_login(
             let country = country
                 .map(str::trim)
                 .map(str::to_uppercase)
-                .filter(|c| c.len() == 2)
+                .filter(|c| c.len() == 2 && c.chars().all(|ch| ch.is_ascii_alphabetic()))
                 .ok_or_else(|| FfiError::Msg("enter a 2-letter country code".to_string()))?;
             core.sdk
                 .matrix_auth()
@@ -4280,7 +4288,13 @@ pub async fn probe_homeserver(
     _base_store_dir: &str,
     _proxy: Option<&str>,
 ) -> Result<HomeserverLoginDetails, FfiError> {
-    let entered = homeserver_url.trim().trim_end_matches('/');
+    let raw = homeserver_url.trim();
+    let entered = if let Ok(url) = Url::parse(raw) {
+        strip_matrix_path(url).to_string()
+    } else {
+        raw.to_owned()
+    };
+    let entered = entered.trim_end_matches('/');
     let base = if entered.starts_with("http://") || entered.starts_with("https://") {
         entered.to_owned()
     } else {

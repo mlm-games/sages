@@ -8215,6 +8215,7 @@ async fn background(
                 session_guard = None;
                 session_generation.fetch_add(1, Ordering::SeqCst);
                 if let Some((account_id, ref core)) = session.take() {
+                    let _ = core.sdk.logout().await;
                     if let Some(svc) = core
                         .sync_service
                         .lock()
