@@ -1824,6 +1824,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     let last_clear_room = remember_state_with_key("notif-clear-room", String::new);
     if last_clear_room.replace(active_room_now.clone()) != active_room_now
         && !active_room_now.is_empty()
+        && !store.settings.get().notify_while_room_open
     {
         crate::platform::cancel_room_notifications(&active_room_now);
     }
@@ -2270,7 +2271,10 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str) {
     if !settings.notifications_enabled || !crate::platform::notifications_granted() {
         return;
     }
-    if !store.app_in_background.get() && store.active_room.get().as_deref() == Some(room_id) {
+    if !store.app_in_background.get()
+        && !settings.notify_while_room_open
+        && store.active_room.get().as_deref() == Some(room_id)
+    {
         return;
     }
     let shown_body = if settings.notification_show_preview && !body.trim().is_empty() {
