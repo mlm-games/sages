@@ -303,7 +303,6 @@ impl CpalAudioSink {
             .lock()
             .expect("call audio output")
             .as_ref()
-            .filter(|out| out.stream.is_healthy())
             .map(|out| out.id.clone());
         let mut outputs = vec![sages_call_repose::AudioOutput {
             id: String::new(),

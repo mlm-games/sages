@@ -2438,6 +2438,8 @@ impl Store {
     }
 
     pub fn end_call(&self) {
+        #[cfg(feature = "calls")]
+        sages_call_repose::reset_active_call_ui();
         self.call_connecting.set(None);
         self.call.set(None);
     }
