@@ -268,11 +268,11 @@ fn preference(
     line.extend(trailing);
     let mut outer = Modifier::new()
         .fill_max_width()
-        .min_height(Dp(64.0))
+        .min_height(Dp(48.0))
         .clip_rounded(Dp(14.0))
         .background(th.surface_variant.with_alpha_f32(0.40))
         .border(Dp(1.0), th.outline.with_alpha_f32(0.15), Dp(14.0))
-        .padding_values(pad_hv(Dp(14.0), Dp(12.0)))
+        .padding_values(pad_hv(Dp(16.0), Dp(12.0)))
         .justify_content(JustifyContent::CENTER);
     if enabled && let Some(cb) = click {
         outer = outer
@@ -280,15 +280,12 @@ fn preference(
             .clickable()
             .on_click(move || cb());
     }
-    let row_view = Box(Modifier::new()
-        .fill_max_width()
-        .padding_values(pad_hv(Dp(10.0), Dp(4.0))))
-    .child(
+    let row_view = Box(Modifier::new().fill_max_width()).child(
         Column(outer).child(
             Row(Modifier::new()
                 .fill_max_width()
                 .align_items(AlignItems::CENTER)
-                .gap(Dp(12.0)))
+                .gap(Dp(16.0)))
             .with_children(line),
         ),
     );
@@ -384,17 +381,16 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
         if !group.is_empty() {
             groups.push(
                 Text(l10n::text(id))
-                    .size(theme().typography.title_medium)
-                    .color(theme().primary),
+                    .size(theme().typography.title_small)
+                    .color(theme().primary)
+                    .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
+                        left: Dp(16.0),
+                        top: Dp(8.0),
+                        bottom: Dp(4.0),
+                        ..repose_core::PaddingValues::default()
+                    })),
             );
-            groups.push(
-                Column(
-                    Modifier::new()
-                        .fill_max_width()
-                        .padding_values(pad_hv(Dp(16.0), Dp(14.0))),
-                )
-                .with_children(group),
-            );
+            groups.push(Column(Modifier::new().fill_max_width().gap(Dp(4.0))).with_children(group));
         }
     }
     let scroll = repose_ui::scroll::remember_scroll_state(format!("settings:scroll:{search}"));
@@ -415,8 +411,12 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
             Column(
                 Modifier::new()
                     .fill_max_width()
-                    .padding(Dp(16.0))
-                    .gap(Dp(12.0)),
+                    .padding_values(repose_core::PaddingValues {
+                        top: Dp(16.0),
+                        bottom: Dp(16.0),
+                        ..repose_core::PaddingValues::default()
+                    })
+                    .gap(Dp(4.0)),
             )
             .with_children(groups),
         )

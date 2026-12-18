@@ -1050,7 +1050,14 @@ fn composer_suggestions(
                 shape_radius: Dp(20.0),
                 tonal_elevation: Dp(4.0),
                 shadow_elevation: Dp(2.0),
-                modifier: Modifier::new().fill_max_width(),
+                modifier: Modifier::new().fill_max_width().padding_values(
+                    repose_core::PaddingValues {
+                        left: theme::spacing::LG,
+                        right: theme::spacing::LG,
+                        top: theme::spacing::XS,
+                        ..repose_core::PaddingValues::default()
+                    },
+                ),
                 ..Default::default()
             },
             || {
