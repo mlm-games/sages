@@ -25,6 +25,27 @@ use dm::{DecryptedDm, EncryptionScheme};
 use nips::{KIND_CHANNEL_CREATE, KIND_CHANNEL_MESSAGE, KIND_CHANNEL_METADATA, KIND_METADATA};
 use relays::{RelayConfig, RelayKind, RelayPool};
 
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(bytes)?;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)
+    }
+}
+
 fn message_signature(message: &NeutralMessage) -> String {
     format!(
         "{}|{}|{:?}|{:?}|{}|{}|{:?}",
@@ -1170,9 +1191,9 @@ impl BackendFactory for NostrFactory {
         };
         let keys = nostr_secret_from_string(&secret)?;
         std::fs::create_dir_all(store_dir).map_err(|e| ProtocolError::Transport(e.to_string()))?;
-        std::fs::write(
-            store_dir.join("nostr.key"),
-            keys.secret_key().to_secret_hex(),
+        write_private(
+            &store_dir.join("nostr.key"),
+            keys.secret_key().to_secret_hex().as_bytes(),
         )
         .map_err(|e| ProtocolError::Transport(e.to_string()))?;
         Ok(Arc::new(NostrBackend::open(keys, default_relays()).await?))

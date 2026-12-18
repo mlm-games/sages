@@ -80,13 +80,34 @@ impl IrcNetwork {
         let path = network_path(dir, &self.id);
         let bytes =
             serde_json::to_vec_pretty(self).map_err(|e| ProtocolError::Invalid(e.to_string()))?;
-        std::fs::write(path, bytes).map_err(|e| ProtocolError::Transport(e.to_string()))
+        write_private(&path, &bytes).map_err(|e| ProtocolError::Transport(e.to_string()))
     }
 
     pub fn load(dir: &Path, id: &str) -> Result<Self, ProtocolError> {
         let bytes = std::fs::read(network_path(dir, id))
             .map_err(|e| ProtocolError::Auth(format!("no stored IRC network: {e}")))?;
         serde_json::from_slice(&bytes).map_err(|e| ProtocolError::Invalid(e.to_string()))
+    }
+}
+
+fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(bytes)?;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)
     }
 }
 
