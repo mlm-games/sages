@@ -239,6 +239,7 @@ pub(crate) async fn queue_send_attachment(
         return false;
     }
 
+    let mut lagged = 0u32;
     loop {
         match updates.recv().await {
             Ok(matrix_sdk::send_queue::RoomSendQueueUpdate::MediaUpload {
@@ -276,7 +277,15 @@ pub(crate) async fn queue_send_attachment(
                 return false;
             }
             Ok(_) => {}
-            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+            Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                // The terminal update for this txn may be the one dropped; give
+                // up after a few retries instead of waiting forever.
+                lagged += 1;
+                if lagged > 3 {
+                    return false;
+                }
+                continue;
+            }
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
         }
     }
@@ -458,6 +467,10 @@ pub fn write_cache_file(
     let tmp = dir.join(format!("write-{}-{seq}.part", now_ms()));
     std::fs::write(&tmp, data).ffi()?;
     if let Err(error) = std::fs::rename(&tmp, out) {
+        // Windows refuses to rename over an existing file.
+        if std::fs::remove_file(out).is_ok() && std::fs::rename(&tmp, out).is_ok() {
+            return Ok(());
+        }
         std::fs::remove_file(&tmp).ok();
         return Err(FfiError::Msg(format!("cache write failed: {error}")));
     }

@@ -601,15 +601,18 @@ impl TimelineManager {
                 .thread_timeline_counts
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
-            let Some(count) = counts.get_mut(&key) else {
-                return;
-            };
-            *count = count.saturating_sub(1);
-            if *count == 0 {
-                counts.remove(&key);
-                true
-            } else {
-                false
+            match counts.get_mut(&key) {
+                Some(count) => {
+                    *count = count.saturating_sub(1);
+                    if *count == 0 {
+                        counts.remove(&key);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                // Unbalanced callers still get their timeline released.
+                None => true,
             }
         };
         if remove {
@@ -628,6 +631,23 @@ impl TimelineManager {
             .cloned()
     }
 
+    fn ensure_members_fetched(&self, room_id: &OwnedRoomId, timeline: &Arc<Timeline>) {
+        {
+            let mut fetched = self
+                .members_fetched
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if fetched.contains(room_id) {
+                return;
+            }
+            fetched.insert(room_id.clone());
+        }
+        let timeline = timeline.clone();
+        spawn_detached_core!(async move {
+            let _ = timeline.fetch_members().await;
+        });
+    }
+
     pub async fn timeline_for(&self, room_id: &OwnedRoomId) -> Option<Arc<Timeline>> {
         if let Some(tl) = self
             .timelines
@@ -636,24 +656,7 @@ impl TimelineManager {
             .get(room_id)
             .cloned()
         {
-            let should_fetch = {
-                let mut s = self
-                    .members_fetched
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner());
-                if s.contains(room_id) {
-                    false
-                } else {
-                    s.insert(room_id.clone());
-                    true
-                }
-            };
-            if should_fetch {
-                let tlc = tl.clone();
-                spawn_detached_core!(async move {
-                    let _ = tlc.fetch_members().await;
-                });
-            }
+            self.ensure_members_fetched(room_id, &tl);
             return Some(tl);
         }
 
@@ -677,19 +680,7 @@ impl TimelineManager {
             .or_insert_with(|| tl.clone())
             .clone();
 
-        {
-            let mut s = self
-                .members_fetched
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if !s.contains(room_id) {
-                s.insert(room_id.clone());
-                let tlc = stored.clone();
-                spawn_detached_core!(async move {
-                    let _ = tlc.fetch_members().await;
-                });
-            }
-        }
+        self.ensure_members_fetched(room_id, &stored);
 
         Some(stored)
     }
@@ -1255,11 +1246,10 @@ impl CoreClient {
             return false;
         }
 
-        self.sdk.send_queue().set_enabled(true).await;
-
         let Ok(rid) = OwnedRoomId::try_from(room_id.as_str()) else {
             return false;
         };
+        self.sdk.send_queue().set_enabled(true).await;
         if let Some(room) = self.sdk.get_room(&rid) {
             if let Ok((local_echoes, _)) = room.send_queue().subscribe().await {
                 for local in local_echoes.iter().rev() {
@@ -1277,7 +1267,7 @@ impl CoreClient {
             }
         }
 
-        let Some(tl) = self.timeline(&room_id).await else {
+        let Some(tl) = self.timeline_mgr.cached_timeline_for(&rid) else {
             return false;
         };
 

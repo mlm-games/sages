@@ -330,8 +330,13 @@ pub(crate) async fn drive_timeline(
     }
 
     while let Some(diffs) = stream.next().await {
+        let mut resynced = false;
         for diff in diffs {
-            let mut resynced = false;
+            if resynced {
+                // The rest of this batch predates the resync snapshot; applying
+                // it again would desync the shadow.
+                break;
+            }
             let insert_neighbors = match &diff {
                 VectorDiff::Insert { index, .. } => Some((
                     index.checked_sub(1).and_then(|i| item_ids.get(i).cloned()),
@@ -355,7 +360,13 @@ pub(crate) async fn drive_timeline(
                 }
                 VectorDiff::Set { index, value } => {
                     if let Some(id) = item_ids.get_mut(*index) {
-                        *id = value.unique_id().0.to_string();
+                        let new_id = value.unique_id().0.to_string();
+                        if *id != new_id {
+                            let old_id = std::mem::replace(id, new_id);
+                            safe_call(|| {
+                                obs.on_diff(TimelineDiffKind::RemoveByItemId { item_id: old_id })
+                            });
+                        }
                     } else {
                         tracing::warn!(
                             index = *index,
@@ -406,10 +417,6 @@ pub(crate) async fn drive_timeline(
                     item_ids.clear();
                 }
                 VectorDiff::Reset { .. } => {}
-            }
-
-            if resynced {
-                continue;
             }
 
             match diff {
