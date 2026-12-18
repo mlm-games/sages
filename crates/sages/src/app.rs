@@ -278,6 +278,14 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if let Some(endpoint) = crate::platform::unified_push_endpoint() {
                     dispatch_register_pusher(&store, &endpoint);
                 }
+                let settings = store.settings.get();
+                let _ = store.commands.send(Command::SetAutoDownloadRules {
+                    rules: crate::store::auto_download_rules(&settings),
+                });
+                let (metered, roaming) = crate::store::auto_download_network();
+                let _ = store
+                    .commands
+                    .send(Command::SetAutoDownloadNetwork { metered, roaming });
                 {
                     let settings = store.settings.get();
                     let _ = store.commands.send(Command::SetPresence {
@@ -1008,6 +1016,10 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         });
                 }
                 log::info!("app foregrounded");
+                let (metered, roaming) = crate::store::auto_download_network();
+                let _ = store
+                    .commands
+                    .send(Command::SetAutoDownloadNetwork { metered, roaming });
                 let settings = store.settings.get();
                 if !settings.app_lock_enabled {
                     store.app_locked.set(false);

@@ -700,6 +700,7 @@ pub struct CoreClient {
     pub timeline_mgr: TimelineManager,
     pub sync_service: Arc<Mutex<Option<Arc<SyncService>>>>,
     pub space_service: Arc<SpaceService>,
+    pub auto_download: crate::auto_download::AutoDownload,
 }
 
 async fn room_topic_html(room: &Room) -> Option<String> {
@@ -752,11 +753,13 @@ impl CoreClient {
     pub async fn new(sdk: SdkClient) -> Self {
         let timeline_mgr = TimelineManager::new(sdk.clone());
         let space_service = Arc::new(SpaceService::new(sdk.clone()).await);
+        let auto_download = crate::auto_download::spawn(sdk.clone());
         Self {
             sdk,
             timeline_mgr,
             sync_service: Arc::new(Mutex::new(None)),
             space_service,
+            auto_download,
         }
     }
 

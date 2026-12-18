@@ -233,6 +233,13 @@ pub enum Command {
     },
     SetInviteBlocking(bool),
     SetMediaPreviews(sages_core::MediaPreviewMode),
+    SetAutoDownloadRules {
+        rules: sages_core::MediaAutoDownloadRules,
+    },
+    SetAutoDownloadNetwork {
+        metered: bool,
+        roaming: bool,
+    },
     ProbeHomeserver {
         homeserver: String,
         generation: u64,
@@ -1252,6 +1259,35 @@ fn push_prim_str(value: &serde_json::Value) -> String {
 
 fn push_prim_int(value: &serde_json::Value) -> Option<i64> {
     push_prim_str(value).parse::<i64>().ok()
+}
+
+pub fn auto_download_network() -> (bool, bool) {
+    match crate::platform::network_kind() {
+        "Roaming" => (true, true),
+        "Mobile" | "Mobile data" => (true, false),
+        _ => (false, false),
+    }
+}
+
+fn auto_download_networks(values: &[String]) -> Vec<sages_core::AutoDownloadNetwork> {
+    values
+        .iter()
+        .filter_map(|value| match value.as_str() {
+            "Wi-Fi" => Some(sages_core::AutoDownloadNetwork::Wifi),
+            "Mobile data" => Some(sages_core::AutoDownloadNetwork::Mobile),
+            "Roaming" => Some(sages_core::AutoDownloadNetwork::Roaming),
+            _ => None,
+        })
+        .collect()
+}
+
+pub fn auto_download_rules(settings: &Settings) -> sages_core::MediaAutoDownloadRules {
+    sages_core::MediaAutoDownloadRules {
+        photos: auto_download_networks(&settings.auto_download_photos),
+        audio: auto_download_networks(&settings.auto_download_audio),
+        video: auto_download_networks(&settings.auto_download_video),
+        documents: auto_download_networks(&settings.auto_download_documents),
+    }
 }
 
 fn summarize_push_payload(raw: &str) -> String {
@@ -2770,6 +2806,16 @@ impl Store {
             let _ = self.commands.send(Command::SetScreenSecurity(
                 self.settings.get().screen_security_enabled,
             ));
+        }
+        let current = self.settings.get();
+        if before.auto_download_photos != current.auto_download_photos
+            || before.auto_download_audio != current.auto_download_audio
+            || before.auto_download_video != current.auto_download_video
+            || before.auto_download_documents != current.auto_download_documents
+        {
+            let _ = self.commands.send(Command::SetAutoDownloadRules {
+                rules: auto_download_rules(&current),
+            });
         }
         if before.presence != self.settings.get().presence
             || before.status_message != self.settings.get().status_message
@@ -5310,6 +5356,16 @@ async fn background(
                             });
                         }
                     });
+                }
+            }
+            Command::SetAutoDownloadRules { rules } => {
+                if let Some((_, core)) = &session {
+                    core.auto_download.set_rules(rules);
+                }
+            }
+            Command::SetAutoDownloadNetwork { metered, roaming } => {
+                if let Some((_, core)) = &session {
+                    core.auto_download.set_network(metered, roaming);
                 }
             }
             Command::SetMediaPreviews(mode) => {
