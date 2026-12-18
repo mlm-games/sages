@@ -49,6 +49,7 @@ enable_on_back_invoked_callback = true
 name = "rust.rlobkit.RlobKitMainActivity"
 exported = true
 launch_mode = "singleTask"
+supports_picture_in_picture = true
 
 [[package.metadata.android.application.activity.intent_filter]]
 actions = ["android.intent.action.MAIN"]
