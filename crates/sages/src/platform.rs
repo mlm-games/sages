@@ -439,11 +439,56 @@ pub fn network_kind() -> &'static str {
 }
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-pub fn notify_room(title: &str, body: &str, _room_id: &str, _vibrate: bool, _number: u32) {
-    let _ = notify_rust::Notification::new()
-        .summary(title)
-        .body(body)
-        .show();
+static NOTIFICATION_CLICK: std::sync::OnceLock<
+    std::sync::Mutex<Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>>,
+> = std::sync::OnceLock::new();
+
+/// Register what a desktop notification click should do with the room id.
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub fn set_notification_click_handler(handler: impl Fn(String) + Send + Sync + 'static) {
+    let slot = NOTIFICATION_CLICK.get_or_init(|| std::sync::Mutex::new(None));
+    *slot.lock().unwrap_or_else(|error| error.into_inner()) = Some(std::sync::Arc::new(handler));
+}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub fn notify_room(
+    title: &str,
+    body: &str,
+    room_id: &str,
+    vibrate: bool,
+    sound: bool,
+    _number: u32,
+) {
+    let mut notification = notify_rust::Notification::new();
+    notification.summary(title).body(body);
+    if sound {
+        notification.sound_name("message-new-instant");
+    } else if vibrate {
+        notification.hint(notify_rust::Hint::Urgency(notify_rust::Urgency::Normal));
+    }
+    let Ok(handle) = notification.show() else {
+        return;
+    };
+    let handler = NOTIFICATION_CLICK.get().and_then(|slot| {
+        slot.lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    });
+    let Some(handler) = handler else {
+        return;
+    };
+    let room = room_id.to_owned();
+    std::thread::spawn(move || {
+        let _ = handle.wait_for_response(move |response: &notify_rust::NotificationResponse| {
+            if matches!(
+                response,
+                notify_rust::NotificationResponse::Default
+                    | notify_rust::NotificationResponse::Action(_)
+            ) {
+                handler(room.clone());
+            }
+        });
+    });
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -463,7 +508,14 @@ pub fn set_notification_click_handler(handler: impl Fn(String) + 'static) {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn notify_room(title: &str, body: &str, room_id: &str, _vibrate: bool, _number: u32) {
+pub fn notify_room(
+    title: &str,
+    body: &str,
+    room_id: &str,
+    _vibrate: bool,
+    _sound: bool,
+    _number: u32,
+) {
     use wasm_bindgen::JsCast;
 
     if web_sys::Notification::permission() != web_sys::NotificationPermission::Granted {

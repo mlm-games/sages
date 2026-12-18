@@ -141,6 +141,7 @@ fn preference(
                         &crate::l10n::text("test_notification_body"),
                         "__test__",
                         settings.notification_vibrate,
+                        settings.notification_sound,
                         0,
                     );
                 }));

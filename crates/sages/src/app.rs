@@ -1783,7 +1783,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         *push_registered.borrow_mut() = true;
         crate::platform::register_unified_push();
     }
-    let notif_click_registered = remember_state_with_key("web-notif-click", || false);
+    let notif_click_registered = remember_state_with_key("notif-click-handler", || false);
     if !*notif_click_registered.borrow() {
         *notif_click_registered.borrow_mut() = true;
         #[cfg(target_family = "wasm")]
@@ -1791,6 +1791,16 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             let click_store = store.clone();
             crate::platform::set_notification_click_handler(move |room_id| {
                 click_store.open_room(&room_id, None);
+            });
+        }
+        #[cfg(not(any(target_os = "android", target_family = "wasm")))]
+        {
+            let tx = store.commands.clone();
+            crate::platform::set_notification_click_handler(move |room_id| {
+                let link = crate::matrix_links::MatrixLink::Room(
+                    crate::matrix_links::RoomLink::room(room_id),
+                );
+                let _ = tx.send(Command::OpenMatrixLink(link));
             });
         }
     }
@@ -2273,11 +2283,13 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str) {
     } else {
         0
     };
+    let quiet = in_quiet_hours(&settings);
     crate::platform::notify_room(
         title,
         &shown_body,
         room_id,
-        settings.notification_vibrate && !in_quiet_hours(&settings),
+        settings.notification_vibrate && !quiet,
+        settings.notification_sound && !quiet,
         number,
     );
 }

@@ -282,7 +282,14 @@ pub fn device_model() -> String {
 
 const BUBBLE_ACTIVITY_CLASS: &str = "rust.rlobkit.BubbleActivity";
 
-pub fn notify_room(title: &str, body: &str, room_id: &str, vibrate: bool, number: u32) {
+pub fn notify_room(
+    title: &str,
+    body: &str,
+    room_id: &str,
+    vibrate: bool,
+    _sound: bool,
+    number: u32,
+) {
     let deep_link = format!("https://matrix.to/#/{room_id}");
     rlobkit_app_events::notifications::post_room_conversation(
         title,
