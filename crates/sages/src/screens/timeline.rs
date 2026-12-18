@@ -2092,26 +2092,65 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     join_store.join_call(voice_only)
                 }));
             } else {
-                if is_dm && member_count > 1 {
-                    let voice = action_state
-                        .value()
-                        .and_then(Result::ok)
-                        .map(|state| state.voice_call.presentation);
-                    if let Some(presentation) = voice
-                        && presentation != sages_core::ActionPresentation::Hidden
-                    {
-                        let voice_store = store.clone();
-                        actions.push(repose_material::material3::IconButton(
-                            Icon(Symbols::call).size(Sp(24.0)),
-                            move || voice_store.start_voice_call(),
-                            repose_material::material3::IconButtonConfig {
-                                enabled: presentation == sages_core::ActionPresentation::Enabled,
-                                ..Default::default()
-                            },
-                        ));
+                let voice = action_state
+                    .value()
+                    .and_then(Result::ok)
+                    .map(|state| state.voice_call.presentation);
+                let can_voice = is_dm
+                    && member_count > 1
+                    && voice.is_some_and(|presentation| {
+                        presentation != sages_core::ActionPresentation::Hidden
+                    });
+                let can_video = !is_dm || member_count > 1;
+                if can_voice && can_video {
+                    let menu_state = remember_with_key(
+                        format!("timeline:call-menu:{room_id}"),
+                        repose_material::material3::MenuState::new,
+                    );
+                    let voice_store = store.clone();
+                    let video_store = store.clone();
+                    let mut voice_item = repose_material::material3::DropdownMenuItem::new(
+                        l10n::text("voice_call"),
+                        move || voice_store.start_voice_call(),
+                    )
+                    .leading_icon(Icon(Symbols::call).size(Sp(24.0)));
+                    if voice != Some(sages_core::ActionPresentation::Enabled) {
+                        voice_item = voice_item.disabled();
                     }
-                }
-                if !is_dm || member_count > 1 {
+                    let entries = vec![
+                        repose_material::material3::DropdownMenuEntry::Item(voice_item),
+                        repose_material::material3::DropdownMenuEntry::Item(
+                            repose_material::material3::DropdownMenuItem::new(
+                                l10n::text("video_call"),
+                                move || video_store.start_call(),
+                            )
+                            .leading_icon(Icon(Symbols::videocam).size(Sp(24.0))),
+                        ),
+                    ];
+                    let open_menu = menu_state.clone();
+                    actions.push(repose_material::material3::DropdownMenu(
+                        menu_state,
+                        Modifier::new(),
+                        IconButton(
+                            Icon(Symbols::call).size(Sp(24.0)),
+                            move || open_menu.open(),
+                            IconButtonConfig::default(),
+                        ),
+                        entries,
+                        Default::default(),
+                    ));
+                } else if can_voice {
+                    let presentation = voice.unwrap_or(sages_core::ActionPresentation::Enabled);
+                    let voice_store = store.clone();
+                    actions.push(IconButton(
+                        Icon(Symbols::call).size(Sp(24.0)),
+                        move || voice_store.start_voice_call(),
+                        IconButtonConfig {
+                            enabled: presentation == sages_core::ActionPresentation::Enabled,
+                            ..Default::default()
+                        },
+                    ));
+                } else if can_video {
                     actions.push(icon_button(Symbols::videocam, {
                         let store = store.clone();
                         move || store.start_call()
