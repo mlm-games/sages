@@ -31,7 +31,7 @@ use sages_call::{
 pub struct CallCapture {
     slot: FrameSlot,
     stop: Arc<AtomicBool>,
-    _microphone: cpal::Stream,
+    _microphone: Option<cpal::Stream>,
 }
 
 impl CallCapture {
@@ -44,6 +44,12 @@ impl CallCapture {
     }
 }
 
+impl Drop for CallCapture {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
 pub fn start(handle: CallHandle, with_camera: bool) -> Result<CallCapture, String> {
     let slot = FrameSlot::new();
     let stop = Arc::new(AtomicBool::new(false));
@@ -51,10 +57,10 @@ pub fn start(handle: CallHandle, with_camera: bool) -> Result<CallCapture, Strin
         start_camera(handle.clone(), slot.clone(), stop.clone())?;
     }
     let microphone = match start_microphone(handle, stop.clone()) {
-        Ok(microphone) => microphone,
+        Ok(microphone) => Some(microphone),
         Err(error) => {
-            stop.store(true, Ordering::Relaxed);
-            return Err(error);
+            log::warn!("call microphone unavailable: {error}");
+            None
         }
     };
 
@@ -79,10 +85,6 @@ fn start_camera(handle: CallHandle, slot: FrameSlot, stop: Arc<AtomicBool>) -> R
             let mut opened: Option<Camera> = None;
             for info in &devices {
                 for format in [
-                    RequestedFormat::new::<RgbFormat>(RequestedFormatType::None),
-                    RequestedFormat::new::<RgbFormat>(RequestedFormatType::HighestResolution(
-                        Resolution::new(640, 480),
-                    )),
                     RequestedFormat::new::<RgbFormat>(RequestedFormatType::Closest(
                         nokhwa::utils::CameraFormat::new(
                             Resolution::new(640, 480),
@@ -90,6 +92,10 @@ fn start_camera(handle: CallHandle, slot: FrameSlot, stop: Arc<AtomicBool>) -> R
                             30,
                         ),
                     )),
+                    RequestedFormat::new::<RgbFormat>(RequestedFormatType::HighestResolution(
+                        Resolution::new(640, 480),
+                    )),
+                    RequestedFormat::new::<RgbFormat>(RequestedFormatType::None),
                 ] {
                     match Camera::new(info.index().clone(), format) {
                         Ok(camera) => {
@@ -277,6 +283,7 @@ const QUEUE_SECONDS: f32 = 0.085;
 
 pub(crate) struct CpalAudioSink {
     output: Mutex<Option<AudioOutputStream>>,
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 struct AudioOutputStream {
@@ -290,6 +297,7 @@ impl CpalAudioSink {
     pub(crate) fn new() -> Self {
         let sink = Self {
             output: Mutex::new(None),
+            stopped: std::sync::atomic::AtomicBool::new(false),
         };
         if let Err(error) = sink.select_output(String::new()) {
             log::warn!("could not open default call audio output: {error}");
@@ -361,6 +369,10 @@ impl CpalAudioSink {
             converter,
         };
         let mut output = self.output.lock().expect("call audio output");
+        if self.stopped.load(std::sync::atomic::Ordering::Relaxed) {
+            let _ = next.stream.pause();
+            return Ok(());
+        }
         if output
             .as_ref()
             .is_some_and(|out| out.id == next.id && out.stream.is_healthy())
@@ -384,6 +396,8 @@ impl CpalAudioSink {
     }
 
     pub(crate) fn stop(&self) {
+        self.stopped
+            .store(true, std::sync::atomic::Ordering::Relaxed);
         self.output.lock().expect("call audio output").take();
     }
 }
