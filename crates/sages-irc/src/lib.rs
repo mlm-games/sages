@@ -1676,6 +1676,32 @@ fn ingest_message(
             return;
         }
     }
+    // Without labeled-response the echo of our own message arrives under the
+    // server id, so match it to the local copy instead of appending a duplicate.
+    if sender == nick
+        && let Some(existing) = history.iter_mut().rev().find(|item| {
+            item.id.starts_with("irc-")
+                && !item.id.starts_with("irc-dm:")
+                && item.body == message.body
+                && timestamp.saturating_sub(item.timestamp_ms) < 10_000
+        })
+    {
+        let old_id = existing.id.clone();
+        existing.id = message.id.clone();
+        existing.timestamp_ms = timestamp;
+        existing.state = NeutralMessageState::Sent;
+        let updated = existing.clone();
+        drop(locked);
+        let _ = events.send(BackendEvent::Timeline {
+            chat_id: chat_id.clone(),
+            diff: TimelineDiff::Remove(old_id),
+        });
+        let _ = events.send(BackendEvent::Timeline {
+            chat_id,
+            diff: TimelineDiff::Append(vec![updated]),
+        });
+        return;
+    }
     history.push(message.clone());
     if let Some(chat) = locked.chats.get_mut(&chat_id) {
         chat.last_activity_ms = Some(timestamp);
