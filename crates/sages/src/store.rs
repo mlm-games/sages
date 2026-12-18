@@ -1812,6 +1812,44 @@ pub fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
                 decoded.push(frame.ok()?);
             }
         }
+        image::ImageFormat::WebP => {
+            let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
+            if !decoder.is_animated() {
+                return None;
+            }
+            let (width, height) = decoder.dimensions();
+            if width == 0 || height == 0 {
+                return None;
+            }
+            let size = decoder.output_buffer_size()? as u64;
+            if size > MAX_ANIMATION_BYTES {
+                return None;
+            }
+            let mut buffer = vec![0u8; size as usize];
+            let mut frames: Vec<(Vec<u8>, u32)> = Vec::new();
+            let mut total = 0u64;
+            loop {
+                match decoder.read_frame(&mut buffer) {
+                    Ok(delay_ms) => {
+                        total = total.saturating_add(size);
+                        if total > MAX_ANIMATION_BYTES || frames.len() >= MAX_ANIMATION_FRAMES {
+                            return None;
+                        }
+                        frames.push((buffer.clone(), delay_ms.clamp(10, 10_000)));
+                    }
+                    Err(image_webp::DecodingError::NoMoreFrames) => break,
+                    Err(_) => return None,
+                }
+            }
+            if frames.len() < 2 {
+                return None;
+            }
+            return Some(DecodedAnimation {
+                width,
+                height,
+                frames,
+            });
+        }
         _ => return None,
     }
     if decoded.len() < 2 {
