@@ -19,7 +19,7 @@ jobs:
     with:
       app-name: "Sages"
       app-slug: "sages"
-      bin-name: "sages"
+      bin-name: "sages-desktop"
       bump-type: minor
       include-android: true
       features: "calls"
