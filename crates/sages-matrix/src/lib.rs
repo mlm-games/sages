@@ -58,7 +58,8 @@ fn message_kind(event: &MessageEvent) -> MessageKind {
         return MessageKind::Notice;
     }
     match event.event_type {
-        CoreEventType::Message | CoreEventType::Emote => MessageKind::Text,
+        CoreEventType::Message => MessageKind::Text,
+        CoreEventType::Emote => MessageKind::Emote,
         CoreEventType::Poll => MessageKind::Poll,
         CoreEventType::CallInvite | CoreEventType::CallNotification => MessageKind::Call,
         CoreEventType::Location | CoreEventType::LiveLocation => MessageKind::Location,
@@ -384,6 +385,7 @@ impl ChatBackend for MatrixBackend {
                         }
                     }
                     if !fresh.is_empty() {
+                        fresh.sort_by_key(|message| message.timestamp_ms);
                         yield BackendEvent::Timeline {
                             chat_id: room_id.clone(),
                             diff: TimelineDiff::Append(fresh),
@@ -425,6 +427,9 @@ impl ChatBackend for MatrixBackend {
             .core
             .recent_events(chat_id.to_owned(), limit.saturating_add(64))
             .await;
+        if before.is_some() && before_timestamp.is_none() {
+            return Ok(Vec::new());
+        }
         if let Some(timestamp) = before_timestamp {
             events.retain(|event| event.timestamp_ms < timestamp);
         }
@@ -438,32 +443,52 @@ impl ChatBackend for MatrixBackend {
     }
 
     async fn send(&self, message: SendMessage) -> Result<(), ProtocolError> {
-        for attachment in message.attachments {
-            let MediaRef::Local(path) = attachment.media else {
-                return Err(ProtocolError::unsupported("remote media attachment"));
-            };
-            self.core
-                .send_attachment_from_path(
-                    SendAttachmentRequest {
-                        room_id: message.chat_id.clone(),
-                        path,
-                        mime: attachment
-                            .mime
-                            .unwrap_or_else(|| "application/octet-stream".to_owned()),
-                        filename: attachment.name,
-                        caption: Some(message.body.clone()),
-                        formatted_caption: message.formatted_body.clone(),
-                        reply_to_event_id: message.reply_to.clone(),
-                        voice_duration_ms: attachment.duration_ms,
-                        voice_waveform: None,
-                        is_voice: None,
-                        txn_id: Some(message.txn_id.clone()),
-                    },
+        if !message.attachments.is_empty() {
+            let mut first = true;
+            for attachment in message.attachments {
+                let MediaRef::Local(path) = attachment.media else {
+                    return Err(ProtocolError::unsupported("remote media attachment"));
+                };
+                let caption = first.then(|| message.body.clone());
+                let formatted = first.then(|| message.formatted_body.clone()).flatten();
+                first = false;
+                self.core
+                    .send_attachment_from_path(
+                        SendAttachmentRequest {
+                            room_id: message.chat_id.clone(),
+                            path,
+                            mime: attachment
+                                .mime
+                                .unwrap_or_else(|| "application/octet-stream".to_owned()),
+                            filename: attachment.name,
+                            caption,
+                            formatted_caption: formatted,
+                            reply_to_event_id: message.reply_to.clone(),
+                            voice_duration_ms: attachment.duration_ms,
+                            voice_waveform: None,
+                            is_voice: None,
+                            txn_id: Some(message.txn_id.clone()),
+                        },
+                        None,
+                    )
+                    .await
+                    .map_err(map_error)?;
+            }
+            return Ok(());
+        }
+        if let Some(root) = message.thread_root {
+            return self
+                .core
+                .send_thread_text(
+                    message.chat_id,
+                    root,
+                    message.body,
+                    message.reply_to,
                     None,
+                    message.formatted_body,
                 )
                 .await
-                .map_err(map_error)?;
-            return Ok(());
+                .map_err(map_error);
         }
         match message.reply_to {
             Some(reply) => self
@@ -550,7 +575,10 @@ impl sages_protocol::Reactions for MatrixBackend {
         message_id: &str,
         key: &str,
     ) -> Result<(), ProtocolError> {
-        self.react(chat_id, message_id, key).await
+        self.core
+            .remove_reaction(chat_id.to_owned(), message_id.to_owned(), key.to_owned())
+            .await
+            .map_err(map_error)
     }
 }
 
