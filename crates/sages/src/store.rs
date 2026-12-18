@@ -1849,6 +1849,59 @@ pub fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
     })
 }
 
+const IMAGE_DISK_CACHE_BYTES: u64 = 128 * 1024 * 1024;
+
+fn image_cache_path(dir: &Path, key: &str) -> PathBuf {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    dir.join(format!("{hash:016x}.img"))
+}
+
+fn read_cached_image(dir: &Path, key: &str) -> Option<Vec<u8>> {
+    use game_utils::storage::{FsStorage, Storage};
+    FsStorage.read(&image_cache_path(dir, key)).ok().flatten()
+}
+
+fn write_cached_image(dir: &Path, key: &str, bytes: &[u8]) {
+    use game_utils::storage::{FsStorage, Storage};
+    let _ = FsStorage.create_dir_all(dir);
+    if FsStorage.write(&image_cache_path(dir, key), bytes).is_err() {
+        return;
+    }
+    prune_image_cache(dir);
+}
+
+fn prune_image_cache(dir: &Path) {
+    use game_utils::storage::{FsStorage, Storage};
+    let Ok(entries) = FsStorage.read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(u64, u64, PathBuf)> = entries
+        .into_iter()
+        .filter_map(|path| {
+            let len = FsStorage.metadata_len(&path)?;
+            let mtime = FsStorage.mtime_secs(&path).unwrap_or(0);
+            Some((mtime, len, path))
+        })
+        .collect();
+    let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
+    if total <= IMAGE_DISK_CACHE_BYTES {
+        return;
+    }
+    files.sort_by_key(|(mtime, _, _)| *mtime);
+    for (_, len, path) in files {
+        if total <= IMAGE_DISK_CACHE_BYTES {
+            break;
+        }
+        if FsStorage.remove_file(&path).is_ok() {
+            total = total.saturating_sub(len);
+        }
+    }
+}
+
 fn animate(store: Rc<Store>, key: String, generation: u64) {
     let settings = store.settings.get();
     let animate_all = settings.animate_list_avatars && !settings.reduce_motion;
@@ -5932,32 +5985,58 @@ async fn background(
                 encrypted,
                 as_file,
             } => {
-                if let Some((_, core)) = &session {
+                if let Some((account_id, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
+                    let cache_dir =
+                        accounts::account_store_dir(&base, account_id).join("image_cache");
                     spawn_detached(async move {
-                        let result = if let Some(encrypted) = encrypted {
-                            core.encrypted_media_bytes(&encrypted).await
-                        } else if as_file {
-                            core.media_bytes(&mxc).await
-                        } else {
-                            match core
-                                .media_thumbnail_bytes(&mxc, max_px, max_px, false)
-                                .await
-                            {
-                                Ok(bytes) => Ok(bytes),
-                                Err(_) => core.media_bytes(&mxc).await,
+                        if let Some(bytes) = read_cached_image(&cache_dir, &key) {
+                            let _ = tx2.send(Event::ImageLoaded { key, bytes });
+                            return;
+                        }
+                        let mut last_error = None;
+                        for attempt in 0..3u32 {
+                            if attempt > 0 {
+                                let delay = [500u64, 1500, 4000]
+                                    .get((attempt - 1) as usize)
+                                    .copied()
+                                    .unwrap_or(4000);
+                                matrix_sdk::sleep::sleep(std::time::Duration::from_millis(delay))
+                                    .await;
                             }
-                        };
-                        match result {
-                            Ok(bytes) => {
-                                let _ = tx2.send(Event::ImageLoaded { key, bytes });
+                            let result = if let Some(encrypted) = encrypted.clone() {
+                                core.encrypted_media_bytes(&encrypted).await
+                            } else if as_file {
+                                core.media_bytes(&mxc).await
+                            } else {
+                                match core
+                                    .media_thumbnail_bytes(&mxc, max_px, max_px, false)
+                                    .await
+                                {
+                                    Ok(bytes) => Ok(bytes),
+                                    Err(_) => core.media_bytes(&mxc).await,
+                                }
+                            };
+                            match result {
+                                Ok(bytes) => {
+                                    write_cached_image(&cache_dir, &key, &bytes);
+                                    let _ = tx2.send(Event::ImageLoaded { key, bytes });
+                                    return;
+                                }
+                                Err(e) => {
+                                    let not_found =
+                                        matches!(e, sages_core::FfiError::MediaNotFound);
+                                    last_error = Some((e, not_found));
+                                    if not_found {
+                                        break;
+                                    }
+                                }
                             }
-                            Err(e) => {
-                                log::warn!("image load failed for {key}: {e}");
-                                let not_found = matches!(e, sages_core::FfiError::MediaNotFound);
-                                let _ = tx2.send(Event::ImageFailed { key, not_found });
-                            }
+                        }
+                        if let Some((e, not_found)) = last_error {
+                            log::warn!("image load failed for {key}: {e}");
+                            let _ = tx2.send(Event::ImageFailed { key, not_found });
                         }
                     });
                 } else {
