@@ -1,3 +1,10 @@
+## v0.2.0
+
+- Give the desktop binary its own target name
+- Bump the minor version on release
+- Name the desktop binary sages so release packaging finds it
+
+
 # Changelog
 
 ## v0.1.0
