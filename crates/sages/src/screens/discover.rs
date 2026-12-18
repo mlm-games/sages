@@ -58,11 +58,7 @@ fn extract_search_term(term: &str) -> String {
 fn direct_join_target(term: &str) -> Option<RoomLink> {
     let t = term.trim();
     if (t.starts_with('!') || t.starts_with('#')) && t.contains(':') {
-        return Some(RoomLink {
-            target: t.to_owned(),
-            event_id: None,
-            via: Vec::new(),
-        });
+        return Some(RoomLink::room(t.to_owned()));
     }
     match crate::matrix_links::parse(t) {
         Some(MatrixLink::Room(link)) => Some(link),
@@ -539,9 +535,8 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                     CardConfig {
                         modifier: Modifier::new().fill_max_width().on_click(move || {
                             s.push_route(Route::JoinRoom(RoomLink {
-                                target: target.clone(),
-                                event_id: None,
                                 via: via.clone(),
+                                ..RoomLink::room(target.clone())
                             }))
                         }),
                         ..Default::default()

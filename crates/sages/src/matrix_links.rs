@@ -1,16 +1,19 @@
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoomLink {
     pub target: String,
     pub event_id: Option<String>,
     pub via: Vec<String>,
+    pub thread_id: Option<String>,
+    pub join_call: bool,
+    pub voice_only: bool,
+    pub incoming: bool,
 }
 
 impl RoomLink {
     pub fn room(target: String) -> Self {
         Self {
             target,
-            event_id: None,
-            via: Vec::new(),
+            ..Default::default()
         }
     }
 }
@@ -32,11 +35,19 @@ pub fn parse(raw: &str) -> Option<MatrixLink> {
         let mut target = None;
         let mut event_id = None;
         let mut via = Vec::new();
+        let mut thread_id = None;
+        let mut join_call = false;
+        let mut voice_only = false;
+        let mut incoming = false;
         for (key, value) in url.query_pairs() {
             match key.as_ref() {
                 "id" => target = OwnedRoomOrAliasId::try_from(value.as_ref()).ok(),
                 "event" => event_id = OwnedEventId::try_from(value.as_ref()).ok(),
                 "via" => via.push(value.into_owned()),
+                "thread" => thread_id = Some(value.into_owned()),
+                "join_call" => join_call = value == "1",
+                "voice_only" => voice_only = value == "1",
+                "incoming" => incoming = value == "1",
                 _ => {}
             }
         }
@@ -44,6 +55,10 @@ pub fn parse(raw: &str) -> Option<MatrixLink> {
             target: target?.to_string(),
             event_id: event_id.map(|id| id.to_string()),
             via,
+            thread_id,
+            join_call,
+            voice_only,
+            incoming,
         }));
     }
 
@@ -67,8 +82,8 @@ pub fn parse(raw: &str) -> Option<MatrixLink> {
         _ => return None,
     };
     Some(MatrixLink::Room(RoomLink {
-        target,
         event_id,
         via,
+        ..RoomLink::room(target)
     }))
 }

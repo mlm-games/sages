@@ -131,6 +131,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
         target,
         event_id,
         via,
+        ..
     } = link;
     let data = remember_with_key(
         format!("preview:{target}:{via:?}"),

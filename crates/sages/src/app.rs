@@ -216,8 +216,33 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             #[cfg(feature = "calls")]
             Event::CallEnded(attempt) => store.call_ended(attempt),
             Event::MatrixLinkReady { link, joined } => {
+                let thread_id = link.thread_id.clone();
+                let event_id = link.event_id.clone();
+                let (join_call, voice_only, incoming) =
+                    (link.join_call, link.voice_only, link.incoming);
                 if let Some(room_id) = joined {
-                    store.open_room(&room_id, link.event_id);
+                    store.open_room(&room_id, event_id.clone());
+                    if let Some(thread) = thread_id {
+                        store.open_thread(
+                            room_id.clone(),
+                            thread,
+                            store.active_room_name.get(),
+                            event_id,
+                        );
+                    }
+                    if join_call {
+                        let awaiting = store
+                            .incoming_calls
+                            .get()
+                            .iter()
+                            .find(|call| call.room_id == room_id)
+                            .cloned();
+                        if incoming && let Some(call) = awaiting {
+                            store.answer_incoming_call(call);
+                        } else {
+                            store.join_call(voice_only);
+                        }
+                    }
                 } else {
                     store.push_route(Route::JoinRoom(link));
                 }
