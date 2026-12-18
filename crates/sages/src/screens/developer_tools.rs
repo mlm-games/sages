@@ -156,7 +156,10 @@ pub fn developer_tools_screen(store: Rc<Store>) -> View {
                 })
             }),
             None,
-            supporting_small(),
+            ListItemConfig {
+                two_line_height: Dp(64.0),
+                ..supporting_small()
+            },
         ),
         {
             let log_menu = remember_with_key("devtools:log-level", MenuState::new);

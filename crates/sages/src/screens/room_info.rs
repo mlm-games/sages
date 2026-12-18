@@ -139,9 +139,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         remember_with_key(format!("room-info:permissions-sheet:{room_id}"), || {
             SheetState::new(Dp(480.0)).with_partial_expansion()
         });
-    let report_sheet_state = remember_with_key(format!("room-info:report-sheet:{room_id}"), || {
-        SheetState::new(Dp(480.0))
-    });
     let members_sheet_state =
         remember_with_key(format!("room-info:members-sheet:{room_id}"), || {
             SheetState::new(Dp(480.0))
@@ -312,7 +309,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let invite_space_loaded = invite_space_loaded.clone();
         let invite_space_ready = invite_space_ready.clone();
         let sheet = permissions_sheet_state.clone();
-        let report_sheet = report_sheet_state.clone();
         let members_sheet = members_sheet_state.clone();
         let member_sheet = member_sheet_state.clone();
         let notifications_sheet = notifications_sheet_state.clone();
@@ -344,7 +340,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             panel.set(Some(next));
             dialog.dismiss();
             sheet.dismiss();
-            report_sheet.dismiss();
             members_sheet.dismiss();
             member_sheet.dismiss();
             notifications_sheet.dismiss();
@@ -353,8 +348,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             addresses_sheet.dismiss();
             if is_permissions {
                 sheet.show();
-            } else if is_report {
-                report_sheet.show();
             } else if is_members {
                 members_sheet.show();
             } else if is_member {
@@ -1236,7 +1229,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         }
     }
     items.push(group(advanced));
-    items.push(Box(Modifier::new().height(Dp(24.0))));
+    items.push(Box(Modifier::new().height(Dp(16.0))));
     let mut danger = Vec::new();
     danger.push(danger_row("report_this_room", Symbols::report, {
         let select = select.clone();
@@ -1252,6 +1245,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         move || select(Panel::Leave, String::new())
     }));
     items.push(group(danger));
+    items.push(Box(Modifier::new().height(Dp(16.0))));
     let frame = page(
         bar,
         scrolling(
@@ -1981,10 +1975,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             &action_error,
         )
     } else if is_report {
-        report_sheet(
+        report_dialog(
             &store,
             &room_id,
-            report_sheet_state.clone(),
+            dialog.clone(),
             &input,
             &report_category,
             &action,
@@ -3574,6 +3568,7 @@ fn notifications_sheet(
             children.push(
                 Row(Modifier::new()
                     .fill_max_width()
+                    .min_height(Dp(72.0))
                     .background(if selected {
                         th.primary_container.with_alpha(51)
                     } else {
@@ -3613,10 +3608,10 @@ fn notifications_sheet(
     )
 }
 
-fn report_sheet(
+fn report_dialog(
     store: &Rc<Store>,
     room_id: &str,
-    sheet: Rc<SheetState>,
+    dialog: Rc<DialogState>,
     reason: &Rc<Signal<String>>,
     category: &Rc<Signal<Option<&'static str>>>,
     action: &Rc<Request<bool>>,
@@ -3659,11 +3654,12 @@ fn report_sheet(
     let submit_action = action.clone();
     let submit_success = success.clone();
     let submit_error = error.clone();
-    let submit_sheet = sheet.clone();
+    let submit_sheet = dialog.clone();
     let submit_room = room_id.to_owned();
     let submit_reason = reason.clone();
     let submit_category = category.clone();
-    let cancel = sheet.clone();
+    let cancel = dialog.clone();
+    let dismiss_button = dialog.clone();
     let children: Vec<View> = vec![
         Row(Modifier::new()
             .fill_max_width()
@@ -3709,69 +3705,58 @@ fn report_sheet(
             },
         ),
         Box(Modifier::new().height(crate::theme::spacing::LG)),
-        Row(Modifier::new()
-            .fill_max_width()
-            .gap(crate::theme::spacing::SM)
-            .justify_content(JustifyContent::FLEX_END)
-            .align_items(AlignItems::CENTER))
-        .child((
-            OutlinedButton(
-                Modifier::new(),
-                move || cancel.dismiss(),
-                ButtonConfig::default(),
-                || Text(l10n::text("cancel")),
-            ),
-            Button(
-                Modifier::new(),
-                move || {
-                    let Some(selected) = submit_category.get() else {
-                        return;
-                    };
-                    let full = format!("[{selected}] {}", submit_reason.get());
-                    let room = submit_room.clone();
-                    if perform_msg(
-                        &submit_store,
-                        &submit_action,
-                        &submit_success,
-                        &submit_error,
-                        Some("room_reported"),
-                        Some("failed_to_report_room"),
-                        move |core| async move {
-                            core.report_room(room, Some(full)).await?;
-                            Ok(false)
-                        },
-                    ) {
-                        submit_sheet.dismiss();
-                    }
-                },
-                ButtonConfig {
-                    enabled: selected.is_some() && !action.pending(),
-                    colors: Some(ButtonColors {
-                        container_color: th.error,
-                        content_color: th.on_error,
-                        disabled_container_color: th.on_surface.with_alpha_f32(0.12),
-                        disabled_content_color: th.on_surface.with_alpha_f32(0.38),
-                    }),
-                    ..Default::default()
-                },
-                || Text(l10n::text("report")),
-            ),
-        )),
-        Box(Modifier::new().height(crate::theme::spacing::XL)),
+        Box(Modifier::new().height(crate::theme::spacing::LG)),
     ];
-    let content = Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(pad_hv(crate::theme::spacing::LG, Dp::ZERO)),
-    )
-    .child((Column(Modifier::new().fill_max_width()).with_children(children),));
-    ModalBottomSheet(
-        sheet,
+    let content = Column(Modifier::new().fill_max_width()).with_children(children);
+    let confirm = Button(
         Modifier::new(),
+        move || {
+            let Some(selected) = submit_category.get() else {
+                return;
+            };
+            let full = format!("[{selected}] {}", submit_reason.get());
+            let room = submit_room.clone();
+            if perform_msg(
+                &submit_store,
+                &submit_action,
+                &submit_success,
+                &submit_error,
+                Some("room_reported"),
+                Some("failed_to_report_room"),
+                move |core| async move {
+                    core.report_room(room, Some(full)).await?;
+                    Ok(false)
+                },
+            ) {
+                submit_sheet.dismiss();
+            }
+        },
+        ButtonConfig {
+            enabled: selected.is_some() && !action.pending(),
+            colors: Some(ButtonColors {
+                container_color: th.error,
+                content_color: th.on_error,
+                disabled_container_color: th.on_surface.with_alpha_f32(0.12),
+                disabled_content_color: th.on_surface.with_alpha_f32(0.38),
+            }),
+            ..Default::default()
+        },
+        || Text(l10n::text("report")),
+    );
+    AlertDialog(
+        dialog,
+        Text(l10n::text("report_this_room")),
         content,
-        repose_material::material3::BottomSheetConfig {
+        confirm,
+        Some(TextButton(
+            Modifier::new(),
+            move || dismiss_button.dismiss(),
+            ButtonConfig::default(),
+            || Text(l10n::text("cancel")),
+        )),
+        AlertDialogConfig {
+            modifier: Modifier::new().fill_max_width(),
             container_color: th.surface,
-            tonal_elevation: Dp::ZERO,
             ..Default::default()
         },
     )
