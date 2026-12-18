@@ -62,6 +62,8 @@ struct BatchState {
     target: String,
     lines: Vec<String>,
     concat: bool,
+    prefix: Option<irc::proto::Prefix>,
+    tags: Option<irc::proto::message::Tag>,
 }
 
 pub struct IrcBackend {
@@ -1345,29 +1347,37 @@ async fn pump(
                         concat: message.tags.as_ref().is_some_and(|tags| {
                             tags.iter().any(|tag| tag.0 == "draft/multiline-concat")
                         }),
+                        prefix: None,
+                        tags: None,
                     });
                 }
             }
             Command::BATCH(reference, _, _) if reference.starts_with('-') => {
-                let batch = state.write().expect("state").batch.take();
+                let closing = reference.trim_start_matches('-');
+                let mut locked = state.write().expect("state");
+                let matches = locked
+                    .batch
+                    .as_ref()
+                    .is_some_and(|batch| batch.id == closing);
+                let batch = if matches { locked.batch.take() } else { None };
+                drop(locked);
                 if let Some(batch) = batch {
                     let joined = batch::join(&batch.lines, batch.concat);
                     if !joined.is_empty() {
-                        if let Ok(synthetic) = IrcMessage::new(
-                            None,
-                            "PRIVMSG",
-                            vec![batch.target.as_str(), joined.as_str()],
-                        ) {
-                            ingest_message(
-                                &synthetic,
-                                &batch.target,
-                                &joined,
-                                MessageKind::Text,
-                                &state,
-                                &caps,
-                                &events,
-                            );
-                        }
+                        let synthetic = IrcMessage {
+                            tags: batch.tags,
+                            prefix: batch.prefix,
+                            command: Command::PRIVMSG(batch.target.clone(), joined.clone()),
+                        };
+                        ingest_message(
+                            &synthetic,
+                            &batch.target,
+                            &joined,
+                            MessageKind::Text,
+                            &state,
+                            &caps,
+                            &events,
+                        );
                     }
                 }
             }
@@ -1384,12 +1394,12 @@ async fn pump(
                         .as_ref()
                         .is_some_and(|batch| batch.id == batch_tag)
                     {
-                        locked
-                            .batch
-                            .as_mut()
-                            .expect("checked above")
-                            .lines
-                            .push(body.clone());
+                        let batch = locked.batch.as_mut().expect("checked above");
+                        if batch.prefix.is_none() {
+                            batch.prefix = message.prefix.clone();
+                            batch.tags = message.tags.clone();
+                        }
+                        batch.lines.push(body.clone());
                         continue;
                     }
                 }
