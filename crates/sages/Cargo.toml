@@ -6,14 +6,14 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Sages Matrix client (Repose)"
-default-run = "sages-wasm"
+default-run = "sages"
 
 [lib]
 name = "sages"
 crate-type = ["rlib", "cdylib"]
 
 [[bin]]
-name = "sages-wasm"
+name = "sages"
 path = "src/main.rs"
 
 [package.metadata.android]
