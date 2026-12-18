@@ -444,11 +444,13 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         .unwrap_or_else(|| Box(Modifier::new()));
     let mut header = vec![
         photo,
+        Box(Modifier::new().height(Dp(12.0))),
         Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER)).child((
             Text(profile.name.clone())
                 .size(theme().typography.headline_small)
-                .font_weight(FontWeight::MEDIUM)
-                .text_align(TextAlign::Center),
+                .text_align(TextAlign::Center)
+                .max_lines(2)
+                .overflow_ellipsize(),
             lock,
         )),
     ];
@@ -456,23 +458,31 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         header.push(
             Text(alias.clone())
                 .size(theme().typography.body_medium)
-                .color(theme().on_surface_variant),
+                .color(theme().on_surface_variant)
+                .text_align(TextAlign::Center),
         );
     }
     if let Some(topic) = &profile.topic {
+        header.push(Box(Modifier::new().height(Dp(8.0))));
         header.push(
             Text(topic.clone())
                 .size(theme().typography.body_small)
                 .color(theme().on_surface_variant)
-                .text_align(TextAlign::Center),
+                .text_align(TextAlign::Center)
+                .max_lines(3)
+                .overflow_ellipsize()
+                .modifier(Modifier::new().padding_values(crate::components::core::pad_h(Dp(32.0)))),
         );
     }
     let mut items = vec![
         Column(
             Modifier::new()
                 .fill_max_width()
-                .padding(Dp(24.0))
-                .gap(Dp(6.0))
+                .padding_values(PaddingValues {
+                    top: Dp(24.0),
+                    bottom: Dp(24.0),
+                    ..PaddingValues::default()
+                })
                 .align_items(AlignItems::CENTER),
         )
         .with_children(header),
