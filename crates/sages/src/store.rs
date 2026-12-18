@@ -1737,12 +1737,12 @@ pub struct Store {
     seen_by_fetched: std::cell::RefCell<std::collections::HashSet<String>>,
     pub data_dir: PathBuf,
     render_cx: std::cell::OnceCell<RenderContext>,
-    images: std::cell::RefCell<std::collections::HashMap<String, ImageHandle>>,
-    images_order: std::cell::RefCell<std::collections::VecDeque<String>>,
+    images: std::cell::RefCell<std::collections::HashMap<String, (ImageHandle, u64)>>,
+    image_access: std::cell::Cell<u64>,
     images_version: Signal<u64>,
     animations: RefCell<HashMap<String, AnimatedImage>>,
     image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
-    image_failed: std::cell::RefCell<std::collections::HashSet<String>>,
+    image_failed: std::cell::RefCell<std::collections::HashMap<String, web_time::Instant>>,
     probe_generation: Arc<AtomicU64>,
     thread_snapshot_cache: RefCell<
         Option<(
@@ -2167,12 +2167,12 @@ impl Store {
             data_dir,
             render_cx: std::cell::OnceCell::new(),
             images: std::cell::RefCell::new(std::collections::HashMap::new()),
-            images_order: std::cell::RefCell::new(std::collections::VecDeque::new()),
+            image_access: std::cell::Cell::new(0),
             thread_snapshot_cache: RefCell::new(None),
             images_version: signal(0),
             animations: RefCell::new(HashMap::new()),
             image_pending: std::cell::RefCell::new(std::collections::HashSet::new()),
-            image_failed: std::cell::RefCell::new(std::collections::HashSet::new()),
+            image_failed: std::cell::RefCell::new(std::collections::HashMap::new()),
             probe_generation,
         })
     }
@@ -2389,7 +2389,13 @@ impl Store {
 
     pub fn image_handle(&self, key: &str) -> Option<ImageHandle> {
         let _ = self.images_version.get();
-        self.images.borrow().get(key).copied()
+        let tick = self.image_access.get().wrapping_add(1);
+        self.image_access.set(tick);
+        let mut images = self.images.borrow_mut();
+        images.get_mut(key).map(|(handle, last_used)| {
+            *last_used = tick;
+            *handle
+        })
     }
 
     pub fn image_loading(&self, key: &str) -> bool {
@@ -2439,7 +2445,7 @@ impl Store {
         };
         if self.images.borrow().contains_key(&key)
             || self.image_pending.borrow().contains(&key)
-            || self.image_failed.borrow().contains(&key)
+            || self.image_failed_until(&key).is_some()
         {
             return;
         }
@@ -2500,7 +2506,6 @@ impl Store {
 
     pub fn clear_images(&self) {
         self.images.borrow_mut().clear();
-        self.images_order.borrow_mut().clear();
         self.image_pending.borrow_mut().clear();
         self.image_failed.borrow_mut().clear();
         self.images_version.set(self.images_version.get() + 1);
@@ -2521,26 +2526,55 @@ impl Store {
         self.live_sharing_rooms.set(Vec::new());
     }
 
+    fn image_failed_until(&self, key: &str) -> Option<web_time::Instant> {
+        let mut failed = self.image_failed.borrow_mut();
+        match failed.get(key).copied() {
+            Some(retry_at) if retry_at > web_time::Instant::now() => Some(retry_at),
+            Some(_) => {
+                failed.remove(key);
+                None
+            }
+            None => None,
+        }
+    }
+
+    fn remember_failed_image(&self, key: String, ttl: std::time::Duration) {
+        let mut failed = self.image_failed.borrow_mut();
+        failed.insert(key, web_time::Instant::now() + ttl);
+        if failed.len() > 256
+            && let Some(oldest) = failed
+                .iter()
+                .min_by_key(|(_, retry_at)| **retry_at)
+                .map(|(key, _)| key.clone())
+        {
+            failed.remove(&oldest);
+        }
+    }
+
     pub fn finish_image(&self, key: String) {
         self.image_pending.borrow_mut().remove(&key);
-        self.image_failed.borrow_mut().insert(key);
+        self.remember_failed_image(key, std::time::Duration::from_secs(15 * 60));
     }
 
     pub fn finish_image_transient(&self, key: String) {
         self.image_pending.borrow_mut().remove(&key);
+        self.remember_failed_image(key, std::time::Duration::from_secs(30));
     }
 
     pub fn image_loaded(&self, key: String, handle: ImageHandle) {
         self.image_pending.borrow_mut().remove(&key);
         self.image_failed.borrow_mut().remove(&key);
+        let tick = self.image_access.get().wrapping_add(1);
+        self.image_access.set(tick);
         {
             let mut map = self.images.borrow_mut();
-            if !map.contains_key(&key) {
-                self.images_order.borrow_mut().push_back(key.clone());
-            }
-            map.insert(key, handle);
-            while map.len() > 512 {
-                let Some(oldest) = self.images_order.borrow_mut().pop_front() else {
+            map.insert(key, (handle, tick));
+            while map.len() > 1024 {
+                let Some(oldest) = map
+                    .iter()
+                    .min_by_key(|(_, (_, last_used))| *last_used)
+                    .map(|(key, _)| key.clone())
+                else {
                     break;
                 };
                 map.remove(&oldest);
