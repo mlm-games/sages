@@ -458,6 +458,16 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         );
                     }
                 }
+                for entry in &items {
+                    if entry.notifications == 0
+                        && previous_rooms.iter().any(|previous| {
+                            previous.room_id == entry.room_id && previous.notifications > 0
+                        })
+                        && store.active_room.get().as_deref() != Some(entry.room_id.as_str())
+                    {
+                        crate::platform::cancel_room_notifications(&entry.room_id);
+                    }
+                }
                 store.rooms.set(Rc::new(items));
                 store.maybe_fetch_room_meta(&ids);
             }
@@ -1730,7 +1740,6 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     let last_clear_room = remember_state_with_key("notif-clear-room", String::new);
     if last_clear_room.replace(active_room_now.clone()) != active_room_now
         && !active_room_now.is_empty()
-        && !store.settings.get().notify_while_room_open
     {
         crate::platform::cancel_room_notifications(&active_room_now);
     }
@@ -2156,6 +2165,22 @@ fn mode_allows(mode: &sages_core::FfiRoomNotificationMode, is_mention: bool) -> 
     }
 }
 
+fn in_quiet_hours(settings: &crate::settings::Settings) -> bool {
+    if !settings.quiet_hours_enabled {
+        return false;
+    }
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let minute = (now.hour() * 60 + now.minute()) as i64;
+    let start = settings.quiet_hours_start_minutes;
+    let end = settings.quiet_hours_end_minutes;
+    if start <= end {
+        minute >= start && minute < end
+    } else {
+        !(minute >= end && minute < start)
+    }
+}
+
 fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str) {
     let settings = store.settings.get();
     if !settings.notifications_enabled || !crate::platform::notifications_granted() {
@@ -2178,7 +2203,7 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str) {
         title,
         &shown_body,
         room_id,
-        settings.notification_vibrate,
+        settings.notification_vibrate && !in_quiet_hours(&settings),
         number,
     );
 }
