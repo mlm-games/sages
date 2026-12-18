@@ -6051,7 +6051,7 @@ dependencies = [
 [[package]]
 name = "matrix-rtc-matrix-sdk"
 version = "0.5.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=3bcd73be484777130bc2bb0f99b5fc4c764673ad#3bcd73be484777130bc2bb0f99b5fc4c764673ad"
+source = "git+https://github.com/mlm-games/sages-call?rev=87f9f5282657f203107a6b2c365d60af1d324456#87f9f5282657f203107a6b2c365d60af1d324456"
 dependencies = [
  "async-trait",
  "log",
@@ -6066,7 +6066,7 @@ dependencies = [
 [[package]]
 name = "matrix-rtc-media"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=3bcd73be484777130bc2bb0f99b5fc4c764673ad#3bcd73be484777130bc2bb0f99b5fc4c764673ad"
+source = "git+https://github.com/mlm-games/sages-call?rev=87f9f5282657f203107a6b2c365d60af1d324456#87f9f5282657f203107a6b2c365d60af1d324456"
 dependencies = [
  "matrix-rtc-call",
  "matrix-rtc-call-sdk",
@@ -10168,6 +10168,7 @@ dependencies = [
  "getrandom 0.3.4",
  "getrandom 0.4.3",
  "image",
+ "image-webp",
  "jni 0.21.1",
  "jni 0.22.4",
  "js-sys",
@@ -10233,7 +10234,7 @@ dependencies = [
 [[package]]
 name = "sages-call"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=3bcd73be484777130bc2bb0f99b5fc4c764673ad#3bcd73be484777130bc2bb0f99b5fc4c764673ad"
+source = "git+https://github.com/mlm-games/sages-call?rev=87f9f5282657f203107a6b2c365d60af1d324456#87f9f5282657f203107a6b2c365d60af1d324456"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -10255,7 +10256,7 @@ dependencies = [
 [[package]]
 name = "sages-call-repose"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=3bcd73be484777130bc2bb0f99b5fc4c764673ad#3bcd73be484777130bc2bb0f99b5fc4c764673ad"
+source = "git+https://github.com/mlm-games/sages-call?rev=87f9f5282657f203107a6b2c365d60af1d324456#87f9f5282657f203107a6b2c365d60af1d324456"
 dependencies = [
  "anyhow",
  "bytemuck",
