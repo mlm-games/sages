@@ -464,6 +464,7 @@ pub fn notify_room(
     if sound {
         notification.sound_name("message-new-instant");
     } else if vibrate {
+        #[cfg(all(unix, not(target_os = "macos")))]
         notification.hint(notify_rust::Hint::Urgency(notify_rust::Urgency::Normal));
     }
     let Ok(handle) = notification.show() else {
