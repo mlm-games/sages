@@ -20,7 +20,7 @@ jobs:
       app-name: "Sages"
       app-slug: "sages"
       bin-name: "sages"
-      bump-type: none
+      bump-type: minor
       include-android: true
       features: "calls"
       android-rapk-args: "-p sages"
