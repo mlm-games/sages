@@ -1144,15 +1144,14 @@ async fn pump(
                     .trim_start_matches('*')
                     .trim();
                 offered.extend(raw.split_whitespace().map(str::to_owned));
-                let last = !raw.is_empty()
-                    && suffix
-                        .as_deref()
-                        .map(|value| !value.starts_with('*'))
-                        .unwrap_or(true);
+                let last = list
+                    .as_deref()
+                    .map(|value| !value.starts_with('*'))
+                    .unwrap_or(true);
                 if last {
                     match caps::request(&client, &offered).await {
                         Ok(count) => {
-                            pending_reqs = count;
+                            pending_reqs += count;
                             if count == 0 {
                                 let _ =
                                     client.send(Command::CAP(None, CapSubCommand::END, None, None));
@@ -1167,7 +1166,7 @@ async fn pump(
             Command::CAP(_, CapSubCommand::NEW, list, suffix) => {
                 let list = list.as_deref().or(suffix.as_deref()).unwrap_or("");
                 caps.set(list.split_whitespace().map(str::to_owned));
-                if let Err(error) = caps::request(
+                match caps::request(
                     &client,
                     &list
                         .split_whitespace()
@@ -1176,7 +1175,10 @@ async fn pump(
                 )
                 .await
                 {
-                    let _ = events.send(BackendEvent::Error(error));
+                    Ok(count) => pending_reqs += count,
+                    Err(error) => {
+                        let _ = events.send(BackendEvent::Error(error));
+                    }
                 }
             }
             Command::CAP(_, CapSubCommand::DEL, list, suffix) => {
@@ -1229,10 +1231,16 @@ async fn pump(
                                 sasl_step = 2;
                             }
                             SaslMechanism::ScramSha256 => {
+                                let mut random = [0u8; 18];
+                                let nonce = match getrandom::fill(&mut random) {
+                                    Ok(()) => base64::engine::general_purpose::STANDARD_NO_PAD
+                                        .encode(random),
+                                    Err(_) => format!("mages{}", now_ms()),
+                                };
                                 let client_state = ScramClient::new(
                                     config.username.clone(),
                                     config.password.as_deref().unwrap_or(""),
-                                    format!("mages{}", now_ms()),
+                                    nonce,
                                 );
                                 let first = client_state.client_first();
                                 scram = Some(client_state);
@@ -1248,9 +1256,14 @@ async fn pump(
                         .unwrap_or_else(|_| value.clone());
                     if let Some(expected) = scram_signature.clone() {
                         if let Err(error) = sasl::verify_server_signature(&decoded, &expected) {
-                            let _ = events.send(BackendEvent::Error(error));
+                            let _ = events.send(BackendEvent::Error(error.clone()));
+                            let _ = client.send_sasl("*");
                             scram = None;
+                            scram_signature = None;
+                            break;
                         }
+                        scram_signature = None;
+                        let _ = client.send_sasl("+");
                         sasl_step = 3;
                     } else if let Some(client_state) = scram.clone() {
                         match client_state.parse_server_first(&decoded) {

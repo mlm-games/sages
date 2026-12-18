@@ -16,7 +16,7 @@ pub struct ServerFirst {
     pub iterations: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ScramClient {
     pub authcid: String,
     password: String,
@@ -68,12 +68,16 @@ impl ScramClient {
                     )
                 }
                 "i" => iterations = Some(value.parse().map_err(|_| "invalid iteration count")?),
+                "m" => return Err("server requested an unsupported mandatory extension".to_owned()),
                 _ => {}
             }
         }
         let nonce = nonce.ok_or_else(|| "server-first has no nonce".to_owned())?;
-        if !nonce.starts_with(&self.nonce) {
+        if !nonce.starts_with(&self.nonce) || nonce.len() == self.nonce.len() {
             return Err("server nonce does not extend the client nonce".to_owned());
+        }
+        if iterations.is_some_and(|iterations| iterations > 1_000_000) {
+            return Err("iteration count is unreasonably large".to_owned());
         }
         Ok(ServerFirst {
             nonce,
@@ -134,15 +138,34 @@ impl ScramClient {
 }
 
 pub fn verify_server_signature(final_message: &str, expected: &str) -> Result<(), String> {
-    for field in final_message.split(',') {
-        if let Some(value) = field.strip_prefix("v=") {
-            if value == expected {
-                return Ok(());
-            }
-            return Err("server signature mismatch".to_owned());
-        }
+    if let Some(reason) = final_message
+        .split(',')
+        .find_map(|field| field.strip_prefix("e="))
+    {
+        return Err(format!("server rejected SCRAM: {reason}"));
     }
-    Err("server-final has no signature".to_owned())
+    let value = final_message
+        .split(',')
+        .find_map(|field| field.strip_prefix("v="))
+        .ok_or_else(|| "server-final has no signature".to_owned())?;
+    let received = BASE64
+        .decode(value)
+        .map_err(|error| format!("invalid server signature: {error}"))?;
+    let expected = BASE64
+        .decode(expected)
+        .map_err(|error| format!("invalid expected signature: {error}"))?;
+    if received.len() != expected.len() {
+        return Err("server signature mismatch".to_owned());
+    }
+    let mut difference = 0u8;
+    for (a, b) in received.iter().zip(expected.iter()) {
+        difference |= a ^ b;
+    }
+    if difference == 0 {
+        Ok(())
+    } else {
+        Err("server signature mismatch".to_owned())
+    }
 }
 
 pub fn plain(authcid: &str, password: &str) -> String {
