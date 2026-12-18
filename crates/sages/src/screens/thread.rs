@@ -63,17 +63,14 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
         Dp(36.0),
         &event.sender,
     );
-    Box(Modifier::new()
-        .fill_max_width()
-        .padding_values(crate::components::core::pad_h(Dp(12.0))))
-    .child(
+    Box(Modifier::new().fill_max_width().padding(Dp(12.0))).child(
         Column(
             Modifier::new()
                 .fill_max_width()
                 .clip_rounded(Dp(16.0))
                 .background(th.surface_container_low)
-                .padding(Dp(12.0))
-                .gap(Dp(10.0)),
+                .padding_values(crate::components::core::pad_h(Dp(16.0)))
+                .gap(Dp(8.0)),
         )
         .child((
             Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
@@ -514,8 +511,8 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             ),
             reverse_layout: true,
             content_padding: repose_core::PaddingValues {
-                bottom: Dp(20.0),
-                ..crate::components::core::pad_v(Dp(8.0))
+                bottom: Dp(8.0),
+                ..Default::default()
             },
             ..Default::default()
         },

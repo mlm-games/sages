@@ -34,7 +34,15 @@ pub fn bookmarks_screen(store: Rc<Store>) -> View {
     }
     page(
         toolbar(&store, l10n::text("bookmarks"), vec![]),
-        scrolling("bookmarks:list", super::layout::rows(items)),
+        scrolling(
+            "bookmarks:list",
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_values(crate::components::core::pad_v(Dp(8.0))),
+            )
+            .with_children(items),
+        ),
         None,
     )
 }

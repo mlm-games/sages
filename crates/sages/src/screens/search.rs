@@ -595,6 +595,7 @@ pub fn search_screen(store: Rc<Store>) -> View {
             LazyColumnConfig {
                 state: list,
                 modifier: Modifier::new().fill_max_size(),
+                content_padding: crate::components::core::pad_v(Dp(8.0)),
                 ..Default::default()
             },
         );

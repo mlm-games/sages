@@ -429,7 +429,10 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
     if !invitee_chips.is_empty() {
         sheet_children.push(
             FlowRow(
-                Modifier::new().fill_max_width().gap(Dp(8.0)),
+                Modifier::new()
+                    .fill_max_width()
+                    .gap(Dp(8.0))
+                    .row_gap(Dp(8.0)),
                 Default::default(),
             )
             .with_children(invitee_chips),
@@ -443,7 +446,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
             move || confirm()
         },
         ButtonConfig {
-            enabled: !creating_now,
+            enabled: !creating_now && !create_name.get().trim().is_empty(),
             shape_radius: Dp(16.0),
             height: Dp(56.0),
             ..Default::default()
@@ -473,7 +476,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
                 left: Dp(16.0),
                 right: Dp(16.0),
                 top: Dp(16.0),
-                bottom: Dp(32.0),
+                bottom: Dp(48.0),
             })
             .gap(Dp(16.0)),
     )
@@ -594,7 +597,6 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
             Row(Modifier::new()
                 .fill_max_width()
                 .padding(Dp(16.0))
-                .gap(Dp(16.0))
                 .align_items(AlignItems::CENTER))
             .child((
                 {
@@ -625,6 +627,7 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
                         pic
                     }
                 },
+                Box(Modifier::new().width(Dp(16.0))),
                 Column(Modifier::new().weight(1.0)).with_children(details.clone()),
                 Icon(Symbols::chevron_right)
                     .size(Sp(24.0))

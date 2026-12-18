@@ -1179,7 +1179,7 @@ fn rooms_top_bar(
             trailing_icon: (!search.is_empty()).then(|| {
                 let clear = store.clone();
                 repose_material::material3::IconButton(
-                    Icon(Symbols::close).size(Sp(20.0)),
+                    Icon(Symbols::close).size(Sp(24.0)),
                     move || clear.room_search.set(String::new()),
                     repose_material::material3::IconButtonConfig::default(),
                 )
@@ -1270,7 +1270,7 @@ fn rooms_top_bar(
         ));
     }
     let scroll = HorizontalScrollArea(
-        Modifier::new().fill_max_width().height(Dp(48.0)),
+        Modifier::new().fill_max_width(),
         remember_with_key(
             "rooms_filter_scroll",
             repose_core::scroll::HorizontalScrollState::new,

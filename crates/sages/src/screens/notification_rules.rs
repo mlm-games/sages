@@ -382,11 +382,7 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
             ButtonConfig::default(),
             || Text(l10n::text("cancel")),
         )),
-        AlertDialogConfig {
-            modifier: Modifier::new().fill_max_width(),
-            container_color: theme().surface,
-            ..Default::default()
-        },
+        AlertDialogConfig::default(),
     );
 
     let frame = Scaffold(

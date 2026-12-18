@@ -451,7 +451,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         "media_tab_files",
         "media_tab_links",
     ];
-    let tab_view = surface_tabs(
+    let tab_view = super::layout::surface_tabs_with(
         current,
         tab_values
             .iter()
@@ -471,6 +471,10 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             move |i| t.set(i)
         },
         SecondaryTabRow,
+        TabRowConfig {
+            divider: Some(Box(Modifier::new())),
+            ..Default::default()
+        },
     );
     let filtered = derived.filtered.clone();
     let shows_thumbnails = matches!(chosen, Tab::Images | Tab::Videos);

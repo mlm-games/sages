@@ -491,6 +491,19 @@ pub fn room_list_item(
         name_row.push(Box(Modifier::new().width(Dp(4.0))));
         name_row.push(Icon(Symbols::lock_filled).size(Sp(14.0)).color(th.tertiary));
     }
+    if store
+        .live_sharing_rooms
+        .get()
+        .iter()
+        .any(|room| room == &entry.room_id)
+    {
+        name_row.push(Box(Modifier::new().width(Dp(4.0))));
+        name_row.push(
+            Icon(Symbols::my_location_filled)
+                .size(Sp(14.0))
+                .color(th.error),
+        );
+    }
     if entry.is_dm {
         let status_line = [
             entry

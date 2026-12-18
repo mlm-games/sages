@@ -279,13 +279,23 @@ pub fn surface_tabs(
     select: impl Fn(usize) + 'static,
     row: fn(usize, Vec<Tab>, TabRowConfig) -> View,
 ) -> View {
+    surface_tabs_with(index, items, select, row, TabRowConfig::default())
+}
+
+pub fn surface_tabs_with(
+    index: usize,
+    items: Vec<(String, Option<Symbol>)>,
+    select: impl Fn(usize) + 'static,
+    row: fn(usize, Vec<Tab>, TabRowConfig) -> View,
+    config: TabRowConfig,
+) -> View {
     tab_row(
         index,
         items,
         select,
         TabRowConfig {
             container_color: Color::TRANSPARENT,
-            ..Default::default()
+            ..config
         },
         row,
     )
