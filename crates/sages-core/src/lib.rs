@@ -217,6 +217,13 @@ pub(crate) async fn queue_send_attachment(
     let transaction_id = transaction_id.to_string();
     let total = data.len() as u64;
 
+    struct UploadProgressGuard(matrix_sdk::Client);
+    impl Drop for UploadProgressGuard {
+        fn drop(&mut self) {
+            self.0.send_queue().enable_upload_progress(false);
+        }
+    }
+    let _upload_progress = UploadProgressGuard(room.client().clone());
     room.client().send_queue().enable_upload_progress(true);
     let (_local_echoes, mut updates) = match room.send_queue().subscribe().await {
         Ok(value) => value,

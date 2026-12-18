@@ -79,11 +79,11 @@ use crate::{
     RoomHistoryVisibility, RoomInfoSnapshot, RoomJoinRule, RoomListEntry, RoomListMembership,
     RoomPowerLevelChanges, RoomPowerLevels, RoomPreview, RoomPreviewMembership, RoomSummary,
     RoomTags, RoomUpgradeLinks, SearchHit, SearchPage, SeenByEntry, SendAttachmentRequest,
-    SendState, SendUpdate, SpaceChildInfo, SpaceHierarchyPage, SpaceInfo, SpaceParentInfo,
-    SpaceSection, SpaceUnread, SuccessorRoomInfo, ThreadPage, ThreadSummary, UnreadStats,
-    VerificationInboxObserver, build_unstable_poll_content, latest_room_event_for,
-    map_event_id_via_timeline, map_timeline_event, map_timeline_item, paginate_backwards_visible,
-    search_hit_from_event, timeline_event_filter,
+    SpaceChildInfo, SpaceHierarchyPage, SpaceInfo, SpaceParentInfo, SpaceSection, SpaceUnread,
+    SuccessorRoomInfo, ThreadPage, ThreadSummary, UnreadStats, VerificationInboxObserver,
+    build_unstable_poll_content, latest_room_event_for, map_event_id_via_timeline,
+    map_timeline_event, map_timeline_item, paginate_backwards_visible, search_hit_from_event,
+    timeline_event_filter,
 };
 
 const REACTION_NOTIFY_RULE_ID: &str = "org.mlm.mages.reaction.notify";
@@ -1540,6 +1540,73 @@ impl CoreClient {
                 .ffi()
                 .map(|_| ()),
         }
+    }
+
+    /// Redact the user's own reaction to `target_event_id` with `key`.
+    pub async fn remove_reaction(
+        &self,
+        room_id: String,
+        target_event_id: String,
+        key: String,
+    ) -> Result<(), FfiError> {
+        use matrix_sdk::room::{IncludeRelations, RelationsOptions};
+        use matrix_sdk::ruma::{
+            OwnedEventId, UInt,
+            events::{
+                AnySyncMessageLikeEvent, AnySyncTimelineEvent, TimelineEventType,
+                relation::RelationType,
+            },
+        };
+
+        let room = self
+            .sdk
+            .get_room(&Self::parse_rid(&room_id)?)
+            .ok_or_else(|| FfiError::Msg("room not found".into()))?;
+        let target = OwnedEventId::try_from(target_event_id.as_str())
+            .map_err(|_| FfiError::Msg("invalid event id".into()))?;
+        let me = self
+            .sdk
+            .user_id()
+            .ok_or_else(|| FfiError::Msg("No logged-in user".into()))?
+            .to_owned();
+        let relations = room
+            .relations(
+                target,
+                RelationsOptions {
+                    include_relations: IncludeRelations::RelationsOfTypeAndEventType(
+                        RelationType::Annotation,
+                        TimelineEventType::Reaction,
+                    ),
+                    limit: Some(UInt::from(100u32)),
+                    ..Default::default()
+                },
+            )
+            .await
+            .ffi()?;
+        for raw in relations.chunk {
+            let event: AnySyncTimelineEvent = match raw.raw().deserialize() {
+                Ok(event) => event,
+                Err(_) => continue,
+            };
+            let AnySyncTimelineEvent::MessageLike(AnySyncMessageLikeEvent::Reaction(reaction)) =
+                event
+            else {
+                continue;
+            };
+            if reaction.sender() != me {
+                continue;
+            }
+            let Some(original) = reaction.as_original() else {
+                continue;
+            };
+            if original.content.relates_to.key == key {
+                room.redact(original.event_id.as_ref(), None, None)
+                    .await
+                    .ffi()?;
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 
     pub async fn send_thread_text(
@@ -7220,79 +7287,6 @@ impl CoreClient {
             .map(|_| ())
     }
 }
-
-pub fn map_send_queue_update(
-    room_id: &str,
-    update: matrix_sdk::send_queue::RoomSendQueueUpdate,
-    attempts: &mut HashMap<String, u32>,
-) -> Option<SendUpdate> {
-    use matrix_sdk::send_queue::RoomSendQueueUpdate as U;
-    match update {
-        U::NewLocalEvent(local) => Some(SendUpdate {
-            room_id: room_id.to_string(),
-            txn_id: local.transaction_id.to_string(),
-            attempts: 0,
-            state: SendState::Enqueued,
-            event_id: None,
-            error: None,
-        }),
-        U::RetryEvent { transaction_id } => {
-            let k = format!("{room_id}|{transaction_id}");
-            let n = attempts.entry(k).and_modify(|v| *v += 1).or_insert(1);
-            Some(SendUpdate {
-                room_id: room_id.to_string(),
-                txn_id: transaction_id.to_string(),
-                attempts: *n,
-                state: SendState::Retrying,
-                event_id: None,
-                error: None,
-            })
-        }
-        U::SentEvent {
-            transaction_id,
-            event_id,
-        } => {
-            attempts.remove(&format!("{room_id}|{transaction_id}"));
-            Some(SendUpdate {
-                room_id: room_id.to_string(),
-                txn_id: transaction_id.to_string(),
-                attempts: 0,
-                state: SendState::Sent,
-                event_id: Some(event_id.to_string()),
-                error: None,
-            })
-        }
-        U::SendError {
-            transaction_id,
-            error,
-            is_recoverable,
-        } => {
-            let k = format!("{room_id}|{transaction_id}");
-            let n = attempts.entry(k).and_modify(|v| *v += 1).or_insert(1);
-            Some(SendUpdate {
-                room_id: room_id.to_string(),
-                txn_id: transaction_id.to_string(),
-                attempts: *n,
-                state: SendState::Failed,
-                event_id: None,
-                error: Some(format!("{error:?} (recoverable={is_recoverable})")),
-            })
-        }
-        U::CancelledLocalEvent { transaction_id } => {
-            attempts.remove(&format!("{room_id}|{transaction_id}"));
-            Some(SendUpdate {
-                room_id: room_id.to_string(),
-                txn_id: transaction_id.to_string(),
-                attempts: 0,
-                state: SendState::Failed,
-                event_id: None,
-                error: Some("Cancelled".into()),
-            })
-        }
-        _ => None,
-    }
-}
-
 pub fn room_call_is_audio(room: &matrix_sdk::Room) -> Option<bool> {
     match room.active_room_call_consensus_intent() {
         matrix_sdk::CallIntentConsensus::Full(intent)
