@@ -973,7 +973,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                     parts.push(Surface(
                         SurfaceConfig {
                             color: theme().secondary_container,
-                            content_color: theme().on_secondary_container,
+                            content_color: Some(theme().on_secondary_container),
                             modifier: Modifier::new().fill_max_width(),
                             ..Default::default()
                         },

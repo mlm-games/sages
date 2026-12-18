@@ -54,11 +54,11 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 } else {
                     th.surface_variant
                 },
-                content_color: if is_active {
+                content_color: Some(if is_active {
                     th.on_primary_container
                 } else {
                     th.on_surface_variant
-                },
+                }),
                 shape_radius: th.shapes.medium,
                 modifier: Modifier::new().size(Dp(40.0), Dp(40.0)),
                 ..Default::default()

@@ -207,7 +207,7 @@ fn thread_toolbar(store: &Rc<Store>, room_name: String) -> View {
     Surface(
         SurfaceConfig {
             color: th.surface,
-            content_color: th.on_surface,
+            content_color: Some(th.on_surface),
             shadow_elevation: Dp(2.0),
             shape_radius: Dp::ZERO,
             ..Default::default()

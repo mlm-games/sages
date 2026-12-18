@@ -299,7 +299,7 @@ pub fn action_list_item(
     let leading = Surface(
         SurfaceConfig {
             color: th.secondary_container,
-            content_color: th.on_secondary_container,
+            content_color: Some(th.on_secondary_container),
             shape_radius: th.shapes.small,
             modifier: Modifier::new().size(Dp(40.0), Dp(40.0)),
             ..Default::default()

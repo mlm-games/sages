@@ -675,7 +675,7 @@ pub fn room_list_item(
     let row = Surface(
         SurfaceConfig {
             color: background,
-            content_color,
+            content_color: Some(content_color),
             shape_radius: Dp(0.0),
             modifier,
             ..Default::default()

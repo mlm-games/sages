@@ -168,7 +168,7 @@ fn reaction_chip(
     Surface(
         SurfaceConfig {
             color: background,
-            content_color,
+            content_color: Some(content_color),
             shape_radius: Dp(999.0),
             tonal_elevation: Dp(0.0),
             shadow_elevation: Dp(0.0),
