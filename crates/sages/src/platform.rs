@@ -447,7 +447,15 @@ pub fn notify_room(title: &str, body: &str, _room_id: &str, _vibrate: bool, _num
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn notify_room(_title: &str, _body: &str, _room_id: &str, _vibrate: bool, _number: u32) {}
+pub fn notify_room(title: &str, body: &str, room_id: &str, _vibrate: bool, _number: u32) {
+    if web_sys::Notification::permission() != web_sys::NotificationPermission::Granted {
+        return;
+    }
+    let options = web_sys::NotificationOptions::new();
+    options.set_body(body);
+    options.set_tag(room_id);
+    let _ = web_sys::Notification::new_with_options(title, &options);
+}
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub fn cancel_room_notifications(_room_id: &str) {}
@@ -462,7 +470,7 @@ pub fn notifications_granted() -> bool {
 
 #[cfg(target_arch = "wasm32")]
 pub fn notifications_granted() -> bool {
-    false
+    web_sys::Notification::permission() == web_sys::NotificationPermission::Granted
 }
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
@@ -482,7 +490,30 @@ pub fn request_record_audio_permission() -> bool {
 
 #[cfg(target_arch = "wasm32")]
 pub fn request_notification_permission() -> bool {
-    false
+    request_notification_permission_async(|_| {});
+    notifications_granted()
+}
+
+/// Ask the browser for notification permission and report the answer once
+/// the user responds. The prompt only appears after a user gesture.
+#[cfg(target_arch = "wasm32")]
+pub fn request_notification_permission_async(callback: impl FnOnce(bool) + 'static) {
+    if notifications_granted() {
+        callback(true);
+        return;
+    }
+    let Ok(promise) = web_sys::Notification::request_permission() else {
+        callback(false);
+        return;
+    };
+    wasm_bindgen_futures::spawn_local(async move {
+        let granted = match wasm_bindgen_futures::JsFuture::from(promise).await {
+            Ok(value) => value.as_string().as_deref() == Some("granted"),
+            Err(_) => false,
+        };
+        callback(granted);
+        repose_core::request_frame();
+    });
 }
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]

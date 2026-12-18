@@ -1754,11 +1754,14 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         && !crate::platform::notifications_granted()
     {
         *notif_permission_asked.borrow_mut() = true;
-        let tx = store.commands.clone();
-        std::thread::spawn(move || {
-            let ok = crate::platform::request_notification_permission();
-            let _ = tx.send(Command::NotificationPermissionResult(ok));
-        });
+        #[cfg(target_os = "android")]
+        {
+            let tx = store.commands.clone();
+            std::thread::spawn(move || {
+                let ok = crate::platform::request_notification_permission();
+                let _ = tx.send(Command::NotificationPermissionResult(ok));
+            });
+        }
     }
     let push_registered = remember_state_with_key("unified-push-init", || false);
     if !*push_registered.borrow()

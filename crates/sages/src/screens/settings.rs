@@ -22,7 +22,9 @@ fn request_notification_permission(store: &Store) {
     });
     #[cfg(target_family = "wasm")]
     {
-        let _ = tx.send(crate::store::Command::NotificationPermissionResult(true));
+        crate::platform::request_notification_permission_async(move |ok| {
+            let _ = tx.send(crate::store::Command::NotificationPermissionResult(ok));
+        });
     }
 }
 
