@@ -673,6 +673,7 @@ pub fn channel_moderation_event(chat_id: &str, action: &str, user_id: &str) -> E
     let kind = match action {
         "add" => 9002,
         "remove" => 9003,
+        "kick" => 9003,
         "ban" => 9001,
         _ => 9000,
     };
