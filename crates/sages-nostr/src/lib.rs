@@ -25,6 +25,19 @@ use dm::{DecryptedDm, EncryptionScheme};
 use nips::{KIND_CHANNEL_CREATE, KIND_CHANNEL_MESSAGE, KIND_CHANNEL_METADATA, KIND_METADATA};
 use relays::{RelayConfig, RelayKind, RelayPool};
 
+fn message_signature(message: &NeutralMessage) -> String {
+    format!(
+        "{}|{}|{:?}|{:?}|{}|{}|{:?}",
+        message.body,
+        message.formatted_body.as_deref().unwrap_or_default(),
+        message.state,
+        message.redacted,
+        message.attachments.len(),
+        message.reactions.len(),
+        message.edit_of,
+    )
+}
+
 #[derive(Clone, Debug)]
 struct Conversation {
     chat: NeutralChat,
@@ -41,6 +54,7 @@ pub struct NostrBackend {
     events: Arc<RwLock<HashMap<EventId, Event>>>,
     since: Arc<RwLock<u64>>,
     last_emitted: Arc<tokio::sync::Mutex<Vec<NeutralChat>>>,
+    seen_messages: Arc<tokio::sync::Mutex<HashMap<String, HashMap<String, String>>>>,
     file_server: String,
 }
 
@@ -74,6 +88,7 @@ impl NostrBackend {
             events: Arc::new(RwLock::new(HashMap::new())),
             since: Arc::new(RwLock::new(0)),
             last_emitted: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            seen_messages: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             file_server: "https://nostr.build".to_owned(),
         })
     }
@@ -458,6 +473,39 @@ impl ChatBackend for NostrBackend {
                     drop(last);
                     yield BackendEvent::ChatsChanged(chats);
                 }
+                let mut diffs: Vec<(String, TimelineDiff)> = Vec::new();
+                {
+                    let conversations = backend.conversations.read().await;
+                    let mut seen = backend.seen_messages.lock().await;
+                    for (chat_id, conversation) in conversations.iter() {
+                        let entry = seen.entry(chat_id.clone()).or_default();
+                        let mut fresh = Vec::new();
+                        for item in &conversation.messages {
+                            let signature = message_signature(item);
+                            match entry.get(&item.id) {
+                                None => {
+                                    entry.insert(item.id.clone(), signature);
+                                    fresh.push(item.clone());
+                                }
+                                Some(previous) if previous != &signature => {
+                                    entry.insert(item.id.clone(), signature);
+                                    diffs.push((
+                                        chat_id.clone(),
+                                        TimelineDiff::Update(item.clone()),
+                                    ));
+                                }
+                                Some(_) => {}
+                            }
+                        }
+                        if !fresh.is_empty() {
+                            fresh.sort_by_key(|item| item.timestamp_ms);
+                            diffs.push((chat_id.clone(), TimelineDiff::Append(fresh)));
+                        }
+                    }
+                }
+                for (chat_id, diff) in diffs {
+                    yield BackendEvent::Timeline { chat_id, diff };
+                }
             }
         })
     }
@@ -547,7 +595,7 @@ impl ChatBackend for NostrBackend {
                 formatted_body: message.formatted_body.clone(),
                 timestamp_ms: now,
                 kind: MessageKind::Text,
-                state: NeutralMessageState::Sent,
+                state: NeutralMessageState::Sending,
                 trust: TrustState::Verified,
                 reply_to: message.reply_to.clone(),
                 thread_root: message.thread_root.clone(),
@@ -559,7 +607,22 @@ impl ChatBackend for NostrBackend {
             });
             conversation.chat.last_activity_ms = Some(now);
         }
-        self.publish(event).await
+        let result = self.publish(event).await;
+        {
+            let mut conversations = self.conversations.write().await;
+            if let Some(conversation) = conversations.get_mut(&message.chat_id)
+                && let Some(existing) = conversation
+                    .messages
+                    .iter_mut()
+                    .find(|item| item.id == message_id)
+            {
+                existing.state = match &result {
+                    Ok(()) => NeutralMessageState::Sent,
+                    Err(error) => NeutralMessageState::Failed(error.to_string()),
+                };
+            }
+        }
+        result
     }
 
     async fn edit(&self, chat_id: &str, message_id: &str, body: &str) -> Result<(), ProtocolError> {
@@ -645,6 +708,7 @@ impl NostrBackend {
             events: self.events.clone(),
             since: self.since.clone(),
             last_emitted: self.last_emitted.clone(),
+            seen_messages: self.seen_messages.clone(),
             file_server: self.file_server.clone(),
         })
     }
