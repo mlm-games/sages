@@ -33,7 +33,13 @@ pub fn initials(name: &str) -> String {
     }
 }
 
-pub const AVATAR_PX: u32 = 96;
+/// Requested thumbnail size for an avatar shown at `size`: the physical pixel
+/// size, bucketed to powers of two so the cache has a handful of keys.
+pub fn avatar_px(size: Dp) -> u32 {
+    let density = repose_core::locals::effective_density_scale();
+    let needed = (size.0 * density).ceil().max(1.0) as u32;
+    needed.clamp(48, 512).next_power_of_two().min(512)
+}
 
 const AVATAR_PALETTE: [(u32, u32); 8] = [
     (0xC6F68D, 0x213600),
@@ -101,21 +107,22 @@ pub fn shaped_avatar(
 ) -> View {
     if let Some(url) = avatar_url {
         if url.starts_with("mxc://") {
+            let px = avatar_px(size);
             let animate_all =
                 store.settings.get().animate_list_avatars && !store.settings.get().reduce_motion;
             let key = if animate_all {
-                Store::file_image_key(url, AVATAR_PX)
+                Store::file_image_key(url, px)
             } else {
-                format!("{url}@{AVATAR_PX}")
+                format!("{url}@{px}")
             };
             if let Some(handle) = store.image_handle(&key) {
                 return Image(Modifier::new().size(size, size).clip_rounded(clip), handle)
                     .image_fit(repose_core::ImageFit::Cover);
             }
             if animate_all {
-                store.request_image_file(url, AVATAR_PX);
+                store.request_image_file(url, px);
             } else {
-                store.request_image(url, AVATAR_PX);
+                store.request_image(url, px);
             }
         }
     }
@@ -133,7 +140,7 @@ pub fn shaped_avatar(
     Surface(
         repose_material::material3::SurfaceConfig {
             color: container,
-            content_color: content,
+            content_color: Some(content),
             shape_radius: clip,
             modifier: Modifier::new().size(size, size),
             ..Default::default()
