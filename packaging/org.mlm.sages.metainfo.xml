@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.mlm.sages</id>
+  <name>Sages</name>
+  <summary>Encrypted chat client for Matrix</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
+  <developer id="org.mlm">
+    <name>MLM Games</name>
+  </developer>
+  <description>
+    <p>
+      Sages is a Matrix chat client written in Rust on the Repose GUI framework,
+      backed by matrix-rust-sdk.
+    </p>
+    <p>Features include:</p>
+    <ul>
+      <li>Room list with previews and unread counts</li>
+      <li>Room and thread timelines (text, media, polls)</li>
+      <li>End-to-end encryption via matrix-sdk</li>
+      <li>Spaces, DMs, notifications and calls</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">org.mlm.sages.desktop</launchable>
+  <url type="homepage">https://github.com/mlm-games/sages</url>
+  <url type="bugtracker">https://github.com/mlm-games/sages/issues</url>
+  <url type="vcs-browser">https://github.com/mlm-games/sages</url>
+  <branding>
+    <color type="primary" scheme_preference="light">#26331F</color>
+    <color type="primary" scheme_preference="dark">#DCE5D6</color>
+  </branding>
+  <content_rating type="oars-1.1">
+    <content_attribute id="social-chat">intense</content_attribute>
+    <content_attribute id="social-audio">intense</content_attribute>
+  </content_rating>
+  <releases>
+    <release version="0.2.0" date="2026-12-18" type="development"/>
+  </releases>
+</component>
