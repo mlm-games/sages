@@ -1720,6 +1720,18 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }));
         }
     }
+    let notif_permission_asked = remember_state_with_key("notif-permission-request", || false);
+    if !*notif_permission_asked.borrow()
+        && cfg!(target_os = "android")
+        && !crate::platform::notifications_granted()
+    {
+        *notif_permission_asked.borrow_mut() = true;
+        let tx = store.commands.clone();
+        std::thread::spawn(move || {
+            let ok = crate::platform::request_notification_permission();
+            let _ = tx.send(Command::NotificationPermissionResult(ok));
+        });
+    }
     let hide_navigation_bar = store.settings.get().hide_navigation_bar;
     let last_navigation_hidden = remember_with_key("system:navigation-hidden", || {
         std::cell::Cell::new(!hide_navigation_bar)
