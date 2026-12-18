@@ -328,7 +328,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             }
             let is_permissions = matches!(next, Panel::Permissions);
             let is_power_levels = matches!(next, Panel::PowerLevels);
-            let is_report = matches!(next, Panel::Report);
             let is_members = matches!(next, Panel::Members);
             let is_member = matches!(next, Panel::Member(_));
             let is_notifications = matches!(next, Panel::Notifications);
