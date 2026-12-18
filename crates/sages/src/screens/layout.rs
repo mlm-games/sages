@@ -181,7 +181,11 @@ pub fn action_row(
         None,
         Some(Rc::new(click)),
         None,
-        ListItemConfig::default(),
+        ListItemConfig {
+            horizontal_padding: Dp(12.0),
+            trailing_padding: Dp(12.0),
+            ..Default::default()
+        },
     )
 }
 
@@ -204,7 +208,11 @@ pub fn action_row_with_title(
         ),
         Some(Rc::new(click)),
         None,
-        ListItemConfig::default(),
+        ListItemConfig {
+            horizontal_padding: Dp(12.0),
+            trailing_padding: Dp(12.0),
+            ..Default::default()
+        },
     )
 }
 

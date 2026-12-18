@@ -499,7 +499,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             };
             items.push(Surface(
                 SurfaceConfig {
-                    modifier: Modifier::new().fill_max_width(),
+                    modifier: Modifier::new()
+                        .fill_max_width()
+                        .padding_values(crate::components::core::pad_hv(Dp(12.0), Dp(4.0))),
                     color: theme().surface_container_low,
                     shape_radius: theme().shapes.medium,
                     ..Default::default()
@@ -555,7 +557,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             &store,
             &room_id,
             "low_priority",
-            Symbols::remove,
+            if entry.is_low_priority {
+                Symbols::arrow_downward
+            } else {
+                Symbols::remove
+            },
             entry.is_low_priority,
             false,
         );
@@ -564,7 +570,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .fill_max_width()
                 .justify_content(JustifyContent::CENTER)
                 .gap(Dp(8.0))
-                .padding(Dp(12.0)))
+                .padding_values(crate::components::core::pad_hv(Dp(12.0), Dp(8.0))))
             .child((fav, low)),
         );
     }
@@ -663,21 +669,9 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let (room, action, store) = (room_id.clone(), action.clone(), store.clone());
             let (success, error) = (action_success.clone(), action_error.clone());
             let save = value.trim().to_owned();
-            let can_save = (!save.is_empty()
-                || !is_name
-                    && profile
-                        .topic
-                        .as_ref()
-                        .is_some_and(|topic| !topic.is_empty()))
-                && !action.pending();
+            let can_save = !save.is_empty() && !action.pending();
             editors.push(
-                Column(
-                    Modifier::new()
-                        .fill_max_width()
-                        .gap(Dp(8.0))
-                        .padding_values(crate::components::core::pad_v(Dp(8.0))),
-                )
-                .child((
+                Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
                     field(key, field_state),
                     Button(
                         Modifier::new().fill_max_width(),
@@ -1252,7 +1246,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         bar,
         scrolling(
             &format!("room-info:scroll:{room_id}"),
-            Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(items),
+            Column(Modifier::new().fill_max_width()).with_children(items),
         ),
         None,
     );
@@ -2520,7 +2514,6 @@ fn group(items: Vec<View>) -> View {
 fn room_section(key: &str) -> View {
     Row(Modifier::new()
         .fill_max_width()
-        .justify_content(JustifyContent::CENTER)
         .padding_values(PaddingValues {
             left: Dp(16.0),
             top: Dp(12.0),
@@ -3095,7 +3088,7 @@ fn power_levels_sheet(
             None,
             Some(on_click),
             None,
-            ListItemConfig::default(),
+            settings_row_config(),
         )
     };
 
