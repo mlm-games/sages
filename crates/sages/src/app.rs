@@ -1771,6 +1771,17 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         *push_registered.borrow_mut() = true;
         crate::platform::register_unified_push();
     }
+    let notif_click_registered = remember_state_with_key("web-notif-click", || false);
+    if !*notif_click_registered.borrow() {
+        *notif_click_registered.borrow_mut() = true;
+        #[cfg(target_family = "wasm")]
+        {
+            let click_store = store.clone();
+            crate::platform::set_notification_click_handler(move |room_id| {
+                click_store.open_room(&room_id, None);
+            });
+        }
+    }
     let hide_navigation_bar = store.settings.get().hide_navigation_bar;
     let last_navigation_hidden = remember_with_key("system:navigation-hidden", || {
         std::cell::Cell::new(!hide_navigation_bar)

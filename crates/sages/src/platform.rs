@@ -447,21 +447,64 @@ pub fn notify_room(title: &str, body: &str, _room_id: &str, _vibrate: bool, _num
 }
 
 #[cfg(target_arch = "wasm32")]
+thread_local! {
+    static POSTED_NOTIFICATIONS:
+        std::cell::RefCell<std::collections::HashMap<String, web_sys::Notification>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+    static NOTIFICATION_CLICK: std::cell::RefCell<Option<Box<dyn Fn(String)>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Register what a notification click should do with the room id. Called once
+/// from the app root.
+#[cfg(target_arch = "wasm32")]
+pub fn set_notification_click_handler(handler: impl Fn(String) + 'static) {
+    NOTIFICATION_CLICK.with(|slot| *slot.borrow_mut() = Some(Box::new(handler)));
+}
+
+#[cfg(target_arch = "wasm32")]
 pub fn notify_room(title: &str, body: &str, room_id: &str, _vibrate: bool, _number: u32) {
+    use wasm_bindgen::JsCast;
+
     if web_sys::Notification::permission() != web_sys::NotificationPermission::Granted {
         return;
     }
     let options = web_sys::NotificationOptions::new();
     options.set_body(body);
     options.set_tag(room_id);
-    let _ = web_sys::Notification::new_with_options(title, &options);
+    let Ok(notification) = web_sys::Notification::new_with_options(title, &options) else {
+        return;
+    };
+    let room = room_id.to_owned();
+    let click = wasm_bindgen::closure::Closure::once(move |_event: web_sys::Event| {
+        if let Some(window) = web_sys::window() {
+            let _ = window.focus();
+        }
+        let room = room.clone();
+        NOTIFICATION_CLICK.with(|slot| {
+            if let Some(handler) = slot.borrow().as_ref() {
+                handler(room);
+            }
+        });
+    });
+    notification.set_onclick(Some(click.as_ref().unchecked_ref()));
+    click.forget();
+    POSTED_NOTIFICATIONS.with(|posted| {
+        posted.borrow_mut().insert(room_id.to_owned(), notification);
+    });
 }
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub fn cancel_room_notifications(_room_id: &str) {}
 
 #[cfg(target_arch = "wasm32")]
-pub fn cancel_room_notifications(_room_id: &str) {}
+pub fn cancel_room_notifications(room_id: &str) {
+    POSTED_NOTIFICATIONS.with(|posted| {
+        if let Some(notification) = posted.borrow_mut().remove(room_id) {
+            notification.close();
+        }
+    });
+}
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub fn notifications_granted() -> bool {
