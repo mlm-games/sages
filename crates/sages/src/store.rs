@@ -1261,6 +1261,22 @@ fn push_prim_int(value: &serde_json::Value) -> Option<i64> {
     push_prim_str(value).parse::<i64>().ok()
 }
 
+/// The Android notification tag for a room or thread notification. Threads
+/// get their own tag so opening one does not clear the other.
+pub fn notification_tag(room_id: &str, thread_root: Option<&str>) -> String {
+    match thread_root {
+        Some(root) => format!("{room_id}\u{1f}{root}"),
+        None => room_id.to_owned(),
+    }
+}
+
+pub fn split_notification_tag(tag: &str) -> (String, Option<String>) {
+    match tag.split_once('\u{1f}') {
+        Some((room, thread)) => (room.to_owned(), Some(thread.to_owned())),
+        None => (tag.to_owned(), None),
+    }
+}
+
 pub fn auto_download_network() -> (bool, bool) {
     match crate::platform::network_kind() {
         "Roaming" => (true, true),
@@ -1779,6 +1795,7 @@ pub struct Store {
     animations: RefCell<HashMap<String, AnimatedImage>>,
     image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
     image_failed: std::cell::RefCell<std::collections::HashMap<String, web_time::Instant>>,
+    posted_notification_tags: RefCell<std::collections::HashSet<String>>,
     probe_generation: Arc<AtomicU64>,
     thread_snapshot_cache: RefCell<
         Option<(
@@ -2300,6 +2317,7 @@ impl Store {
             animations: RefCell::new(HashMap::new()),
             image_pending: std::cell::RefCell::new(std::collections::HashSet::new()),
             image_failed: std::cell::RefCell::new(std::collections::HashMap::new()),
+            posted_notification_tags: RefCell::new(std::collections::HashSet::new()),
             probe_generation,
         })
     }
@@ -2764,6 +2782,27 @@ impl Store {
             .borrow_mut()
             .insert(key.to_owned(), animation);
         animate(self.clone(), key.to_owned(), generation);
+    }
+
+    pub fn note_notification_tag(&self, tag: String) {
+        self.posted_notification_tags.borrow_mut().insert(tag);
+    }
+
+    pub fn take_notification_tags_for_room(&self, room_id: &str) -> Vec<String> {
+        let mut posted = self.posted_notification_tags.borrow_mut();
+        let matching: Vec<String> = posted
+            .iter()
+            .filter(|tag| {
+                tag.split_once('\u{1f}')
+                    .map_or(tag.as_str(), |(room, _)| room)
+                    == room_id
+            })
+            .cloned()
+            .collect();
+        for tag in &matching {
+            posted.remove(tag);
+        }
+        matching
     }
 
     pub fn pause_animations(&self) {

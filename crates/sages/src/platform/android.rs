@@ -286,16 +286,21 @@ pub fn notify_room(
     title: &str,
     body: &str,
     room_id: &str,
+    thread_root: Option<&str>,
     vibrate: bool,
     _sound: bool,
     number: u32,
 ) {
-    let deep_link = format!("https://matrix.to/#/{room_id}");
+    let tag = crate::store::notification_tag(room_id, thread_root);
+    let deep_link = match thread_root {
+        Some(root) => format!("sages://room?id={room_id}&thread={root}"),
+        None => format!("https://matrix.to/#/{room_id}"),
+    };
     rlobkit_app_events::notifications::post_room_conversation(
         title,
         title,
         body,
-        room_id,
+        &tag,
         &deep_link,
         BUBBLE_ACTIVITY_CLASS,
         vibrate,

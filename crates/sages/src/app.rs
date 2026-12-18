@@ -488,6 +488,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                             &title,
                             latest.body.as_deref().unwrap_or(""),
                             &entry.room_id,
+                            None,
                         );
                     }
                 }
@@ -590,7 +591,13 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                                 .unwrap_or_else(|| {
                                     crate::components::format::format_display_name(&event.sender)
                                 });
-                            maybe_notify(&store, &title, body, &room_id);
+                            maybe_notify(
+                                &store,
+                                &title,
+                                body,
+                                &room_id,
+                                event.thread_root_event_id.as_deref(),
+                            );
                         }
                     }
                     apply_timeline_diff(&store.messages, diff);
@@ -1789,17 +1796,29 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         #[cfg(target_family = "wasm")]
         {
             let click_store = store.clone();
-            crate::platform::set_notification_click_handler(move |room_id| {
-                click_store.open_room(&room_id, None);
+            crate::platform::set_notification_click_handler(move |tag| {
+                let (room, thread) = crate::store::split_notification_tag(&tag);
+                click_store.open_room(&room, None);
+                if let Some(thread) = thread {
+                    let name = click_store
+                        .rooms
+                        .get()
+                        .iter()
+                        .find(|entry| entry.room_id == room)
+                        .map(|entry| entry.name.clone())
+                        .unwrap_or_else(|| room.clone());
+                    click_store.open_thread(room, thread, name, None);
+                }
             });
         }
         #[cfg(not(any(target_os = "android", target_family = "wasm")))]
         {
             let tx = store.commands.clone();
-            crate::platform::set_notification_click_handler(move |room_id| {
-                let link = crate::matrix_links::MatrixLink::Room(
-                    crate::matrix_links::RoomLink::room(room_id),
-                );
+            crate::platform::set_notification_click_handler(move |tag| {
+                let (room, thread) = crate::store::split_notification_tag(&tag);
+                let mut room_link = crate::matrix_links::RoomLink::room(room);
+                room_link.thread_id = thread;
+                let link = crate::matrix_links::MatrixLink::Room(room_link);
                 let _ = tx.send(Command::OpenMatrixLink(link));
             });
         }
@@ -1826,7 +1845,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         && !active_room_now.is_empty()
         && !store.settings.get().notify_while_room_open
     {
-        crate::platform::cancel_room_notifications(&active_room_now);
+        for tag in store.take_notification_tags_for_room(&active_room_now) {
+            crate::platform::cancel_room_notifications(&tag);
+        }
     }
     let route = nav.last().cloned().unwrap_or(Route::Connect);
     let booting = store.booting.get() && nav.is_empty();
@@ -2093,7 +2114,7 @@ fn report_ringing(store: &Store, call: crate::store::IncomingCall) {
             room_name.clone()
         };
         let body = crate::l10n::text_with("notif_incoming_call_for", &[&target]);
-        maybe_notify(store, &caller, &body, &room_id);
+        maybe_notify(store, &caller, &body, &room_id, None);
     }
 }
 
@@ -2266,7 +2287,7 @@ fn in_quiet_hours(settings: &crate::settings::Settings) -> bool {
     }
 }
 
-fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str) {
+fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str, thread_root: Option<&str>) {
     let settings = store.settings.get();
     if !settings.notifications_enabled || !crate::platform::notifications_granted() {
         return;
@@ -2288,10 +2309,12 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str) {
         0
     };
     let quiet = in_quiet_hours(&settings);
+    store.note_notification_tag(crate::store::notification_tag(room_id, thread_root));
     crate::platform::notify_room(
         title,
         &shown_body,
         room_id,
+        thread_root,
         settings.notification_vibrate && !quiet,
         settings.notification_sound && !quiet,
         number,

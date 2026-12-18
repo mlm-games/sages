@@ -455,10 +455,13 @@ pub fn notify_room(
     title: &str,
     body: &str,
     room_id: &str,
+    thread_root: Option<&str>,
     vibrate: bool,
     sound: bool,
     _number: u32,
 ) {
+    let room_id = crate::store::notification_tag(room_id, thread_root);
+    let room_id = room_id.as_str();
     let mut notification = notify_rust::Notification::new();
     notification.summary(title).body(body);
     if sound {
@@ -513,6 +516,7 @@ pub fn notify_room(
     title: &str,
     body: &str,
     room_id: &str,
+    thread_root: Option<&str>,
     _vibrate: bool,
     _sound: bool,
     _number: u32,
@@ -522,6 +526,8 @@ pub fn notify_room(
     if web_sys::Notification::permission() != web_sys::NotificationPermission::Granted {
         return;
     }
+    let tag = crate::store::notification_tag(room_id, thread_root);
+    let room_id = tag.as_str();
     let options = web_sys::NotificationOptions::new();
     options.set_body(body);
     options.set_tag(room_id);

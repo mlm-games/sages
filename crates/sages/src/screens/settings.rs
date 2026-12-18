@@ -140,6 +140,7 @@ fn preference(
                         "Sages",
                         &crate::l10n::text("test_notification_body"),
                         "__test__",
+                        None,
                         settings.notification_vibrate,
                         settings.notification_sound,
                         0,
