@@ -62,6 +62,6 @@ jobs:
       - name: Publish snap
         uses: snapcore/action-publish@v1
         with:
-          store_login: ${{ secrets.SNAP_STORE_LOGIN }}
+          store_login: ${{ secrets.SNAPCRAFT_TOKEN }}
           snap: ${{ steps.snapcraft.outputs.snap }}
           release: stable
