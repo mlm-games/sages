@@ -354,6 +354,13 @@ impl CpalAudioSink {
             converter,
         };
         let mut output = self.output.lock().expect("call audio output");
+        if output
+            .as_ref()
+            .is_some_and(|out| out.id == next.id && out.stream.is_healthy())
+        {
+            let _ = next.stream.pause();
+            return Ok(());
+        }
         let previous = output.take();
         if let Some(previous) = &previous {
             let _ = previous.stream.pause();

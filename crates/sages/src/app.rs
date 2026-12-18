@@ -2106,7 +2106,9 @@ fn report_ringing(store: &Store, call: crate::store::IncomingCall) {
     let caller = call.caller_name.clone();
     let room_name = call.room_name.clone();
     let room_id = call.room_id.clone();
-    store.report_incoming_call(call);
+    if !store.report_incoming_call(call) {
+        return;
+    }
     if store.app_in_background.get() || !show_screen {
         let target = if room_name.trim().is_empty() {
             caller.clone()

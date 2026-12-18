@@ -2444,16 +2444,18 @@ impl Store {
         self.call.set(None);
     }
 
-    pub fn report_incoming_call(&self, call: IncomingCall) {
+    /// Queue an incoming call. Returns whether it was newly added, so the
+    /// caller only rings or notifies for a call that is actually showing.
+    pub fn report_incoming_call(&self, call: IncomingCall) -> bool {
         if !self.settings.get().call_notifications_enabled {
-            return;
+            return false;
         }
         if self.call.peek().is_some() || self.call_connecting.peek().is_some() {
-            return;
+            return false;
         }
         let now = now_ms();
         if call.expires_at_ms <= now {
-            return;
+            return false;
         }
         let mut calls = self.incoming_calls.get();
         calls.retain(|c| c.expires_at_ms > now);
@@ -2462,12 +2464,13 @@ impl Store {
             .any(|c| c.room_id == call.room_id && c.event_id == call.event_id)
         {
             self.incoming_calls.set(calls);
-            return;
+            return false;
         }
         calls.push(call);
         calls.sort_by(|a, b| b.ts_ms.cmp(&a.ts_ms));
         calls.truncate(5);
         self.incoming_calls.set(calls);
+        true
     }
 
     pub fn prune_incoming_calls(&self) {
