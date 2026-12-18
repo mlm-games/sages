@@ -1111,6 +1111,22 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 /// The IRC read pump: drives CAP negotiation, SASL, registration and every
 /// inbound line into neutral events.
+/// Send a SASL payload in 400-byte AUTHENTICATE chunks, terminating with an
+/// empty response when the payload length is an exact multiple of 400.
+fn send_sasl_payload(client: &irc::client::Client, payload: &str) -> irc::error::Result<()> {
+    if payload == "+" || payload.is_empty() {
+        return client.send_sasl("+");
+    }
+    for chunk in payload.as_bytes().chunks(400) {
+        let chunk = std::str::from_utf8(chunk).unwrap_or(payload);
+        client.send_sasl(chunk)?;
+    }
+    if payload.len() % 400 == 0 {
+        client.send_sasl("+")?;
+    }
+    Ok(())
+}
+
 async fn pump(
     mut stream: irc::client::ClientStream,
     client: Arc<Client>,
@@ -1198,7 +1214,7 @@ async fn pump(
                             SaslMechanism::External => "EXTERNAL",
                             SaslMechanism::ScramSha256 => "SCRAM-SHA-256",
                         };
-                        let _ = client.send_sasl(mechanism);
+                        let _ = send_sasl_payload(&client, mechanism);
                     } else {
                         let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
                     }
@@ -1220,14 +1236,17 @@ async fn pump(
                     if let Some(config) = sasl.as_ref() {
                         match config.mechanism {
                             SaslMechanism::Plain => {
-                                let _ = client.send_sasl(sasl::plain(
-                                    &config.username,
-                                    config.password.as_deref().unwrap_or(""),
-                                ));
+                                let _ = send_sasl_payload(
+                                    &client,
+                                    &sasl::plain(
+                                        &config.username,
+                                        config.password.as_deref().unwrap_or(""),
+                                    ),
+                                );
                                 sasl_step = 2;
                             }
                             SaslMechanism::External => {
-                                let _ = client.send_sasl("+");
+                                let _ = send_sasl_payload(&client, "+");
                                 sasl_step = 2;
                             }
                             SaslMechanism::ScramSha256 => {
@@ -1244,7 +1263,7 @@ async fn pump(
                                 );
                                 let first = client_state.client_first();
                                 scram = Some(client_state);
-                                let _ = client.send_sasl(first);
+                                let _ = send_sasl_payload(&client, &first);
                                 sasl_step = 2;
                             }
                         }
@@ -1263,7 +1282,7 @@ async fn pump(
                             break;
                         }
                         scram_signature = None;
-                        let _ = client.send_sasl("+");
+                        let _ = send_sasl_payload(&client, "+");
                         sasl_step = 3;
                     } else if let Some(client_state) = scram.clone() {
                         match client_state.parse_server_first(&decoded) {
@@ -1273,7 +1292,7 @@ async fn pump(
                                 {
                                     Ok((final_message, expected)) => {
                                         scram_signature = Some(expected);
-                                        let _ = client.send_sasl(final_message);
+                                        let _ = send_sasl_payload(&client, &final_message);
                                     }
                                     Err(error) => {
                                         let _ = events.send(BackendEvent::Error(error));
@@ -1308,6 +1327,11 @@ async fn pump(
                         args.join(" ")
                     )));
                     sasl_step = 0;
+                    if sasl.is_some() {
+                        // The user configured authentication; do not silently
+                        // register as an anonymous session instead.
+                        break;
+                    }
                     let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
                 }
             }
