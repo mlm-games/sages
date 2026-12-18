@@ -15,7 +15,7 @@ pub struct WhoEntry {
     pub oper: bool,
 }
 
-/// Parse `354 <client> <target> <ident> <host> <nick> <flags> <account>`.
+/// Parse `354 <client> <channel> <ident> <host> <nick> <flags> <account>`.
 /// Some servers omit the trailing account; unknown flags are ignored.
 pub fn parse(args: &[String], bot_letter: Option<char>) -> Option<WhoEntry> {
     if args.len() < 6 {
@@ -47,7 +47,7 @@ pub fn parse(args: &[String], bot_letter: Option<char>) -> Option<WhoEntry> {
 }
 
 pub fn command(target: &str) -> String {
-    format!("WHO {target} %tuhsnfar,42")
+    format!("WHO {target} %cuhnfa,42")
 }
 
 #[cfg(test)]

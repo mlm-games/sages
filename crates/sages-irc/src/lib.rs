@@ -395,8 +395,9 @@ impl ChatBackend for IrcBackend {
             .ok_or_else(|| ProtocolError::NotFound("no such IRC buffer".to_owned()))?;
         let mut items: Vec<NeutralMessage> = history.clone();
         if let Some(before) = before {
-            if let Some(index) = items.iter().position(|message| message.id == before) {
-                items.truncate(index);
+            match items.iter().position(|message| message.id == before) {
+                Some(index) => items.truncate(index),
+                None => return Ok(Vec::new()),
             }
         }
         let skip = items.len().saturating_sub(limit as usize);
@@ -978,8 +979,9 @@ impl sages_protocol::Threads for IrcBackend {
             })
             .collect();
         if let Some(before) = before {
-            if let Some(index) = items.iter().position(|message| message.id == before) {
-                items.truncate(index);
+            match items.iter().position(|message| message.id == before) {
+                Some(index) => items.truncate(index),
+                None => return Ok(Vec::new()),
             }
         }
         let skip = items.len().saturating_sub(limit as usize);
@@ -1203,7 +1205,12 @@ async fn pump(
             }
             Command::CAP(_, CapSubCommand::ACK, list, suffix) => {
                 let list = suffix.as_deref().or(list.as_deref()).unwrap_or("");
-                caps.set(list.split_whitespace().map(str::to_owned));
+                for cap in list.split_whitespace() {
+                    match cap.strip_prefix('-') {
+                        Some(name) => caps.remove([name.to_owned()]),
+                        None => caps.set([cap.to_owned()]),
+                    }
+                }
                 pending_reqs = pending_reqs.saturating_sub(1);
                 if pending_reqs == 0 {
                     if caps.supports_sasl() && sasl.is_some() && sasl_step == 0 {
@@ -1338,7 +1345,7 @@ async fn pump(
             Command::Response(response, args) if response == &irc::proto::Response::RPL_WELCOME => {
                 state.write().expect("state").connected = true;
                 let account = sages_protocol::Account {
-                    id: format!("irc:{}", config.id),
+                    id: format!("irc:{}:{}", config.server, config.id),
                     user_id: args
                         .first()
                         .cloned()
@@ -1417,6 +1424,10 @@ async fn pump(
                         );
                     }
                 }
+            }
+            Command::ERROR(body) => {
+                let _ = events.send(BackendEvent::Disconnected { reason: Some(body) });
+                break;
             }
             Command::PRIVMSG(target, body) => {
                 let batch_tag = message.tags.as_ref().and_then(|tags| {
@@ -1696,6 +1707,29 @@ fn ingest_message(
         },
     );
     let local_for_label = tag("label").and_then(|label| locked.labels.get(&label).cloned());
+    if !locked.chats.contains_key(&chat_id) {
+        let (kind, name) = match chat_id.strip_prefix("irc-dm:") {
+            Some(nick) => (ChatKind::Direct, nick.to_owned()),
+            None => (ChatKind::Channel, chat_id.clone()),
+        };
+        locked.chats.insert(
+            chat_id.clone(),
+            NeutralChat {
+                id: chat_id.clone(),
+                name,
+                kind,
+                avatar: None,
+                topic: None,
+                unread: Default::default(),
+                favourite: false,
+                muted: false,
+                last_activity_ms: None,
+                preview: None,
+                trusted: true,
+                member_count: 0,
+            },
+        );
+    }
     let history = locked.messages.entry(chat_id.clone()).or_default();
     if history.iter().any(|existing| existing.id == id) {
         return;
