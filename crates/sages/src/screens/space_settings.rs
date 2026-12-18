@@ -228,6 +228,15 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     if let Some(result) = mutation.take() {
         match result {
             Ok(left) if *left => {
+                let account = store.active_account.get().unwrap_or_default();
+                let mut scopes =
+                    notification_scopes(&store.settings.get().space_notification_scopes_json);
+                if scopes.remove(&format!("{account}:{space_id}")).is_some() {
+                    let json = serde_json::to_string(&scopes).unwrap_or_default();
+                    store.update_settings(|settings| {
+                        settings.space_notification_scopes_json = json;
+                    });
+                }
                 let _ = store.commands.send(Command::LoadSpaces);
                 store.pop_route();
                 if matches!(store.current_route(), Some(crate::store::Route::SpaceDetail { space_id: id, .. }) if id == space_id)
