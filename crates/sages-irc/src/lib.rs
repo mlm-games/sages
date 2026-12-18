@@ -209,11 +209,22 @@ impl IrcBackend {
         let sasl = config.sasl.clone();
         let isupport = self.isupport.clone();
         let metadata = self.metadata.clone();
+        let client_slot = self.client.clone();
+        let pump_client = client.clone();
         tokio::spawn(async move {
             pump(
                 stream, client, state, caps, isupport, metadata, events, config, sasl,
             )
             .await;
+            // The socket is gone: stop handing out the dead client so sends
+            // fail instead of being recorded as sent.
+            let mut slot = client_slot.write().expect("client");
+            if slot
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, &pump_client))
+            {
+                *slot = None;
+            }
         });
         Ok(())
     }
