@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=Sages
+Comment=Matrix chat client
+MimeType=x-scheme-handler/matrix;x-scheme-handler/sages;
+Exec=sages %U
+Icon=sages
+Terminal=false
+Type=Application
+Categories=Network;InstantMessaging;Chat;
+Keywords=matrix;chat;messenger;encrypted;e2ee;
+StartupNotify=true
+StartupWMClass=Sages

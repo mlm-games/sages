@@ -24,6 +24,7 @@ jobs:
       include-android: true
       features: "calls"
       android-rapk-args: "-p sages"
+      dispatch-on-release: '["aur-upload.yml", "snap-upload.yml"]'
       cargo-rapk-version: "0.26.4"
       toolchain: "1.98.0"
       env: |

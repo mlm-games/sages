@@ -1,0 +1,67 @@
+name: Snap upload
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Release version (e.g. 0.2.0)"
+        required: true
+
+concurrency:
+  group: snap-${{ inputs.version_name }}
+
+jobs:
+  snap:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-latest
+            asset: '*x86_64-unknown-linux-gnu.tar.gz'
+          - runner: ubuntu-26.04-arm
+            asset: '*aarch64-unknown-linux-gnu.tar.gz'
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download Linux binary
+        uses: robinraju/release-downloader@v1
+        with:
+          tag: v${{ inputs.version_name }}
+          fileName: ${{ matrix.asset }}
+          out-file-path: packaging/snap/builds
+
+      - name: Extract binary
+        shell: bash
+        run: |
+          tar xzf packaging/snap/builds/*.tar.gz -C packaging/snap/builds
+          rm packaging/snap/builds/*.tar.gz
+          if [ ! -f packaging/snap/builds/sages ]; then
+            found="$(find packaging/snap/builds -maxdepth 3 -type f -name 'sages' | head -n 1)"
+            if [ -n "$found" ]; then
+              mv "$found" packaging/snap/builds/sages
+            fi
+          fi
+          rm -rf packaging/snap/builds/sages-*/
+          ls -la packaging/snap/builds/
+          test -f packaging/snap/builds/sages
+
+      - name: Prepare snap files
+        shell: bash
+        run: |
+          mkdir -p packaging/snap/snap/gui
+          cp packaging/org.mlm.sages.desktop packaging/snap/snap/gui/
+          cp packaging/icon.png packaging/snap/snap/gui/icon.png
+          sed -i "s/version: '.*'/version: '${{ inputs.version_name }}'/" packaging/snap/snapcraft.yaml
+
+      - name: Build snap
+        id: snapcraft
+        uses: snapcore/action-build@v1
+        with:
+          path: packaging/snap
+
+      - name: Publish snap
+        uses: snapcore/action-publish@v1
+        with:
+          store_login: ${{ secrets.SNAP_STORE_LOGIN }}
+          snap: ${{ steps.snapcraft.outputs.snap }}
+          release: stable

@@ -1,0 +1,54 @@
+name: sages
+base: core24
+version: '0.2.0'
+summary: Matrix chat client built with Repose
+description: |
+  Sages is a Matrix chat client written in Rust on the Repose GUI framework.
+  It supports encrypted rooms, threads, spaces, media, calls and live location.
+grade: stable
+confinement: strict
+icon: snap/gui/icon.png
+title: Sages
+license: AGPL-3.0-only
+platforms:
+  amd64:
+  arm64:
+apps:
+  sages:
+    command: sages
+    extensions: [gnome]
+    plugs:
+      - home
+      - network
+      - network-bind
+      - audio-playback
+      - audio-record
+      - camera
+      - unity7
+      - desktop
+      - desktop-legacy
+      - wayland
+      - x11
+      - location-control
+parts:
+  sages:
+    plugin: dump
+    source: ./builds/
+    source-type: local
+    stage-packages:
+      - libpulse0
+      - libglu1-mesa
+      - libxcursor1
+      - libxinerama1
+      - libxrandr2
+      - libxi6
+      - libudev1
+    override-build: |
+      craftctl default
+      if [ ! -f "$CRAFT_PART_INSTALL/sages" ]; then
+        found="$(find "$CRAFT_PART_INSTALL" -maxdepth 2 -type f -name 'sages' | head -n 1)"
+        if [ -n "$found" ]; then
+          mv "$found" "$CRAFT_PART_INSTALL/sages"
+        fi
+      fi
+      chmod +x "$CRAFT_PART_INSTALL/sages"

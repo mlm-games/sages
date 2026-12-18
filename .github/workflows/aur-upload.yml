@@ -1,0 +1,28 @@
+name: AUR upload (sages-bin)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version_name:
+        description: "Release version (e.g. 0.2.0)"
+        required: true
+
+jobs:
+  aur-upload:
+    uses: mlm-games/ci/.github/workflows/aur-upload.yml@v1
+    with:
+      pkgname: sages-bin
+      pkgdesc: "Matrix chat client built with Repose"
+      binary-name: sages-${{ inputs.version_name }}-x86_64-unknown-linux-gnu.tar.gz
+      binary-name-aarch64: sages-${{ inputs.version_name }}-aarch64-unknown-linux-gnu.tar.gz
+      app-name: "Sages"
+      license: "AGPL-3.0-only"
+      provides: "sages"
+      conflicts: "sages"
+      desktop-file-path: "packaging/org.mlm.sages.desktop"
+      icon-url: "https://raw.githubusercontent.com/mlm-games/sages/main/packaging/icon.svg"
+      version: ${{ inputs.version_name }}
+      maintainer-name: "MLM Games"
+      maintainer-email: "dev@mlm.games"
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
