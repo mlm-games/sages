@@ -3836,6 +3836,7 @@ fn copy_row(key: &str, value: String, icon: Symbol) -> View {
 
 fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
     let colors = ListItemColors {
+        container_color: theme().surface,
         headline_color: theme().error,
         leading_icon_color: theme().error,
         ..settings_list_colors()
@@ -3845,11 +3846,7 @@ fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
         None,
         None,
         Some(Icon(icon).size(Sp(24.0)).color(theme().error)),
-        Some(
-            Icon(Symbols::keyboard_arrow_right)
-                .size(Sp(24.0))
-                .color(theme().error),
-        ),
+        None,
         Some(Rc::new(click)),
         None,
         ListItemConfig {
