@@ -77,6 +77,10 @@ data = [{ scheme = "sages", host = "room" }]
 name = "rust.rlobkit.UnifiedPushReceiver"
 exported = false
 
+[[package.metadata.android.application.receiver]]
+name = "rust.rlobkit.NotificationActionReceiver"
+exported = false
+
 [[package.metadata.android.application.service.intent_filter]]
 actions = ["org.unifiedpush.android.connector.PUSH_EVENT"]
 
