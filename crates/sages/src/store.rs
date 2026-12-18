@@ -2365,7 +2365,6 @@ impl Store {
             return;
         };
         let attempt = self.call_attempt.get().wrapping_add(1);
-        self.call_attempt.set(attempt);
         let room_name = self.active_room_name.get();
         if self
             .commands
@@ -2377,6 +2376,7 @@ impl Store {
             })
             .is_ok()
         {
+            self.call_attempt.set(attempt);
             self.call_connecting.set(Some(room_name));
         }
     }
@@ -2491,8 +2491,11 @@ impl Store {
             .into_iter()
             .filter(|c| !(c.room_id == room_id && c.event_id == event_id))
             .collect();
+        let still_ringing = kept.iter().any(|call| call.room_id == room_id);
         self.incoming_calls.set(kept);
-        crate::platform::cancel_room_notifications(room_id);
+        if !still_ringing {
+            crate::platform::cancel_room_notifications(room_id);
+        }
     }
 
     pub fn decline_incoming_call(&self, room_id: String, event_id: String) {
@@ -2505,31 +2508,33 @@ impl Store {
     }
 
     pub fn answer_incoming_call(&self, call: IncomingCall) {
-        self.dismiss_incoming_call(&call.room_id, &call.event_id);
-        self.open_room_named(&call.room_id, &call.room_name, None);
         #[cfg(feature = "calls")]
         {
-            if self.call.peek().is_none() && self.call_connecting.peek().is_none() {
-                let attempt = self.call_attempt.get().wrapping_add(1);
-                self.call_attempt.set(attempt);
-                if self
-                    .commands
-                    .send(Command::StartCall {
-                        room_id: call.room_id.clone(),
-                        room_name: call.room_name.clone(),
-                        attempt,
-                        intent: if call.is_voice_only {
-                            sages_core::ElementCallIntent::JoinExistingVoiceDm
-                        } else {
-                            sages_core::ElementCallIntent::JoinExisting
-                        },
-                    })
-                    .is_ok()
-                {
-                    self.call_connecting.set(Some(call.room_name.clone()));
-                }
+            if self.call.peek().is_some() || self.call_connecting.peek().is_some() {
+                return;
             }
+            let attempt = self.call_attempt.get().wrapping_add(1);
+            if self
+                .commands
+                .send(Command::StartCall {
+                    room_id: call.room_id.clone(),
+                    room_name: call.room_name.clone(),
+                    attempt,
+                    intent: if call.is_voice_only {
+                        sages_core::ElementCallIntent::JoinExistingVoiceDm
+                    } else {
+                        sages_core::ElementCallIntent::JoinExisting
+                    },
+                })
+                .is_err()
+            {
+                return;
+            }
+            self.call_attempt.set(attempt);
+            self.call_connecting.set(Some(call.room_name.clone()));
         }
+        self.open_room_named(&call.room_id, &call.room_name, None);
+        self.dismiss_incoming_call(&call.room_id, &call.event_id);
     }
 
     pub fn image_handle(&self, key: &str) -> Option<ImageHandle> {

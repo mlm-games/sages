@@ -2140,7 +2140,14 @@ fn detect_timeline_ringing(store: &Store, event: &MessageEvent) {
             caller_id: event.sender.clone(),
             caller_name,
             caller_avatar_url: event.sender_avatar_url.clone(),
-            room_name: store.active_room_name.get(),
+            room_name: store
+                .rooms
+                .get()
+                .iter()
+                .find(|entry| entry.room_id == event.room_id)
+                .map(|entry| entry.name.clone())
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| crate::components::format::format_display_name(&event.sender)),
             expires_at_ms: event
                 .call_expires_at_ms
                 .unwrap_or_else(|| event.timestamp_ms + crate::store::INCOMING_CALL_TIMEOUT_MS),
