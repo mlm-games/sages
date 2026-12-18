@@ -37,7 +37,10 @@ mod android_tls;
 mod auto_download;
 pub use auto_download::AutoDownload;
 mod core;
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[cfg(all(
+    feature = "desktop-location",
+    any(target_os = "linux", target_os = "macos", target_os = "windows")
+))]
 mod desktop_location;
 pub mod driver;
 mod errors;
