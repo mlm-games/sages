@@ -1047,6 +1047,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 } else {
                     "notification_permission_denied"
                 }));
+                if ok && cfg!(target_os = "android") {
+                    crate::platform::register_unified_push();
+                }
             }
             Event::TypingUsers { room_id, users } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
@@ -1731,6 +1734,14 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             let ok = crate::platform::request_notification_permission();
             let _ = tx.send(Command::NotificationPermissionResult(ok));
         });
+    }
+    let push_registered = remember_state_with_key("unified-push-init", || false);
+    if !*push_registered.borrow()
+        && cfg!(target_os = "android")
+        && crate::platform::notifications_granted()
+    {
+        *push_registered.borrow_mut() = true;
+        crate::platform::register_unified_push();
     }
     let hide_navigation_bar = store.settings.get().hide_navigation_bar;
     let last_navigation_hidden = remember_with_key("system:navigation-hidden", || {
