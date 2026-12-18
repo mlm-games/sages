@@ -39,6 +39,9 @@ name = "android.permission.POST_NOTIFICATIONS"
 [[package.metadata.android.uses_permission]]
 name = "android.permission.VIBRATE"
 
+[[package.metadata.android.uses_permission]]
+name = "android.permission.WAKE_LOCK"
+
 [package.metadata.android.application]
 label = "Sages"
 theme = "@style/Theme.Splash"
