@@ -322,6 +322,13 @@ impl CpalAudioSink {
         outputs
     }
 
+    /// Open `id` as the call output, replacing the current stream.
+    ///
+    /// The audio queued on the previous stream is dropped with it: a cpal
+    /// stream owns its consumer, so the queue cannot be handed over, and the
+    /// new device may run at a different rate anyway. The new stream is opened
+    /// (and its resampler built) before the old one is paused, so a failing
+    /// device leaves the current output playing.
     pub(crate) fn select_output(&self, id: String) -> Result<(), String> {
         if self
             .output
