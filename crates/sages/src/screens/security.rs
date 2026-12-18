@@ -825,6 +825,8 @@ fn devices_tab(
                     placeholder: Some(l10n::text("recovery_key_hint")),
                     shape_radius: Some(sheet_th.shapes.medium),
                     single_line: false,
+                    min_lines: 2,
+                    max_lines: 4,
                     enabled: !enter_req.pending(),
                     is_error: enter_error.get().is_some(),
                     supporting_text: enter_error.get(),
@@ -1785,6 +1787,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     },
                     OutlinedTextFieldConfig {
                         label: Some(l10n::text("profile_biography")),
+                        min_lines: 2,
                         max_lines: 6,
                         ..Default::default()
                     },
@@ -1823,7 +1826,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     ButtonConfig::default(),
                     || {
                         Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER))
-                            .child((Icon(Symbols::add).size(Sp(18.0)), Text(l10n::text("add"))))
+                            .child((Icon(Symbols::add).size(Sp(24.0)), Text(l10n::text("add"))))
                     },
                 ),
             )),
@@ -2014,7 +2017,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     let is_editing = editing_field.get();
     let field_dialog_view = Dialog(
         field_dialog.clone(),
-        Modifier::new().min_width(Dp(560.0)).max_width(Dp(560.0)),
+        Modifier::new(),
         DialogProperties {
             max_width: Some(Dp(560.0)),
             use_platform_default_width: false,
@@ -2024,7 +2027,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             SurfaceConfig {
                 color: theme().surface_container_high,
                 shape_radius: Dp(24.0),
-                modifier: Modifier::new().width(Dp(560.0)).padding(Dp(20.0)),
+                modifier: Modifier::new().min_width(Dp(280.0)).padding(Dp(24.0)),
                 ..Default::default()
             },
             move || {
@@ -2127,7 +2130,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     };
     let status_dialog_view = Dialog(
         status_dialog.clone(),
-        Modifier::new().min_width(Dp(560.0)).max_width(Dp(560.0)),
+        Modifier::new(),
         DialogProperties {
             max_width: Some(Dp(560.0)),
             use_platform_default_width: false,
@@ -2137,7 +2140,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             SurfaceConfig {
                 color: theme().surface_container_high,
                 shape_radius: Dp(24.0),
-                modifier: Modifier::new().width(Dp(560.0)).padding(Dp(20.0)),
+                modifier: Modifier::new().min_width(Dp(280.0)).padding(Dp(24.0)),
                 ..Default::default()
             },
             move || {
@@ -2402,7 +2405,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
                 &store,
                 &display,
                 user.avatar_url.as_deref(),
-                Dp(40.0),
+                Dp(28.0),
                 theme().primary_container,
                 theme().on_primary_container,
             );
@@ -2415,8 +2418,8 @@ pub fn security_screen(store: Rc<Store>) -> View {
                 Some(Rc::new(move || set.set(user_id.clone()))),
                 None,
                 ListItemConfig {
-                    two_line_height: Dp(56.0),
-                    horizontal_padding: Dp(16.0),
+                    two_line_height: Dp(44.0),
+                    horizontal_padding: Dp(12.0),
                     ..Default::default()
                 },
             ));
@@ -2425,7 +2428,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
     let body = Column(Modifier::new().fill_max_width().gap(Dp(4.0))).with_children(body_children);
     let verify_dialog = Dialog(
         verify_state.clone(),
-        Modifier::new().min_width(Dp(560.0)).max_width(Dp(560.0)),
+        Modifier::new(),
         DialogProperties {
             max_width: Some(Dp(560.0)),
             use_platform_default_width: false,
@@ -2435,7 +2438,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
             SurfaceConfig {
                 color: theme().surface_container_high,
                 shape_radius: Dp(24.0),
-                modifier: Modifier::new().width(Dp(560.0)).padding(Dp(20.0)),
+                modifier: Modifier::new().min_width(Dp(280.0)).padding(Dp(24.0)),
                 ..Default::default()
             },
             move || {
