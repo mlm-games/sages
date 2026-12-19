@@ -76,6 +76,7 @@ pub struct NostrBackend {
     since: Arc<RwLock<u64>>,
     last_emitted: Arc<tokio::sync::Mutex<Vec<NeutralChat>>>,
     seen_messages: Arc<tokio::sync::Mutex<HashMap<String, HashMap<String, String>>>>,
+    first_refresh: Arc<std::sync::atomic::AtomicBool>,
     file_server: String,
 }
 
@@ -109,6 +110,7 @@ impl NostrBackend {
             events: Arc::new(RwLock::new(HashMap::new())),
             since: Arc::new(RwLock::new(0)),
             last_emitted: Arc::new(tokio::sync::Mutex::new(Vec::new())),
+            first_refresh: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             seen_messages: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
             file_server: "https://nostr.build".to_owned(),
         })
@@ -412,7 +414,16 @@ impl NostrBackend {
 
     pub async fn refresh(&self) -> Result<(), ProtocolError> {
         let pubkey = self.keys.public_key();
-        let since = Timestamp::from(*self.since.read().await);
+        let since_secs = *self.since.read().await;
+        let overlap = if self
+            .first_refresh
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            172_800
+        } else {
+            0
+        };
+        let since = Timestamp::from(since_secs);
         let inbox = Filter::new()
             .pubkey(pubkey)
             .kinds([
@@ -420,10 +431,10 @@ impl NostrBackend {
                 Kind::Custom(nips::KIND_NIP04_DM),
                 Kind::Custom(nips::KIND_NIP44_DM),
             ])
-            .since(since)
+            .since(Timestamp::from(since_secs.saturating_sub(overlap)))
             .limit(200);
         let outbound = Filter::new().author(pubkey).since(since).limit(200);
-        let mut latest = *self.since.read().await;
+        let mut latest = since_secs;
         for filter in [inbox, outbound] {
             let events = self.fetch(filter).await?;
             for event in &events {
@@ -468,6 +479,10 @@ impl ChatBackend for NostrBackend {
     }
 
     async fn connect(&self) -> Result<(), ProtocolError> {
+        // Gift wraps carry randomized timestamps up to two days back, so the
+        // first inbox fetch after connecting looks back that far once.
+        self.first_refresh
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         self.pool
             .connect(&self.client)
             .await
@@ -729,6 +744,7 @@ impl NostrBackend {
             events: self.events.clone(),
             since: self.since.clone(),
             last_emitted: self.last_emitted.clone(),
+            first_refresh: self.first_refresh.clone(),
             seen_messages: self.seen_messages.clone(),
             file_server: self.file_server.clone(),
         })
