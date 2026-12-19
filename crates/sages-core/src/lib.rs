@@ -4581,10 +4581,14 @@ pub async fn finish_oauth_browser(core: &CoreClient, callback: Url) -> Result<()
 }
 
 #[cfg(target_os = "android")]
-pub async fn sso_browser_url(core: &CoreClient, redirect: &Url) -> Result<String, FfiError> {
+pub async fn sso_browser_url(
+    core: &CoreClient,
+    redirect: &Url,
+    idp_id: Option<&str>,
+) -> Result<String, FfiError> {
     core.sdk
         .matrix_auth()
-        .get_sso_login_url(redirect.as_str(), None)
+        .get_sso_login_url(redirect.as_str(), idp_id)
         .await
         .ffi()
 }

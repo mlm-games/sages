@@ -72,7 +72,10 @@ pub async fn sign_in(core: &CoreClient, method: BrowserLogin) -> Result<(), FfiE
             let (url, state) = sages_core::oauth_browser_url(core, redirect.clone()).await?;
             (url, Some(state))
         }
-        BrowserLogin::Sso => (sages_core::sso_browser_url(core, &redirect).await?, None),
+        BrowserLogin::Sso => (
+            sages_core::sso_browser_url(core, &redirect, None).await?,
+            None,
+        ),
     };
     let address = CallbackAddress { redirect, state };
     let (sender, receiver) = oneshot::channel();
