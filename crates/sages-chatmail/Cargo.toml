@@ -1,19 +1,23 @@
 [package]
 name = "sages-chatmail"
 version = "0.2.0"
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
+edition = "2024"
+rust-version = "1.98"
+license = "AGPL-3.0-only"
+repository = "https://github.com/mlm-games/sages"
 description = "Chatmail backend for the protocol-agnostic Sages API"
 
+# Excluded from the root workspace (deltachat is heavy to build), so this
+# crate declares its own workspace and pins every dependency itself.
+[workspace]
+
 [dependencies]
-sages-protocol.workspace = true
-deltachat.workspace = true
-async-stream.workspace = true
-async-trait.workspace = true
-futures-core.workspace = true
-tokio.workspace = true
+sages-protocol = { path = "../sages-protocol" }
+deltachat = { git = "https://github.com/chatmail/core.git", rev = "eb05e0c20442af2bcc0f49462e6bc1a2ddc341fb" }
+async-stream = "0.3"
+async-trait = "0.1"
+futures-core = "0.3"
+tokio = { version = "1", features = ["sync", "macros", "rt"] }
 anyhow = "1"
 serde_json = "1"
 
