@@ -159,6 +159,10 @@ impl NostrBackend {
     }
 
     async fn ingest(&self, event: &Event) {
+        // An expired event must not update profiles or channel state either.
+        if nips::is_expired(event) {
+            return;
+        }
         if let Some(decrypted) = dm::decrypt(&self.keys, event).ok() {
             self.ingest_dm(event, &decrypted).await;
             return;
@@ -184,9 +188,6 @@ impl NostrBackend {
                 self.ingest_channel(event).await;
             }
             _ => {}
-        }
-        if nips::is_expired(event) {
-            return;
         }
         let mut events = self.events.write().await;
         if event.kind.as_u16() == nips::KIND_DELETION {
@@ -247,9 +248,14 @@ impl NostrBackend {
         events.insert(event.id, event.clone());
         const MAX_EVENTS: usize = 5000;
         if events.len() > MAX_EVENTS {
+            // HashMap order is arbitrary: evict the oldest events instead.
             let excess = events.len() - MAX_EVENTS;
-            let keys: Vec<EventId> = events.keys().take(excess).copied().collect();
-            for key in keys {
+            let mut keys: Vec<(Timestamp, EventId)> = events
+                .iter()
+                .map(|(id, event)| (event.created_at, *id))
+                .collect();
+            keys.sort_by_key(|(created_at, _)| *created_at);
+            for (_, key) in keys.into_iter().take(excess) {
                 events.remove(&key);
             }
         }
