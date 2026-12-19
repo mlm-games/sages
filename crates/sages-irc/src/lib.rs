@@ -1563,6 +1563,26 @@ async fn pump(
                 let _ = events.send(BackendEvent::Error(format!("{name} {}", args.join(" "))));
             }
             Command::Response(response, args)
+                if response == &irc::proto::Response::RPL_NAMREPLY =>
+            {
+                // <client> <symbol> <channel> :<names>
+                if let (Some(channel), Some(names)) = (args.get(2), args.get(3)) {
+                    let count = names.split_whitespace().count() as u64;
+                    let mut locked = state.write().expect("state");
+                    if let Some(chat) = locked.chats.get_mut(channel) {
+                        chat.member_count = count;
+                    }
+                }
+            }
+            Command::Response(response, args) if response == &irc::proto::Response::RPL_TOPIC => {
+                if let (Some(channel), Some(topic)) = (args.get(1), args.get(2)) {
+                    let mut locked = state.write().expect("state");
+                    if let Some(chat) = locked.chats.get_mut(channel) {
+                        chat.topic = Some(topic.clone());
+                    }
+                }
+            }
+            Command::Response(response, args)
                 if response == &irc::proto::Response::RPL_ISUPPORT =>
             {
                 isupport.apply(args);
@@ -1639,7 +1659,85 @@ async fn pump(
                     ));
                 }
             }
-            Command::PART(_, _) | Command::QUIT(_) => {
+            Command::PART(channel, _) => {
+                let name = message.source_nickname().unwrap_or("").to_owned();
+                let my_nick = state.read().expect("state").nick.clone();
+                {
+                    let mut locked = state.write().expect("state");
+                    if name.eq_ignore_ascii_case(&my_nick) {
+                        locked.chats.remove(channel);
+                        if locked.last_channel == *channel {
+                            locked.last_channel.clear();
+                        }
+                    } else if let Some(chat) = locked.chats.get_mut(channel) {
+                        chat.member_count = chat.member_count.saturating_sub(1);
+                    }
+                }
+                let _ = events.send(BackendEvent::ChatsChanged(
+                    state
+                        .read()
+                        .expect("state")
+                        .chats
+                        .values()
+                        .cloned()
+                        .collect(),
+                ));
+            }
+            Command::QUIT(_) => {
+                let name = message.source_nickname().unwrap_or("").to_owned();
+                let my_nick = state.read().expect("state").nick.clone();
+                {
+                    let mut locked = state.write().expect("state");
+                    if name.eq_ignore_ascii_case(&my_nick) {
+                        locked.chats.clear();
+                    } else {
+                        for chat in locked.chats.values_mut() {
+                            if chat.kind == ChatKind::Channel {
+                                chat.member_count = chat.member_count.saturating_sub(1);
+                            }
+                        }
+                    }
+                }
+                let _ = events.send(BackendEvent::ChatsChanged(
+                    state
+                        .read()
+                        .expect("state")
+                        .chats
+                        .values()
+                        .cloned()
+                        .collect(),
+                ));
+            }
+            Command::KICK(channel, user, _) => {
+                let my_nick = state.read().expect("state").nick.clone();
+                {
+                    let mut locked = state.write().expect("state");
+                    if user.eq_ignore_ascii_case(&my_nick) {
+                        locked.chats.remove(channel);
+                        if locked.last_channel == *channel {
+                            locked.last_channel.clear();
+                        }
+                    } else if let Some(chat) = locked.chats.get_mut(channel) {
+                        chat.member_count = chat.member_count.saturating_sub(1);
+                    }
+                }
+                let _ = events.send(BackendEvent::ChatsChanged(
+                    state
+                        .read()
+                        .expect("state")
+                        .chats
+                        .values()
+                        .cloned()
+                        .collect(),
+                ));
+            }
+            Command::TOPIC(channel, topic) => {
+                {
+                    let mut locked = state.write().expect("state");
+                    if let Some(chat) = locked.chats.get_mut(channel) {
+                        chat.topic = topic.clone();
+                    }
+                }
                 let _ = events.send(BackendEvent::ChatsChanged(
                     state
                         .read()
