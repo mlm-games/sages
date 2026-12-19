@@ -674,10 +674,6 @@ fn devices_tab(
         )),
     );
 
-    let verify = remember_with_key("security:verify-device", Request::<bool>::new);
-    if let Some(Err(e)) = verify.take() {
-        crate::app::show_snackbar(e);
-    }
     let on_verify: Rc<dyn Fn(String)> = Rc::new({
         let st = s.clone();
         move |id| {
