@@ -817,10 +817,6 @@ fn voice_bubble(
         })
         .collect();
 
-    let scrub_origin: Rc<Cell<repose_core::Vec2>> =
-        remember_with_key(format!("voice-scrub-origin:{}", event.event_id), || {
-            Cell::new(repose_core::Vec2::ZERO)
-        });
     let scrub_width: Rc<Cell<f32>> =
         remember_with_key(format!("voice-scrub-width:{}", event.event_id), || {
             Cell::new(0.0)
@@ -832,14 +828,14 @@ fn voice_bubble(
     let seek_at: Rc<dyn Fn(repose_core::Vec2)> = {
         let seek_store = store.clone();
         let seek_event = event.event_id.clone();
-        let seek_origin = scrub_origin.clone();
         let seek_width = scrub_width.clone();
         Rc::new(move |position: repose_core::Vec2| {
             let width = seek_width.get();
             if width <= 0.0 || duration == 0 {
                 return;
             }
-            let fraction = ((position.x - seek_origin.get().x) / width).clamp(0.0, 1.0);
+            // The pointer position is already local to this widget.
+            let fraction = (position.x / width).clamp(0.0, 1.0);
             seek_store.seek_voice(&seek_event, (fraction * duration as f32) as u64);
         })
     };
@@ -905,15 +901,6 @@ fn voice_bubble(
             items.push(
                 Box(Modifier::new()
                     .height(Dp(32.0))
-                    .on_globally_positioned({
-                        let origin = scrub_origin.clone();
-                        move |rect| {
-                            origin.set(repose_core::Vec2 {
-                                x: rect.x,
-                                y: rect.y,
-                            });
-                        }
-                    })
                     .on_size_changed({
                         let width = scrub_width.clone();
                         move |size| width.set(size.x)
