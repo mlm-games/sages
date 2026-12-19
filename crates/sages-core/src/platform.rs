@@ -557,7 +557,23 @@ pub(crate) fn persist_session_sync(store_dir: &Path, info: &SessionInfo) -> std:
     let payload = serde_json::to_string(info).unwrap();
     let tmp_path = path.with_extension("tmp");
     storage.write(&tmp_path, payload.as_bytes())?;
-    storage.rename(&tmp_path, &path)
+    // The payload holds the access token: keep it owner-only.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o600));
+    }
+    storage.rename(&tmp_path, &path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        let _ = std::fs::set_permissions(
+            session_bak_file(store_dir),
+            std::fs::Permissions::from_mode(0o600),
+        );
+    }
+    Ok(())
 }
 
 pub(crate) async fn persist_session(store_dir: &Path, info: &SessionInfo) -> std::io::Result<()> {
