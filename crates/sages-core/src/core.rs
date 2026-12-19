@@ -3761,7 +3761,7 @@ impl CoreClient {
         };
         Ok(match result {
             Ok(_) => false,
-            Err(error) => crate::is_hard_auth_error(&error),
+            Err(error) => crate::is_hard_http_auth_error(&error),
         })
     }
 
