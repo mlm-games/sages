@@ -761,6 +761,21 @@ pub(crate) async fn list_image_packs(
         }
     }
 
+    out.sort_by(|a, b| {
+        let left = a
+            .source_room_name
+            .as_deref()
+            .unwrap_or(&a.source_room)
+            .to_lowercase();
+        let right = b
+            .source_room_name
+            .as_deref()
+            .unwrap_or(&b.source_room)
+            .to_lowercase();
+        left.cmp(&right)
+            .then_with(|| a.source_room.cmp(&b.source_room))
+            .then_with(|| a.state_key.cmp(&b.state_key))
+    });
     out
 }
 
