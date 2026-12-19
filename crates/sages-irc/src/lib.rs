@@ -197,12 +197,8 @@ impl IrcBackend {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 if !watchdog_state.read().expect("state").connected {
                     tracing::warn!("IRC registration stalled; ending CAP negotiation");
-                    let _ = watchdog_client.send(Command::CAP(
-                        None,
-                        CapSubCommand::END,
-                        None,
-                        None,
-                    ));
+                    let _ =
+                        watchdog_client.send(Command::CAP(None, CapSubCommand::END, None, None));
                 }
             });
         }
@@ -2308,7 +2304,9 @@ fn ingest_tagmsg(
                     reaction.senders.retain(|user| user != &sender);
                 }
                 // A reaction nobody sent any more is gone, not an empty chip.
-                message.reactions.retain(|reaction| !reaction.senders.is_empty());
+                message
+                    .reactions
+                    .retain(|reaction| !reaction.senders.is_empty());
             } else if let Some(reaction) = reaction {
                 if !reaction.senders.contains(&sender) {
                     reaction.senders.push(sender.clone());

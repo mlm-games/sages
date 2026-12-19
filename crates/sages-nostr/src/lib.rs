@@ -722,7 +722,9 @@ impl ChatBackend for NostrBackend {
         self.events.write().await.remove(&id);
         let mut conversations = self.conversations.write().await;
         for conversation in conversations.values_mut() {
-            conversation.messages.retain(|message| message.id != message_id);
+            conversation
+                .messages
+                .retain(|message| message.id != message_id);
         }
         Ok(())
     }
