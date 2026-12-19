@@ -269,19 +269,24 @@ impl ChatmailBackend {
         let reaction_data = reaction::get_msg_reactions(&context, message.get_id())
             .await
             .map_err(map_error)?;
-        let reactions = reaction_data
-            .frequencies
-            .iter()
-            .map(|entry| NeutralReaction {
+        let mut reactions: Vec<NeutralReaction> = Vec::new();
+        for entry in reaction_data.frequencies.iter() {
+            let mut senders = Vec::new();
+            for (contact_id, reaction) in reaction_data.by_contact.iter() {
+                if reaction.as_str() != entry.reaction.as_str() {
+                    continue;
+                }
+                let sender = match Contact::get_by_id(&context, *contact_id).await {
+                    Ok(contact) => contact.get_addr().to_owned(),
+                    Err(_) => contact_id.to_u32().to_string(),
+                };
+                senders.push(sender);
+            }
+            reactions.push(NeutralReaction {
                 key: entry.reaction.as_str().to_owned(),
-                senders: reaction_data
-                    .by_contact
-                    .iter()
-                    .filter(|(_, reaction)| reaction.as_str() == entry.reaction.as_str())
-                    .map(|(contact, _)| contact.to_u32().to_string())
-                    .collect(),
-            })
-            .collect();
+                senders,
+            });
+        }
         let reply_to = match message.quoted_message(&context).await {
             Ok(Some(quoted)) => Some(quoted.get_id().to_u32().to_string()),
             _ => None,
