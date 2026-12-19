@@ -25,7 +25,7 @@ impl Isupport {
                 .map(|(key, value)| (key, Some(value.to_owned())))
                 .unwrap_or((arg.as_str(), None));
             if let Some(key) = key.strip_prefix('-') {
-                tokens.remove(key);
+                tokens.remove(&key.to_ascii_uppercase());
             } else {
                 tokens.insert(key.to_ascii_uppercase(), value);
             }

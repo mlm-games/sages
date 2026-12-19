@@ -341,7 +341,7 @@ impl NostrBackend {
             .or_insert_with(|| Conversation {
                 chat: NeutralChat {
                     id: chat_id.clone(),
-                    name: format!("channel:{chat_id}"),
+                    name: chat_id.clone(),
                     kind: ChatKind::Channel,
                     avatar: None,
                     topic: None,
