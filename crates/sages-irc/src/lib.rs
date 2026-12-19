@@ -54,6 +54,7 @@ struct IrcState {
     labels: HashMap<String, String>,
     accounts: HashMap<String, String>,
     batch: Option<BatchState>,
+    history_batches: std::collections::HashSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1393,6 +1394,13 @@ async fn pump(
                     Some(BatchSubCommand::NETJOIN) => "netjoin",
                     _ => "",
                 };
+                if kind.eq_ignore_ascii_case("chathistory") {
+                    state
+                        .write()
+                        .expect("state")
+                        .history_batches
+                        .insert(reference.trim_start_matches('+').to_owned());
+                }
                 if kind.eq_ignore_ascii_case("draft/multiline")
                     || kind.eq_ignore_ascii_case("multiline")
                 {
@@ -1415,6 +1423,11 @@ async fn pump(
             }
             Command::BATCH(reference, _, _) if reference.starts_with('-') => {
                 let closing = reference.trim_start_matches('-');
+                state
+                    .write()
+                    .expect("state")
+                    .history_batches
+                    .remove(closing);
                 let mut locked = state.write().expect("state");
                 let matches = locked
                     .batch
@@ -1791,18 +1804,21 @@ fn ingest_message(
         return;
     }
     history.push(message.clone());
+    let historical = tag("batch").is_some_and(|batch| locked.history_batches.contains(&batch));
     if let Some(chat) = locked.chats.get_mut(&chat_id) {
-        chat.last_activity_ms = Some(timestamp);
-        chat.preview = Some(sages_protocol::MessagePreview {
-            sender: message.sender.clone(),
-            body: message.body.clone(),
-            timestamp_ms: timestamp,
-            encrypted: false,
-        });
-        if reply_to.is_some() || message.body.contains(&nick) {
-            chat.unread.mentions += 1;
-        } else {
-            chat.unread.messages += 1;
+        if !historical {
+            chat.last_activity_ms = Some(timestamp);
+            chat.preview = Some(sages_protocol::MessagePreview {
+                sender: message.sender.clone(),
+                body: message.body.clone(),
+                timestamp_ms: timestamp,
+                encrypted: false,
+            });
+            if reply_to.is_some() || message.body.contains(&nick) {
+                chat.unread.mentions += 1;
+            } else {
+                chat.unread.messages += 1;
+            }
         }
     }
     drop(locked);
