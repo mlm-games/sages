@@ -1347,9 +1347,13 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     });
     if input.borrow().text != text {
         let mut state = input.borrow_mut();
-        state.text = text.clone();
-        state.selection = text.len()..text.len();
-        state.composition = None;
+        if state.composition.is_some() {
+            // Do not fight the IME: the value applies when the composition ends.
+            state.apply_controlled_value(&text);
+        } else {
+            state.text = text.clone();
+            state.selection = text.len()..text.len();
+        }
     }
     let focus = remember_with_key(
         format!("composer:focus:{room_id}:{thread_root:?}"),
