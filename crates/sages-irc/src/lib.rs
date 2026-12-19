@@ -67,6 +67,7 @@ struct BatchState {
     tags: Option<irc::proto::message::Tag>,
 }
 
+#[derive(Clone)]
 pub struct IrcBackend {
     account: Account,
     config: IrcNetwork,
@@ -77,7 +78,8 @@ pub struct IrcBackend {
     client: Arc<RwLock<Option<Arc<Client>>>>,
     state: Arc<RwLock<IrcState>>,
     events: broadcast::Sender<BackendEvent>,
-    sequence: AtomicU64,
+    sequence: Arc<AtomicU64>,
+    stopped: Arc<AtomicBool>,
 }
 
 impl IrcBackend {
@@ -114,7 +116,8 @@ impl IrcBackend {
             client: Arc::new(RwLock::new(None)),
             state: Arc::new(RwLock::new(state)),
             events,
-            sequence: AtomicU64::new(0),
+            sequence: Arc::new(AtomicU64::new(0)),
+            stopped: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -170,7 +173,7 @@ impl IrcBackend {
         }
     }
 
-    async fn connect_once(&self) -> Result<(), ProtocolError> {
+    async fn connect_once(&self) -> Result<tokio::task::JoinHandle<()>, ProtocolError> {
         let mut client = Client::from_config(self.irc_config())
             .await
             .map_err(|error| ProtocolError::Transport(error.to_string()))?;
@@ -213,7 +216,7 @@ impl IrcBackend {
         let metadata = self.metadata.clone();
         let client_slot = self.client.clone();
         let pump_client = client.clone();
-        tokio::spawn(async move {
+        let pump_task = tokio::spawn(async move {
             pump(
                 stream, client, state, caps, isupport, metadata, events, config, sasl,
             )
@@ -228,7 +231,55 @@ impl IrcBackend {
                 *slot = None;
             }
         });
-        Ok(())
+        Ok(pump_task)
+    }
+
+    /// Reconnect after a connection that ended while the app was running.
+    async fn supervise(self: Arc<Self>) {
+        let delay = self.config.reconnect_delay_ms.max(100);
+        let mut backoff = delay;
+        loop {
+            if self.stopped.load(Ordering::SeqCst) || !self.config.auto_reconnect {
+                return;
+            }
+            if self.wait_backoff(backoff).await {
+                return;
+            }
+            match self.connect_once().await {
+                Ok(pump) => {
+                    let backend = self.clone();
+                    tokio::spawn(async move {
+                        let _ = pump.await;
+                        backend.supervise().await;
+                    });
+                    return;
+                }
+                Err(error) => {
+                    self.emit(BackendEvent::Disconnected {
+                        reason: Some(error.to_string()),
+                    });
+                    backoff = (backoff.saturating_mul(2)).min(180_000);
+                }
+            }
+        }
+    }
+
+    /// Sleep before a retry, waking early when the connection is stopped.
+    /// Returns true when it was stopped.
+    async fn wait_backoff(&self, millis: u64) -> bool {
+        let mut random = [0u8; 8];
+        let _ = getrandom::fill(&mut random);
+        let jitter = u64::from_le_bytes(random) % (millis / 4 + 1);
+        let mut remaining = millis.saturating_add(jitter);
+        while remaining > 0 {
+            if self.stopped.load(Ordering::SeqCst) {
+                return true;
+            }
+            let step = remaining.min(100);
+            tokio::time::sleep(Duration::from_millis(step)).await;
+            remaining -= step;
+        }
+        self.stopped.load(Ordering::SeqCst)
     }
 
     fn disconnect_client(&self) {
@@ -329,12 +380,22 @@ impl ChatBackend for IrcBackend {
     }
 
     async fn connect(&self) -> Result<(), ProtocolError> {
+        self.stopped.store(false, Ordering::SeqCst);
         let delay = self.config.reconnect_delay_ms.max(100);
         let mut backoff = delay;
         loop {
+            if self.stopped.load(Ordering::SeqCst) {
+                return Ok(());
+            }
             match self.connect_once().await {
-                Ok(()) => {
-                    backoff = delay;
+                Ok(pump) => {
+                    if self.config.auto_reconnect {
+                        let backend = Arc::new(self.clone());
+                        tokio::spawn(async move {
+                            let _ = pump.await;
+                            backend.supervise().await;
+                        });
+                    }
                     return Ok(());
                 }
                 Err(error) => {
@@ -344,11 +405,9 @@ impl ChatBackend for IrcBackend {
                     if !self.config.auto_reconnect {
                         return Err(error);
                     }
-                    let jitter = (backoff as f64 * 0.1) as u64;
-                    tokio::time::sleep(Duration::from_millis(
-                        backoff.saturating_add(jitter).min(180_000),
-                    ))
-                    .await;
+                    if self.wait_backoff(backoff).await {
+                        return Ok(());
+                    }
                     backoff = (backoff.saturating_mul(2)).min(180_000);
                 }
             }
@@ -356,6 +415,7 @@ impl ChatBackend for IrcBackend {
     }
 
     async fn disconnect(&self) -> Result<(), ProtocolError> {
+        self.stopped.store(true, Ordering::SeqCst);
         self.disconnect_client();
         self.emit(BackendEvent::Disconnected { reason: None });
         Ok(())
