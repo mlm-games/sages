@@ -815,7 +815,9 @@ pub enum Event {
         preview: Option<sages_core::LinkPreview>,
     },
     SlashActionMessage(String),
-    SlashLeftRoom,
+    SlashLeftRoom {
+        room_id: String,
+    },
     AppWentToBackground(crate::platform::LifecycleInstant),
     AppWentToForeground(crate::platform::LifecycleInstant),
     AppUnlockResult(bool),
@@ -910,7 +912,11 @@ pub enum Event {
         messages: Vec<MessageEvent>,
         next_batch: Option<String>,
     },
-    ThreadFailed(String),
+    ThreadFailed {
+        room_id: String,
+        root_event_id: String,
+        message: String,
+    },
     ThreadLiveDiff {
         room_id: String,
         root_event_id: String,
@@ -1656,6 +1662,7 @@ pub struct Store {
     pub selection_mode: Signal<bool>,
     pub selected_rooms: Signal<Vec<String>>,
     pub offline_banner: Signal<Option<ConnectionState>>,
+    pub connection_state: Signal<Option<ConnectionState>>,
     pub offline_banner_debouncer: repose_core::timer::Debouncer,
 
     pub room_actions_sheet: Signal<Option<(String, String)>>,
@@ -2169,6 +2176,7 @@ impl Store {
             selection_mode: signal(false),
             selected_rooms: signal(Vec::new()),
             offline_banner: signal(None),
+            connection_state: signal(None),
             offline_banner_debouncer: repose_core::timer::Debouncer::new(
                 std::time::Duration::from_millis(1000),
             ),
@@ -3962,6 +3970,7 @@ impl Store {
             room_id: room_id.to_string(),
         });
         self.typing_users.set(Vec::new());
+        self.live_location.set(Vec::new());
         self.reply_to.set(None);
         self.editing.set(None);
         self.message_actions.set(None);
@@ -6709,13 +6718,17 @@ async fn background(
                                     Err(error) => Err(error),
                                 }
                             }
-                            SlashAction::LeaveRoom => match core.leave_room(room_id).await {
-                                Ok(()) => {
-                                    let _ = tx2.send(Event::SlashLeftRoom);
-                                    Ok(())
+                            SlashAction::LeaveRoom => {
+                                let left_room = room_id.clone();
+                                match core.leave_room(room_id).await {
+                                    Ok(()) => {
+                                        let _ =
+                                            tx2.send(Event::SlashLeftRoom { room_id: left_room });
+                                        Ok(())
+                                    }
+                                    Err(error) => Err(error),
                                 }
-                                Err(error) => Err(error),
-                            },
+                            }
                             _ => Ok(()),
                         };
                         if let Err(error) = result {
@@ -7487,6 +7500,7 @@ async fn background(
                         run_thread_timeline(client, room, root, updates, spawn_guard).await;
                     }));
                     let root = root_event_id.clone();
+                    let error_room = room_id.clone();
                     start_forwarder(
                         receiver,
                         move |update| match update {
@@ -7495,7 +7509,11 @@ async fn background(
                                 root_event_id: root.clone(),
                                 diff,
                             },
-                            TimelineUpdate::Error(message) => Event::ThreadFailed(message),
+                            TimelineUpdate::Error(message) => Event::ThreadFailed {
+                                room_id: error_room.clone(),
+                                root_event_id: root.clone(),
+                                message,
+                            },
                         },
                         tx.clone(),
                         guard.clone(),
@@ -7518,7 +7536,11 @@ async fn background(
                                 });
                             }
                             Err(e) => {
-                                let _ = tx2.send(Event::ThreadFailed(format!("{e}")));
+                                let _ = tx2.send(Event::ThreadFailed {
+                                    room_id: room_id.clone(),
+                                    root_event_id: root_event_id.clone(),
+                                    message: format!("{e}"),
+                                });
                             }
                         }
                     });
@@ -7533,6 +7555,7 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
+                        let error_room = room_id.clone();
                         match core
                             .thread_replies(room_id, root_event_id.clone(), from, 30, false)
                             .await
@@ -7546,7 +7569,11 @@ async fn background(
                                 });
                             }
                             Err(e) => {
-                                let _ = tx2.send(Event::ThreadFailed(format!("{e}")));
+                                let _ = tx2.send(Event::ThreadFailed {
+                                    room_id: error_room,
+                                    root_event_id: root_event_id.clone(),
+                                    message: format!("{e}"),
+                                });
                             }
                         }
                     });

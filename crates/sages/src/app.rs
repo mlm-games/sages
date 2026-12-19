@@ -149,12 +149,6 @@ fn apply_timeline_diff(messages: &Signal<Rc<Vec<MessageEvent>>>, diff: TimelineD
     messages.set(Rc::new(items));
 }
 
-fn apply_thread_timeline_diff(messages: &Signal<Rc<Vec<MessageEvent>>>, diff: TimelineDiffKind) {
-    let mut items = (*messages.get()).clone();
-    mutate_timeline_items(&mut items, diff);
-    messages.set(Rc::new(items));
-}
-
 pub fn show_snackbar(message: String) {
     let controller = SnackbarController::ambient();
     show_simple_snackbar(
@@ -345,6 +339,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .parent_spaces
                     .set(Rc::new(std::collections::HashMap::new()));
                 store.room_heroes.set(std::collections::HashMap::new());
+                store.connection_state.set(None);
                 store.offline_banner.set(None);
                 store.nav.set(vec![Route::Rooms]);
             }
@@ -661,6 +656,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .parent_spaces
                     .set(Rc::new(std::collections::HashMap::new()));
                 store.room_heroes.set(std::collections::HashMap::new());
+                store.connection_state.set(None);
                 store.offline_banner.set(None);
                 store.nav.set(Vec::new());
                 store.begin_probe();
@@ -774,10 +770,16 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if banner.is_some() && store.rooms.get().is_empty() {
                     store.rooms_loading.set(false);
                 }
+                store.connection_state.set(Some(state));
                 let target = store.clone();
-                store
-                    .offline_banner_debouncer
-                    .call(move || target.offline_banner.set(banner));
+                store.offline_banner_debouncer.call(move || {
+                    // Re-derive: a later state change must win over this one.
+                    let banner = target
+                        .connection_state
+                        .get()
+                        .and_then(|state| connection_banner(&state));
+                    target.offline_banner.set(banner);
+                });
             }
             Event::RoomActionFailed(msg) => {
                 show_snackbar(msg);
@@ -935,8 +937,10 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.read_receipts.set(None);
                 }
             }
-            Event::LiveLocationShares { shares, .. } => {
-                store.live_location.set(shares);
+            Event::LiveLocationShares { room_id, shares } => {
+                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+                    store.live_location.set(shares);
+                }
             }
             Event::LiveLocationShareState { sharing_rooms } => {
                 store.live_location_busy.set(false);
@@ -980,7 +984,14 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.link_preview_inflight.set(inflight);
             }
             Event::SlashActionMessage(message) => show_snackbar(message),
-            Event::SlashLeftRoom => store.pop_route(),
+            Event::SlashLeftRoom { room_id } => {
+                if matches!(
+                    store.current_route(),
+                    Some(Route::Room { room_id: current, .. }) if current == room_id
+                ) {
+                    store.pop_route();
+                }
+            }
             Event::AppWentToBackground(at) => {
                 store.app_in_background.set(true);
                 #[cfg(feature = "calls")]
@@ -1290,7 +1301,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if store.thread_room_id.get().as_deref() == Some(room_id.as_str())
                     && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str())
                 {
-                    apply_thread_timeline_diff(&store.thread_live_messages, diff);
+                    apply_timeline_diff(&store.thread_live_messages, diff);
                 }
             }
             Event::ThreadLoaded {
@@ -1633,9 +1644,17 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.room_info_loading.set(false);
                 show_snackbar(message);
             }
-            Event::ThreadFailed(message) => {
-                store.thread_loading.set(false);
-                store.thread_error.set(Some(message));
+            Event::ThreadFailed {
+                room_id,
+                root_event_id,
+                message,
+            } => {
+                if store.thread_room_id.get().as_deref() == Some(room_id.as_str())
+                    && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str())
+                {
+                    store.thread_loading.set(false);
+                    store.thread_error.set(Some(message));
+                }
             }
             Event::LastReadLoaded { room_id, ts_ms } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
@@ -2030,7 +2049,11 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         && store.call.peek().is_none()
         && store.call_connecting.peek().is_none()
     {
-        store.incoming_calls.get().into_iter().next()
+        store
+            .incoming_calls
+            .get()
+            .into_iter()
+            .find(|call| call.expires_at_ms > crate::store::now_ms())
     } else {
         None
     };
