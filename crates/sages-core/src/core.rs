@@ -11,8 +11,8 @@ use matrix_sdk::{
     deserialized_responses::SyncOrStrippedState,
     notification_settings::RoomNotificationMode,
     ruma::{
-        EventId, OwnedEventId, OwnedRoomAliasId, OwnedRoomId, OwnedRoomOrAliasId, OwnedServerName,
-        OwnedUserId, RoomVersionId, SpaceChildOrder, UInt, UserId,
+        EventId, OwnedDeviceId, OwnedEventId, OwnedRoomAliasId, OwnedRoomId, OwnedRoomOrAliasId,
+        OwnedServerName, OwnedUserId, RoomVersionId, SpaceChildOrder, UInt, UserId,
         api::client::{
             directory::get_public_rooms_filtered,
             presence::{get_presence::v3 as get_presence_v3, set_presence::v3 as set_presence_v3},
@@ -1768,6 +1768,13 @@ impl CoreClient {
             .get_room(&rid)
             .ok_or_else(|| FfiError::Msg("room not found".into()))?;
         Ok(Some(room.is_marked_unread()))
+    }
+
+    pub async fn fully_read_event_id(&self, room_id: String) -> Option<String> {
+        let timeline = self.timeline(&room_id).await?;
+        timeline
+            .fully_read_event_id()
+            .map(|event_id| event_id.to_string())
     }
 
     pub async fn own_last_read(&self, room_id: String) -> OwnReceipt {
@@ -3730,6 +3737,32 @@ impl CoreClient {
             State::Disabling => BackupState::Disabling,
             _ => BackupState::Unknown,
         }
+    }
+
+    pub fn own_device_id(&self) -> Option<OwnedDeviceId> {
+        self.sdk.device_id().map(|device_id| device_id.to_owned())
+    }
+
+    pub async fn session_hard_expired(&self) -> Result<bool, FfiError> {
+        let request = matrix_sdk::ruma::api::client::account::whoami::v3::Request::new();
+        let send = async {
+            self.sdk
+                .send(request)
+                .with_request_config(
+                    matrix_sdk::config::RequestConfig::new()
+                        .disable_retry()
+                        .timeout(Duration::from_secs(2)),
+                )
+                .await
+        };
+        let result = match timeout_compat(Duration::from_secs(2), send).await {
+            Ok(result) => result,
+            Err(()) => return Ok(false),
+        };
+        Ok(match result {
+            Ok(_) => false,
+            Err(error) => crate::is_hard_auth_error(&error),
+        })
     }
 
     pub async fn rename_own_device(&self, name: &str) -> Result<(), FfiError> {
