@@ -2532,16 +2532,35 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
                 .clip_to_bounds()
         };
         let list = rooms::rooms_screen(store.clone());
-        let detail = if matches!(route, Route::Room { .. }) {
-            timeline::timeline_screen(store)
-        } else {
-            crate::components::core::empty_state(
-                repose_material::Icon(crate::symbols::Symbols::chat_bubble).size(Sp(64.0)),
-                crate::l10n::text("select_conversation_title"),
-                Some(crate::l10n::text("select_conversation_subtitle")),
-                None,
-            )
+        let open = matches!(route, Route::Room { .. });
+        let empty = crate::components::core::empty_state(
+            repose_material::Icon(crate::symbols::Symbols::chat_bubble).size(Sp(64.0)),
+            crate::l10n::text("select_conversation_title"),
+            Some(crate::l10n::text("select_conversation_subtitle")),
+            None,
+        );
+        let chat = open.then(|| timeline::timeline_screen(store.clone()));
+        let last_chat = remember_with_key("split:detail-chat", || {
+            std::cell::RefCell::new(None::<View>)
+        });
+        if let Some(chat) = &chat {
+            *last_chat.borrow_mut() = Some(chat.clone());
+        }
+        let previous = last_chat.borrow().clone();
+        let chat_layer = match previous {
+            Some(view) => repose_ui::anim_ext::AnimatedVisibility(
+                open,
+                view,
+                repose_ui::anim_ext::AnimatedVisibilityConfig::with_key("split:detail-chat-vis"),
+            ),
+            None => Box(Modifier::new()),
         };
+        let empty_layer = repose_ui::anim_ext::AnimatedVisibility(
+            !open,
+            empty,
+            repose_ui::anim_ext::AnimatedVisibilityConfig::with_key("split:detail-empty"),
+        );
+        let detail = ZStack(Modifier::new().fill_max_size()).child((chat_layer, empty_layer));
         return Row(Modifier::new().fill_max_size()).child((
             Box(pane(percent)).child(list),
             Box(Modifier::new()
