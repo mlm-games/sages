@@ -3882,6 +3882,7 @@ pub async fn open_account(
     #[cfg(not(target_family = "wasm"))]
     if !is_probe {
         let _ = std::fs::create_dir_all(&store_dir_path);
+        platform::restrict_to_owner(&store_dir_path);
     }
 
     if !is_probe {

@@ -354,6 +354,17 @@ pub(crate) async fn load_session(store_dir: &Path) -> Option<SessionInfo> {
     }
 }
 
+/// Keep a directory (and everything created under it) private to the user.
+pub(crate) fn restrict_to_owner(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
+}
+
 pub fn remove_session_file(store_dir: &Path) {
     let _ = FsStorage.remove_file(&session_file(store_dir));
     let _ = FsStorage.remove_file(&session_bak_file(store_dir));
@@ -552,7 +563,15 @@ pub(crate) fn persist_session_sync(store_dir: &Path, info: &SessionInfo) -> std:
         storage.create_dir_all(parent)?;
     }
     if storage.exists(&path) {
-        let _ = storage.copy(&path, &session_bak_file(store_dir));
+        // Never overwrite a good backup with a corrupt file.
+        let valid = storage
+            .read(&path)
+            .ok()
+            .flatten()
+            .is_some_and(|bytes| serde_json::from_slice::<SessionInfo>(&bytes).is_ok());
+        if valid {
+            let _ = storage.copy(&path, &session_bak_file(store_dir));
+        }
     }
     let payload = serde_json::to_string(info).unwrap();
     let tmp_path = path.with_extension("tmp");
