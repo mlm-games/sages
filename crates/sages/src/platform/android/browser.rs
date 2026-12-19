@@ -30,6 +30,7 @@ impl CallbackAddress {
     fn matches_redirect(&self, callback: &Url) -> bool {
         let mut address = callback.clone();
         address.set_query(None);
+        address.set_fragment(None);
         address == self.redirect
     }
 
