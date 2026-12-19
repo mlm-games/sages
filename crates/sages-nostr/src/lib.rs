@@ -46,6 +46,16 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+const MAX_STORED_MESSAGES: usize = 5000;
+
+/// Bound one conversation's retained history.
+fn trim_messages(messages: &mut Vec<NeutralMessage>) {
+    if messages.len() > MAX_STORED_MESSAGES {
+        let excess = messages.len() - MAX_STORED_MESSAGES;
+        messages.drain(..excess);
+    }
+}
+
 fn message_signature(message: &NeutralMessage) -> String {
     format!(
         "{}|{}|{:?}|{:?}|{}|{}|{:?}",
@@ -325,6 +335,7 @@ impl NostrBackend {
             mentions: Default::default(),
         });
         conversation.messages.sort_by_key(|m| m.timestamp_ms);
+        trim_messages(&mut conversation.messages);
         conversation.chat.last_activity_ms = Some(decrypted.timestamp_ms);
         conversation.chat.preview = Some(sages_protocol::MessagePreview {
             sender: decrypted.sender.to_hex(),
@@ -395,6 +406,7 @@ impl NostrBackend {
             mentions: Default::default(),
         });
         conversation.messages.sort_by_key(|m| m.timestamp_ms);
+        trim_messages(&mut conversation.messages);
     }
 
     pub async fn handle_relay_message(&self, raw: &str) -> Result<Option<Event>, ProtocolError> {
