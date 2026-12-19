@@ -423,11 +423,26 @@ impl ChatBackend for IrcBackend {
 
     fn subscribe(&self) -> EventStream {
         let mut receiver = self.events.subscribe();
+        let state = self.state.clone();
         Box::pin(stream! {
             loop {
                 match receiver.recv().await {
                     Ok(event) => yield event,
-                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        // Events were dropped: tell the consumer to re-read
+                        // instead of silently continuing from a gap.
+                        let chats = state
+                            .read()
+                            .expect("state")
+                            .chats
+                            .values()
+                            .cloned()
+                            .collect();
+                        yield BackendEvent::ChatsChanged(chats);
+                        yield BackendEvent::Error(format!(
+                            "IRC events were dropped ({skipped} skipped); state reloaded"
+                        ));
+                    }
                     Err(_) => break,
                 }
             }
