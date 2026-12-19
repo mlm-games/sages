@@ -40,6 +40,9 @@ fn chat_kind(kind: Chattype) -> ChatKind {
 }
 
 fn message_kind(view: Viewtype, info: bool) -> MessageKind {
+    if view == Viewtype::Call {
+        return MessageKind::Call;
+    }
     if info {
         return MessageKind::System;
     }
@@ -92,7 +95,7 @@ impl ChatmailBackend {
     }
 
     pub async fn restore(store_dir: &Path) -> Result<Self, ProtocolError> {
-        let accounts = Accounts::new(store_dir.to_path_buf(), false)
+        let accounts = Accounts::new(store_dir.to_path_buf(), true)
             .await
             .map_err(map_error)?;
         Self::from_accounts(accounts, false).await
@@ -162,6 +165,7 @@ impl ChatmailBackend {
             .set_config(Config::MailPw, Some(password))
             .await
             .map_err(map_error)?;
+        context.configure().await.map_err(map_error)?;
         Ok(())
     }
 
@@ -188,14 +192,21 @@ impl ChatmailBackend {
             .ok()
             .flatten();
         let preview = match last {
-            Some(message) => Some(sages_protocol::MessagePreview {
-                sender: message.get_from_id().to_u32().to_string(),
-                body: message.get_text(),
-                timestamp_ms: message.get_timestamp() as u64 * 1000,
-                encrypted: message.get_showpadlock(),
-            }),
+            Some(message) => {
+                let sender = match Contact::get_by_id(&context, message.get_from_id()).await {
+                    Ok(contact) => contact.get_addr().to_owned(),
+                    Err(_) => message.get_from_id().to_u32().to_string(),
+                };
+                Some(sages_protocol::MessagePreview {
+                    sender,
+                    body: message.get_text(),
+                    timestamp_ms: message.get_timestamp() as u64 * 1000,
+                    encrypted: message.get_showpadlock(),
+                })
+            }
             None => None,
         };
+        let last_activity_ms = preview.as_ref().map(|preview| preview.timestamp_ms);
         Ok(NeutralChat {
             id,
             name: chat.get_name().to_owned(),
@@ -208,7 +219,7 @@ impl ChatmailBackend {
             },
             favourite: chat.get_visibility() == ChatVisibility::Pinned,
             muted: chat.is_muted(),
-            last_activity_ms: None,
+            last_activity_ms,
             preview,
             trusted,
             member_count: members,
@@ -274,7 +285,7 @@ impl ChatmailBackend {
             kind: message_kind(message.get_viewtype(), message.is_info()),
             state: message_state(message.get_state(), message.error()),
             trust: if message.get_showpadlock() {
-                TrustState::Verified
+                TrustState::Unverified
             } else {
                 TrustState::Unknown
             },
@@ -335,7 +346,7 @@ impl ChatBackend for ChatmailBackend {
             polls: false,
             moderation: false,
             calls: false,
-            location: true,
+            location: false,
         }
     }
 
@@ -350,16 +361,9 @@ impl ChatBackend for ChatmailBackend {
     }
 
     fn subscribe(&self) -> EventStream {
-        let Some(emitter) = self
-            .emitter
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-        else {
-            return Box::pin(stream! {
-                yield BackendEvent::Error("chatmail event stream is already subscribed".to_owned());
-            });
-        };
+        // A fresh emitter per subscription: taking the stored one made every
+        // later subscription fail forever.
+        let emitter = self.accounts.read().await.get_event_emitter();
         let backend = Self {
             accounts: self.accounts.clone(),
             account_id: self.account_id,
@@ -399,7 +403,10 @@ impl ChatBackend for ChatmailBackend {
                                 Err(error) => yield BackendEvent::Error(error.to_string()),
                             }
                         } else {
-                            yield BackendEvent::ChatsChanged(Vec::new());
+                            match backend.chats().await {
+                                Ok(chats) => yield BackendEvent::ChatsChanged(chats),
+                                Err(error) => yield BackendEvent::Error(error.to_string()),
+                            }
                         }
                     }
                     EventType::IncomingMsg { chat_id, msg_id } => {
@@ -451,7 +458,10 @@ impl ChatBackend for ChatmailBackend {
                         }
                     }
                     EventType::ChatDeleted { .. } | EventType::ChatlistChanged => {
-                        yield BackendEvent::ChatsChanged(Vec::new());
+                        match backend.chats().await {
+                            Ok(chats) => yield BackendEvent::ChatsChanged(chats),
+                            Err(error) => yield BackendEvent::Error(error.to_string()),
+                        }
                     }
                     EventType::MsgReadCountChanged { chat_id, msg_id }
                     | EventType::ReactionsChanged { chat_id, msg_id, .. } => {
@@ -518,8 +528,9 @@ impl ChatBackend for ChatmailBackend {
             .collect();
         if let Some(before) = before {
             let cursor = parse_id(before)?;
-            if let Some(position) = ids.iter().position(|id| *id == cursor) {
-                ids.truncate(position);
+            match ids.iter().position(|id| *id == cursor) {
+                Some(position) => ids.truncate(position),
+                None => return Ok(Vec::new()),
             }
         }
         let start = ids.len().saturating_sub(limit as usize);
@@ -547,6 +558,11 @@ impl ChatBackend for ChatmailBackend {
                 .await
                 .map_err(map_error)?;
         }
+        if message.attachments.len() > 1 {
+            return Err(ProtocolError::unsupported(
+                "one attachment per chatmail message",
+            ));
+        }
         for attachment in message.attachments {
             if let MediaRef::Local(path) = attachment.media {
                 core.set_file_and_deduplicate(
@@ -571,12 +587,21 @@ impl ChatBackend for ChatmailBackend {
 
     async fn edit(
         &self,
-        _chat_id: &str,
+        chat_id: &str,
         message_id: &str,
         body: &str,
     ) -> Result<(), ProtocolError> {
         let context = self.context().await?;
-        chat::send_edit_request(&context, MsgId::new(parse_id(message_id)?), body.to_owned())
+        let id = MsgId::new(parse_id(message_id)?);
+        let message = message::Message::load_from_db(&context, id)
+            .await
+            .map_err(map_error)?;
+        if message.get_chat_id().to_u32().to_string() != chat_id {
+            return Err(ProtocolError::NotFound(format!(
+                "message {message_id} is not in chat {chat_id}"
+            )));
+        }
+        chat::send_edit_request(&context, id, body.to_owned())
             .await
             .map_err(map_error)
     }
@@ -652,11 +677,26 @@ impl sages_protocol::Reactions for ChatmailBackend {
 
     async fn remove_reaction(
         &self,
-        chat_id: &str,
+        _chat_id: &str,
         message_id: &str,
-        _key: &str,
+        key: &str,
     ) -> Result<(), ProtocolError> {
-        self.react(chat_id, message_id, "").await
+        let context = self.context().await?;
+        let id = MsgId::new(parse_id(message_id)?);
+        let data = reaction::get_msg_reactions(&context, id)
+            .await
+            .map_err(map_error)?;
+        if data
+            .frequencies
+            .iter()
+            .all(|entry| entry.reaction.as_str() != key)
+        {
+            return Ok(());
+        }
+        reaction::send_reaction(&context, id, "")
+            .await
+            .map_err(map_error)?;
+        Ok(())
     }
 }
 
@@ -688,8 +728,10 @@ impl sages_protocol::SearchChats for ChatmailBackend {
             .search_msgs(Some(ChatId::new(parse_id(chat_id)?)), query)
             .await
             .map_err(map_error)?;
+        let mut selected: Vec<_> = ids.into_iter().rev().take(limit as usize).collect();
+        selected.reverse();
         let mut messages = Vec::new();
-        for id in ids.into_iter().rev().take(limit as usize) {
+        for id in selected {
             if let Some(message) = self.message_by_id(id.to_u32()).await? {
                 messages.push(message);
             }
