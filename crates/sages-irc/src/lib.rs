@@ -45,7 +45,7 @@ use tokio::sync::broadcast;
 #[derive(Clone, Debug, Default)]
 struct IrcState {
     chats: HashMap<String, NeutralChat>,
-    messages: HashMap<String, Vec<NeutralMessage>>,
+    messages: HashMap<String, std::collections::VecDeque<NeutralMessage>>,
     profiles: HashMap<String, Profile>,
     typing: HashMap<String, Vec<String>>,
     typing_generations: HashMap<(String, String), u64>,
@@ -329,9 +329,9 @@ impl IrcBackend {
         let chat = message.chat_id.clone();
         let mut state = self.state.write().expect("state");
         let history = state.messages.entry(chat.clone()).or_default();
-        history.push(message.clone());
+        history.push_back(message.clone());
         if history.len() > 5000 {
-            history.remove(0);
+            history.pop_front();
         }
         if let Some(entry) = state.chats.get_mut(&chat) {
             entry.last_activity_ms = Some(message.timestamp_ms);
@@ -485,15 +485,20 @@ impl ChatBackend for IrcBackend {
             .messages
             .get(chat_id)
             .ok_or_else(|| ProtocolError::NotFound("no such IRC buffer".to_owned()))?;
-        let mut items: Vec<NeutralMessage> = history.clone();
-        if let Some(before) = before {
-            match items.iter().position(|message| message.id == before) {
-                Some(index) => items.truncate(index),
+        let end = match before {
+            Some(before) => match history.iter().position(|message| message.id == before) {
+                Some(index) => index,
                 None => return Ok(Vec::new()),
-            }
-        }
-        let skip = items.len().saturating_sub(limit as usize);
-        Ok(items.into_iter().skip(skip).collect())
+            },
+            None => history.len(),
+        };
+        let start = end.saturating_sub(limit as usize);
+        Ok(history
+            .iter()
+            .skip(start)
+            .take(end - start)
+            .cloned()
+            .collect())
     }
 
     async fn send(&self, message: SendMessage) -> Result<(), ProtocolError> {
@@ -1086,13 +1091,15 @@ impl sages_protocol::Threads for IrcBackend {
         limit: u32,
     ) -> Result<Vec<NeutralMessage>, ProtocolError> {
         let state = self.state.read().expect("state");
-        let history = state.messages.get(chat_id).cloned().unwrap_or_default();
+        let empty = std::collections::VecDeque::new();
+        let history = state.messages.get(chat_id).unwrap_or(&empty);
         let mut items: Vec<NeutralMessage> = history
-            .into_iter()
+            .iter()
             .filter(|message| {
                 message.reply_to.as_deref() == Some(root)
                     || message.thread_root.as_deref() == Some(root)
             })
+            .cloned()
             .collect();
         if let Some(before) = before {
             match items.iter().position(|message| message.id == before) {
@@ -2121,7 +2128,7 @@ fn ingest_message(
         });
         return;
     }
-    history.push(message.clone());
+    history.push_back(message.clone());
     let historical = tag("batch").is_some_and(|batch| locked.history_batches.contains(&batch));
     if let Some(chat) = locked.chats.get_mut(&chat_id) {
         if !historical {
