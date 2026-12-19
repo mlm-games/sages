@@ -62,6 +62,18 @@ fn message_kind(view: Viewtype, info: bool) -> MessageKind {
     }
 }
 
+fn set_attachment(
+    context: &Context,
+    core: &mut CoreMessage,
+    attachment: Attachment,
+) -> Result<(), ProtocolError> {
+    let MediaRef::Local(path) = attachment.media else {
+        return Err(ProtocolError::unsupported("remote media upload"));
+    };
+    core.set_file_and_deduplicate(context, Path::new(&path), attachment.name.as_deref())
+        .map_err(map_error)
+}
+
 fn message_state(state: MessageState, error: Option<String>) -> NeutralMessageState {
     match state {
         MessageState::OutDraft | MessageState::OutPending => NeutralMessageState::Sending,
@@ -363,7 +375,16 @@ impl ChatBackend for ChatmailBackend {
     fn subscribe(&self) -> EventStream {
         // A fresh emitter per subscription: taking the stored one made every
         // later subscription fail forever.
-        let emitter = self.accounts.read().await.get_event_emitter();
+        let emitter = match self.accounts.try_read() {
+            Ok(accounts) => accounts.get_event_emitter(),
+            Err(_) => {
+                return Box::pin(stream! {
+                    yield BackendEvent::Error(
+                        "chatmail accounts are busy; retry the subscription".to_owned(),
+                    );
+                });
+            }
+        };
         let backend = Self {
             accounts: self.accounts.clone(),
             account_id: self.account_id,
@@ -545,43 +566,49 @@ impl ChatBackend for ChatmailBackend {
 
     async fn send(&self, message: SendMessage) -> Result<(), ProtocolError> {
         let context = self.context().await?;
+        let chat_id = ChatId::new(parse_id(&message.chat_id)?);
+        let quoted = match message.reply_to.as_deref() {
+            Some(reply) => message::Message::load_from_db_optional(
+                &context,
+                MsgId::new(parse_id(reply)?),
+            )
+            .await
+            .map_err(map_error)?,
+            None => None,
+        };
+        let mut attachments = message.attachments.into_iter();
         let mut core = CoreMessage::new_text(message.body);
         if let Some(formatted) = message.formatted_body {
-            core.set_text(formatted);
+            // The plain body stays the text; the HTML rides alongside it.
+            core.set_html(Some(formatted));
         }
-        if let Some(reply) = message.reply_to {
-            let quoted =
-                message::Message::load_from_db_optional(&context, MsgId::new(parse_id(&reply)?))
+        core.set_quote(&context, quoted.as_ref())
+            .await
+            .map_err(map_error)?;
+        if let Some(attachment) = attachments.next() {
+            set_attachment(&context, &mut core, attachment)?;
+            chat::send_msg(&context, chat_id, &mut core)
+                .await
+                .map_err(map_error)?;
+            // One file per Delta Chat message: the rest go out on their own.
+            for attachment in attachments {
+                let viewtype = match attachment.kind {
+                    AttachmentKind::Image => Viewtype::Image,
+                    AttachmentKind::Audio => Viewtype::Audio,
+                    AttachmentKind::Video => Viewtype::Video,
+                    _ => Viewtype::File,
+                };
+                let mut core = CoreMessage::new(viewtype);
+                set_attachment(&context, &mut core, attachment)?;
+                chat::send_msg(&context, chat_id, &mut core)
                     .await
                     .map_err(map_error)?;
-            core.set_quote(&context, quoted.as_ref())
+            }
+        } else {
+            chat::send_msg(&context, chat_id, &mut core)
                 .await
                 .map_err(map_error)?;
         }
-        if message.attachments.len() > 1 {
-            return Err(ProtocolError::unsupported(
-                "one attachment per chatmail message",
-            ));
-        }
-        for attachment in message.attachments {
-            if let MediaRef::Local(path) = attachment.media {
-                core.set_file_and_deduplicate(
-                    &context,
-                    Path::new(&path),
-                    attachment.name.as_deref(),
-                )
-                .map_err(map_error)?;
-            } else {
-                return Err(ProtocolError::unsupported("remote media upload"));
-            }
-        }
-        chat::send_msg(
-            &context,
-            ChatId::new(parse_id(&message.chat_id)?),
-            &mut core,
-        )
-        .await
-        .map_err(map_error)?;
         Ok(())
     }
 
