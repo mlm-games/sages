@@ -52,12 +52,34 @@ pub use verification_flow::{EmojiEntry, VerifEvent};
 pub use core::{CoreClient, ROOM_MENTION_LINK, TimelineManager};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PasswordChange {
+pub enum PasswordChangeKind {
     Changed,
     WrongPassword,
     Unsupported,
     Rejected,
     Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PasswordChangeOutcome {
+    pub kind: PasswordChangeKind,
+    pub message: Option<String>,
+}
+
+impl PasswordChangeOutcome {
+    pub fn new(kind: PasswordChangeKind) -> Self {
+        Self {
+            kind,
+            message: None,
+        }
+    }
+
+    pub fn with_message(kind: PasswordChangeKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: Some(message.into()),
+        }
+    }
 }
 pub use image_packs::{PackImageDraft, PackWrite, suggest_image_shortcodes};
 pub use types::*;

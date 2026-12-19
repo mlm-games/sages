@@ -6365,8 +6365,8 @@ impl CoreClient {
         current: String,
         replacement: String,
         logout_devices: bool,
-    ) -> Result<crate::PasswordChange, FfiError> {
-        use crate::PasswordChange;
+    ) -> Result<crate::PasswordChangeOutcome, FfiError> {
+        use crate::{PasswordChangeKind, PasswordChangeOutcome};
         use matrix_sdk::ruma::{
             api::client::{
                 account::change_password::v3::Request,
@@ -6377,12 +6377,15 @@ impl CoreClient {
 
         let user_id = self.sdk.user_id().or_ffi("not logged in")?;
         if user_id.as_str() != expected_user {
-            return Ok(PasswordChange::Failed);
+            return Ok(PasswordChangeOutcome::with_message(
+                PasswordChangeKind::Failed,
+                "the active account changed",
+            ));
         }
         let mut request = Request::new(replacement);
         request.logout_devices = logout_devices;
         let session = match self.sdk.send(request.clone()).await {
-            Ok(_) => return Ok(PasswordChange::Changed),
+            Ok(_) => return Ok(PasswordChangeOutcome::new(PasswordChangeKind::Changed)),
             Err(error) => match error.as_uiaa_response() {
                 Some(info)
                     if info.flows.iter().any(|flow| {
@@ -6394,8 +6397,15 @@ impl CoreClient {
                 {
                     info.session.clone()
                 }
-                Some(_) => return Ok(PasswordChange::Unsupported),
-                None => return Ok(PasswordChange::Failed),
+                Some(_) => {
+                    return Ok(PasswordChangeOutcome::new(PasswordChangeKind::Unsupported));
+                }
+                None => {
+                    return Ok(PasswordChangeOutcome::with_message(
+                        PasswordChangeKind::Failed,
+                        error.to_string(),
+                    ));
+                }
             },
         };
         let mut auth = Password::new(
@@ -6405,21 +6415,34 @@ impl CoreClient {
         auth.session = session;
         request.auth = Some(AuthData::Password(auth));
         match self.sdk.send(request).await {
-            Ok(_) => Ok(PasswordChange::Changed),
+            Ok(_) => Ok(PasswordChangeOutcome::new(PasswordChangeKind::Changed)),
             Err(error) => {
                 let outcome = match error
                     .as_uiaa_response()
                     .and_then(|uiaa| uiaa.auth_error.as_deref())
                 {
                     Some(body) if body.kind == ErrorKind::Forbidden => {
-                        PasswordChange::WrongPassword
+                        PasswordChangeOutcome::with_message(
+                            PasswordChangeKind::WrongPassword,
+                            body.message.clone(),
+                        )
                     }
-                    Some(body) if body.kind == ErrorKind::WeakPassword => PasswordChange::Rejected,
-                    _ if error.as_uiaa_response().is_some() => PasswordChange::WrongPassword,
+                    Some(body) if body.kind == ErrorKind::WeakPassword => {
+                        PasswordChangeOutcome::with_message(
+                            PasswordChangeKind::Rejected,
+                            body.message.clone(),
+                        )
+                    }
+                    _ if error.as_uiaa_response().is_some() => {
+                        PasswordChangeOutcome::new(PasswordChangeKind::WrongPassword)
+                    }
                     _ if error.client_api_error_kind() == Some(&ErrorKind::WeakPassword) => {
-                        PasswordChange::Rejected
+                        PasswordChangeOutcome::new(PasswordChangeKind::Rejected)
                     }
-                    _ => PasswordChange::Failed,
+                    _ => PasswordChangeOutcome::with_message(
+                        PasswordChangeKind::Failed,
+                        error.to_string(),
+                    ),
                 };
                 Ok(outcome)
             }
