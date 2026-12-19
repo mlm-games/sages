@@ -353,11 +353,7 @@ impl IrcBackend {
     }
 
     fn channel(&self, target: &str) -> String {
-        if target.starts_with('#') || target.starts_with('&') || target.starts_with('+') {
-            target.to_owned()
-        } else {
-            format!("irc-dm:{target}")
-        }
+        chat_id_for(target)
     }
 
     fn wire_target(&self, chat_id: &str) -> String {
@@ -1202,6 +1198,16 @@ fn split_user(user: &str) -> (String, String) {
     }
 }
 
+/// The neutral chat id for an IRC target: channels keep their name, everything
+/// else is a direct-message buffer keyed by nick.
+fn chat_id_for(target: &str) -> String {
+    if target.starts_with(['#', '&', '+', '!', '~']) {
+        target.to_owned()
+    } else {
+        format!("irc-dm:{target}")
+    }
+}
+
 fn now_ms() -> u64 {
     web_time::SystemTime::now()
         .duration_since(web_time::UNIX_EPOCH)
@@ -2000,11 +2006,7 @@ fn ingest_message(
     };
     let sender = wire.source_nickname().unwrap_or("server").to_owned();
     let target = target.trim_start_matches('=').to_owned();
-    let chat_id = if target.starts_with('#') || target.starts_with('&') || target.starts_with('+') {
-        target.clone()
-    } else {
-        format!("irc-dm:{target}")
-    };
+    let chat_id = chat_id_for(&target);
     let timestamp = if caps.supports_server_time() {
         tag("time")
             .and_then(|value| parse_rfc3339(&value))
@@ -2181,11 +2183,8 @@ fn ingest_tagmsg(
         tags.iter().find(|t| t.0 == name).and_then(|t| t.1.clone())
     };
     let sender = wire.source_nickname().unwrap_or("").to_owned();
-    let chat_id = if target.starts_with('#') || target.starts_with('&') || target.starts_with('+') {
-        target.to_owned()
-    } else {
-        format!("irc-dm:{target}")
-    };
+    let target = target.trim_start_matches('=');
+    let chat_id = chat_id_for(target);
     if let Some(value) = tag("+typing") {
         let mut locked = state.write().expect("state");
         let generation = {
