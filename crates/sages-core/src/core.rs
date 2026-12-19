@@ -3574,20 +3574,22 @@ impl CoreClient {
         room.enable_encryption().await.ffi()
     }
 
+    /// `i64::MIN` when the level cannot be resolved; a real level can be
+    /// negative, so it cannot double as the error value.
     pub async fn get_user_power_level(&self, room_id: String, user_id: String) -> i64 {
         let Ok(rid) = OwnedRoomId::try_from(room_id) else {
-            return -1;
+            return i64::MIN;
         };
         let Some(room) = self.sdk.get_room(&rid) else {
-            return -1;
+            return i64::MIN;
         };
         let Ok(uid) = UserId::parse(&user_id) else {
-            return -1;
+            return i64::MIN;
         };
         match room.get_user_power_level(&uid).await {
             Ok(UserPowerLevel::Infinite) => INFINITE_POWER_LEVEL,
             Ok(UserPowerLevel::Int(v)) => ui_power_level(v.into()),
-            _ => -1,
+            _ => i64::MIN,
         }
     }
 
