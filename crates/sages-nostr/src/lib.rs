@@ -704,7 +704,15 @@ impl ChatBackend for NostrBackend {
         let event = nips::deletion_event(&[id], "")
             .finalize(&self.keys)
             .map_err(|e| ProtocolError::Other(e.to_string()))?;
-        self.publish(event).await
+        self.publish(event).await?;
+        // The deletion echoes back from the relay, but the UI should drop it
+        // now rather than after a round trip.
+        self.events.write().await.remove(&id);
+        let mut conversations = self.conversations.write().await;
+        for conversation in conversations.values_mut() {
+            conversation.messages.retain(|message| message.id != message_id);
+        }
+        Ok(())
     }
 
     async fn mark_read(&self, _chat_id: &str, _message_id: &str) -> Result<(), ProtocolError> {
