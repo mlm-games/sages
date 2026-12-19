@@ -288,12 +288,17 @@ pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
     );
     let hits = store.search_results.get();
     let loading = store.search_loading.get();
+    let loading_indicator = repose_ui::anim_ext::AnimatedVisibilityLazy(
+        loading,
+        || CircularWavyProgressIndicator(None, Default::default()),
+        repose_ui::anim_ext::AnimatedVisibilityConfig::with_key("search:loading"),
+    );
     let mut body = Vec::new();
     if hits.is_empty() {
         let status = if let Some(error) = store.search_error.get() {
             Text(error).color(th.error)
         } else if loading {
-            CircularWavyProgressIndicator(None, Default::default())
+            Box(Modifier::new())
         } else if query.trim().chars().count() >= MIN_QUERY && *previous.borrow() == query {
             Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Icon(Symbols::search_off)
@@ -313,7 +318,10 @@ pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
                 .height(Dp(200.0))
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER))
-            .child(status),
+            .child(
+                Column(Modifier::new().align_items(AlignItems::CENTER))
+                    .child((loading_indicator, status)),
+            ),
         );
     } else {
         body.push(

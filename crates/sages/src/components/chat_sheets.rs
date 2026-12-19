@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use repose_core::FontWeight;
@@ -9,6 +9,7 @@ use repose_material::material3::{
     IconButton, IconButtonConfig, InputChip, ModalBottomSheet, OutlinedTextField,
     OutlinedTextFieldConfig, SheetState, Switch, SwitchConfig, TextButton, chip_group_flow,
 };
+use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::*;
 
 use crate::components::core::pad_hv;
@@ -224,7 +225,6 @@ pub fn create_room_sheet(
             .modifier(Modifier::new().flex_shrink(1.0).min_width(Dp(0.0))),
     ));
 
-    let mut alias_children: Vec<View> = vec![];
     let alias_field = OutlinedTextField(
         Modifier::new().fill_max_width(),
         alias.clone(),
@@ -277,9 +277,19 @@ pub fn create_room_sheet(
             ..Default::default()
         },
     );
+    let alias_shown = remember_with_key("create_room_alias_shown", || RefCell::new(None::<View>));
     if public {
-        alias_children.push(alias_field);
+        *alias_shown.borrow_mut() = Some(alias_field.clone());
     }
+    let alias_last = alias_shown.borrow().clone();
+    let alias_children: Vec<View> = match alias_last {
+        Some(view) => vec![AnimatedVisibility(
+            public,
+            view,
+            AnimatedVisibilityConfig::with_key("create_room_alias"),
+        )],
+        None => vec![],
+    };
 
     let invitee_add = {
         let invitees = invitees.clone();

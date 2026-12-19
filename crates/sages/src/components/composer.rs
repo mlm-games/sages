@@ -16,6 +16,7 @@ use repose_material::material3::{
     OutlinedTextFieldConfig, OutlinedTextFieldState, SheetState, Surface, SurfaceConfig,
     TextFieldDefaults, WavyProgressIndicator, WavyProgressIndicatorConfig,
 };
+use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::textfield::TextFieldState;
 use repose_ui::*;
 
@@ -269,9 +270,15 @@ fn attachment_progress(store: Rc<Store>) -> View {
 }
 
 fn attachment_tray(store: Rc<Store>) -> View {
+    let key = "composer:attachment-tray";
+    let shown = remember_with_key(key, || RefCell::new(None::<View>));
     let attachments = store.attachments.get();
     if attachments.is_empty() || store.attachment_busy.get().is_some() {
-        return Space(Modifier::new());
+        let last = shown.borrow().clone();
+        return match last {
+            Some(view) => AnimatedVisibility(false, view, AnimatedVisibilityConfig::with_key(key)),
+            None => Space(Modifier::new()),
+        };
     }
     let th = theme();
     let mut chips = Vec::new();
@@ -383,7 +390,7 @@ fn attachment_tray(store: Rc<Store>) -> View {
             );
         }
     }
-    repose_ui::scroll::HorizontalScrollArea(
+    let tray = repose_ui::scroll::HorizontalScrollArea(
         Modifier::new()
             .fill_max_width()
             .height(Dp(tray_height.0 + theme::spacing::SM.0)),
@@ -401,7 +408,9 @@ fn attachment_tray(store: Rc<Store>) -> View {
             .gap(theme::spacing::SM)
             .align_items(AlignItems::START))
         .with_children(chips),
-    )
+    );
+    *shown.borrow_mut() = Some(tray.clone());
+    AnimatedVisibility(true, tray, AnimatedVisibilityConfig::with_key(key))
 }
 
 pub(crate) fn picker_option(
@@ -1041,9 +1050,11 @@ fn composer_suggestions(
         }
     }
     *first_cell.borrow_mut() = first_insert.map(|text| (range_start, range_end, text));
-    if rows.is_empty() {
-        Box(Modifier::new())
-    } else {
+    let key = format!("composer:suggestions:{room}:{marker}");
+    let shown = remember_with_key(format!("composer:suggestions-shown:{key}"), || {
+        RefCell::new(None::<View>)
+    });
+    let surface = (!rows.is_empty()).then(|| {
         Surface(
             SurfaceConfig {
                 color: th.surface_container_high,
@@ -1075,6 +1086,18 @@ fn composer_suggestions(
                 )
             },
         )
+    });
+    if let Some(surface) = &surface {
+        *shown.borrow_mut() = Some(surface.clone());
+    }
+    let last = shown.borrow().clone();
+    match last {
+        Some(view) => AnimatedVisibility(
+            surface.is_some(),
+            view,
+            AnimatedVisibilityConfig::with_key(key),
+        ),
+        None => Box(Modifier::new()),
     }
 }
 
