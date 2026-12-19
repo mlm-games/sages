@@ -83,6 +83,29 @@ impl IrcNetwork {
         write_private(&path, &bytes).map_err(|e| ProtocolError::Transport(e.to_string()))
     }
 
+    /// Load the first stored network, so a session saved under any id can be
+    /// restored without knowing that id.
+    pub fn load_any(dir: &Path) -> Result<Self, ProtocolError> {
+        let entries = std::fs::read_dir(dir)
+            .map_err(|e| ProtocolError::Auth(format!("no stored IRC networks: {e}")))?;
+        let mut paths: Vec<std::path::PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("irc-") && name.ends_with(".json"))
+            })
+            .collect();
+        paths.sort();
+        let path = paths
+            .first()
+            .ok_or_else(|| ProtocolError::Auth("no stored IRC network".to_owned()))?;
+        let bytes = std::fs::read(path)
+            .map_err(|e| ProtocolError::Auth(format!("no stored IRC network: {e}")))?;
+        serde_json::from_slice(&bytes).map_err(|e| ProtocolError::Invalid(e.to_string()))
+    }
+
     pub fn load(dir: &Path, id: &str) -> Result<Self, ProtocolError> {
         let bytes = std::fs::read(network_path(dir, id))
             .map_err(|e| ProtocolError::Auth(format!("no stored IRC network: {e}")))?;

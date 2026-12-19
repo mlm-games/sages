@@ -1099,14 +1099,14 @@ impl BackendFactory for IrcFactory {
         credentials: Credentials,
         store_dir: &Path,
     ) -> Result<BackendRef, ProtocolError> {
-        let (id, endpoint, nick, password) = match credentials {
+        let (endpoint, nick, password) = match credentials {
             Credentials::Password { user, password } => {
                 let (nick, endpoint) = split_user(&user);
-                ("default".to_owned(), endpoint, nick, Some(password))
+                (endpoint, nick, Some(password))
             }
             Credentials::Token { user, token } => {
                 let (nick, endpoint) = split_user(&user);
-                ("default".to_owned(), endpoint, nick, Some(token))
+                (endpoint, nick, Some(token))
             }
             other => {
                 return Err(ProtocolError::Invalid(format!(
@@ -1122,13 +1122,16 @@ impl BackendFactory for IrcFactory {
             .split_once(':')
             .and_then(|(_, port)| port.parse::<u16>().ok())
             .unwrap_or(6697);
-        let mut network = IrcNetwork::new(id, host, nick);
+        // The id is the endpoint, so logging into a second network does not
+        // overwrite the first one's stored session.
+        let mut network = IrcNetwork::new(host.clone(), host, nick.clone());
         network.port = port;
-        network.password = password.clone();
-        if password.is_some() {
+        if let Some(password) = password {
+            // The login secret authenticates the account (SASL); it is not a
+            // server password and must not be sent as PASS.
             network.sasl = Some(SaslConfig {
                 mechanism: SaslMechanism::Plain,
-                username: "sages".to_owned(),
+                username: nick,
                 password,
             });
         }
@@ -1137,7 +1140,7 @@ impl BackendFactory for IrcFactory {
     }
 
     async fn restore(&self, store_dir: &Path) -> Result<BackendRef, ProtocolError> {
-        let network = IrcNetwork::load(store_dir, "default")?;
+        let network = IrcNetwork::load_any(store_dir)?;
         Ok(Arc::new(IrcBackend::new(network)?))
     }
 
