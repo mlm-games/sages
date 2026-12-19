@@ -86,9 +86,9 @@ fn render_qr(data: &[u8]) -> Result<QrMatrix, String> {
 
 fn qr_registration() -> Raw<ClientMetadata> {
     let client_uri =
-        Url::parse("https://github.com/mlm-games/mages").expect("static client URI should parse");
+        Url::parse("https://github.com/mlm-games/sages").expect("static client URI should parse");
     let redirect_uri =
-        Url::parse("com.github.mlm-games.mages:/oauth").expect("static redirect URI should parse");
+        Url::parse("com.github.mlm-games.sages:/oauth").expect("static redirect URI should parse");
     let client_uri = Localized::new(client_uri, []);
     let metadata = ClientMetadata {
         client_name: Some(Localized::new("Sages".to_owned(), [])),
