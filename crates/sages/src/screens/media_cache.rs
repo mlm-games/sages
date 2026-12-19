@@ -863,6 +863,9 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
             let kd = keep_days.clone();
             let save = save_policy.clone();
             Rc::new(move |index| {
+                if kd.get() == keep_options[index] {
+                    return;
+                }
                 kd.set(keep_options[index]);
                 save();
             })
@@ -892,6 +895,9 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
             let cl = cache_limit.clone();
             let save = save_policy.clone();
             Rc::new(move |index| {
+                if cl.get() == limit_options[index] {
+                    return;
+                }
                 cl.set(limit_options[index]);
                 save();
             })
@@ -921,6 +927,9 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
             let mf = max_file.clone();
             let save = save_policy.clone();
             Rc::new(move |index| {
+                if mf.get() == file_options[index] {
+                    return;
+                }
                 mf.set(file_options[index]);
                 save();
             })
@@ -1112,7 +1121,20 @@ pub fn media_cache_screen(store: Rc<Store>) -> View {
         l10n::text("media_cache_delete_selected_body"),
         true,
         Rc::new(move || {
-            clear_uris(&delete_store, selected_for_delete.get());
+            let selected = selected_for_delete.get();
+            let mut uris = Vec::new();
+            for item in delete_store
+                .media_items
+                .get()
+                .iter()
+                .filter(|item| selected.contains(&item.uri))
+            {
+                uris.push(item.uri.clone());
+                if let Some(thumb) = &item.thumbnail_uri {
+                    uris.push(thumb.clone());
+                }
+            }
+            clear_uris(&delete_store, uris);
             selected_for_delete.set(Vec::new());
         }),
     );
