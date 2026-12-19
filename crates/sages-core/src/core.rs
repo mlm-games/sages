@@ -3799,7 +3799,6 @@ impl CoreClient {
             State::Enabled => BackupState::Enabled,
             State::Downloading => BackupState::Downloading,
             State::Disabling => BackupState::Disabling,
-            _ => BackupState::Unknown,
         }
     }
 
