@@ -303,8 +303,9 @@ pub async fn drive_verification_request(
                         match request.start_sas().await {
                             Ok(Some(sas)) => break sas,
                             Ok(None) => {
-                                yield VerifEvent::Error { message: "start_sas returned None".into() };
-                                return;
+                                // The other side started SAS first: the next
+                                // state is the Transitioned one below.
+                                continue;
                             }
                             Err(e) => {
                                 yield VerifEvent::Error { message: format!("start_sas failed: {e}") };
@@ -338,12 +339,25 @@ pub async fn drive_verification_request(
         }
         while let Some(state) = sas_changes.next().await {
             match state {
-                SdkSasState::KeysExchanged { emojis, .. } => {
+                SdkSasState::KeysExchanged { emojis, decimals } => {
+                    let Some(emojis) = emojis else {
+                        // The UI only renders emojis; confirming blindly would
+                        // be worse than saying so.
+                        let _ = decimals;
+                        yield VerifEvent::Error {
+                            message: "SAS offered no emoji comparison".into(),
+                        };
+                        return;
+                    };
                     yield VerifEvent::KeysExchanged {
-                        emojis: emojis.map(|e| e.emojis.iter().map(|em| EmojiEntry {
-                            symbol: em.symbol.to_string(),
-                            description: em.description.to_string(),
-                        }).collect()).unwrap_or_default(),
+                        emojis: emojis
+                            .emojis
+                            .iter()
+                            .map(|em| EmojiEntry {
+                                symbol: em.symbol.to_string(),
+                                description: em.description.to_string(),
+                            })
+                            .collect(),
                         other_user: sas.other_user_id().to_string(),
                         other_device: sas.other_device().device_id().to_string(),
                     };
@@ -405,12 +419,25 @@ pub async fn drive_incoming_verification(
         }
         while let Some(state) = sas_changes.next().await {
             match state {
-                SdkSasState::KeysExchanged { emojis, .. } => {
+                SdkSasState::KeysExchanged { emojis, decimals } => {
+                    let Some(emojis) = emojis else {
+                        // The UI only renders emojis; confirming blindly would
+                        // be worse than saying so.
+                        let _ = decimals;
+                        yield VerifEvent::Error {
+                            message: "SAS offered no emoji comparison".into(),
+                        };
+                        return;
+                    };
                     yield VerifEvent::KeysExchanged {
-                        emojis: emojis.map(|e| e.emojis.iter().map(|em| EmojiEntry {
-                            symbol: em.symbol.to_string(),
-                            description: em.description.to_string(),
-                        }).collect()).unwrap_or_default(),
+                        emojis: emojis
+                            .emojis
+                            .iter()
+                            .map(|em| EmojiEntry {
+                                symbol: em.symbol.to_string(),
+                                description: em.description.to_string(),
+                            })
+                            .collect(),
                         other_user: sas.other_user_id().to_string(),
                         other_device: sas.other_device().device_id().to_string(),
                     };
