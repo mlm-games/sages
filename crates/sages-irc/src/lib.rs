@@ -1579,7 +1579,8 @@ async fn pump(
             }
             Command::JOIN(channel, _, _) => {
                 let name = message.source_nickname().unwrap_or("").to_owned();
-                if name.eq_ignore_ascii_case(&config.nickname) {
+                let my_nick = state.read().expect("state").nick.clone();
+                if name.eq_ignore_ascii_case(&my_nick) {
                     let mut locked = state.write().expect("state");
                     locked.last_channel = channel.clone();
                     let chat = locked
@@ -1613,6 +1614,30 @@ async fn pump(
                         .cloned()
                         .collect(),
                 ));
+            }
+            Command::NICK(nick) => {
+                let old = message.source_nickname().unwrap_or("").to_owned();
+                let mut locked = state.write().expect("state");
+                let is_me = locked.nick.eq_ignore_ascii_case(&old);
+                if is_me {
+                    locked.nick = nick.clone();
+                    locked.accounts.remove(&old);
+                }
+                if let Some(profile) = locked.profiles.remove(&old) {
+                    locked.profiles.insert(nick.clone(), profile);
+                }
+                drop(locked);
+                if is_me {
+                    let _ = events.send(BackendEvent::ChatsChanged(
+                        state
+                            .read()
+                            .expect("state")
+                            .chats
+                            .values()
+                            .cloned()
+                            .collect(),
+                    ));
+                }
             }
             Command::PART(_, _) | Command::QUIT(_) => {
                 let _ = events.send(BackendEvent::ChatsChanged(
