@@ -709,6 +709,11 @@ impl ChatBackend for IrcBackend {
         if let Some(avatar) = self.metadata.get(user_id, "avatar") {
             profile.avatar = Some(MediaRef::Url(avatar));
         }
+        if let Some(account) = self.state.read().expect("state").accounts.get(user_id)
+            && profile.display_name.as_deref() == Some(user_id)
+        {
+            profile.display_name = Some(account.clone());
+        }
         if profile.display_name.is_some() && profile.status.is_some() && profile.avatar.is_some() {
             return Ok(profile);
         }
@@ -1659,6 +1664,47 @@ async fn pump(
                             .cloned()
                             .collect(),
                     ));
+                }
+            }
+            Command::Response(response, args)
+                if response == &irc::proto::Response::RPL_WHOISUSER =>
+            {
+                // <client> <nick> <user> <host> * :<realname>
+                if let (Some(nick), Some(real)) = (args.get(1), args.get(5)) {
+                    let mut locked = state.write().expect("state");
+                    let entry = locked
+                        .profiles
+                        .entry(nick.clone())
+                        .or_insert_with(|| Profile {
+                            user_id: nick.clone(),
+                            display_name: Some(nick.clone()),
+                            avatar: None,
+                            status: None,
+                        });
+                    if !real.trim().is_empty() {
+                        entry.display_name = Some(real.clone());
+                    }
+                }
+            }
+            Command::Response(response, args) if response == &irc::proto::Response::RPL_AWAY => {
+                if let (Some(nick), Some(reason)) = (args.get(1), args.get(2)) {
+                    let mut locked = state.write().expect("state");
+                    if let Some(profile) = locked.profiles.get_mut(nick) {
+                        profile.status = Some(Status {
+                            emoji: None,
+                            text: reason.clone(),
+                        });
+                    }
+                }
+            }
+            // RPL_WHOISACCOUNT has no typed variant: <client> <nick> <account> :is logged in as
+            Command::Raw(name, args) if name == "330" => {
+                if let (Some(nick), Some(account)) = (args.get(1), args.get(2)) {
+                    state
+                        .write()
+                        .expect("state")
+                        .accounts
+                        .insert(nick.clone(), account.clone());
                 }
             }
             Command::Raw(name, args) if matches!(name.as_str(), "FAIL" | "WARN" | "NOTE") => {
