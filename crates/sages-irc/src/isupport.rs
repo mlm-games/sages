@@ -13,6 +13,10 @@ pub struct Isupport {
 }
 
 impl Isupport {
+    pub fn clear(&self) {
+        self.tokens.write().expect("isupport").clear();
+    }
+
     pub fn apply(&self, args: &[String]) {
         let mut tokens = self.tokens.write().expect("isupport");
         for arg in args {

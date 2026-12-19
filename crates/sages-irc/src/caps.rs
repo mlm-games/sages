@@ -102,6 +102,7 @@ impl NegotiatedCaps {
 
     pub fn clear(&self) {
         self.enabled.write().expect("caps").clear();
+        self.denied_tags.write().expect("caps").clear();
     }
 
     pub fn all(&self) -> Vec<String> {

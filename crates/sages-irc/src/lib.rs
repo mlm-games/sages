@@ -181,6 +181,7 @@ impl IrcBackend {
         *self.client.write().expect("client") = Some(client.clone());
 
         self.caps.clear();
+        self.isupport.clear();
         caps::begin(&client).map_err(|error| ProtocolError::Transport(error))?;
         if let Some(password) = self.config.password.as_deref() {
             if !password.is_empty() {
@@ -1158,6 +1159,13 @@ async fn pump(
     config: IrcNetwork,
     sasl: Option<SaslConfig>,
 ) {
+    {
+        let mut locked = state.write().expect("state");
+        locked.batch = None;
+        locked.history_batches.clear();
+        locked.typing.clear();
+        locked.labels.clear();
+    }
     let mut offered: Vec<String> = Vec::new();
     let mut sasl_step = 0u8;
     let mut scram: Option<ScramClient> = None;
