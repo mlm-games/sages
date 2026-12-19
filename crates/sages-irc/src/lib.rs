@@ -750,7 +750,10 @@ impl ChatBackend for IrcBackend {
         if profile.display_name.is_some() && profile.status.is_some() && profile.avatar.is_some() {
             return Ok(profile);
         }
-        let client = self.require_client()?;
+        let Ok(client) = self.require_client() else {
+            // Offline: answer from what is cached instead of failing.
+            return Ok(profile);
+        };
         client
             .send(Command::Raw("WHOIS".to_owned(), vec![user_id.to_owned()]))
             .map_err(|error| ProtocolError::Transport(error.to_string()))?;
