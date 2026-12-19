@@ -1051,6 +1051,7 @@ fn send_sheet_reaction(store: &Store, event: &MessageEvent, key: String) {
             room_id: event.room_id.clone(),
             event_id: event.event_id.clone(),
             key,
+            thread_root_event_id: event.thread_root_event_id.clone(),
         });
         store.message_actions.set(None);
     }

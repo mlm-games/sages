@@ -150,6 +150,7 @@ fn reaction_chip(
             room_id: ids.0.clone(),
             event_id: ids.1.clone(),
             key: key.to_string(),
+            thread_root_event_id: None,
         });
     });
     let long_store = store.clone();

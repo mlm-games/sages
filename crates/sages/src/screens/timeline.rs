@@ -444,6 +444,7 @@ pub(super) fn message_row(
     let react_store = store.clone();
     let react_room = room_id.clone();
     let react_event = event_id.clone();
+    let react_thread = m.thread_root_event_id.clone();
     let on_react: Rc<dyn Fn(String)> = Rc::new(move |key: String| {
         if !can_react || react_event.is_empty() {
             return;
@@ -452,6 +453,7 @@ pub(super) fn message_row(
             room_id: react_room.clone(),
             event_id: react_event.clone(),
             key,
+            thread_root_event_id: react_thread.clone(),
         });
     });
 

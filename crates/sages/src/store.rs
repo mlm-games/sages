@@ -372,6 +372,7 @@ pub enum Command {
         room_id: String,
         event_id: String,
         key: String,
+        thread_root_event_id: Option<String>,
     },
     RedactEvent {
         room_id: String,
@@ -387,6 +388,7 @@ pub enum Command {
         body: String,
         formatted_body: Option<String>,
         is_caption: bool,
+        is_emote: bool,
     },
     SendReply {
         room_id: String,
@@ -3254,6 +3256,7 @@ impl Store {
                     body,
                     formatted_body,
                     is_caption,
+                    is_emote: editing.event_type == sages_core::EventType::Emote,
                 });
             }
             return;
@@ -6204,6 +6207,7 @@ async fn background(
                 room_id,
                 event_id,
                 key,
+                thread_root_event_id,
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
@@ -6212,7 +6216,10 @@ async fn background(
                         if !key.starts_with("mxc://") {
                             let _ = core.record_emoji_use(key.clone()).await;
                         }
-                        if let Err(e) = core.react(room_id, event_id, key, None).await {
+                        if let Err(e) = core
+                            .react(room_id, event_id, key, None, thread_root_event_id)
+                            .await
+                        {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
                     });
@@ -6255,6 +6262,7 @@ async fn background(
                 body,
                 formatted_body,
                 is_caption,
+                is_emote,
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
@@ -6269,7 +6277,8 @@ async fn background(
                             )
                             .await
                         } else {
-                            core.edit(room_id, event_id, body, formatted_body).await
+                            core.edit(room_id, event_id, body, formatted_body, is_emote)
+                                .await
                         };
                         match result {
                             Ok(()) => {
