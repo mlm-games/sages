@@ -2307,6 +2307,8 @@ fn ingest_tagmsg(
                 if let Some(reaction) = reaction {
                     reaction.senders.retain(|user| user != &sender);
                 }
+                // A reaction nobody sent any more is gone, not an empty chip.
+                message.reactions.retain(|reaction| !reaction.senders.is_empty());
             } else if let Some(reaction) = reaction {
                 if !reaction.senders.contains(&sender) {
                     reaction.senders.push(sender.clone());
