@@ -734,6 +734,17 @@ fn settings_editor(
         AlertDialogConfig {
             modifier: Modifier::new().fill_max_width(),
             container_color: theme().surface,
+            properties: DialogProperties {
+                on_dismiss_request: Some(Rc::new({
+                    let row = editor.row.clone();
+                    let state = editor.state.clone();
+                    move || {
+                        row.set(None);
+                        state.dismiss();
+                    }
+                })),
+                ..Default::default()
+            },
             ..Default::default()
         },
     )
