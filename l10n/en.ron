@@ -1701,6 +1701,7 @@
         "voice_call_declined": "Voice call declined",
         "voice_message": "Voice message",
         "voice_message_upload_failed": "Voice message upload failed",
+        "voice_message_empty": "Nothing was recorded",
         "voice_message_with_duration": "Voice message ({0})",
         "waiting_for_acceptance": "Waiting for acceptance",
         "waiting_for_sso": "Waiting for SSO...",

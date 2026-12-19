@@ -152,7 +152,7 @@ impl Recorder {
             let Capture { data, rate, .. } = capture;
             let mut data = data.lock().unwrap_or_else(|error| error.into_inner());
             if data.pcm.is_empty() {
-                show_snackbar(l10n::text("voice_message_upload_failed"));
+                show_snackbar(l10n::text("voice_message_empty"));
             } else {
                 let chunks = data.peaks.len().div_ceil(64).max(1);
                 let raw: Vec<f32> = data
