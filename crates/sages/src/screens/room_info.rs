@@ -1459,7 +1459,13 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                                 ..PaddingValues::default()
                             }))
                     }
-                    MemberRow::Loading => LinearProgressIndicator(None, Default::default()),
+                    MemberRow::Loading => LinearProgressIndicator(
+                        None,
+                        LinearProgressIndicatorConfig {
+                            modifier: Modifier::new().fill_max_width(),
+                            ..Default::default()
+                        },
+                    ),
                 },
                 LazyColumnConfig {
                     state: list_state,

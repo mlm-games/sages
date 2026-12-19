@@ -376,7 +376,13 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             Box(Modifier::new()
                 .fill_max_width()
                 .padding_values(pad_hv(Dp(16.0), Dp::ZERO)))
-            .child(WavyProgressIndicator(None, Default::default())),
+            .child(WavyProgressIndicator(
+                None,
+                WavyProgressIndicatorConfig {
+                    modifier: Modifier::new().fill_max_width(),
+                    ..Default::default()
+                },
+            )),
         );
     }
     if let Some(profile) = profile {
@@ -927,7 +933,10 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
         if data.pending() {
             rows.push(LinearProgressIndicator(
                 None,
-                LinearProgressIndicatorConfig::default(),
+                LinearProgressIndicatorConfig {
+                    modifier: Modifier::new().fill_max_width(),
+                    ..Default::default()
+                },
             ));
         }
         dialog_rows("space:members", rows)
