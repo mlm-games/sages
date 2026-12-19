@@ -19,6 +19,42 @@ pub use browser::sign_in;
 static PENDING_SHARES: std::sync::Mutex<Vec<crate::platform::SharedIntent>> =
     std::sync::Mutex::new(Vec::new());
 
+/// Signatures of intents handled in the last few seconds. Android can deliver
+/// the launching intent again after the activity is recreated.
+static RECENT_INTENTS: std::sync::Mutex<Vec<(u64, std::time::Instant)>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn intent_signature(intent: &rlobkit_app_events::intents::AppIntent) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    let action = match intent.action {
+        rlobkit_app_events::intents::IntentAction::View => 0u8,
+        rlobkit_app_events::intents::IntentAction::Send => 1,
+        rlobkit_app_events::intents::IntentAction::SendMultiple => 2,
+    };
+    action.hash(&mut hasher);
+    intent.text.hash(&mut hasher);
+    for file in &intent.files {
+        file.name().hash(&mut hasher);
+        file.uri().hash(&mut hasher);
+        file.size().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+fn is_duplicate_intent(signature: u64) -> bool {
+    let mut recent = RECENT_INTENTS
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let now = std::time::Instant::now();
+    recent.retain(|(_, at)| now.duration_since(*at) < std::time::Duration::from_secs(5));
+    if recent.iter().any(|(seen, _)| *seen == signature) {
+        return true;
+    }
+    recent.push((signature, now));
+    false
+}
+
 pub fn take_matrix_link() -> Option<crate::matrix_links::MatrixLink> {
     use crate::platform::{SharedFile, SharedIntent};
     use rlobkit_app_events::intents::{IntentAction, drain_intents_from};
@@ -26,6 +62,10 @@ pub fn take_matrix_link() -> Option<crate::matrix_links::MatrixLink> {
     let mut link = None;
     let mut shares: Vec<SharedIntent> = Vec::new();
     for intent in drain_intents_from(&data_dir()) {
+        if is_duplicate_intent(intent_signature(&intent)) {
+            log::debug!("skipping a re-delivered intent");
+            continue;
+        }
         match intent.action {
             IntentAction::View => {
                 if let Some(parsed) = intent

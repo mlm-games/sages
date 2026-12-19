@@ -3912,6 +3912,7 @@ impl Store {
             if std::fs::create_dir_all(&dir).is_err() {
                 continue;
             }
+            prune_shared_files(&dir);
             let safe: String = file
                 .name
                 .chars()
@@ -8810,6 +8811,24 @@ fn local_thumbnail(path: &str) -> Option<Vec<u8>> {
         .output()
         .ok()?;
     (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
+}
+
+/// Remove shared files that were never attached to a sent message, so the
+/// directory does not grow forever.
+fn prune_shared_files(dir: &Path) {
+    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = std::time::SystemTime::now();
+    for entry in entries.flatten() {
+        let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
+            continue;
+        };
+        if now.duration_since(modified).unwrap_or_default() > MAX_AGE {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
 }
 
 pub fn attachment_from_path(path: &Path) -> Option<AttachmentUi> {
