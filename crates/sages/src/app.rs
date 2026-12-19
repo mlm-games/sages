@@ -215,6 +215,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::CallStarted { attempt, result } => store.call_started(attempt, result),
             #[cfg(feature = "calls")]
             Event::CallEnded(attempt) => store.call_ended(attempt),
+            Event::SharedIntent(shared) => store.receive_shared(shared),
             Event::MatrixLinkReady { link, joined } => {
                 let thread_id = link.thread_id.clone();
                 let event_id = link.event_id.clone();

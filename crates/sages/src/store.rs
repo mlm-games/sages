@@ -213,6 +213,7 @@ pub enum Command {
         event_id: String,
     },
     OpenMatrixLink(crate::matrix_links::MatrixLink),
+    SharedIntent(crate::platform::SharedIntent),
     Verify {
         user: String,
         device: Option<String>,
@@ -695,6 +696,7 @@ pub enum Event {
         link: crate::matrix_links::RoomLink,
         joined: Option<String>,
     },
+    SharedIntent(crate::platform::SharedIntent),
     ScheduledFinished(
         crate::components::scheduled::Operation,
         crate::components::scheduled::Outcome,
@@ -1676,6 +1678,7 @@ pub struct Store {
     pub active_room_name: Signal<String>,
     pub unread_retention_epoch: Signal<u64>,
     pub message_text: Signal<String>,
+    pub pending_share: Signal<Option<crate::platform::SharedIntent>>,
     room_drafts: RefCell<HashMap<String, String>>,
     room_drafts_saved_at: std::cell::Cell<Option<web_time::Instant>>,
     composer_backup: RefCell<String>,
@@ -2190,6 +2193,7 @@ impl Store {
             active_room_name: signal(String::new()),
             unread_retention_epoch: signal(0),
             message_text: signal(String::new()),
+            pending_share: signal(None),
             room_drafts: RefCell::new(
                 serde_json::from_str(&settings.room_drafts_json).unwrap_or_default(),
             ),
@@ -3856,6 +3860,53 @@ impl Store {
         self.open_room_named(room_id, &name, event_id);
     }
 
+    /// Content shared from another app: composer now, or on the next room.
+    pub fn receive_shared(&self, shared: crate::platform::SharedIntent) {
+        if self.active_room.peek().is_some() {
+            self.apply_shared(shared);
+        } else {
+            self.pending_share.set(Some(shared));
+        }
+    }
+
+    fn apply_shared(&self, shared: crate::platform::SharedIntent) {
+        if let Some(text) = shared.text.filter(|text| !text.trim().is_empty()) {
+            let current = self.message_text.get();
+            let next = if current.trim().is_empty() {
+                text
+            } else {
+                format!("{current}\n{text}")
+            };
+            self.message_text.set(next.clone());
+            if let Some(room) = self.active_room.get() {
+                self.save_room_draft(&room, &next);
+            }
+        }
+        for file in shared.files {
+            let dir = self.data_dir.join("shared");
+            if std::fs::create_dir_all(&dir).is_err() {
+                continue;
+            }
+            let safe: String = file
+                .name
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                        c
+                    } else {
+                        '_'
+                    }
+                })
+                .collect();
+            let path = dir.join(format!("{}-{safe}", now_ms()));
+            if std::fs::write(&path, &file.bytes).is_ok()
+                && let Some(attachment) = attachment_from_path(&path)
+            {
+                self.add_attachment(attachment);
+            }
+        }
+    }
+
     pub fn open_room_named(&self, room_id: &str, name: &str, event_id: Option<String>) {
         if let Some(previous) = self
             .active_room
@@ -3903,6 +3954,10 @@ impl Store {
         self.message_selection.set(false);
         self.selected_messages.set(Vec::new());
         self.last_read_ts.set(None);
+        if let Some(shared) = self.pending_share.get() {
+            self.pending_share.set(None);
+            self.apply_shared(shared);
+        }
         let route = Route::Room {
             room_id: room_id.to_string(),
             name: name.to_owned(),
@@ -5248,6 +5303,9 @@ async fn background(
                         }
                     });
                 }
+            }
+            Command::SharedIntent(shared) => {
+                let _ = tx.send(Event::SharedIntent(shared));
             }
             Command::OpenMatrixLink(link) => {
                 use crate::matrix_links::{MatrixLink, RoomLink};

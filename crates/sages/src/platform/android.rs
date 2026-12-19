@@ -16,18 +16,64 @@ mod browser;
 pub(crate) mod call_media;
 pub use browser::sign_in;
 
+static PENDING_SHARES: std::sync::Mutex<Vec<crate::platform::SharedIntent>> =
+    std::sync::Mutex::new(Vec::new());
+
 pub fn take_matrix_link() -> Option<crate::matrix_links::MatrixLink> {
+    use crate::platform::{SharedFile, SharedIntent};
     use rlobkit_app_events::intents::{IntentAction, drain_intents_from};
 
-    drain_intents_from(&data_dir())
-        .into_iter()
-        .rev()
-        .find_map(|intent| {
-            if intent.action != IntentAction::View {
-                return None;
+    let mut link = None;
+    let mut shares: Vec<SharedIntent> = Vec::new();
+    for intent in drain_intents_from(&data_dir()) {
+        match intent.action {
+            IntentAction::View => {
+                if let Some(parsed) = intent
+                    .file()
+                    .and_then(|file| file.uri())
+                    .and_then(crate::matrix_links::parse)
+                {
+                    link = Some(parsed);
+                }
             }
-            crate::matrix_links::parse(intent.file()?.uri()?)
-        })
+            IntentAction::Send | IntentAction::SendMultiple => {
+                let files: Vec<SharedFile> = intent
+                    .files
+                    .iter()
+                    .filter_map(|file| {
+                        let bytes = file.read_bytes().ok()?;
+                        Some(SharedFile {
+                            name: file.name().to_owned(),
+                            mime: file.mime_type().unwrap_or_default(),
+                            bytes: bytes.to_vec(),
+                        })
+                    })
+                    .collect();
+                if intent.text.is_some() || !files.is_empty() {
+                    shares.push(SharedIntent {
+                        text: intent.text,
+                        files,
+                    });
+                }
+            }
+        }
+    }
+    if !shares.is_empty() {
+        PENDING_SHARES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .extend(shares);
+    }
+    link
+}
+
+/// Content shared into the app since the last call.
+pub fn take_shared_intents() -> Vec<crate::platform::SharedIntent> {
+    std::mem::take(
+        &mut *PENDING_SHARES
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()),
+    )
 }
 
 static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();

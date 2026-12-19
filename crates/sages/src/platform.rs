@@ -14,6 +14,20 @@ pub use android::*;
 #[cfg(not(target_os = "android"))]
 pub fn set_navigation_bar_hidden(_hide: bool) {}
 
+/// Content shared into the app by another application.
+#[derive(Clone, Debug)]
+pub struct SharedIntent {
+    pub text: Option<String>,
+    pub files: Vec<SharedFile>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SharedFile {
+    pub name: String,
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
 #[cfg(not(target_os = "android"))]
 pub fn share_file(path: &std::path::Path, mime: &str, _subject: &str) {
     #[cfg(not(target_family = "wasm"))]

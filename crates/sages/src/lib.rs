@@ -106,6 +106,10 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
                 log::info!("received Android Matrix link");
                 pending_link = Some(link);
             }
+            for shared in platform::take_shared_intents() {
+                log::info!("received shared Android content");
+                let _ = store.commands.send(store::Command::SharedIntent(shared));
+            }
             if link_can_open()
                 && let Some(link) = pending_link.take()
             {
