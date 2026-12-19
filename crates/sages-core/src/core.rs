@@ -3781,6 +3781,37 @@ impl CoreClient {
         Ok(())
     }
 
+    pub fn server_name(&self) -> Option<String> {
+        self.sdk
+            .session_meta()
+            .map(|meta| meta.user_id.server_name().to_string())
+    }
+
+    pub async fn tile_server(&self) -> Option<String> {
+        self.sdk
+            .tile_server()
+            .await
+            .map(|tile_server| tile_server.map_style_url)
+    }
+
+    pub async fn cross_signing_status(&self) -> Result<HashMap<String, bool>, FfiError> {
+        let status = self
+            .sdk
+            .encryption()
+            .cross_signing_status()
+            .await
+            .ok_or_else(|| FfiError::Msg("cross-signing unavailable".into()))?;
+        let mut map = HashMap::new();
+        map.insert("has_master".into(), status.has_master);
+        map.insert("has_self_signing".into(), status.has_self_signing);
+        map.insert("has_user_signing".into(), status.has_user_signing);
+        Ok(map)
+    }
+
+    pub async fn disable_recovery(&self) -> Result<(), FfiError> {
+        self.sdk.encryption().recovery().disable().await.ffi()
+    }
+
     pub async fn recovery_key(&self, reset: bool) -> Result<String, FfiError> {
         let recovery = self.sdk.encryption().recovery();
         if reset {
