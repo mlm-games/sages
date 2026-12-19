@@ -2079,7 +2079,8 @@ fn ingest_message(
             }),
         },
     );
-    let local_for_label = tag("label").and_then(|label| locked.labels.get(&label).cloned());
+    // The label is consumed by this echo; keeping it would leak entries.
+    let local_for_label = tag("label").and_then(|label| locked.labels.remove(&label));
     if !locked.chats.contains_key(&chat_id) {
         let (kind, name) = match chat_id.strip_prefix("irc-dm:") {
             Some(nick) => (ChatKind::Direct, nick.to_owned()),
