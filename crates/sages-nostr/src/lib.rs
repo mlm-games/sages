@@ -1084,24 +1084,10 @@ impl sages_protocol::Spaces for NostrBackend {
 #[async_trait]
 impl sages_protocol::Encryption for NostrBackend {
     async fn trust(&self, user_id: &str) -> Result<TrustState, ProtocolError> {
-        let pubkey =
-            PublicKey::from_hex(user_id).map_err(|e| ProtocolError::Invalid(e.to_string()))?;
-        let follows = self
-            .fetch(
-                Filter::new()
-                    .author(self.keys.public_key())
-                    .kind(Kind::ContactList)
-                    .limit(1),
-            )
-            .await?;
-        let is_followed = follows.iter().any(|event| {
-            event
-                .tags
-                .iter()
-                .any(|t| t.kind() == "p" && t.content() == Some(pubkey.to_hex().as_str()))
-        });
-        let _ = is_followed;
-        Ok(TrustState::Unverified)
+        // Nostr has no device verification to report: following someone is a
+        // social signal, not a cryptographic one.
+        let _ = PublicKey::from_hex(user_id).map_err(|e| ProtocolError::Invalid(e.to_string()))?;
+        Ok(TrustState::Unknown)
     }
 
     async fn devices(&self) -> Result<Vec<sages_protocol::Device>, ProtocolError> {
