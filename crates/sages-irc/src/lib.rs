@@ -186,6 +186,23 @@ impl IrcBackend {
         self.caps.clear();
         self.isupport.clear();
         caps::begin(&client).map_err(|error| ProtocolError::Transport(error))?;
+        {
+            // A lost CAP ACK must not leave registration hanging forever.
+            let watchdog_client = client.clone();
+            let watchdog_state = self.state.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                if !watchdog_state.read().expect("state").connected {
+                    tracing::warn!("IRC registration stalled; ending CAP negotiation");
+                    let _ = watchdog_client.send(Command::CAP(
+                        None,
+                        CapSubCommand::END,
+                        None,
+                        None,
+                    ));
+                }
+            });
+        }
         if let Some(password) = self.config.password.as_deref() {
             if !password.is_empty() {
                 client
