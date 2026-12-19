@@ -4253,6 +4253,7 @@ pub async fn password_login(
     identifier: &str,
     country: Option<&str>,
     password: &str,
+    device_display_name: Option<&str>,
 ) -> Result<(), FfiError> {
     use matrix_sdk::ruma::api::client::uiaa::{
         EmailUserIdentifier, MatrixUserIdentifier, PhoneNumberUserIdentifier, UserIdentifier,
@@ -4262,7 +4263,11 @@ pub async fn password_login(
     if trimmed.is_empty() {
         return Err(FfiError::Msg("enter your user id".to_string()));
     }
-    let device_name = default_device_display_name();
+    let device_name = device_display_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(default_device_display_name);
     let builder = match kind {
         PasswordLoginKind::Username => core
             .sdk

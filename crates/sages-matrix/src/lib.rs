@@ -912,6 +912,7 @@ impl BackendFactory for MatrixFactory {
                     &user,
                     None,
                     &password,
+                    None,
                 )
                 .await
                 .map_err(map_error)?;
