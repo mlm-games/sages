@@ -1564,13 +1564,19 @@ async fn pump(
                         .and_then(|args| args.first())
                         .cloned()
                         .unwrap_or_default();
-                    state.write().expect("state").batch = Some(BatchState {
-                        id: reference.trim_start_matches('+').to_owned(),
-                        target,
-                        lines: Vec::new(),
-                        prefix: None,
-                        tags: None,
-                    });
+                    if state.read().expect("state").batch.is_some() {
+                        // Nested multiline batches: keep the first one rather
+                        // than discarding its collected lines.
+                        tracing::warn!(batch = %reference, "multiline batch opened while another is active");
+                    } else {
+                        state.write().expect("state").batch = Some(BatchState {
+                            id: reference.trim_start_matches('+').to_owned(),
+                            target,
+                            lines: Vec::new(),
+                            prefix: None,
+                            tags: None,
+                        });
+                    }
                 }
             }
             Command::BATCH(reference, _, _) if reference.starts_with('-') => {
