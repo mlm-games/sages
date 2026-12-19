@@ -17,7 +17,7 @@ use sages_protocol::{
     ChatBackend, ChatKind, Credentials, EventStream, LoginOptions, MediaRef,
     Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState, Presence, Profile,
     ProtocolError, ProtocolKind, Reaction as NeutralReaction, SendMessage, Session, Status,
-    TrustState, impl_backend_any,
+    TimelineDiff, TrustState, impl_backend_any,
 };
 use tokio::sync::RwLock;
 
@@ -608,7 +608,7 @@ impl ChatBackend for NostrBackend {
                     messages: Vec::new(),
                 });
             conversation.messages.push(NeutralMessage {
-                id: message_id,
+                id: message_id.clone(),
                 chat_id: message.chat_id.clone(),
                 sender: self.keys.public_key().to_hex(),
                 sender_name: None,
