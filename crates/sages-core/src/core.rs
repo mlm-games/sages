@@ -7050,6 +7050,10 @@ impl CoreClient {
         crate::clear_media_type_for(&self.sdk, kind).await
     }
 
+    pub async fn run_media_cache_maintenance(&self) -> Result<(), FfiError> {
+        self.sdk.media().clean().await.ffi()
+    }
+
     pub async fn send_message_typed(
         &self,
         room_id: String,
