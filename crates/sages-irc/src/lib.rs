@@ -48,6 +48,7 @@ struct IrcState {
     messages: HashMap<String, Vec<NeutralMessage>>,
     profiles: HashMap<String, Profile>,
     typing: HashMap<String, Vec<String>>,
+    typing_generations: HashMap<(String, String), u64>,
     connected: bool,
     nick: String,
     last_channel: String,
@@ -417,7 +418,6 @@ impl ChatBackend for IrcBackend {
     async fn disconnect(&self) -> Result<(), ProtocolError> {
         self.stopped.store(true, Ordering::SeqCst);
         self.disconnect_client();
-        self.emit(BackendEvent::Disconnected { reason: None });
         Ok(())
     }
 
@@ -1830,6 +1830,7 @@ async fn pump(
                 let my_nick = state.read().expect("state").nick.clone();
                 {
                     let mut locked = state.write().expect("state");
+                    let typing_changes = clear_typing(&mut locked, &name);
                     if name.eq_ignore_ascii_case(&my_nick) {
                         locked.chats.remove(channel);
                         if locked.last_channel == *channel {
@@ -1848,12 +1849,16 @@ async fn pump(
                         .cloned()
                         .collect(),
                 ));
+                for (chat_id, users) in typing_changes {
+                    let _ = events.send(BackendEvent::Typing { chat_id, users });
+                }
             }
             Command::QUIT(_) => {
                 let name = message.source_nickname().unwrap_or("").to_owned();
                 let my_nick = state.read().expect("state").nick.clone();
                 {
                     let mut locked = state.write().expect("state");
+                    let typing_changes = clear_typing(&mut locked, &name);
                     if name.eq_ignore_ascii_case(&my_nick) {
                         locked.chats.clear();
                     } else {
@@ -1873,6 +1878,9 @@ async fn pump(
                         .cloned()
                         .collect(),
                 ));
+                for (chat_id, users) in typing_changes {
+                    let _ = events.send(BackendEvent::Typing { chat_id, users });
+                }
             }
             Command::KICK(channel, user, _) => {
                 let my_nick = state.read().expect("state").nick.clone();
@@ -2117,6 +2125,23 @@ fn ingest_message(
     });
 }
 
+/// Remove a nick from every typing list, invalidating its expiry timers.
+fn clear_typing(state: &mut IrcState, nick: &str) -> Vec<(String, Vec<String>)> {
+    let mut changes = Vec::new();
+    for (chat, users) in state.typing.iter_mut() {
+        if users.iter().any(|user| user == nick) {
+            users.retain(|user| user != nick);
+            changes.push((chat.clone(), users.clone()));
+        }
+    }
+    for (chat, _) in &changes {
+        state
+            .typing_generations
+            .remove(&(chat.clone(), nick.to_owned()));
+    }
+    changes
+}
+
 fn ingest_tagmsg(
     wire: &IrcMessage,
     target: &str,
@@ -2135,18 +2160,55 @@ fn ingest_tagmsg(
     };
     if let Some(value) = tag("+typing") {
         let mut locked = state.write().expect("state");
+        let generation = {
+            let entry = locked
+                .typing_generations
+                .entry((chat_id.clone(), sender.clone()))
+                .or_insert(0);
+            *entry = entry.wrapping_add(1);
+            *entry
+        };
         let users = locked.typing.entry(chat_id.clone()).or_default();
-        match value.as_str() {
-            "active" | "paused" => {
-                if !users.contains(&sender) {
-                    users.push(sender.clone());
-                }
+        let active = matches!(value.as_str(), "active" | "paused");
+        if active {
+            if !users.contains(&sender) {
+                users.push(sender.clone());
             }
-            _ => users.retain(|user| user != &sender),
+        } else {
+            users.retain(|user| user != &sender);
         }
         let users = users.clone();
         drop(locked);
-        let _ = events.send(BackendEvent::Typing { chat_id, users });
+        let _ = events.send(BackendEvent::Typing {
+            chat_id: chat_id.clone(),
+            users,
+        });
+        if active {
+            // Expire the indicator if no further typing event arrives.
+            let state = state.clone();
+            let events = events.clone();
+            let chat = chat_id;
+            let user = sender;
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_secs(10)).await;
+                let mut locked = state.write().expect("state");
+                let key = (chat.clone(), user.clone());
+                if locked.typing_generations.get(&key).copied() != Some(generation) {
+                    return;
+                }
+                locked.typing_generations.remove(&key);
+                let Some(users) = locked.typing.get_mut(&chat) else {
+                    return;
+                };
+                users.retain(|item| item != &user);
+                let users = users.clone();
+                drop(locked);
+                let _ = events.send(BackendEvent::Typing {
+                    chat_id: chat,
+                    users,
+                });
+            });
+        }
         return;
     }
     if let Some(key) = tag("+draft/react").or_else(|| tag("+draft/unreact")) {

@@ -73,8 +73,8 @@ impl MetadataStore {
                 self.remove(target, &pair[0]);
             } else {
                 self.set(target, &pair[0], pair[1].clone());
-                applied += 1;
             }
+            applied += 1;
         }
         applied
     }
