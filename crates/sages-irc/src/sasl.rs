@@ -232,7 +232,7 @@ mod tests {
     fn rejects_weak_iteration_counts() {
         let client = ScramClient::new("user", "pass", "nonce123");
         let parsed = client
-            .parse_server_first(&BASE64.encode("r=nonce123,s=c2FsdA==,i=1"))
+            .parse_server_first(&BASE64.encode("r=nonce123server,s=c2FsdA==,i=1"))
             .unwrap();
         assert!(client.client_final(&parsed).is_err());
     }

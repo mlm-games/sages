@@ -106,6 +106,15 @@ impl IrcNetwork {
         serde_json::from_slice(&bytes).map_err(|e| ProtocolError::Invalid(e.to_string()))
     }
 
+    /// The stable user id this network's session is keyed by.
+    pub fn user_id(&self) -> String {
+        if self.id == self.server {
+            format!("irc:{}", self.server)
+        } else {
+            format!("irc:{}:{}", self.server, self.id)
+        }
+    }
+
     pub fn load(dir: &Path, id: &str) -> Result<Self, ProtocolError> {
         let bytes = std::fs::read(network_path(dir, id))
             .map_err(|e| ProtocolError::Auth(format!("no stored IRC network: {e}")))?;

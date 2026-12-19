@@ -16,7 +16,7 @@ pub mod whox;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -62,10 +62,9 @@ struct IrcState {
 struct BatchState {
     id: String,
     target: String,
-    lines: Vec<String>,
-    concat: bool,
+    lines: Vec<(String, bool)>,
     prefix: Option<irc::proto::Prefix>,
-    tags: Option<irc::proto::message::Tag>,
+    tags: Option<Vec<irc::proto::message::Tag>>,
 }
 
 #[derive(Clone)]
@@ -86,7 +85,7 @@ pub struct IrcBackend {
 impl IrcBackend {
     pub fn new(config: IrcNetwork) -> Result<Self, ProtocolError> {
         let nick = config.nickname.clone();
-        let user_id = format!("irc:{}:{}", config.server, config.id);
+        let user_id = config.user_id();
         let account = Account {
             id: user_id.clone(),
             user_id,
@@ -239,29 +238,34 @@ impl IrcBackend {
     async fn supervise(self: Arc<Self>) {
         let delay = self.config.reconnect_delay_ms.max(100);
         let mut backoff = delay;
+        let mut pump = None;
         loop {
             if self.stopped.load(Ordering::SeqCst) || !self.config.auto_reconnect {
                 return;
             }
-            if self.wait_backoff(backoff).await {
-                return;
-            }
-            match self.connect_once().await {
-                Ok(pump) => {
-                    let backend = self.clone();
-                    tokio::spawn(async move {
-                        let _ = pump.await;
-                        backend.supervise().await;
-                    });
-                    return;
+            let pump = match pump.take() {
+                Some(pump) => pump,
+                None => {
+                    if self.wait_backoff(backoff).await {
+                        return;
+                    }
+                    match self.connect_once().await {
+                        Ok(pump) => {
+                            backoff = delay;
+                            pump
+                        }
+                        Err(error) => {
+                            self.emit(BackendEvent::Disconnected {
+                                reason: Some(error.to_string()),
+                            });
+                            backoff = (backoff.saturating_mul(2)).min(180_000);
+                            continue;
+                        }
+                    }
                 }
-                Err(error) => {
-                    self.emit(BackendEvent::Disconnected {
-                        reason: Some(error.to_string()),
-                    });
-                    backoff = (backoff.saturating_mul(2)).min(180_000);
-                }
-            }
+            };
+            let _ = pump.await;
+            backoff = delay;
         }
     }
 
@@ -560,11 +564,24 @@ impl ChatBackend for IrcBackend {
             body.contains('\n') && (self.caps.has("draft/multiline") || self.caps.has("multiline"));
         if multiline {
             let batch_id = self.next_id("batch");
+            let label = tags
+                .as_ref()
+                .and_then(|tags| tags.iter().find(|tag| tag.0 == "label").cloned());
+            let base_tags: Vec<irc::proto::message::Tag> = tags
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|tag| tag.0 != "label")
+                .collect();
             client
-                .send(batch::start_command(&batch_id, &target))
+                .send(IrcMessage {
+                    tags: label.map(|label| vec![label]),
+                    prefix: None,
+                    command: batch::start_command(&batch_id, &target),
+                })
                 .map_err(|error| ProtocolError::Transport(error.to_string()))?;
             for line in body.split('\n') {
-                let mut line_tags = tags.clone().unwrap_or_default();
+                let mut line_tags = base_tags.clone();
                 line_tags.push(irc::proto::message::Tag(
                     "batch".to_owned(),
                     Some(batch_id.clone()),
@@ -1147,7 +1164,7 @@ impl BackendFactory for IrcFactory {
             network.sasl = Some(SaslConfig {
                 mechanism: SaslMechanism::Plain,
                 username: nick,
-                password,
+                password: Some(password),
             });
         }
         network.save(store_dir)?;
@@ -1160,10 +1177,10 @@ impl BackendFactory for IrcFactory {
     }
 
     fn stored_session(&self, store_dir: &Path) -> Option<Session> {
-        let network = IrcNetwork::load(store_dir, "default").ok()?;
+        let network = IrcNetwork::load_any(store_dir).ok()?;
         Some(Session {
             protocol: ProtocolKind::Irc,
-            user_id: format!("irc:{}:{}", network.server, network.id),
+            user_id: network.user_id(),
             display_name: Some(network.nickname),
         })
     }
@@ -1236,7 +1253,7 @@ fn finish_cap_negotiation(
     if sasl.is_some() && caps.supports_sasl() && *sasl_step == 0 {
         // SASL must finish before CAP END.
         *sasl_step = 1;
-        let mechanism = match sasl.as_ref().map(|config| config.mechanism) {
+        let mechanism = match sasl.as_ref().map(|config| config.mechanism.clone()) {
             Some(SaslMechanism::Plain) => "PLAIN",
             Some(SaslMechanism::External) => "EXTERNAL",
             Some(SaslMechanism::ScramSha256) => "SCRAM-SHA-256",
@@ -1488,7 +1505,7 @@ async fn pump(
             Command::Response(response, args) if response == &irc::proto::Response::RPL_WELCOME => {
                 state.write().expect("state").connected = true;
                 let account = sages_protocol::Account {
-                    id: format!("irc:{}:{}", config.server, config.id),
+                    id: config.user_id(),
                     user_id: args
                         .first()
                         .cloned()
@@ -1538,9 +1555,6 @@ async fn pump(
                         id: reference.trim_start_matches('+').to_owned(),
                         target,
                         lines: Vec::new(),
-                        concat: message.tags.as_ref().is_some_and(|tags| {
-                            tags.iter().any(|tag| tag.0 == "draft/multiline-concat")
-                        }),
                         prefix: None,
                         tags: None,
                     });
@@ -1561,7 +1575,7 @@ async fn pump(
                 let batch = if matches { locked.batch.take() } else { None };
                 drop(locked);
                 if let Some(batch) = batch {
-                    let joined = batch::join(&batch.lines, batch.concat);
+                    let joined = batch::join(&batch.lines);
                     if !joined.is_empty() {
                         let synthetic = IrcMessage {
                             tags: batch.tags,
@@ -1581,7 +1595,9 @@ async fn pump(
                 }
             }
             Command::ERROR(body) => {
-                let _ = events.send(BackendEvent::Disconnected { reason: Some(body) });
+                let _ = events.send(BackendEvent::Disconnected {
+                    reason: Some(body.clone()),
+                });
                 break;
             }
             Command::PRIVMSG(target, body) => {
@@ -1597,12 +1613,15 @@ async fn pump(
                         .as_ref()
                         .is_some_and(|batch| batch.id == batch_tag)
                     {
+                        let concat = message.tags.as_ref().is_some_and(|tags| {
+                            tags.iter().any(|tag| tag.0 == "draft/multiline-concat")
+                        });
                         let batch = locked.batch.as_mut().expect("checked above");
                         if batch.prefix.is_none() {
                             batch.prefix = message.prefix.clone();
                             batch.tags = message.tags.clone();
                         }
-                        batch.lines.push(body.clone());
+                        batch.lines.push((body.clone(), concat));
                         continue;
                     }
                 }
@@ -1736,7 +1755,7 @@ async fn pump(
                     let count = names.split_whitespace().count() as u64;
                     let mut locked = state.write().expect("state");
                     if let Some(chat) = locked.chats.get_mut(channel) {
-                        chat.member_count = count;
+                        chat.member_count = count as u32;
                     }
                 }
             }
@@ -1828,9 +1847,10 @@ async fn pump(
             Command::PART(channel, _) => {
                 let name = message.source_nickname().unwrap_or("").to_owned();
                 let my_nick = state.read().expect("state").nick.clone();
+                let typing_changes;
                 {
                     let mut locked = state.write().expect("state");
-                    let typing_changes = clear_typing(&mut locked, &name);
+                    typing_changes = clear_typing(&mut locked, &name);
                     if name.eq_ignore_ascii_case(&my_nick) {
                         locked.chats.remove(channel);
                         if locked.last_channel == *channel {
@@ -1856,9 +1876,10 @@ async fn pump(
             Command::QUIT(_) => {
                 let name = message.source_nickname().unwrap_or("").to_owned();
                 let my_nick = state.read().expect("state").nick.clone();
+                let typing_changes;
                 {
                     let mut locked = state.write().expect("state");
-                    let typing_changes = clear_typing(&mut locked, &name);
+                    typing_changes = clear_typing(&mut locked, &name);
                     if name.eq_ignore_ascii_case(&my_nick) {
                         locked.chats.clear();
                     } else {
@@ -2322,7 +2343,7 @@ mod tests {
             assert_eq!(backend.protocol(), ProtocolKind::Irc);
             let session = factory.stored_session(&dir).unwrap();
             assert_eq!(session.protocol, ProtocolKind::Irc);
-            assert_eq!(session.user_id, "irc:irc.libera.chat:default");
+            assert_eq!(session.user_id, "irc:irc.libera.chat");
             let restored = factory.restore(&dir).await.unwrap();
             assert_eq!(restored.account().endpoint, "irc.libera.chat:6697");
         });

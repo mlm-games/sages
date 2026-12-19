@@ -18,12 +18,17 @@ pub fn end_command(id: &str) -> Command {
     Command::BATCH(format!("-{id}"), None, None)
 }
 
-pub fn join(lines: &[String], concat: bool) -> String {
-    if concat {
-        lines.join("")
-    } else {
-        lines.join("\n")
+/// Join lines where each carries its own `draft/multiline-concat` flag: a
+/// concatenated line continues the previous one without a newline.
+pub fn join(lines: &[(String, bool)]) -> String {
+    let mut out = String::new();
+    for (index, (line, concat)) in lines.iter().enumerate() {
+        if index > 0 && !concat {
+            out.push('\n');
+        }
+        out.push_str(line);
     }
+    out
 }
 
 #[cfg(test)]
@@ -49,8 +54,11 @@ mod tests {
 
     #[test]
     fn lines_join_with_newline_unless_concat() {
-        let lines = vec!["one".to_owned(), "two".to_owned()];
-        assert_eq!(join(&lines, false), "one\ntwo");
-        assert_eq!(join(&lines, true), "onetwo");
+        let lines = vec![
+            ("one".to_owned(), false),
+            ("two".to_owned(), false),
+            ("-three".to_owned(), true),
+        ];
+        assert_eq!(join(&lines), "one\ntwo-three");
     }
 }

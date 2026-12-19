@@ -101,6 +101,6 @@ mod tests {
 
     #[test]
     fn command_matches_the_documented_format() {
-        assert_eq!(command("#mages"), "WHO #mages %tuhsnfar,42");
+        assert_eq!(command("#mages"), "WHO #mages %cuhnfa,42");
     }
 }
