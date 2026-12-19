@@ -511,6 +511,7 @@ impl ChatBackend for MatrixBackend {
                 message_id.to_owned(),
                 body.to_owned(),
                 None,
+                false,
             )
             .await
             .map_err(map_error)
@@ -563,6 +564,7 @@ impl sages_protocol::Reactions for MatrixBackend {
                 chat_id.to_owned(),
                 message_id.to_owned(),
                 key.to_owned(),
+                None,
                 None,
             )
             .await
