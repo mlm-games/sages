@@ -204,37 +204,6 @@ pub fn current_page_url() -> Result<(String, String), String> {
 }
 
 #[cfg(target_family = "wasm")]
-thread_local! {
-    static OAUTH_POPUP: std::cell::RefCell<Option<web_sys::Window>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-#[cfg(target_family = "wasm")]
-pub fn close_oauth_popup() {
-    OAUTH_POPUP.with(|popup| {
-        if let Some(window) = popup.borrow_mut().take() {
-            let _ = window.close();
-        }
-    });
-}
-
-#[cfg(target_family = "wasm")]
-pub fn open_oauth_popup_blank() -> Result<(), String> {
-    close_oauth_popup();
-    let window = web_sys::window().ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
-    let popup = window
-        .open_with_url_and_target_and_features(
-            "about:blank",
-            "_blank",
-            "width=600,height=700,popup=yes",
-        )
-        .map_err(|_| "OAuth popup closed or blocked".to_string())?
-        .ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
-    OAUTH_POPUP.with(|stored| *stored.borrow_mut() = Some(popup));
-    Ok(())
-}
-
-#[cfg(target_family = "wasm")]
 fn oauth_callback_href(href: &str) -> bool {
     let query = href.split(['?', '#']).nth(1).unwrap_or_default();
     query.split('&').any(|pair| {
@@ -304,17 +273,18 @@ pub fn publish_oauth_callback_if_present() -> bool {
     if let Some(storage) = oauth_storage() {
         let _ = storage.set_item(OAUTH_CALLBACK_KEY, &href);
     }
-    let clean = href.split(['?', '#']).next().unwrap_or(&href);
-    if let Ok(history) = window.history() {
-        let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(clean));
-    }
     let has_opener = window
         .opener()
         .ok()
         .is_some_and(|opener| !opener.is_undefined() && !opener.is_null());
     if has_opener {
-        let _ = window.close();
+        // Keep the callback in the URL: the opener reads location.href and
+        // closes this window itself.
         return true;
+    }
+    let clean = href.split(['?', '#']).next().unwrap_or(&href);
+    if let Ok(history) = window.history() {
+        let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(clean));
     }
     false
 }
@@ -327,11 +297,14 @@ pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String
             let _ = self.0.close();
         }
     }
-    let popup = OAUTH_POPUP
-        .with(|stored| stored.borrow_mut().take())
+    // Opened here, with the real URL: a pre-opened about:blank window cannot
+    // be relied on to navigate in every browser.
+    let window = web_sys::window().ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
+    let popup = window
+        .open_with_url_and_target_and_features(url, "_blank", "width=600,height=700,popup=yes")
+        .map_err(|_| "OAuth popup closed or blocked".to_string())?
         .ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
     let popup = CloseOnDrop(popup);
-    popup.0.location().set_href(url);
     let mut closed_polls = 0u32;
     loop {
         matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;

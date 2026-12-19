@@ -2674,6 +2674,7 @@ impl Store {
 
     pub fn reset_account_state(&self) {
         self.clear_images();
+        self.pending_share.set(None);
         self.total_unread.set(0);
         self.bookmarks.set(Vec::new());
         self.image_packs.set(Vec::new());
@@ -3519,13 +3520,6 @@ impl Store {
         if self.busy.get() || homeserver.is_empty() {
             return;
         }
-        #[cfg(target_family = "wasm")]
-        if matches!(method, BrowserLogin::OAuth)
-            && let Err(error) = crate::platform::open_oauth_popup_blank()
-        {
-            self.status.set(Some(error));
-            return;
-        }
         self.busy.set(true);
         self.status.set(None);
         self.sso_in_progress
@@ -3552,8 +3546,6 @@ impl Store {
     }
 
     pub fn cancel_browser_login(&self) {
-        #[cfg(target_family = "wasm")]
-        crate::platform::close_oauth_popup();
         self.browser_login_generation.fetch_add(1, Ordering::SeqCst);
         if self.browser_login_cancel.take().is_some() {
             log::debug!("cleared pending browser login");
@@ -3862,24 +3854,57 @@ impl Store {
 
     /// Content shared from another app: composer now, or on the next room.
     pub fn receive_shared(&self, shared: crate::platform::SharedIntent) {
-        if self.active_room.peek().is_some() {
+        let in_room = matches!(
+            self.current_route(),
+            Some(Route::Room { room_id, .. }) if Some(&room_id) == self.active_room.peek().as_ref()
+        );
+        if in_room {
             self.apply_shared(shared);
-        } else {
-            self.pending_share.set(Some(shared));
+            return;
         }
+        // Queue it, merging with anything already waiting: one `Option` would
+        // silently drop an earlier share.
+        let current = self
+            .pending_share
+            .peek()
+            .unwrap_or(crate::platform::SharedIntent {
+                text: None,
+                files: Vec::new(),
+            });
+        let text = match (current.text, shared.text) {
+            (Some(existing), Some(next)) => Some(format!("{existing}\n{next}")),
+            (existing, next) => next.or(existing),
+        };
+        let mut files = current.files;
+        files.extend(shared.files);
+        self.pending_share
+            .set(Some(crate::platform::SharedIntent { text, files }));
     }
 
     fn apply_shared(&self, shared: crate::platform::SharedIntent) {
         if let Some(text) = shared.text.filter(|text| !text.trim().is_empty()) {
-            let current = self.message_text.get();
-            let next = if current.trim().is_empty() {
-                text
+            if self.editing.get().is_some() || self.scheduled_edit.get().is_some() {
+                // The composer holds an edit buffer; put the share in the draft.
+                if let Some(room) = self.active_room.get() {
+                    let draft = self.room_draft(&room);
+                    let next = if draft.trim().is_empty() {
+                        text
+                    } else {
+                        format!("{draft}\n{text}")
+                    };
+                    self.save_room_draft(&room, &next);
+                }
             } else {
-                format!("{current}\n{text}")
-            };
-            self.message_text.set(next.clone());
-            if let Some(room) = self.active_room.get() {
-                self.save_room_draft(&room, &next);
+                let current = self.message_text.get();
+                let next = if current.trim().is_empty() {
+                    text
+                } else {
+                    format!("{current}\n{text}")
+                };
+                self.message_text.set(next.clone());
+                if let Some(room) = self.active_room.get() {
+                    self.save_room_draft(&room, &next);
+                }
             }
         }
         for file in shared.files {
@@ -3898,10 +3923,14 @@ impl Store {
                     }
                 })
                 .collect();
-            let path = dir.join(format!("{}-{safe}", now_ms()));
+            // Unique per file: one batch shares a millisecond and a name.
+            let path = dir.join(format!("{}-{safe}", uuid::Uuid::new_v4().simple()));
             if std::fs::write(&path, &file.bytes).is_ok()
-                && let Some(attachment) = attachment_from_path(&path)
+                && let Some(mut attachment) = attachment_from_path(&path)
             {
+                if !file.mime.is_empty() {
+                    attachment.mime = file.mime;
+                }
                 self.add_attachment(attachment);
             }
         }
@@ -4742,7 +4771,6 @@ async fn login_oauth_web(core: &CoreClient) -> Result<(), sages_core::FfiError> 
     let (auth_url, _state) = match sages_core::oauth_browser_url(core, redirect_url).await {
         Ok(pair) => pair,
         Err(error) => {
-            crate::platform::close_oauth_popup();
             return Err(error);
         }
     };

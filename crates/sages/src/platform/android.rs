@@ -37,11 +37,26 @@ pub fn take_matrix_link() -> Option<crate::matrix_links::MatrixLink> {
                 }
             }
             IntentAction::Send | IntentAction::SendMultiple => {
+                const MAX_SHARED_BYTES: u64 = 50 * 1024 * 1024;
                 let files: Vec<SharedFile> = intent
                     .files
                     .iter()
                     .filter_map(|file| {
-                        let bytes = file.read_bytes().ok()?;
+                        if file.size().is_some_and(|size| size > MAX_SHARED_BYTES) {
+                            log::warn!("shared file {} is too large", file.name());
+                            return None;
+                        }
+                        let bytes = match file.read_bytes() {
+                            Ok(bytes) => bytes,
+                            Err(error) => {
+                                log::warn!("could not read shared file {}: {error}", file.name());
+                                return None;
+                            }
+                        };
+                        if bytes.len() as u64 > MAX_SHARED_BYTES {
+                            log::warn!("shared file {} is too large", file.name());
+                            return None;
+                        }
                         Some(SharedFile {
                             name: file.name().to_owned(),
                             mime: file.mime_type().unwrap_or_default(),
