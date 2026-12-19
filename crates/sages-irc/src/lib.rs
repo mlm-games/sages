@@ -2028,7 +2028,14 @@ fn ingest_message(
     };
     let id = tag("msgid")
         .map(|value| format!("irc:{value}"))
-        .unwrap_or_else(|| format!("irc:{}:{}", timestamp, body.len()));
+        .unwrap_or_else(|| {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            timestamp.hash(&mut hasher);
+            sender.hash(&mut hasher);
+            body.hash(&mut hasher);
+            format!("irc:{timestamp}:{:x}", hasher.finish())
+        });
     let message = NeutralMessage {
         id: id.clone(),
         chat_id: chat_id.clone(),
@@ -2093,13 +2100,20 @@ fn ingest_message(
     }
     if let Some(local_id) = local_for_label {
         if let Some(existing) = history.iter_mut().find(|item| item.id == local_id) {
+            let old_id = existing.id.clone();
+            existing.id = message.id.clone();
             existing.timestamp_ms = timestamp;
             existing.state = NeutralMessageState::Sent;
             let updated = existing.clone();
             drop(locked);
+            // The server id replaces the local one, so consumers must drop it.
+            let _ = events.send(BackendEvent::Timeline {
+                chat_id: chat_id.clone(),
+                diff: TimelineDiff::Remove(old_id),
+            });
             let _ = events.send(BackendEvent::Timeline {
                 chat_id,
-                diff: TimelineDiff::Update(updated),
+                diff: TimelineDiff::Append(vec![updated]),
             });
             return;
         }
