@@ -152,6 +152,19 @@ impl NegotiatedCaps {
 
 /// Ask the server for the intersection of HexDroid's set and what the server
 /// advertised. `CAP LS 302` must have been sent first.
+/// The capabilities this client wants that the server offered.
+pub fn wanted(available: &[String]) -> Vec<&'static str> {
+    HEXDROID_CAPS
+        .iter()
+        .copied()
+        .filter(|cap| {
+            available
+                .iter()
+                .any(|offered| cap_name(offered).eq_ignore_ascii_case(cap))
+        })
+        .collect()
+}
+
 pub async fn request(client: &Client, available: &[String]) -> Result<usize, String> {
     let wanted: Vec<Capability> = HEXDROID_CAPS
         .iter()

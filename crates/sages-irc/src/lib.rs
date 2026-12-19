@@ -1132,6 +1132,44 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
 
 /// The IRC read pump: drives CAP negotiation, SASL, registration and every
 /// inbound line into neutral events.
+/// The comparable name of a capability, without a value or a `-` prefix.
+fn cap_key(cap: &str) -> String {
+    cap.trim_start_matches('-')
+        .split('=')
+        .next()
+        .unwrap_or(cap)
+        .to_ascii_lowercase()
+}
+
+/// Decide what follows the capability exchange: start SASL, or end CAP and
+/// register. Called from every ACK/NAK so the two paths cannot diverge.
+fn finish_cap_negotiation(
+    client: &irc::client::Client,
+    caps: &caps::NegotiatedCaps,
+    sasl: &Option<SaslConfig>,
+    sasl_step: &mut u8,
+    events: &broadcast::Sender<BackendEvent>,
+) {
+    if sasl.is_some() && caps.supports_sasl() && *sasl_step == 0 {
+        // SASL must finish before CAP END.
+        *sasl_step = 1;
+        let mechanism = match sasl.as_ref().map(|config| config.mechanism) {
+            Some(SaslMechanism::Plain) => "PLAIN",
+            Some(SaslMechanism::External) => "EXTERNAL",
+            Some(SaslMechanism::ScramSha256) => "SCRAM-SHA-256",
+            None => return,
+        };
+        let _ = send_sasl_payload(client, mechanism);
+        return;
+    }
+    if sasl.is_some() && !caps.supports_sasl() {
+        let _ = events.send(BackendEvent::Error(
+            "SASL is configured but the server does not offer it".to_owned(),
+        ));
+    }
+    let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
+}
+
 /// Send a SASL payload in 400-byte AUTHENTICATE chunks, terminating with an
 /// empty response when the payload length is an exact multiple of 400.
 fn send_sasl_payload(client: &irc::client::Client, payload: &str) -> irc::error::Result<()> {
@@ -1170,7 +1208,7 @@ async fn pump(
     let mut sasl_step = 0u8;
     let mut scram: Option<ScramClient> = None;
     let mut scram_signature: Option<String> = None;
-    let mut pending_reqs = 0usize;
+    let mut requested_caps: std::collections::HashSet<String> = std::collections::HashSet::new();
     while let Some(item) = stream.next().await {
         let message = match item {
             Ok(message) => message,
@@ -1193,12 +1231,18 @@ async fn pump(
                     .map(|value| !value.starts_with('*'))
                     .unwrap_or(true);
                 if last {
+                    let wanted = caps::wanted(&offered);
                     match caps::request(&client, &offered).await {
-                        Ok(count) => {
-                            pending_reqs += count;
-                            if count == 0 {
-                                let _ =
-                                    client.send(Command::CAP(None, CapSubCommand::END, None, None));
+                        Ok(_) => {
+                            requested_caps.extend(wanted.iter().map(|cap| cap_key(cap)));
+                            if requested_caps.is_empty() {
+                                finish_cap_negotiation(
+                                    &client,
+                                    &caps,
+                                    &sasl,
+                                    &mut sasl_step,
+                                    &events,
+                                );
                             }
                         }
                         Err(error) => {
@@ -1210,16 +1254,12 @@ async fn pump(
             Command::CAP(_, CapSubCommand::NEW, list, suffix) => {
                 let list = list.as_deref().or(suffix.as_deref()).unwrap_or("");
                 caps.set(list.split_whitespace().map(str::to_owned));
-                match caps::request(
-                    &client,
-                    &list
-                        .split_whitespace()
-                        .map(str::to_owned)
-                        .collect::<Vec<_>>(),
-                )
-                .await
-                {
-                    Ok(count) => pending_reqs += count,
+                let available: Vec<String> = list.split_whitespace().map(str::to_owned).collect();
+                let wanted = caps::wanted(&available);
+                match caps::request(&client, &available).await {
+                    Ok(_) => {
+                        requested_caps.extend(wanted.iter().map(|cap| cap_key(cap)));
+                    }
                     Err(error) => {
                         let _ = events.send(BackendEvent::Error(error));
                     }
@@ -1228,6 +1268,9 @@ async fn pump(
             Command::CAP(_, CapSubCommand::DEL, list, suffix) => {
                 let list = list.as_deref().or(suffix.as_deref()).unwrap_or("");
                 caps.remove(list.split_whitespace().map(str::to_owned));
+                for cap in list.split_whitespace() {
+                    requested_caps.remove(&cap_key(cap));
+                }
             }
             Command::CAP(_, CapSubCommand::ACK, list, suffix) => {
                 let list = suffix.as_deref().or(list.as_deref()).unwrap_or("");
@@ -1236,21 +1279,10 @@ async fn pump(
                         Some(name) => caps.remove([name.to_owned()]),
                         None => caps.set([cap.to_owned()]),
                     }
+                    requested_caps.remove(&cap_key(cap));
                 }
-                pending_reqs = pending_reqs.saturating_sub(1);
-                if pending_reqs == 0 {
-                    if caps.supports_sasl() && sasl.is_some() && sasl_step == 0 {
-                        // SASL must finish before CAP END.
-                        sasl_step = 1;
-                        let mechanism = match sasl.as_ref().unwrap().mechanism {
-                            SaslMechanism::Plain => "PLAIN",
-                            SaslMechanism::External => "EXTERNAL",
-                            SaslMechanism::ScramSha256 => "SCRAM-SHA-256",
-                        };
-                        let _ = send_sasl_payload(&client, mechanism);
-                    } else {
-                        let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
-                    }
+                if requested_caps.is_empty() {
+                    finish_cap_negotiation(&client, &caps, &sasl, &mut sasl_step, &events);
                 }
             }
             Command::CAP(_, CapSubCommand::NAK, list, suffix) => {
@@ -1259,9 +1291,11 @@ async fn pump(
                     list.split_whitespace()
                         .map(|cap| cap.trim_start_matches('-').to_owned()),
                 );
-                pending_reqs = pending_reqs.saturating_sub(1);
-                if pending_reqs == 0 {
-                    let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
+                for cap in list.split_whitespace() {
+                    requested_caps.remove(&cap_key(cap));
+                }
+                if requested_caps.is_empty() {
+                    finish_cap_negotiation(&client, &caps, &sasl, &mut sasl_step, &events);
                 }
             }
             Command::AUTHENTICATE(value) => {
