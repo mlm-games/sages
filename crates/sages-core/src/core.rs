@@ -585,6 +585,38 @@ impl TimelineManager {
         Some(map.entry(key).or_insert(built).clone())
     }
 
+    pub async fn timeline_with_event(
+        &self,
+        room_id: &OwnedRoomId,
+        event_id: &EventId,
+    ) -> Option<Arc<Timeline>> {
+        let main = self
+            .timelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(room_id)
+            .cloned();
+        if let Some(timeline) = main
+            && timeline.item_by_event_id(event_id).await.is_some()
+        {
+            return Some(timeline);
+        }
+        let threads: Vec<Arc<Timeline>> = self
+            .thread_timelines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|((room, _), _)| room == room_id)
+            .map(|(_, timeline)| timeline.clone())
+            .collect();
+        for timeline in threads {
+            if timeline.item_by_event_id(event_id).await.is_some() {
+                return Some(timeline);
+            }
+        }
+        None
+    }
+
     pub fn retain_thread_timeline(&self, room_id: &OwnedRoomId, root_event_id: &OwnedEventId) {
         *self
             .thread_timeline_counts
@@ -1518,19 +1550,19 @@ impl CoreClient {
         shortcode: Option<String>,
         thread_root_event_id: Option<String>,
     ) -> Result<(), FfiError> {
+        let rid = OwnedRoomId::try_from(room_id.as_str())
+            .map_err(|_| FfiError::Msg("invalid room id".into()))?;
+        let eid =
+            EventId::parse(&event_id).map_err(|_| FfiError::Msg("invalid event id".into()))?;
         let tl = match thread_root_event_id.as_deref() {
             Some(root) => {
-                let rid = OwnedRoomId::try_from(room_id.as_str())
-                    .map_err(|_| FfiError::Msg("invalid room id".into()))?;
                 let root = OwnedEventId::try_from(root)
                     .map_err(|_| FfiError::Msg("invalid event id".into()))?;
                 self.timeline_mgr.thread_timeline_for(&rid, &root).await
             }
-            None => self.timeline(&room_id).await,
+            None => self.timeline_mgr.timeline_with_event(&rid, &eid).await,
         }
         .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
-        let eid =
-            EventId::parse(&event_id).map_err(|_| FfiError::Msg("invalid event id".into()))?;
         let item = tl
             .item_by_event_id(&eid)
             .await
