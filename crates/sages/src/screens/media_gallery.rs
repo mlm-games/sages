@@ -8,6 +8,7 @@ use repose_ui::anim_ext::{
 };
 use repose_ui::*;
 use sages_core::{AttachmentKind, MessageEvent};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 use super::layout::*;
@@ -483,6 +484,9 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
     let previews_blocked = store.settings.get().media_previews
         == crate::settings::MediaPreviewsMode::Off
         && !previews_enabled.get();
+    let blocked_last = remember_with_key("gallery:blocked-banner-shown", || {
+        RefCell::new(None::<View>)
+    });
     let gallery_loading = store.media_gallery_loading.get();
     let grouped = derived.grouped.clone();
     let grid_store = store.clone();
@@ -972,41 +976,55 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             bar,
             Column(Modifier::new().fill_max_size()).with_children({
                 let mut parts = vec![tab_view];
-                if previews_blocked && shows_thumbnails && !gallery_loading {
-                    let enable = previews_enabled.clone();
-                    parts.push(Surface(
-                        SurfaceConfig {
-                            color: theme().secondary_container,
-                            content_color: Some(theme().on_secondary_container),
-                            modifier: Modifier::new().fill_max_width(),
-                            ..Default::default()
-                        },
-                        move || {
-                            let th = theme();
-                            Row(Modifier::new()
-                                .fill_max_width()
-                                .padding_values(crate::components::core::pad_hv(
-                                    theme::spacing::MD,
-                                    theme::spacing::SM,
+                let blocked_banner = (previews_blocked && shows_thumbnails && !gallery_loading)
+                    .then(|| {
+                        let enable = previews_enabled.clone();
+                        Surface(
+                            SurfaceConfig {
+                                color: theme().secondary_container,
+                                content_color: Some(theme().on_secondary_container),
+                                modifier: Modifier::new().fill_max_width(),
+                                ..Default::default()
+                            },
+                            move || {
+                                let th = theme();
+                                Row(Modifier::new()
+                                    .fill_max_width()
+                                    .padding_values(crate::components::core::pad_hv(
+                                        theme::spacing::MD,
+                                        theme::spacing::SM,
+                                    ))
+                                    .gap(theme::spacing::MD)
+                                    .align_items(AlignItems::CENTER))
+                                .child((
+                                    Icon(Symbols::visibility_off).size(Sp(24.0)),
+                                    Column(Modifier::new().weight(1.0).min_width(Dp::ZERO)).child(
+                                        (
+                                            Text(l10n::text("media_previews_blocked"))
+                                                .size(th.typography.body_medium),
+                                            Text(l10n::text("media_previews_blocked_description"))
+                                                .size(th.typography.body_small),
+                                        ),
+                                    ),
+                                    TextButton(
+                                        Modifier::new(),
+                                        move || enable.set(true),
+                                        Default::default(),
+                                        || Text(l10n::text("load_previews")),
+                                    ),
                                 ))
-                                .gap(theme::spacing::MD)
-                                .align_items(AlignItems::CENTER))
-                            .child((
-                                Icon(Symbols::visibility_off).size(Sp(24.0)),
-                                Column(Modifier::new().weight(1.0).min_width(Dp::ZERO)).child((
-                                    Text(l10n::text("media_previews_blocked"))
-                                        .size(th.typography.body_medium),
-                                    Text(l10n::text("media_previews_blocked_description"))
-                                        .size(th.typography.body_small),
-                                )),
-                                TextButton(
-                                    Modifier::new(),
-                                    move || enable.set(true),
-                                    Default::default(),
-                                    || Text(l10n::text("load_previews")),
-                                ),
-                            ))
-                        },
+                            },
+                        )
+                    });
+                if let Some(banner) = &blocked_banner {
+                    *blocked_last.borrow_mut() = Some(banner.clone());
+                }
+                let previous_banner = blocked_last.borrow().clone();
+                if let Some(view) = previous_banner {
+                    parts.push(AnimatedVisibility(
+                        blocked_banner.is_some(),
+                        view,
+                        AnimatedVisibilityConfig::with_key("gallery:blocked-banner"),
                     ));
                 }
                 parts.push(Box(Modifier::new().fill_max_width().weight(1.0)).child(body));
