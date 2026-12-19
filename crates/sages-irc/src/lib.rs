@@ -182,6 +182,9 @@ impl IrcBackend {
             .map_err(|error| ProtocolError::Transport(error.to_string()))?;
         let client = Arc::new(client);
         *self.client.write().expect("client") = Some(client.clone());
+        // A new connection registers under the configured nick, even after a
+        // NICK change on the previous one.
+        self.state.write().expect("state").nick = self.config.nickname.clone();
 
         self.caps.clear();
         self.isupport.clear();
@@ -1283,19 +1286,22 @@ fn finish_cap_negotiation(
     sasl_step: &mut u8,
     events: &broadcast::Sender<BackendEvent>,
 ) {
-    if sasl.is_some() && caps.supports_sasl() && *sasl_step == 0 {
-        // SASL must finish before CAP END.
-        *sasl_step = 1;
-        let mechanism = match sasl.as_ref().map(|config| config.mechanism.clone()) {
-            Some(SaslMechanism::Plain) => "PLAIN",
-            Some(SaslMechanism::External) => "EXTERNAL",
-            Some(SaslMechanism::ScramSha256) => "SCRAM-SHA-256",
-            None => return,
-        };
-        let _ = send_sasl_payload(client, mechanism);
-        return;
-    }
-    if sasl.is_some() && !caps.supports_sasl() {
+    if sasl.is_some() {
+        if caps.supports_sasl() {
+            if *sasl_step == 0 {
+                // SASL must finish before CAP END.
+                *sasl_step = 1;
+                let mechanism = match sasl.as_ref().map(|config| config.mechanism.clone()) {
+                    Some(SaslMechanism::Plain) => "PLAIN",
+                    Some(SaslMechanism::External) => "EXTERNAL",
+                    Some(SaslMechanism::ScramSha256) => "SCRAM-SHA-256",
+                    None => return,
+                };
+                let _ = send_sasl_payload(client, mechanism);
+            }
+            // In progress: the SASL result ends the CAP exchange.
+            return;
+        }
         let _ = events.send(BackendEvent::Error(
             "SASL is configured but the server does not offer it".to_owned(),
         ));
