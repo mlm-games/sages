@@ -565,17 +565,26 @@ impl ChatBackend for NostrBackend {
     async fn messages(
         &self,
         chat_id: &str,
-        _before: Option<&str>,
+        before: Option<&str>,
         limit: u32,
     ) -> Result<Vec<NeutralMessage>, ProtocolError> {
         let conversations = self.conversations.read().await;
-        Ok(conversations
-            .get(chat_id)
-            .map(|c| {
-                let len = c.messages.len();
-                c.messages[len.saturating_sub(limit as usize)..].to_vec()
-            })
-            .unwrap_or_default())
+        let Some(conversation) = conversations.get(chat_id) else {
+            return Ok(Vec::new());
+        };
+        let end = match before {
+            Some(before) => match conversation
+                .messages
+                .iter()
+                .position(|message| message.id == before)
+            {
+                Some(index) => index,
+                None => return Ok(Vec::new()),
+            },
+            None => conversation.messages.len(),
+        };
+        let start = end.saturating_sub(limit as usize);
+        Ok(conversation.messages[start..end].to_vec())
     }
 
     async fn send(&self, message: SendMessage) -> Result<(), ProtocolError> {
