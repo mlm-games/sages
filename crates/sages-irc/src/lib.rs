@@ -532,16 +532,16 @@ impl ChatBackend for IrcBackend {
     async fn mark_read(&self, chat_id: &str, message_id: &str) -> Result<(), ProtocolError> {
         let target = self.wire_target(chat_id);
         let client = self.require_client()?;
+        let timestamp = self
+            .state
+            .read()
+            .expect("state")
+            .messages
+            .get(chat_id)
+            .and_then(|history| history.iter().find(|m| m.id == message_id))
+            .map(|m| m.timestamp_ms)
+            .ok_or_else(|| ProtocolError::NotFound("no such message".to_owned()))?;
         if self.caps.supports_read_marker() {
-            let timestamp = self
-                .state
-                .read()
-                .expect("state")
-                .messages
-                .get(chat_id)
-                .and_then(|history| history.iter().find(|m| m.id == message_id))
-                .map(|m| m.timestamp_ms)
-                .unwrap_or_else(now_ms);
             let iso = iso8601(timestamp);
             let command = if self.caps.has("soju.im/read") {
                 format!("READ {target} timestamp={iso}")
@@ -551,6 +551,12 @@ impl ChatBackend for IrcBackend {
             client
                 .send(Command::Raw(command, Vec::new()))
                 .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        }
+        {
+            let mut state = self.state.write().expect("state");
+            if let Some(chat) = state.chats.get_mut(chat_id) {
+                chat.unread = Default::default();
+            }
         }
         self.emit(BackendEvent::Receipt {
             chat_id: chat_id.to_owned(),
