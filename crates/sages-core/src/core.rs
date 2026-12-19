@@ -434,11 +434,21 @@ pub fn call_member_min_level(
 ) -> i64 {
     use matrix_sdk::ruma::events::TimelineEventType;
     let state_default: i64 = levels.state_default.into();
-    levels
-        .events
-        .get(&TimelineEventType::from("org.matrix.msc3401.call.member"))
-        .map(|&l| l.into())
-        .unwrap_or(state_default)
+    // The same concept is published under three event types.
+    [
+        "org.matrix.msc3401.call.member",
+        "m.call.member",
+        "m.rtc.member",
+    ]
+    .into_iter()
+    .filter_map(|event_type| {
+        levels
+            .events
+            .get(&TimelineEventType::from(event_type))
+            .map(|&level| level.into())
+    })
+    .max()
+    .unwrap_or(state_default)
 }
 
 pub fn map_power_levels(
