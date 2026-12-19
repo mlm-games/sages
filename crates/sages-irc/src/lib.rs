@@ -857,8 +857,11 @@ impl IrcBackend {
         key: &str,
         remove: bool,
     ) -> Result<(), ProtocolError> {
+        if !self.caps.supports_reactions() {
+            return Ok(());
+        }
         let client = self.require_client()?;
-        if self.caps.supports_reactions() {
+        {
             let tag = if remove {
                 "+draft/unreact"
             } else {
@@ -894,19 +897,20 @@ impl IrcBackend {
                 .send(wire)
                 .map_err(|error| ProtocolError::Transport(error.to_string()))?;
         }
+        let nick = self.state.read().expect("state").nick.clone();
         let mut state = self.state.write().expect("state");
         if let Some(history) = state.messages.get_mut(chat_id) {
             if let Some(message) = history.iter_mut().find(|m| m.id == message_id) {
                 if let Some(reaction) = message.reactions.iter_mut().find(|r| r.key == key) {
                     if remove {
-                        reaction.senders.retain(|sender| sender != "you");
-                    } else {
-                        reaction.senders.push("you".to_owned());
+                        reaction.senders.retain(|sender| sender != &nick);
+                    } else if !reaction.senders.contains(&nick) {
+                        reaction.senders.push(nick.clone());
                     }
                 } else if !remove {
                     message.reactions.push(NeutralReaction {
                         key: key.to_owned(),
-                        senders: vec!["you".to_owned()],
+                        senders: vec![nick.clone()],
                     });
                 }
                 let updated = message.clone();
