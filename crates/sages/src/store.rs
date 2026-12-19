@@ -200,6 +200,9 @@ pub enum QrPhase {
     SyncingSecrets,
 }
 
+/// Media events fetched per gallery page.
+pub const MEDIA_GALLERY_PAGE: usize = 200;
+
 pub enum Command {
     #[cfg(feature = "calls")]
     StartCall {
@@ -642,6 +645,7 @@ pub enum Command {
     },
     LoadMediaGallery {
         room_id: String,
+        limit: usize,
     },
     SendSticker {
         room_id: String,
@@ -987,6 +991,7 @@ pub enum Event {
     MediaGalleryReady {
         room_id: String,
         events: Vec<sages_core::MessageEvent>,
+        limit: usize,
     },
     MediaGalleryFailed(String),
     ForwardComplete {
@@ -1759,6 +1764,7 @@ pub struct Store {
     pub media_cache_loading: Signal<bool>,
     pub media_gallery_events: Signal<Rc<Vec<sages_core::MessageEvent>>>,
     pub media_gallery_loading: Signal<bool>,
+    pub media_gallery_has_more: Signal<bool>,
     pub viewer_event_id: Signal<Option<String>>,
     pub sticker_picker_open: Signal<bool>,
     pub public_rooms: Signal<Vec<sages_core::PublicRoom>>,
@@ -2282,6 +2288,7 @@ impl Store {
             media_cache_loading: signal(false),
             media_gallery_events: signal(Rc::new(Vec::new())),
             media_gallery_loading: signal(false),
+            media_gallery_has_more: signal(false),
             viewer_event_id: signal(None),
             sticker_picker_open: signal(false),
             public_rooms: signal(Vec::new()),
@@ -3611,6 +3618,7 @@ impl Store {
             self.media_gallery_loading.set(true);
             let _ = self.commands.send(Command::LoadMediaGallery {
                 room_id: room_id.clone(),
+                limit: MEDIA_GALLERY_PAGE,
             });
         }
         let mut stack = self.nav.get();
@@ -5432,11 +5440,12 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let (core, tx) = (core.clone(), tx.clone());
                     spawn_detached(async move {
-                        let ok = if matches {
-                            core.confirm_sas(flow, Some(user)).await
-                        } else {
-                            core.cancel_verification(flow, Some(user)).await
+                        let ok = match action {
+                            "accept" => core.accept_verification_request(flow, Some(user)).await,
+                            "confirm" => core.confirm_sas(flow, Some(user)).await,
+                            _ => core.cancel_verification(flow, Some(user)).await,
                         };
+                        let _ = matches;
                         if !ok {
                             let _ =
                                 tx.send(Event::RoomActionFailed(crate::l10n::text(match action {
@@ -8280,13 +8289,13 @@ async fn background(
                     });
                 }
             }
-            Command::LoadMediaGallery { room_id } => {
+            Command::LoadMediaGallery { room_id, limit } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        let events = core.recent_media_events(room_id.clone(), 200).await;
-                        let _ = tx2.send(Event::MediaGalleryReady { room_id, events });
+                        let events = core.recent_media_events(room_id.clone(), limit).await;
+                        let _ = tx2.send(Event::MediaGalleryReady { room_id, events, limit });
                     });
                 }
             }

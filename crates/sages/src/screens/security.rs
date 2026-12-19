@@ -2735,6 +2735,10 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         let respond = respond.clone();
         Rc::new(move || respond(false, "cancel"))
     };
+    let dismiss = {
+        let st = s.clone();
+        Rc::new(move || st.verification.set(None))
+    };
     let actions = match phase {
         VerifyPhase::Requested => {
             Row(Modifier::new().fill_max_width().gap(Dp(8.0))).child((accept, confirm))
@@ -2742,8 +2746,8 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         VerifyPhase::Emojis => {
             Row(Modifier::new().fill_max_width().gap(Dp(8.0))).child((no_match, they_match))
         }
-        VerifyPhase::Done => action("close", true, cancel),
-        VerifyPhase::Failed | VerifyPhase::Cancelled => action("close", false, cancel),
+        VerifyPhase::Done => action("close", true, dismiss),
+        VerifyPhase::Failed | VerifyPhase::Cancelled => action("close", false, dismiss),
         _ => action("cancel", false, cancel),
     };
 
