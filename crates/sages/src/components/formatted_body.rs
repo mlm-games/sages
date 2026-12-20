@@ -114,17 +114,19 @@ fn node_text(node: &NodeRef<'_, Node>) -> String {
     out
 }
 
-/// Width the pill reserves in the line: avatar, gap, label and padding.
-fn mention_chip_width(label: &str) -> Sp {
-    let font = theme().typography.body_medium.font_size;
+/// Width and height the pill reserves in the line: avatar, gap, padding
+/// and a pixel of slack.
+fn mention_chip_metrics(label: &str) -> (Sp, Sp) {
+    let style = theme().typography.body_medium;
     let measured = repose_ui::textfield::measure_text(
         label,
-        font.to_px().0,
+        style.font_size.to_px().0,
         repose_ui::textfield::TextMeasureConfig::default(),
     )
     .content_width();
-    let extra = Dp(16.0).to_px().0 + Dp(4.0).to_px().0 + Dp(12.0).to_px().0;
-    Px(measured + extra).to_sp()
+    let chrome = Dp(16.0).to_px().0 + Dp(4.0).to_px().0 + Dp(12.0).to_px().0;
+    let height = style.line_height.max(Px(Dp(18.0).to_px().0).to_sp());
+    (Px(measured + chrome + 1.0).to_sp(), height)
 }
 
 fn is_mention_href(href: &str) -> bool {
@@ -659,10 +661,8 @@ impl<'a> Builder<'a> {
             let label = node_text(node);
             if !label.trim().is_empty() {
                 self.mention_count += 1;
-                let placeholder = repose_core::text::Placeholder {
-                    width: mention_chip_width(&label),
-                    height: Px(Dp(20.0).to_px().0).to_sp(),
-                };
+                let (width, height) = mention_chip_metrics(&label);
+                let placeholder = repose_core::text::Placeholder { width, height };
                 self.out
                     .push_inline_content(&label, placeholder, chip(&user, &label));
                 return;
