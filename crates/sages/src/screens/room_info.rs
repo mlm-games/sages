@@ -2669,14 +2669,19 @@ fn dropdown_row(
     let mut entries = Vec::new();
     for (index, (label, selected)) in options.iter().enumerate() {
         let select = on_select.clone();
+        let expanded = expanded.clone();
         entries.push(DropdownMenuEntry::Item(
-            DropdownMenuItem::new(label.clone(), move || select(index)).leading_icon(
-                if *selected {
-                    Icon(Symbols::check).size(Sp(20.0))
-                } else {
-                    Box(Modifier::new())
-                },
-            ),
+            DropdownMenuItem::new(label.clone(), move || {
+                // Keep the hoisted flag in step with the menu, or its overlay
+                // entry can outlive this row and block input.
+                expanded.set(false);
+                select(index);
+            })
+            .leading_icon(if *selected {
+                Icon(Symbols::check).size(Sp(20.0))
+            } else {
+                Box(Modifier::new())
+            }),
         ));
     }
     let trigger = ListItem(
