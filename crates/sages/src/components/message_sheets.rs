@@ -432,6 +432,9 @@ pub(crate) fn room_member_body(
             ),
         ),
     ];
+    if let Some(banner) = profile_banner(&store, profile.banner_url.as_deref()) {
+        rows.insert(0, banner);
+    }
     rows.push(HorizontalDivider(Default::default()));
     let moderation_dialog_view = if let Some(selected) = action.get() {
         let busy = pending_edit.pending();
@@ -2409,5 +2412,27 @@ pub fn report_content_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         buttons,
         None,
         AlertDialogConfig::default(),
+    )
+}
+
+/// Wide banner at the top of a profile sheet, resolved through the media store.
+fn profile_banner(store: &Store, url: Option<&str>) -> Option<View> {
+    let url = url?.trim();
+    if !url.starts_with("mxc://") {
+        return None;
+    }
+    let px: u32 = 512;
+    if let Some(handle) = store.image_handle(&format!("{url}@{px}")) {
+        return Some(
+            Image(Modifier::new().fill_max_width().height(Dp(96.0)), handle)
+                .image_fit(repose_core::ImageFit::Cover),
+        );
+    }
+    store.request_image(url, px);
+    Some(
+        Box(Modifier::new()
+            .fill_max_width()
+            .height(Dp(96.0))
+            .background(theme().surface_container_low)),
     )
 }

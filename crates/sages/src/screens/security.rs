@@ -240,6 +240,7 @@ fn load_once<T: Send + 'static, F, Fut>(
 }
 
 const BIOGRAPHY_FIELD: &str = "gay.fomx.biography";
+const BANNER_FIELD: &str = "chat.commet.profile_banner";
 
 fn biography_body(value: Option<&str>) -> String {
     let Some(value) = value.filter(|value| !value.trim().is_empty()) else {
@@ -1800,6 +1801,158 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             )),
         );
     }
+    let banner_replace = remember_with_key(format!("security:banner-replace:{user}"), || {
+        signal(None::<Rc<(Vec<u8>, String, String)>>)
+    });
+    let banner_remove =
+        remember_with_key(format!("security:banner-remove:{user}"), || signal(false));
+    let banner_save_req =
+        remember_with_key(format!("security:banner-save:{user}"), Request::<()>::new);
+    let banner_delete_req =
+        remember_with_key(format!("security:banner-delete:{user}"), Request::<()>::new);
+    if let Some(result) = banner_save_req.take() {
+        match result {
+            Ok(_) => {
+                banner_replace.set(None);
+                fields_loaded.set(false);
+                crate::app::show_snackbar(l10n::text("profile_updated"));
+            }
+            Err(_) => crate::app::show_snackbar(l10n::text("profile_picture_was_rejected")),
+        }
+    }
+    if let Some(result) = banner_delete_req.take() {
+        match result {
+            Ok(_) => {
+                banner_remove.set(false);
+                fields_loaded.set(false);
+            }
+            Err(_) => crate::app::show_snackbar(l10n::text("profile_field_could_not_be_removed")),
+        }
+    }
+    let banner_value = fields.value().and_then(Result::ok).and_then(|list| {
+        list.iter()
+            .find(|field| field.name == BANNER_FIELD)
+            .map(|field| field.value.clone())
+    });
+    if can_fields.get() {
+        let has_banner = banner_value.is_some();
+        let dirty = banner_replace.get().is_some() || banner_remove.get();
+        let pick_banner = {
+            let replace = banner_replace.clone();
+            let remove = banner_remove.clone();
+            move || {
+                let replace = replace.clone();
+                let remove = remove.clone();
+                crate::platform::pick_file(
+                    "Images".into(),
+                    &["png", "jpg", "jpeg", "webp", "gif"],
+                    move |path| {
+                        let mime = match path
+                            .extension()
+                            .and_then(|ext| ext.to_str())
+                            .unwrap_or_default()
+                            .to_ascii_lowercase()
+                            .as_str()
+                        {
+                            "jpg" | "jpeg" => "image/jpeg",
+                            "webp" => "image/webp",
+                            "gif" => "image/gif",
+                            _ => "image/png",
+                        };
+                        match std::fs::read(&path) {
+                            Ok(bytes) => {
+                                replace.set(Some(Rc::new((
+                                    bytes,
+                                    mime.to_owned(),
+                                    path.to_string_lossy().into_owned(),
+                                ))));
+                                remove.set(false);
+                            }
+                            Err(error) => crate::app::show_snackbar(error.to_string()),
+                        }
+                    },
+                );
+            }
+        };
+        let save_banner = {
+            let (st, replace, remove, save_req, delete_req) = (
+                s.clone(),
+                banner_replace.clone(),
+                banner_remove.clone(),
+                banner_save_req.clone(),
+                banner_delete_req.clone(),
+            );
+            move || {
+                if remove.get() {
+                    if !delete_req.pending() {
+                        delete_req.start(&st, move |c| async move {
+                            c.delete_profile_field(BANNER_FIELD.to_owned()).await
+                        });
+                    }
+                } else if let Some((bytes, mime, _)) = replace.get().map(|value| (*value).clone()) {
+                    if !save_req.pending() {
+                        save_req.start(&st, move |c| async move {
+                            let mxc = c.upload_bytes(bytes, mime).await?;
+                            c.set_profile_field(BANNER_FIELD.to_owned(), mxc).await
+                        });
+                    }
+                }
+            }
+        };
+        items.push(
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(16.0),
+                        ..PaddingValues::default()
+                    })
+                    .gap(Dp(8.0)),
+            )
+            .child((
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .align_items(AlignItems::CENTER)
+                    .justify_content(JustifyContent::SPACE_BETWEEN))
+                .child((
+                    Text(l10n::text("profile_banner"))
+                        .size(theme().typography.body_medium),
+                    Row(Modifier::new().gap(Dp(8.0))).child((
+                        TextButton(
+                            Modifier::new(),
+                            pick_banner,
+                            ButtonConfig::default(),
+                            || Text(l10n::text("edit")),
+                        ),
+                        if has_banner {
+                            TextButton(
+                                Modifier::new(),
+                                {
+                                    let remove = banner_remove.clone();
+                                    move || remove.set(true)
+                                },
+                                ButtonConfig::default(),
+                                || Text(l10n::text("remove")),
+                            )
+                        } else {
+                            Box(Modifier::new())
+                        },
+                    )),
+                )),
+                Button(
+                    Modifier::new().fill_max_width(),
+                    save_banner,
+                    ButtonConfig {
+                        enabled: dirty,
+                        ..Default::default()
+                    },
+                    || Text(l10n::text("save")),
+                ),
+            )),
+        );
+    }
+
     if can_fields.get() {
         items.push(
             Row(Modifier::new()

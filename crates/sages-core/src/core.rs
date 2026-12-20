@@ -95,6 +95,9 @@ const MSC4027_SHORTCODE_MAX_BYTES: usize = 100;
 /// root of the event content rather than inside `m.relates_to`.
 const MSC4027_SHORTCODE_FIELD: &str = "com.beeper.reaction.shortcode";
 
+/// Client convention (Commet) for an MSC4133 profile banner image.
+const PROFILE_BANNER_FIELD: &str = "chat.commet.profile_banner";
+
 const SEARCH_HIT_LOAD_CONCURRENCY: usize = 8;
 
 fn ffi_member_summary(m: &matrix_sdk::BaseRoomMember, me: Option<&UserId>) -> MemberSummary {
@@ -4958,6 +4961,9 @@ impl CoreClient {
             bio: Self::profile_bio(&profile),
             status_emoji,
             status_text,
+            banner_url: Self::profile_field(&profile, PROFILE_BANNER_FIELD)
+                .and_then(Self::profile_text)
+                .map(str::to_owned),
         })
     }
 

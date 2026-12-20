@@ -858,6 +858,7 @@ pub struct ProfileCard {
     pub bio: Option<String>,
     pub status_emoji: Option<String>,
     pub status_text: Option<String>,
+    pub banner_url: Option<String>,
 }
 
 #[derive(Clone, Default)]
