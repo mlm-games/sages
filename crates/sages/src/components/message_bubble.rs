@@ -1350,7 +1350,14 @@ fn mention_chip_factory(
     let store = store.clone();
     Rc::new(move |user: &str, label: &str| {
         let name = format::format_display_name(user);
-        let avatar = crate::components::avatar::palette_avatar(&store, &name, None, Dp(16.0), user);
+        let avatar_url = crate::components::reactions::avatar_url_for_user(&store, user);
+        let avatar = crate::components::avatar::palette_avatar(
+            &store,
+            &name,
+            avatar_url.as_deref(),
+            Dp(16.0),
+            user,
+        );
         Row(Modifier::new()
             .clip_rounded(Dp(6.0))
             .background(background)
