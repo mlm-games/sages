@@ -1497,6 +1497,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     target,
                     ready,
                     Some(on_done),
+                    None,
                 ),
                 no_button(),
             )

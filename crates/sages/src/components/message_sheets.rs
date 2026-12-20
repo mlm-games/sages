@@ -2439,18 +2439,20 @@ pub fn report_content_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
 
 /// Grabber drawn over the banner, with a scrim that keeps it readable.
 fn sheet_grabber() -> View {
-    Column(Modifier::new()
-        .fill_max_width()
-        .height(Dp(48.0))
-        .background_brush(LinearGradient::vertical(
-            Color::BLACK.with_alpha_f32(0.35),
-            Color::TRANSPARENT,
-        ))
-        .padding_values(repose_core::PaddingValues {
-            top: Dp(10.0),
-            ..Default::default()
-        })
-        .align_items(AlignItems::CENTER))
+    Column(
+        Modifier::new()
+            .fill_max_width()
+            .height(Dp(48.0))
+            .background_brush(LinearGradient::vertical(
+                Color::BLACK.with_alpha_f32(0.35),
+                Color::TRANSPARENT,
+            ))
+            .padding_values(repose_core::PaddingValues {
+                top: Dp(10.0),
+                ..Default::default()
+            })
+            .align_items(AlignItems::CENTER),
+    )
     .child(Box(Modifier::new()
         .width(Dp(36.0))
         .height(Dp(4.0))
