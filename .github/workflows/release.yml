@@ -8,6 +8,16 @@ on:
         required: false
         default: false
         type: boolean
+      bump_type:
+        description: "Version bump type (none/patch/minor/major)"
+        required: false
+        default: "patch"
+        type: choice
+        options:
+          - none
+          - patch
+          - minor
+          - major
 
 concurrency:
   group: release-${{ github.ref }}
@@ -20,7 +30,7 @@ jobs:
       app-name: "Sages"
       app-slug: "sages"
       bin-name: "sages-desktop"
-      bump-type: minor
+      bump-type: ${{ inputs.bump_type }}
       include-android: true
       features: "calls"
       android-rapk-args: "-p sages"
