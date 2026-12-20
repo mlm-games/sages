@@ -8296,7 +8296,11 @@ async fn background(
                     let tx2 = tx.clone();
                     spawn_detached(async move {
                         let events = core.recent_media_events(room_id.clone(), limit).await;
-                        let _ = tx2.send(Event::MediaGalleryReady { room_id, events, limit });
+                        let _ = tx2.send(Event::MediaGalleryReady {
+                            room_id,
+                            events,
+                            limit,
+                        });
                     });
                 }
             }

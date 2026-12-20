@@ -298,9 +298,9 @@ pub fn sticker_picker(
                             repose_material::material3::IconButtonConfig {
                                 enabled: !updating_pack,
                                 container_size: Some(repose_core::DpSize::new(
-                        crate::theme::sizes::TOUCH_TARGET,
-                        crate::theme::sizes::TOUCH_TARGET,
-                    )),
+                                    crate::theme::sizes::TOUCH_TARGET,
+                                    crate::theme::sizes::TOUCH_TARGET,
+                                )),
                                 ..Default::default()
                             },
                         )

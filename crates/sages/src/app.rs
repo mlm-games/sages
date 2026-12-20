@@ -750,10 +750,12 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .and_then(|rest| rest.split(':').next())
                     .and_then(|px| px.parse::<u32>().ok())
                     .unwrap_or(256);
-                let decoded = animate.then(|| {
-                    crate::store::decode_animation(&bytes)
-                        .or_else(|| tgs_animation(&bytes, requested_px))
-                }).flatten();
+                let decoded = animate
+                    .then(|| {
+                        crate::store::decode_animation(&bytes)
+                            .or_else(|| tgs_animation(&bytes, requested_px))
+                    })
+                    .flatten();
                 if let Some(animation) = decoded {
                     let handle = render_cx.alloc_image_handle();
                     render_cx.set_image_rgba8(
@@ -1545,7 +1547,11 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     show_snackbar(shown);
                 }
             }
-            Event::MediaGalleryReady { room_id, events, limit } => {
+            Event::MediaGalleryReady {
+                room_id,
+                events,
+                limit,
+            } => {
                 if store.current_route().is_some_and(
                     |r| matches!(r, Route::MediaGallery { room_id: id } if id == room_id),
                 ) {
@@ -1575,7 +1581,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     }
                     merged.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
                     let grew = merged.len() > before_merge;
-                    store.media_gallery_has_more.set(events_len >= limit && grew);
+                    store
+                        .media_gallery_has_more
+                        .set(events_len >= limit && grew);
                     let next_limit = merged.len() + crate::store::MEDIA_GALLERY_PAGE;
                     store.media_gallery_events.set(Rc::new(merged));
                     if grew && store.settings.get().auto_back_pagination {

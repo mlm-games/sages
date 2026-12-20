@@ -2474,10 +2474,8 @@ fn profile_banner(store: &Store, url: Option<&str>) -> Option<View> {
         );
     }
     store.request_image(url, px);
-    Some(
-        Box(Modifier::new()
-            .fill_max_width()
-            .height(Dp(96.0))
-            .background(theme().surface_container_low)),
-    )
+    Some(Box(Modifier::new()
+        .fill_max_width()
+        .height(Dp(96.0))
+        .background(theme().surface_container_low)))
 }
