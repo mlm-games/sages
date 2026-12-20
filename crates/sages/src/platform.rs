@@ -246,10 +246,15 @@ fn oauth_callback_href(href: &str) -> bool {
 #[cfg(target_family = "wasm")]
 const OAUTH_CALLBACK_KEY: &str = "sages:oauth-callback";
 
-/// Target name of the OAuth popup. The name survives an opener that the
-/// browser severed (COOP), so the callback page can recognise itself.
+/// Target name of the OAuth popup. The name can be cleared by the browser
+/// when it severs the opener (COOP), so the popup is also marked in storage.
 #[cfg(target_family = "wasm")]
 const OAUTH_POPUP_NAME: &str = "sages-oauth-popup";
+
+/// Storage marker written by the opener before it opens the popup: unlike
+/// `window.opener` and `window.name`, it survives the cross-origin round trip.
+#[cfg(target_family = "wasm")]
+const OAUTH_POPUP_MARKER: &str = "sages:oauth-popup";
 
 #[cfg(target_family = "wasm")]
 pub fn install_unload_flush() {
@@ -313,10 +318,14 @@ pub fn publish_oauth_callback_if_present() -> bool {
         .opener()
         .ok()
         .is_some_and(|opener| !opener.is_undefined() && !opener.is_null());
-    let is_popup = web_sys::Window::name(&window)
-        .map(|name| name == OAUTH_POPUP_NAME)
-        .unwrap_or(false);
-    if has_opener || is_popup {
+    let is_popup = has_opener
+        || oauth_storage()
+            .and_then(|storage| storage.get_item(OAUTH_POPUP_MARKER).ok().flatten())
+            .is_some();
+    if is_popup {
+        if let Some(storage) = oauth_storage() {
+            let _ = storage.remove_item(OAUTH_POPUP_MARKER);
+        }
         // Keep the callback in the URL: the opener reads location.href and
         // closes this window itself.
         return true;
@@ -334,6 +343,9 @@ pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String
     impl Drop for CloseOnDrop {
         fn drop(&mut self) {
             let _ = self.0.close();
+            if let Some(storage) = oauth_storage() {
+                let _ = storage.remove_item(OAUTH_POPUP_MARKER);
+            }
         }
     }
     // Opened here, with the real URL: a pre-opened about:blank window cannot
@@ -348,6 +360,11 @@ pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String
         .map_err(|_| "OAuth popup closed or blocked".to_string())?
         .ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
     let popup = CloseOnDrop(popup);
+    if let Some(storage) = oauth_storage() {
+        // The popup loses both its opener and its name on the OAuth round
+        // trip; this marker is what survives.
+        let _ = storage.set_item(OAUTH_POPUP_MARKER, "1");
+    }
     let mut closed_polls = 0u32;
     loop {
         matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
