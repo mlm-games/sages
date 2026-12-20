@@ -861,6 +861,48 @@ fn composer_suggestions(
                 move |core| async move { core.list_members(room).await },
             );
         }
+        if request.pending() {
+            rows.push(repose_material::material3::ListItem(
+                l10n::text("loading"),
+                None,
+                None,
+                None,
+                Some(repose_material::material3::CircularProgressIndicator(
+                    None,
+                    repose_material::material3::CircularProgressIndicatorConfig {
+                        size: Dp(16.0),
+                        ..Default::default()
+                    },
+                )),
+                None,
+                None,
+                Default::default(),
+            ));
+        }
+        if let Some(Err(error)) = request.value() {
+            // A failed fetch used to leave the popup empty forever.
+            let retry = request.clone();
+            let retry_loaded = loaded.clone();
+            let th = theme();
+            rows.push(repose_material::material3::ListItem(
+                l10n::text("could_not_load_members"),
+                Some(error),
+                None,
+                Some(Icon(Symbols::error).size(Sp(24.0)).color(th.error)),
+                Some(repose_material::material3::TextButton(
+                    Modifier::new(),
+                    move || {
+                        retry.clear();
+                        retry_loaded.set(false);
+                    },
+                    Default::default(),
+                    || Text(l10n::text("retry")),
+                )),
+                None,
+                None,
+                Default::default(),
+            ));
+        }
         if let Some(Ok(members)) = request.value() {
             let mut ranked: Vec<&sages_core::MemberSummary> = members
                 .iter()
