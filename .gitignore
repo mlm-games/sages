@@ -7,3 +7,5 @@
 vendor/*/target/
 
 crates/sages/target-sages-*.mp4
+
+crates/sages/dist/
