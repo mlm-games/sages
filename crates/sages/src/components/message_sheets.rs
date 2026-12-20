@@ -976,8 +976,8 @@ fn action_item(
                 leading_icon_color: resolved,
                 ..Default::default()
             },
-            supporting_font_size: Some(theme().typography.body_small),
-            supporting_line_height: Some(Sp(16.0)),
+            supporting_font_size: Some(theme().typography.body_small.font_size),
+            supporting_line_height: Some(theme().typography.body_small.line_height),
             ..Default::default()
         },
     )

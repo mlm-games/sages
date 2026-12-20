@@ -129,11 +129,11 @@ pub fn shaped_avatar(
 
     let th = theme();
     let (font_size, line_height) = if size >= theme::sizes::AVATAR_LARGE {
-        (th.typography.title_large, None)
+        (th.typography.title_large.font_size, None)
     } else if size >= theme::sizes::AVATAR_MEDIUM {
-        (th.typography.title_medium, None)
+        (th.typography.title_medium.font_size, None)
     } else if size >= theme::sizes::AVATAR_SMALL {
-        (th.typography.label_large, None)
+        (th.typography.label_large.font_size, None)
     } else {
         (Sp(size.0 * 0.45), Some(Sp(size.0 * 0.55)))
     };

@@ -2546,8 +2546,8 @@ fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + '
         Some(Rc::new(click)),
         None,
         ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small),
-            supporting_line_height: Some(Sp(16.0)),
+            supporting_font_size: Some(theme().typography.body_small.font_size),
+            supporting_line_height: Some(theme().typography.body_small.line_height),
             supporting_max_lines: Some(2),
             supporting_ellipsis: true,
             ..settings_row_config()
@@ -3820,8 +3820,8 @@ fn copy_row(key: &str, value: String, icon: Symbol) -> View {
         })),
         None,
         ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small),
-            supporting_line_height: Some(Sp(16.0)),
+            supporting_font_size: Some(theme().typography.body_small.font_size),
+            supporting_line_height: Some(theme().typography.body_small.line_height),
             supporting_max_lines: Some(1),
             supporting_ellipsis: true,
             ..settings_row_config()
@@ -4136,8 +4136,8 @@ fn privacy_row(
         })),
         None,
         ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small),
-            supporting_line_height: Some(Sp(16.0)),
+            supporting_font_size: Some(theme().typography.body_small.font_size),
+            supporting_line_height: Some(theme().typography.body_small.line_height),
             ..settings_row_config()
         },
     )

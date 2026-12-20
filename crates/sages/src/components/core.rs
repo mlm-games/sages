@@ -439,7 +439,7 @@ fn reveal_width_px(icon_only: bool, label: &str) -> f32 {
     let text = if icon_only {
         0.0
     } else {
-        let style = theme().typography.label_medium.to_px().0;
+        let style = theme().typography.label_medium.font_size.to_px().0;
         repose_ui::textfield::measure_text(label, style, Default::default())
             .positions
             .last()

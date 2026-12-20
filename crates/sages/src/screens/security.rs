@@ -569,8 +569,8 @@ fn devices_tab(
         },
         None,
         ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small),
-            supporting_line_height: Some(Sp(16.0)),
+            supporting_font_size: Some(theme().typography.body_small.font_size),
+            supporting_line_height: Some(theme().typography.body_small.line_height),
             ..Default::default()
         },
     ));
@@ -605,8 +605,8 @@ fn devices_tab(
         None,
         None,
         ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small),
-            supporting_line_height: Some(Sp(16.0)),
+            supporting_font_size: Some(theme().typography.body_small.font_size),
+            supporting_line_height: Some(theme().typography.body_small.line_height),
             ..Default::default()
         },
     ));
@@ -621,8 +621,8 @@ fn devices_tab(
             Some(Rc::new(move || grant.open())),
             None,
             ListItemConfig {
-                supporting_font_size: Some(theme().typography.body_small),
-                supporting_line_height: Some(Sp(16.0)),
+                supporting_font_size: Some(theme().typography.body_small.font_size),
+                supporting_line_height: Some(theme().typography.body_small.line_height),
                 ..Default::default()
             },
         ));
@@ -2540,7 +2540,7 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
                 repose_ui::TextFieldConfig {
                     on_change: Some(Rc::new(move |text| change_query.set(text))),
                     text_style: repose_core::TextStyle {
-                        font_size: theme().typography.title_medium,
+                        font_size: theme().typography.title_medium.font_size,
                         font_weight: Some(FontWeight::MEDIUM.0),
                         ..Default::default()
                     },

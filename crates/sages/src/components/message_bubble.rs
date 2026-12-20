@@ -321,10 +321,17 @@ fn sender_info_row(
     }
     if let Some(role) = &role {
         avail -= theme::spacing::XS.0
-            + measure_dp(role, th.typography.label_small, FontWeight::NORMAL.0);
+            + measure_dp(
+                role,
+                th.typography.label_small.font_size,
+                FontWeight::NORMAL.0,
+            );
     }
-    let truncated =
-        measure_dp(sender_name, th.typography.label_small, FontWeight::MEDIUM.0) > avail.max(0.0);
+    let truncated = measure_dp(
+        sender_name,
+        th.typography.label_small.font_size,
+        FontWeight::MEDIUM.0,
+    ) > avail.max(0.0);
     let text = Text(sender_name.to_string())
         .size(th.typography.label_small)
         .font_weight(FontWeight::MEDIUM)
@@ -1116,7 +1123,7 @@ fn thread_badge_width(args: &BubbleArgs) -> f32 {
         let th = theme();
         let text_width = repose_ui::textfield::measure_text(
             &count.to_string(),
-            th.typography.label_small.to_px().0,
+            th.typography.label_small.font_size.to_px().0,
             repose_ui::textfield::TextMeasureConfig {
                 font_weight: FontWeight::BOLD.0,
                 ..Default::default()
@@ -1165,7 +1172,7 @@ fn inline_timestamp(
     if event.is_edited {
         stamp.push_str(&l10n::text("message_edited_suffix"));
     }
-    let stamp_width = measure(&stamp, th.typography.label_small);
+    let stamp_width = measure(&stamp, th.typography.label_small.font_size);
     widest_line + Dp(8.0).to_px().0 + stamp_width <= Dp(available).to_px().0
 }
 

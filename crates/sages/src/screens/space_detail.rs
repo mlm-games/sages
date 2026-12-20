@@ -1276,7 +1276,7 @@ fn add_action_item(
         None,
         ListItemConfig {
             enabled,
-            supporting_font_size: Some(th.typography.body_small),
+            supporting_font_size: Some(th.typography.body_small.font_size),
             ..Default::default()
         },
     )
