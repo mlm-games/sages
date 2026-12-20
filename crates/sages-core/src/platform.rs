@@ -3,10 +3,9 @@ use game_utils::storage::{FsStorage, Storage};
 use std::path::{Path, PathBuf};
 use tracing::{info, warn};
 
-#[cfg(all(not(target_family = "wasm"), target_os = "android"))]
 use tracing_subscriber::EnvFilter;
 #[cfg(all(not(target_family = "wasm"), not(target_os = "android")))]
-use tracing_subscriber::{EnvFilter, fmt};
+use tracing_subscriber::fmt;
 
 pub fn ensure_dir(path: &Path) {
     #[cfg(not(target_family = "wasm"))]
@@ -20,10 +19,8 @@ pub fn ensure_dir(path: &Path) {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
 static TRACING_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
 
-#[cfg(not(target_family = "wasm"))]
 static FILTER_HANDLE: std::sync::OnceLock<
     tracing_subscriber::reload::Handle<tracing_subscriber::EnvFilter, tracing_subscriber::Registry>,
 > = std::sync::OnceLock::new();
@@ -134,7 +131,6 @@ impl Default for TracingConfiguration {
     }
 }
 
-#[cfg(not(target_family = "wasm"))]
 fn build_tracing_filter(config: &TracingConfiguration) -> String {
     let mut filters = vec!["panic=error".to_owned()];
     for (target, pack_level) in config
@@ -205,18 +201,7 @@ fn init_logging_once(config: &TracingConfiguration) {
 }
 
 pub fn init_tracing() {
-    #[cfg(not(target_family = "wasm"))]
-    {
-        init_logging(TracingConfiguration::default());
-    }
-
-    #[cfg(target_family = "wasm")]
-    {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            tracing_wasm::set_as_global_default();
-        });
-    }
+    init_logging(TracingConfiguration::default());
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -226,8 +211,31 @@ pub fn init_logging(config: TracingConfiguration) {
 
 #[cfg(target_family = "wasm")]
 pub fn init_logging(config: TracingConfiguration) {
-    let _ = config;
-    init_tracing();
+    use tracing_subscriber::layer::SubscriberExt as _;
+    use tracing_subscriber::reload;
+
+    let filter_string = build_tracing_filter(&config);
+    TRACING_INIT.get_or_init(|| {
+        let filter = EnvFilter::try_new(&filter_string)
+            .unwrap_or_else(|_| "sages-core=info".parse().unwrap());
+        let (filter_layer, handle) = reload::Layer::new(filter);
+        let _ = FILTER_HANDLE.set(handle);
+        // The wasm layer alone has no filter: without this every TRACE from
+        // the SDK reaches the browser console.
+        let subscriber =
+            tracing_subscriber::registry()
+                .with(filter_layer)
+                .with(tracing_wasm::WASMLayer::new(
+                    tracing_wasm::WASMLayerConfig::default(),
+                ));
+        let _ = tracing::subscriber::set_global_default(subscriber);
+    });
+
+    if let Some(handle) = FILTER_HANDLE.get() {
+        let filter = EnvFilter::try_new(&filter_string)
+            .unwrap_or_else(|_| "sages-core=info".parse().unwrap());
+        let _ = handle.reload(filter);
+    }
 }
 
 pub fn reset_store_dir(path: &Path) {
