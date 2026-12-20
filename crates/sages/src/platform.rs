@@ -203,7 +203,7 @@ pub fn current_page_url() -> Result<(String, String), String> {
     Ok((redirect, origin))
 }
 
-#[cfg(target_family = "wasm")]
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 fn oauth_callback_href(href: &str) -> bool {
     let query = href.split(['?', '#']).nth(1).unwrap_or_default();
     query.split('&').any(|pair| {
@@ -659,4 +659,26 @@ pub fn pick_file(
             selected(file);
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn oauth_callback_is_recognised_in_query_and_fragment() {
+        assert!(oauth_callback_href("https://app.example/?code=abc&state=x"));
+        assert!(oauth_callback_href("https://app.example/#code=abc"));
+        assert!(oauth_callback_href(
+            "https://app.example/?error=access_denied"
+        ));
+        assert!(oauth_callback_href("https://app.example/?state=xyz"));
+    }
+
+    #[test]
+    fn ordinary_urls_are_not_oauth_callbacks() {
+        assert!(!oauth_callback_href("https://app.example/"));
+        assert!(!oauth_callback_href("https://app.example/?foo=bar"));
+        assert!(!oauth_callback_href("https://app.example/room/!id"));
+    }
 }
