@@ -1,3 +1,135 @@
+## v0.3.1
+
+- profile banner (#227)
+- Offer the next page when an empty media tab has more
+- Choose the release bump type
+- Drop the account guard from the password change
+- Test the OAuth popup poll decisions
+- Align the password change outcome
+- media screen pagination (#226)
+- Drop a redundant serde_json import
+- Clean up IRC imports, backoff and quit reason
+- Cover OAuth callback detection with tests
+- Tell the user when a voice recording was empty
+- Sort per-room image packs like the global list
+- Drop the unused device verification request
+- Accept verification requests and close finished flows quietly
+- Handle a lost SAS start and missing emoji comparison
+- Clear the settings editor when it is dismissed from outside
+- Keep IME composition alive across composer syncs
+- Format the IRC and Nostr changes
+- Seek voice messages from the local pointer position
+- Lock the chatmail crate's dependencies
+- Drop the duplicate MLS key package kind
+- Name chatmail reaction senders by address
+- Send chatmail HTML beside the body and every attachment
+- Let the chatmail crate resolve its own dependencies
+- Fix chatmail restore, configure, edit, reactions and history
+- Remove IRC reactions that nobody sent anymore
+- Only reflect IRC reactions that were sent
+- Ignore the callback fragment when matching OAuth redirects
+- Keep the account store private and back up only valid sessions
+- Keep the stored session file owner-only
+- Bound retained Nostr conversation history
+- Reset the nick on reconnect and never end CAP during SASL
+- Drop the unreachable backup state arm
+- End IRC CAP negotiation if registration stalls
+- Make the power level error value unambiguous
+- Consume IRC label entries when an echo arrives
+- Check every call-member event type for the required level
+- Answer IRC profiles from cache when offline
+- Carry the password change message to the UI
+- Report unknown trust instead of fetching contacts for nothing
+- Drop a redacted Nostr message locally
+- Keep the first nested IRC multiline batch
+- Guard thread, share, slash and banner events by their room
+- Dedupe re-delivered intents and prune shared files
+- Keep the OAuth callback readable and harden share intake
+- Accept shared content from Android intents
+- Follow the thread-aware edit and react signatures
+- Find the reaction timeline in threads too
+- Edit emotes and react inside threads
+- Evict the oldest Nostr events and drop expired ones first
+- Adopt server ids for labelled echoes and disambiguate fallbacks
+- Fix duplicated Nostr channel names and ISUPPORT removals
+- Honour the History cursor in the Nostr backend
+- Drop the duplicate desktop location from the core
+- Match the session probe error type
+- Accept a device name on password login
+- Pass an SSO provider through
+- Point the QR registration at Sages
+- Run media cache maintenance from the core
+- Expose the server, tile server and recovery state
+- Add the device, session and fully-read probes
+- Treat all IRC channel prefixes as channels
+- Clear selected thumbnails and skip unchanged policy saves
+- Keep IRC message history in a VecDeque
+- Look back two days on the first Nostr inbox fetch
+- Fix IRC multiline joining, reconnect supervision and session ids
+- Fix the sages-nostr build
+- Expire IRC typing, count metadata removals and stop double disconnects
+- Signal a resync when IRC events are dropped
+- Fill the linear progress indicators
+- Keep the IRC login secret out of the server password
+- Handle IRC WHOIS replies for profiles and accounts
+- Supervise IRC reconnects and cancel them on disconnect
+- Track requested caps and share the CAP END decision
+- Animate the blocked previews banner
+- Animate the split pane detail
+- Reset per-connection IRC state on reconnect
+- Animate the composer popups, search and room alias
+- Keep IRC room membership and topic state current
+- Track IRC nick changes in the backend state
+- Do not count replayed IRC history as unread
+- Look up the read message and clear unread counters
+- Drop the dead IRC client when the pump ends
+- Fix WHOX fields, IRC ERROR lines, CAP negatives and history cursors
+- Chunk SASL payloads and stop after a configured SASL failure
+- Harden IRC SASL: abort on bad signature, random nonce and caps counting
+- Correlate echoed IRC messages with their local copies
+- Restrict stored secret files to the owner
+- Match IRC multiline batch closes and keep the line source
+- Emit Nostr timeline diffs and track send state
+- Keep IRC streams alive after lag and map kick to remove-user
+- Fix Matrix multi-attachment, threaded sends and pagination
+- Reset upload progress and remove reactions by redacting them
+- Harden thread timeline release, send waits, resync and cache writes
+- Pick up the call volume and playback fixes
+- Keep call capture alive without a mic and ignore output after stop
+- Document the audio flush when switching output
+- Only ring accepted calls and keep one output selection
+- Reset call UI on end and keep the selected output visible
+- Keep incoming calls until answered and label them with their room
+- Give thread notifications their own tag and open the thread on click
+- Drop the unused report flag after the dialog conversion
+- Match composer popup inset and settings row metrics to Mages
+- Match security dialogs, fields and suggestion rows to Mages
+- Match report dialog, row heights and danger spacing to Mages
+- Keep notification hints on Linux
+- Make desktop location optional and bump audio deps
+- Add AppStream metadata for Linux packaging
+- Declare the notification action receiver
+- Honour notify while room open for suppression and clearing
+- Play the notification sound and open the room on desktop notification click
+- Merge voice and video call buttons into one menu
+- Wire the media auto-download worker to its settings
+- Open the room from a web notification and close it on open
+- Implement browser notifications on web
+- Declare the wake lock permission used by call windows
+- Declare Picture-in-Picture support for the main activity
+- Handle thread and call parameters in room deep links
+- Register UnifiedPush at startup once notifications are allowed
+- Request notification permission at startup on Android
+- Apply quiet hours and clear stale room notifications
+- Align list, thread, gallery and space layouts with Mages
+- Match the room info danger rows to Mages
+- Match the room info profile header insets and clamps
+- Align room info spacing, headers, banners and row metrics with Mages
+- Upload the snap with store credentials from the environment
+- Use the configured snap store token
+- Add AUR and snap packaging with release dispatch
+
+
 ## v0.3.0
 
 - Drop the account guard from the password change
