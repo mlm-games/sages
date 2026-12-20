@@ -27,7 +27,7 @@ use caps::NegotiatedCaps;
 use config::{IrcNetwork, SaslConfig, SaslMechanism};
 use futures_util::StreamExt;
 use irc::client::prelude::{
-    Capability, Client, Command, Config as IrcConfig, Message as IrcMessage,
+    Client, Command, Config as IrcConfig, Message as IrcMessage,
 };
 use irc::proto::{BatchSubCommand, CapSubCommand};
 use isupport::Isupport;
@@ -188,7 +188,7 @@ impl IrcBackend {
 
         self.caps.clear();
         self.isupport.clear();
-        caps::begin(&client).map_err(|error| ProtocolError::Transport(error))?;
+        caps::begin(&client).map_err(ProtocolError::Transport)?;
         {
             // A lost CAP ACK must not leave registration hanging forever.
             let watchdog_client = client.clone();
@@ -266,10 +266,7 @@ impl IrcBackend {
                         return;
                     }
                     match self.connect_once().await {
-                        Ok(pump) => {
-                            backoff = delay;
-                            pump
-                        }
+                        Ok(pump) => pump,
                         Err(error) => {
                             self.emit(BackendEvent::Disconnected {
                                 reason: Some(error.to_string()),
@@ -304,8 +301,15 @@ impl IrcBackend {
     }
 
     fn disconnect_client(&self) {
+        self.disconnect_client_with(None);
+    }
+
+    fn disconnect_client_with(&self, reason: Option<String>) {
+        let reason = reason
+            .filter(|reason| !reason.trim().is_empty())
+            .unwrap_or_else(|| "Sages IRC signing off".to_owned());
         if let Some(client) = self.client.read().expect("client").clone() {
-            let _ = client.send_quit("Sages IRC signing off");
+            let _ = client.send_quit(reason);
         }
         *self.client.write().expect("client") = None;
         self.state.write().expect("state").connected = false;
@@ -812,7 +816,7 @@ impl IrcBackend {
                     .map_err(|error| ProtocolError::Transport(error.to_string()))
             }
             commands::IrcCommand::Quit(reason) => {
-                self.disconnect_client();
+                self.disconnect_client_with(reason);
                 Ok(())
             }
             commands::IrcCommand::Nick(nick) => client
