@@ -223,13 +223,15 @@ fn poll_oauth_popup(
     if let Some(callback) = callback {
         return OauthPoll::Done(callback);
     }
+    // The URL is checked even after close: a severed opener can make the
+    // popup look closed while its callback URL is still readable.
+    if let Some(href) = same_origin_href.filter(|href| oauth_callback_href(href)) {
+        return OauthPoll::Done(href);
+    }
     if popup_closed {
         return OauthPoll::Closed;
     }
-    match same_origin_href {
-        Some(href) if oauth_callback_href(&href) => OauthPoll::Done(href),
-        _ => OauthPoll::Wait,
-    }
+    OauthPoll::Wait
 }
 
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
@@ -243,6 +245,11 @@ fn oauth_callback_href(href: &str) -> bool {
 
 #[cfg(target_family = "wasm")]
 const OAUTH_CALLBACK_KEY: &str = "sages:oauth-callback";
+
+/// Target name of the OAuth popup. The name survives an opener that the
+/// browser severed (COOP), so the callback page can recognise itself.
+#[cfg(target_family = "wasm")]
+const OAUTH_POPUP_NAME: &str = "sages-oauth-popup";
 
 #[cfg(target_family = "wasm")]
 pub fn install_unload_flush() {
@@ -306,7 +313,10 @@ pub fn publish_oauth_callback_if_present() -> bool {
         .opener()
         .ok()
         .is_some_and(|opener| !opener.is_undefined() && !opener.is_null());
-    if has_opener {
+    let is_popup = web_sys::Window::name(&window)
+        .map(|name| name == OAUTH_POPUP_NAME)
+        .unwrap_or(false);
+    if has_opener || is_popup {
         // Keep the callback in the URL: the opener reads location.href and
         // closes this window itself.
         return true;
@@ -330,7 +340,11 @@ pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String
     // be relied on to navigate in every browser.
     let window = web_sys::window().ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
     let popup = window
-        .open_with_url_and_target_and_features(url, "_blank", "width=600,height=700,popup=yes")
+        .open_with_url_and_target_and_features(
+            url,
+            OAUTH_POPUP_NAME,
+            "width=600,height=700,popup=yes",
+        )
         .map_err(|_| "OAuth popup closed or blocked".to_string())?
         .ok_or_else(|| "OAuth popup closed or blocked".to_string())?;
     let popup = CloseOnDrop(popup);
@@ -339,9 +353,9 @@ pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String
         matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
         let callback = take_oauth_callback();
         let closed = popup.0.closed().unwrap_or(false);
-        // Only touch the popup's location while it is alive: a closed window
-        // may throw on access.
-        let same_origin_href = if callback.is_none() && !closed {
+        // Read the location even when closed: a severed opener can report a
+        // closed popup whose callback URL is still readable.
+        let same_origin_href = if callback.is_none() {
             let location = popup.0.location();
             if location
                 .origin()
@@ -726,6 +740,16 @@ mod tests {
             poll_oauth_popup(None, false, Some(href.clone())),
             OauthPoll::Done(href)
         );
+    }
+
+    #[test]
+    fn oauth_poll_reads_the_location_of_a_closed_popup() {
+        let href = "https://app.example/?code=abc".to_owned();
+        assert_eq!(
+            poll_oauth_popup(None, true, Some(href.clone())),
+            OauthPoll::Done(href)
+        );
+        assert_eq!(poll_oauth_popup(None, true, None), OauthPoll::Closed);
     }
 
     #[test]
