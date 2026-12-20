@@ -3,7 +3,7 @@ use std::rc::Rc;
 use repose_core::{prelude::*, text::IdentityVisualTransformation};
 use repose_material::{Icon, material3::*};
 use repose_ui::*;
-use sages_core::{PasswordChangeKind, PasswordChangeOutcome};
+use sages_core::{ChangePasswordKind, ChangePasswordOutcome};
 
 use crate::{l10n, request::Request, store::Store, symbols::Symbols};
 
@@ -46,7 +46,7 @@ fn field(
 }
 
 pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
-    let request = remember(Request::<PasswordChangeOutcome>::new);
+    let request = remember(Request::<ChangePasswordOutcome>::new);
     let error = (*remember(|| signal(None::<String>))).clone();
     let current = (*remember(|| signal(String::new()))).clone();
     let replacement = (*remember(|| signal(String::new()))).clone();
@@ -54,15 +54,15 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     let logout = (*remember(|| signal(true))).clone();
     if let Some(result) = request.take() {
         match result.as_deref() {
-            Ok(outcome) if outcome.kind == PasswordChangeKind::Changed => {
+            Ok(outcome) if outcome.kind == ChangePasswordKind::Success => {
                 state.dismiss();
                 crate::app::show_snackbar(l10n::text("password_changed"));
             }
             Ok(outcome) => error.set(Some(outcome.message.clone().unwrap_or_else(|| {
                 l10n::text(match outcome.kind {
-                    PasswordChangeKind::WrongPassword => "password_is_incorrect",
-                    PasswordChangeKind::Unsupported => "password_change_not_supported",
-                    PasswordChangeKind::Rejected => "password_rejected_by_server",
+                    ChangePasswordKind::WrongPassword => "password_is_incorrect",
+                    ChangePasswordKind::Unsupported => "password_change_not_supported",
+                    ChangePasswordKind::Rejected => "password_rejected_by_server",
                     _ => "password_change_failed",
                 })
             }))),

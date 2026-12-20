@@ -52,29 +52,29 @@ pub use verification_flow::{EmojiEntry, VerifEvent};
 pub use core::{CoreClient, ROOM_MENTION_LINK, TimelineManager};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PasswordChangeKind {
-    Changed,
+pub enum ChangePasswordKind {
+    Success,
     WrongPassword,
-    Unsupported,
     Rejected,
+    Unsupported,
     Failed,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PasswordChangeOutcome {
-    pub kind: PasswordChangeKind,
+pub struct ChangePasswordOutcome {
+    pub kind: ChangePasswordKind,
     pub message: Option<String>,
 }
 
-impl PasswordChangeOutcome {
-    pub fn new(kind: PasswordChangeKind) -> Self {
+impl ChangePasswordOutcome {
+    pub fn new(kind: ChangePasswordKind) -> Self {
         Self {
             kind,
             message: None,
         }
     }
 
-    pub fn with_message(kind: PasswordChangeKind, message: impl Into<String>) -> Self {
+    pub fn with_message(kind: ChangePasswordKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: Some(message.into()),
