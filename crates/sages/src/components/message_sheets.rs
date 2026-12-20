@@ -8,8 +8,8 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
 use repose_material::material3::{
-    AlertDialog, AlertDialogConfig, Button, ButtonColors, ButtonConfig, CircularProgressIndicator,
-    CircularProgressIndicatorConfig, CircularWavyProgressIndicator,
+    AlertDialog, AlertDialogConfig, BottomSheetConfig, Button, ButtonColors, ButtonConfig,
+    CircularProgressIndicator, CircularProgressIndicatorConfig, CircularWavyProgressIndicator,
     CircularWavyProgressIndicatorConfig, DialogProperties, DialogState, HorizontalDivider,
     ListItem, ListItemColors, ListItemConfig, ModalBottomSheet, OutlinedTextField,
     OutlinedTextFieldConfig, SheetAnchor, SheetState, Surface, SurfaceConfig, TextButton,
@@ -205,12 +205,21 @@ pub fn room_member_sheet(store: Rc<Store>) -> View {
     }
     sync_sheet_request(&state, member.is_some(), || store.clear_room_member());
     let ready = details_ready.get();
+    let banner_shown = remember_with_key("room:member-sheet:banner", || Cell::new(false));
+    banner_shown.set(false);
     let content = member.map_or_else(
         || Box(Modifier::new()),
-        |member| room_member_body(store, member, ready, None),
+        |member| room_member_body(store, member, ready, None, Some(banner_shown.clone())),
     );
     let content = scroll_sheet_content(&state, content);
-    ModalBottomSheet(state, Modifier::new(), content, Default::default())
+    let mut config = BottomSheetConfig::default();
+    let content = if banner_shown.get() {
+        config.show_drag_handle = false;
+        ZStack(Modifier::new().fill_max_width()).child((content, sheet_grabber()))
+    } else {
+        content
+    };
+    ModalBottomSheet(state, Modifier::new(), content, config)
 }
 
 pub(crate) fn room_member_body(
@@ -218,6 +227,7 @@ pub(crate) fn room_member_body(
     member: RoomMemberTarget,
     details_ready: bool,
     on_done: Option<Rc<dyn Fn()>>,
+    banner_shown: Option<Rc<Cell<bool>>>,
 ) -> View {
     use sages_core::ActionPresentation;
     let key = format!("room:member:{}:{}", member.room_id, member.user_id);
@@ -433,6 +443,9 @@ pub(crate) fn room_member_body(
         ),
     ];
     if let Some(banner) = profile_banner(&store, profile.banner_url.as_deref()) {
+        if let Some(shown) = &banner_shown {
+            shown.set(details_ready);
+        }
         rows.insert(0, details("banner", details_ready, banner));
     }
     rows.push(HorizontalDivider(Default::default()));
@@ -1045,8 +1058,9 @@ enum ReactionPicker {
 
 fn reaction_icon(store: &Store, key: &str) -> View {
     if key.starts_with("mxc://") {
-        let handle = store.image_handle(&format!("{key}@64"));
-        store.request_image(key, 64);
+        // The original keeps GIF/WebP animations (and TGS frames) alive.
+        let handle = store.image_handle(&Store::file_image_key(key, 64));
+        store.request_image_file(key, 64);
         if let Some(image) = handle {
             return Image(Modifier::new().size(Dp(24.0), Dp(24.0)), image)
                 .image_fit(repose_core::ImageFit::Contain);
@@ -2421,6 +2435,27 @@ pub fn report_content_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         None,
         AlertDialogConfig::default(),
     )
+}
+
+/// Grabber drawn over the banner, with a scrim that keeps it readable.
+fn sheet_grabber() -> View {
+    Column(Modifier::new()
+        .fill_max_width()
+        .height(Dp(48.0))
+        .background_brush(LinearGradient::vertical(
+            Color::BLACK.with_alpha_f32(0.35),
+            Color::TRANSPARENT,
+        ))
+        .padding_values(repose_core::PaddingValues {
+            top: Dp(10.0),
+            ..Default::default()
+        })
+        .align_items(AlignItems::CENTER))
+    .child(Box(Modifier::new()
+        .width(Dp(36.0))
+        .height(Dp(4.0))
+        .clip_rounded(Dp(2.0))
+        .background(Color::WHITE.with_alpha_f32(0.9))))
 }
 
 /// Wide banner at the top of a profile sheet, resolved through the media store.

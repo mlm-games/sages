@@ -1495,8 +1495,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     |r| matches!(r, Route::MediaGallery { room_id: id } if id == room_id),
                 ) {
                     store.media_gallery_loading.set(false);
-                    store.media_gallery_has_more.set(events.len() >= limit);
+                    let events_len = events.len();
                     let mut merged = (*store.media_gallery_events.get()).clone();
+                    let before_merge = merged.len();
                     let mut seen: std::collections::HashSet<String> = merged
                         .iter()
                         .map(|e| {
@@ -1518,7 +1519,17 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         }
                     }
                     merged.sort_by_key(|e| std::cmp::Reverse(e.timestamp_ms));
+                    let grew = merged.len() > before_merge;
+                    store.media_gallery_has_more.set(events_len >= limit && grew);
+                    let next_limit = merged.len() + crate::store::MEDIA_GALLERY_PAGE;
                     store.media_gallery_events.set(Rc::new(merged));
+                    if grew && store.settings.get().auto_back_pagination {
+                        let _ = store.commands.send(Command::LoadMediaGallery {
+                            room_id: room_id.clone(),
+                            limit: next_limit,
+                        });
+                        store.media_gallery_loading.set(true);
+                    }
                 }
             }
             Event::MediaGalleryFailed(message) => {

@@ -253,6 +253,11 @@ pub fn theme_for(
         mage_light_scheme()
     };
     if dark && oled_black {
+        // Pure white on black is the worst case for AMOLED burn-in; these keep
+        // AAA contrast against black while cutting the brightest pixels.
+        colors.on_background = Color(0xA9, 0xA9, 0xA9, 0xFF);
+        colors.on_surface = Color(0xA9, 0xA9, 0xA9, 0xFF);
+        colors.on_surface_variant = Color(0xA1, 0xA1, 0xA1, 0xFF);
         colors.background = Color::BLACK;
         colors.surface = Color::BLACK;
         colors.surface_dim = Color::BLACK;

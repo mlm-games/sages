@@ -81,12 +81,13 @@ fn row_height(_key: &String) -> f32 {
 }
 
 fn reaction_preview(store: &Store, key: &str, size: f32) -> View {
-    let cache_key = format!("{key}@64");
+    // The original keeps GIF/WebP animations (and TGS frames) alive.
+    let cache_key = Store::file_image_key(key, 64);
     if let Some(handle) = store.image_handle(&cache_key) {
         return Image(Modifier::new().size(Dp(size), Dp(size)), handle)
             .image_fit(repose_core::ImageFit::Contain);
     }
-    store.request_image(key, 64);
+    store.request_image_file(key, 64);
     Box(Modifier::new()
         .size(Dp(size), Dp(size))
         .clip_rounded(Dp(4.0))

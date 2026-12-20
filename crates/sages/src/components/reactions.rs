@@ -17,12 +17,13 @@ pub(crate) fn reaction_key_view(store: Rc<Store>, key: &str) -> View {
     let font_size = store.settings.get().font_size as f32;
     let label_dp = font_size * 1.25;
     if key.starts_with("mxc://") {
-        let cache_key = format!("{key}@{REACTION_PX}");
+        // The original keeps GIF/WebP animations (and TGS frames) alive.
+        let cache_key = Store::file_image_key(key, REACTION_PX);
         if let Some(handle) = store.image_handle(&cache_key) {
             return Image(Modifier::new().size(Dp(label_dp), Dp(label_dp)), handle)
                 .image_fit(repose_core::ImageFit::Contain);
         }
-        store.request_image(key, REACTION_PX);
+        store.request_image_file(key, REACTION_PX);
         return Box(Modifier::new()
             .size(Dp(label_dp), Dp(label_dp))
             .clip_rounded(Dp(4.0))

@@ -1055,9 +1055,10 @@ fn composer_suggestions(
             }
             ranked.sort_by_key(|(tier, offset, len, index, _)| (*tier, *offset, *len, *index));
             for (_, _, _, _, image) in ranked.into_iter().take(24) {
-                let source = image.thumbnail_mxc_uri.as_deref().unwrap_or(&image.mxc_url);
-                let handle = store.image_handle(&format!("{source}@64"));
-                store.request_image(source, 64);
+                // The original keeps GIF/WebP animations (and TGS frames) alive.
+                let source = image.mxc_url.as_str();
+                let handle = store.image_handle(&Store::file_image_key(source, 64));
+                store.request_image_file(source, 64);
                 let preview = handle.map(|handle| {
                     Image(Modifier::new().size(Dp(32.0), Dp(32.0)), handle)
                         .image_fit(repose_core::ImageFit::Contain)
