@@ -6371,7 +6371,6 @@ impl CoreClient {
 
     pub async fn change_password(
         &self,
-        expected_user: String,
         current: String,
         replacement: String,
         logout_devices: bool,
@@ -6386,12 +6385,6 @@ impl CoreClient {
         };
 
         let user_id = self.sdk.user_id().or_ffi("not logged in")?;
-        if user_id.as_str() != expected_user {
-            return Ok(ChangePasswordOutcome::with_message(
-                ChangePasswordKind::Failed,
-                "the active account changed",
-            ));
-        }
         let mut request = Request::new(replacement);
         request.logout_devices = logout_devices;
         let session = match self.sdk.send(request.clone()).await {

@@ -175,18 +175,15 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         Button(
             Modifier::new(),
             move || {
-                let Some(user) = active_user
-                    .clone()
-                    .filter(|_| can_submit && !request.pending())
-                else {
+                if active_user.is_none() || !can_submit || request.pending() {
                     return;
-                };
+                }
                 let password = current.get();
                 let next = replacement.get();
                 let logout_devices = logout.get();
                 error.set(None);
                 request.start(&store, move |core| async move {
-                    core.change_password(user, password, next, logout_devices)
+                    core.change_password(password, next, logout_devices)
                         .await
                         .map_err(|_| sages_core::FfiError::Msg("Could not change password".into()))
                 });
