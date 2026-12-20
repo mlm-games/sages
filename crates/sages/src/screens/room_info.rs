@@ -3842,11 +3842,7 @@ fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
         None,
         None,
         Some(Icon(icon).size(Sp(24.0)).color(theme().error)),
-        Some(
-            Icon(Symbols::keyboard_arrow_right)
-                .size(Sp(24.0))
-                .color(theme().on_surface_variant),
-        ),
+        None,
         Some(Rc::new(click)),
         None,
         ListItemConfig {
