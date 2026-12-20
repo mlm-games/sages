@@ -149,6 +149,32 @@ fn empty_tab(icon: repose_material::Symbol, text: String) -> View {
     )
 }
 
+
+/// Footer that pulls the next page of gallery events, shown while the last page
+/// came back full.
+fn load_more(store: &Rc<Store>, room_id: &str) -> Option<View> {
+    if !store.media_gallery_has_more.get() || store.media_gallery_loading.get() {
+        return None;
+    }
+    let store = store.clone();
+    let room_id = room_id.to_string();
+    Some(
+        Center(Modifier::new().fill_max_width().padding(Dp(12.0))).child(Button(
+            Modifier::new(),
+            move || {
+                store.media_gallery_loading.set(true);
+                let limit = store.media_gallery_events.get().len() + crate::store::MEDIA_GALLERY_PAGE;
+                let _ = store.commands.send(Command::LoadMediaGallery {
+                    room_id: room_id.clone(),
+                    limit,
+                });
+            },
+            ButtonConfig::default(),
+            || Text(l10n::text("load_more")),
+        )),
+    )
+}
+
 /// The grid a tab renders: adaptive square tiles for media, rows for files.
 struct GalleryDerived {
     links: Rc<Vec<ExtractedLink>>,
@@ -1028,6 +1054,9 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                     ));
                 }
                 parts.push(Box(Modifier::new().fill_max_width().weight(1.0)).child(body));
+                if let Some(footer) = load_more(&store, &room_id) {
+                    parts.push(footer);
+                }
                 parts
             }),
             Some(action_bar),

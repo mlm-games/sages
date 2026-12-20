@@ -1490,11 +1490,12 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     show_snackbar(shown);
                 }
             }
-            Event::MediaGalleryReady { room_id, events } => {
+            Event::MediaGalleryReady { room_id, events, limit } => {
                 if store.current_route().is_some_and(
                     |r| matches!(r, Route::MediaGallery { room_id: id } if id == room_id),
                 ) {
                     store.media_gallery_loading.set(false);
+                    store.media_gallery_has_more.set(events.len() >= limit);
                     let mut merged = (*store.media_gallery_events.get()).clone();
                     let mut seen: std::collections::HashSet<String> = merged
                         .iter()

@@ -3588,6 +3588,7 @@ impl Store {
         }
         if let Route::MediaGallery { .. } = &route {
             self.media_gallery_events.set(Rc::new(Vec::new()));
+            self.media_gallery_has_more.set(false);
         }
         if matches!(route, Route::Bookmarks) && !self.bookmarks_loading.get() {
             self.bookmarks_loading.set(true);
