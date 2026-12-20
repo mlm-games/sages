@@ -203,6 +203,35 @@ pub fn current_page_url() -> Result<(String, String), String> {
     Ok((redirect, origin))
 }
 
+/// One observation of the OAuth popup.
+#[derive(Debug, PartialEq, Eq)]
+enum OauthPoll {
+    /// Nothing yet.
+    Wait,
+    /// The callback URL is known.
+    Done(String),
+    /// The popup is gone; a stored callback may still arrive.
+    Closed,
+}
+
+#[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
+fn poll_oauth_popup(
+    callback: Option<String>,
+    popup_closed: bool,
+    same_origin_href: Option<String>,
+) -> OauthPoll {
+    if let Some(callback) = callback {
+        return OauthPoll::Done(callback);
+    }
+    if popup_closed {
+        return OauthPoll::Closed;
+    }
+    match same_origin_href {
+        Some(href) if oauth_callback_href(&href) => OauthPoll::Done(href),
+        _ => OauthPoll::Wait,
+    }
+}
+
 #[cfg_attr(not(target_family = "wasm"), allow(dead_code))]
 fn oauth_callback_href(href: &str) -> bool {
     let query = href.split(['?', '#']).nth(1).unwrap_or_default();
@@ -308,28 +337,34 @@ pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String
     let mut closed_polls = 0u32;
     loop {
         matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
-        if let Some(callback) = take_oauth_callback() {
-            return Ok(callback);
-        }
-        if popup.0.closed().unwrap_or(false) {
-            closed_polls += 1;
-            // The redirect can write the callback to storage just before the
-            // popup window goes away, so keep polling for it after close
-            // instead of failing on the first closed poll.
-            if closed_polls > 900 {
-                return Err("OAuth popup closed or blocked".to_string());
+        let callback = take_oauth_callback();
+        let closed = popup.0.closed().unwrap_or(false);
+        // Only touch the popup's location while it is alive: a closed window
+        // may throw on access.
+        let same_origin_href = if callback.is_none() && !closed {
+            let location = popup.0.location();
+            if location
+                .origin()
+                .is_ok_and(|origin| origin == redirect_origin)
+            {
+                location.href().ok()
+            } else {
+                None
             }
-            continue;
-        }
-        closed_polls = 0;
-        let location = popup.0.location();
-        if location
-            .origin()
-            .is_ok_and(|origin| origin == redirect_origin)
-        {
-            let href = location.href().unwrap_or_default();
-            if oauth_callback_href(&href) {
-                return Ok(href);
+        } else {
+            None
+        };
+        match poll_oauth_popup(callback, closed, same_origin_href) {
+            OauthPoll::Done(href) => return Ok(href),
+            OauthPoll::Wait => closed_polls = 0,
+            OauthPoll::Closed => {
+                closed_polls += 1;
+                // The redirect can write the callback to storage just before
+                // the popup window goes away, so keep polling for it after
+                // close instead of failing on the first closed poll.
+                if closed_polls > 900 {
+                    return Err("OAuth popup closed or blocked".to_string());
+                }
             }
         }
     }
@@ -673,6 +708,34 @@ mod tests {
             "https://app.example/?error=access_denied"
         ));
         assert!(oauth_callback_href("https://app.example/?state=xyz"));
+    }
+
+    #[test]
+    fn oauth_poll_prefers_a_stored_callback() {
+        let callback = "https://app.example/?code=1".to_owned();
+        assert_eq!(
+            poll_oauth_popup(Some(callback.clone()), true, None),
+            OauthPoll::Done(callback)
+        );
+    }
+
+    #[test]
+    fn oauth_poll_reads_the_popup_location() {
+        let href = "https://app.example/?code=abc&state=x".to_owned();
+        assert_eq!(
+            poll_oauth_popup(None, false, Some(href.clone())),
+            OauthPoll::Done(href)
+        );
+    }
+
+    #[test]
+    fn oauth_poll_keeps_waiting() {
+        assert_eq!(poll_oauth_popup(None, false, None), OauthPoll::Wait);
+        assert_eq!(
+            poll_oauth_popup(None, false, Some("https://app.example/".into())),
+            OauthPoll::Wait
+        );
+        assert_eq!(poll_oauth_popup(None, true, None), OauthPoll::Closed);
     }
 
     #[test]
