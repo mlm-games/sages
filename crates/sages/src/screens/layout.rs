@@ -323,6 +323,7 @@ fn tab_row(
                     on_click: Rc::new(move || select(i)),
                     enabled: true,
                     interaction_source: None,
+                    label_view: None,
                 }
             })
             .collect(),

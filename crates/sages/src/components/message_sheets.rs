@@ -433,7 +433,7 @@ pub(crate) fn room_member_body(
         ),
     ];
     if let Some(banner) = profile_banner(&store, profile.banner_url.as_deref()) {
-        rows.insert(0, banner);
+        rows.insert(0, details("banner", details_ready, banner));
     }
     rows.push(HorizontalDivider(Default::default()));
     let moderation_dialog_view = if let Some(selected) = action.get() {
@@ -672,6 +672,7 @@ pub(crate) fn room_member_body(
             ));
         }
         if can_moderate {
+            let moderation_start = rows.len();
             rows.push(Box(Modifier::new().height(Dp(8.0))));
             rows.push(HorizontalDivider(Default::default()));
             rows.push(Box(Modifier::new().height(Dp(8.0))));
@@ -766,6 +767,13 @@ pub(crate) fn room_member_body(
                     ));
                 }
             }
+
+            let moderation_rows: Vec<View> = rows.split_off(moderation_start);
+            rows.push(details(
+                "moderation",
+                details_ready,
+                Column(Modifier::new()).with_children(moderation_rows),
+            ));
         }
     }
 

@@ -3319,6 +3319,7 @@ fn permissions_sheet(
         .map(|(index, label)| Tab {
             label: l10n::text(label),
             icon: None,
+            label_view: None,
             on_click: {
                 let tab = tab.clone();
                 Rc::new(move || tab.set(index))

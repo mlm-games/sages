@@ -1,4 +1,5 @@
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use ego_tree::NodeRef;
 use repose_core::FontWeight;
@@ -56,7 +57,7 @@ fn absolute_url(url: &str) -> String {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct FormatRequest<'a> {
     pub html: &'a str,
     pub link_color: Color,
@@ -66,6 +67,8 @@ pub struct FormatRequest<'a> {
     pub revealed: &'a HashSet<u32>,
     pub mention_background: Option<Color>,
     pub mention_content: Option<Color>,
+    /// Builds the inline pill that replaces a user mention's label.
+    pub mention_chip: Option<std::rc::Rc<dyn Fn(&str, &str) -> View>>,
 }
 
 fn bad_id_char(ch: char) -> bool {
@@ -85,6 +88,43 @@ fn looks_like_room_or_alias(id: &str) -> bool {
 
 fn segments_mention_room(args: &[String]) -> bool {
     args.is_empty()
+}
+
+/// The user id of a Matrix user mention link, if it is one.
+fn mention_user_id(href: &str) -> Option<String> {
+    let decoded = percent_decode(href);
+    let tail = decoded
+        .split("#/")
+        .nth(1)
+        .unwrap_or_else(|| decoded.rsplit('/').next().unwrap_or(decoded.as_str()));
+    let candidate = tail.split('?').next().unwrap_or(tail).trim();
+    looks_like_user(candidate).then(|| candidate.to_owned())
+}
+
+/// Plain text of a node's subtree, for a mention's alternate text.
+fn node_text(node: &NodeRef<'_, Node>) -> String {
+    let mut out = String::new();
+    for child in node.children() {
+        match child.value() {
+            Node::Text(text) => out.push_str(text),
+            Node::Element(_) => out.push_str(&node_text(&child)),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Width the pill reserves in the line: avatar, gap, label and padding.
+fn mention_chip_width(label: &str) -> Sp {
+    let font = theme().typography.body_medium.font_size;
+    let measured = repose_ui::textfield::measure_text(
+        label,
+        font.to_px().0,
+        repose_ui::textfield::TextMeasureConfig::default(),
+    )
+    .content_width();
+    let extra = Dp(16.0).to_px().0 + Dp(4.0).to_px().0 + Dp(12.0).to_px().0;
+    Px(measured + extra).to_sp()
 }
 
 fn is_mention_href(href: &str) -> bool {
@@ -226,7 +266,7 @@ pub fn parse_formatted_body(req: &FormatRequest) -> AnnotatedString {
     }
     let start = annotated.text.find(trimmed).unwrap_or(0);
     let end = start + trimmed.len();
-    let spans = annotated
+    let spans: Arc<[repose_core::text::TextSpan]> = annotated
         .spans
         .iter()
         .filter(|span| span.start >= start && span.end <= end)
@@ -237,7 +277,23 @@ pub fn parse_formatted_body(req: &FormatRequest) -> AnnotatedString {
             url: span.url.clone(),
         })
         .collect();
-    AnnotatedString::new(trimmed.to_owned(), spans)
+    // Inline content moves with the trimmed text like the spans do.
+    let inline_content: Arc<[repose_core::text::InlineTextSpan]> = annotated
+        .inline_content
+        .iter()
+        .filter(|span| span.start >= start && span.end <= end)
+        .map(|span| repose_core::text::InlineTextSpan {
+            start: span.start - start,
+            end: span.end - start,
+            placeholder: span.placeholder,
+            content: span.content.clone(),
+        })
+        .collect();
+    AnnotatedString {
+        text: trimmed.to_owned(),
+        spans,
+        inline_content,
+    }
 }
 
 struct Builder<'a> {
@@ -250,6 +306,7 @@ struct Builder<'a> {
     revealed: &'a HashSet<u32>,
     mention_background: Option<Color>,
     mention_content: Option<Color>,
+    mention_chip: Option<std::rc::Rc<dyn Fn(&str, &str) -> View>>,
     mention_count: u32,
     spoiler_index: u32,
     at_line_start: bool,
@@ -272,6 +329,7 @@ impl<'a> Builder<'a> {
             revealed: req.revealed,
             mention_background: req.mention_background,
             mention_content: req.mention_content,
+            mention_chip: req.mention_chip.clone(),
             mention_count: 0,
             spoiler_index: 0,
             at_line_start: true,
@@ -588,6 +646,28 @@ impl<'a> Builder<'a> {
     fn walk_anchor(&mut self, node: &NodeRef<'_, Node>, element: &scraper::node::Element) {
         let raw = element.attr("href").unwrap_or_default().trim().to_string();
         let href = absolute_url(&raw);
+        // A user mention with a chip view is drawn as one inline pill; the
+        // label stays in the string as its alternate text.
+        if !href.is_empty()
+            && !blocked_scheme(&href)
+            && self.mention_background.is_some()
+            && self.mention_count < 32
+            && is_mention_href(&href)
+            && let Some(chip) = self.mention_chip.clone()
+            && let Some(user) = mention_user_id(&href)
+        {
+            let label = node_text(node);
+            if !label.trim().is_empty() {
+                self.mention_count += 1;
+                let placeholder = repose_core::text::Placeholder {
+                    width: mention_chip_width(&label),
+                    height: Px(Dp(20.0).to_px().0).to_sp(),
+                };
+                self.out
+                    .push_inline_content(&label, placeholder, chip(&user, &label));
+                return;
+            }
+        }
         let start = self.text_len();
         for child in node.children() {
             self.walk(&child);
@@ -726,4 +806,56 @@ fn collapse_ws(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod mention_tests {
+    use super::*;
+
+    fn request(chip: bool) -> FormatRequest<'static> {
+        FormatRequest {
+            html: "",
+            link_color: Color::from_rgb(0, 0, 255),
+            conceal: None,
+            quote_rail_color: None,
+            base_font_size: None,
+            revealed: Box::leak(Box::new(HashSet::new())),
+            mention_background: Some(Color::from_rgb(0, 0, 0)),
+            mention_content: Some(Color::from_rgb(255, 255, 255)),
+            mention_chip: chip.then(|| {
+                std::rc::Rc::new(|_user: &str, _label: &str| {
+                    repose_core::View::new(0, repose_core::ViewKind::Box)
+                }) as std::rc::Rc<dyn Fn(&str, &str) -> View>
+            }),
+        }
+    }
+
+    #[test]
+    fn a_user_mention_becomes_inline_content() {
+        let mut req = request(true);
+        req.html = r#"<a href="https://matrix.to/#/@alice:example.org">Alice</a>"#;
+        let annotated = parse_formatted_body(&req);
+        assert_eq!(annotated.text, "Alice");
+        assert_eq!(annotated.inline_content.len(), 1);
+        assert_eq!(annotated.inline_content[0].start, 0);
+        assert_eq!(annotated.inline_content[0].end, "Alice".len());
+    }
+
+    #[test]
+    fn without_a_chip_a_mention_stays_styled_text() {
+        let mut req = request(false);
+        req.html = r#"<a href="https://matrix.to/#/@alice:example.org">Alice</a>"#;
+        let annotated = parse_formatted_body(&req);
+        assert_eq!(annotated.text, "Alice");
+        assert!(annotated.inline_content.is_empty());
+        assert!(!annotated.spans.is_empty());
+    }
+
+    #[test]
+    fn a_room_mention_is_not_a_user_chip() {
+        let mut req = request(true);
+        req.html = r#"<a href="https://matrix.to/#/#room:example.org">#room</a>"#;
+        let annotated = parse_formatted_body(&req);
+        assert!(annotated.inline_content.is_empty());
+    }
 }

@@ -18,7 +18,8 @@ use crate::components::core::{
     ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
 };
 use crate::components::format;
-use crate::components::message::{body_text, bubble_radii, message_annotated, redacted_body};
+use crate::components::message::{
+    body_text_with_chip,body_text, bubble_radii, message_annotated, redacted_body};
 use crate::components::poll::poll_bubble;
 use crate::components::reactions::reaction_chips_row;
 use crate::l10n;
@@ -1340,12 +1341,44 @@ fn emote_body_text(event: &MessageEvent, container: Color, content: Color, font_
     }
 }
 
+/// Inline pill for a user mention: avatar plus label on a tinted rounded box.
+fn mention_chip_factory(
+    store: &Rc<Store>,
+    background: Color,
+    content: Color,
+) -> Rc<dyn Fn(&str, &str) -> View> {
+    let store = store.clone();
+    Rc::new(move |user: &str, label: &str| {
+        let name = format::format_display_name(user);
+        let avatar = crate::components::avatar::palette_avatar(&store, &name, None, Dp(16.0), user);
+        Row(Modifier::new()
+            .clip_rounded(Dp(6.0))
+            .background(background)
+            .padding_values(repose_core::PaddingValues {
+                left: Dp(6.0),
+                right: Dp(6.0),
+                top: Dp(1.0),
+                bottom: Dp(1.0),
+            })
+            .gap(Dp(4.0))
+            .align_items(AlignItems::CENTER))
+        .child((
+            avatar,
+            Text(label.to_owned())
+                .size(theme().typography.body_medium)
+                .color(content)
+                .single_line(),
+        ))
+    })
+}
+
 fn bubble_body(store: &Rc<Store>, event: &MessageEvent, container: Color, content: Color) -> View {
     let font_size = store.settings.get().font_size;
     let body = if event.event_type == sages_core::EventType::Emote && !event.is_redacted {
         emote_body_text(event, container, content, font_size)
     } else {
-        body_text(event, container, content, font_size)
+        let chip = mention_chip_factory(store, content.with_alpha_f32(0.15), content);
+        body_text_with_chip(event, container, content, font_size, Some(chip))
     };
     if !collapsible_body(event) {
         return body;

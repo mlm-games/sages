@@ -154,7 +154,7 @@ fn action_banner(store: Rc<Store>) -> View {
                         }
                     },
                     IconButtonConfig {
-                        container_size: Some(Dp(32.0)),
+                        container_size: Some(repose_core::DpSize::new(Dp(32.0), Dp(32.0))),
                         ..Default::default()
                     },
                 )

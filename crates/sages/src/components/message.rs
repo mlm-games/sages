@@ -48,6 +48,7 @@ pub fn body_request<'a>(html: &'a str, container: Color, content: Color) -> Form
         revealed: &EMPTY_REVEALED,
         mention_background: Some(content.with_alpha_f32(0.15)),
         mention_content: Some(content),
+        mention_chip: None,
     }
 }
 
@@ -56,19 +57,44 @@ pub fn message_annotated(
     container: Color,
     content: Color,
 ) -> AnnotatedString {
+    message_annotated_with_chip(event, container, content, None)
+}
+
+/// [`message_annotated`], with an inline chip for user mentions.
+pub fn message_annotated_with_chip(
+    event: &MessageEvent,
+    container: Color,
+    content: Color,
+    chip: Option<std::rc::Rc<dyn Fn(&str, &str) -> View>>,
+) -> AnnotatedString {
     match &event.formatted_body {
         Some(html) if !html.trim().is_empty() => {
-            parse_formatted_body(&body_request(html, container, content))
+            let mut request = body_request(html, container, content);
+            request.mention_chip = chip;
+            parse_formatted_body(&request)
         }
         _ => {
             let html = plain_body_to_html(event.body.trim_end());
-            parse_formatted_body(&body_request(&html, container, content))
+            let mut request = body_request(&html, container, content);
+            request.mention_chip = chip;
+            parse_formatted_body(&request)
         }
     }
 }
 
 pub fn body_text(event: &MessageEvent, container: Color, content: Color, font_size: f64) -> View {
-    let annotated = message_annotated(event, container, content);
+    body_text_with_chip(event, container, content, font_size, None)
+}
+
+/// [`body_text`], rendering user mentions as inline pills when `chip` is set.
+pub fn body_text_with_chip(
+    event: &MessageEvent,
+    container: Color,
+    content: Color,
+    font_size: f64,
+    chip: Option<std::rc::Rc<dyn Fn(&str, &str) -> View>>,
+) -> View {
+    let annotated = message_annotated_with_chip(event, container, content, chip);
     let body = event.body.trim_end();
     let text = if event.formatted_body.is_none() && annotated.text.trim() == body.trim() {
         Text(body.to_owned())

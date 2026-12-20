@@ -278,7 +278,7 @@ impl Recorder {
                     Icon(Symbols::send_filled).size(Sp(20.0)),
                     move || finish.stop(),
                     IconButtonConfig {
-                        container_size: Some(Dp(44.0)),
+                        container_size: Some(repose_core::DpSize::new(Dp(44.0), Dp(44.0))),
                         ..Default::default()
                     },
                 )

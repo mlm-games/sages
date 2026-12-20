@@ -2264,7 +2264,7 @@ fn incoming_call_screen(store: &Rc<Store>, call: crate::store::IncomingCall) -> 
                         },
                         repose_material::material3::IconButtonConfig {
                             colors: button_colors(th.error, th.on_error),
-                            container_size: Some(Dp(44.0)),
+                            container_size: Some(repose_core::DpSize::new(Dp(44.0), Dp(44.0))),
                             shape_radius: Some(Dp(22.0)),
                             ..Default::default()
                         },
@@ -2277,7 +2277,7 @@ fn incoming_call_screen(store: &Rc<Store>, call: crate::store::IncomingCall) -> 
                                 Color::from_rgb(0x22, 0xC5, 0x5E),
                                 Color::from_rgb(0x06, 0x21, 0x0F),
                             ),
-                            container_size: Some(Dp(44.0)),
+                            container_size: Some(repose_core::DpSize::new(Dp(44.0), Dp(44.0))),
                             shape_radius: Some(Dp(22.0)),
                             ..Default::default()
                         },
