@@ -149,7 +149,6 @@ fn empty_tab(icon: repose_material::Symbol, text: String) -> View {
     )
 }
 
-
 /// Footer that pulls the next page of gallery events, shown while the last page
 /// came back full.
 fn load_more(store: &Rc<Store>, room_id: &str) -> Option<View> {
@@ -163,7 +162,8 @@ fn load_more(store: &Rc<Store>, room_id: &str) -> Option<View> {
             Modifier::new(),
             move || {
                 store.media_gallery_loading.set(true);
-                let limit = store.media_gallery_events.get().len() + crate::store::MEDIA_GALLERY_PAGE;
+                let limit =
+                    store.media_gallery_events.get().len() + crate::store::MEDIA_GALLERY_PAGE;
                 let _ = store.commands.send(Command::LoadMediaGallery {
                     room_id: room_id.clone(),
                     limit,
@@ -522,6 +522,9 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             if gallery_loading {
                 Center(Modifier::new().fill_max_size())
                     .child(LoadingIndicator(None, Default::default()))
+            } else if let Some(load) = load_more(&store, &room_id) {
+                // The page was full but held no media: offer the next one.
+                Center(Modifier::new().fill_max_size()).child(load)
             } else {
                 empty_tab(Symbols::image, l10n::text("no_media_found"))
             }
@@ -591,6 +594,8 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             if gallery_loading {
                 Center(Modifier::new().fill_max_size())
                     .child(CircularProgressIndicator(None, Default::default()))
+            } else if let Some(load) = load_more(&store, &room_id) {
+                Center(Modifier::new().fill_max_size()).child(load)
             } else {
                 empty_tab(Symbols::link, l10n::text("no_links_found"))
             }
@@ -671,6 +676,8 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
             if gallery_loading {
                 Center(Modifier::new().fill_max_size())
                     .child(CircularWavyProgressIndicator(None, Default::default()))
+            } else if let Some(load) = load_more(&store, &room_id) {
+                Center(Modifier::new().fill_max_size()).child(load)
             } else {
                 empty_tab(Symbols::folder, l10n::text("no_files_found"))
             }
