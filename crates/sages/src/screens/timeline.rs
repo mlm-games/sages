@@ -1475,8 +1475,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             client.paginate_backwards(room_id, 50).await
         });
     }
-    let info = store.clone();
-    let info_id = room_id.clone();
     let search = store.clone();
     let search_id = room_id.clone();
     let is_dm = room_profile.is_dm;
@@ -2159,11 +2157,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     }));
                 }
             }
-            actions.push(icon_button(Symbols::info, move || {
-                info.push_route(Route::RoomInfo {
-                    room_id: info_id.clone(),
-                })
-            }));
             actions.push(icon_button(Symbols::search, move || {
                 search.open_room_search(search_id.clone())
             }));
