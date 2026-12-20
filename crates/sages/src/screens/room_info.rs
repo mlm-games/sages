@@ -2523,6 +2523,7 @@ fn group(items: Vec<View>) -> View {
 fn room_section(key: &str) -> View {
     Row(Modifier::new()
         .fill_max_width()
+        .justify_content(JustifyContent::CENTER)
         .padding_values(PaddingValues {
             left: Dp(16.0),
             top: Dp(12.0),
@@ -3841,7 +3842,11 @@ fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
         None,
         None,
         Some(Icon(icon).size(Sp(24.0)).color(theme().error)),
-        None,
+        Some(
+            Icon(Symbols::keyboard_arrow_right)
+                .size(Sp(24.0))
+                .color(theme().on_surface_variant),
+        ),
         Some(Rc::new(click)),
         None,
         ListItemConfig {
