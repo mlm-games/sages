@@ -64,7 +64,6 @@ use matrix_sdk_ui::{
     sync_service::SyncService,
     timeline::{RoomExt as _, Timeline, TimelineEventFocusThreadMode, TimelineFocus},
 };
-use serde_json;
 use tracing::warn;
 
 use crate::{
