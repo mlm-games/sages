@@ -26,9 +26,7 @@ use base64::Engine as Base64Engine;
 use caps::NegotiatedCaps;
 use config::{IrcNetwork, SaslConfig, SaslMechanism};
 use futures_util::StreamExt;
-use irc::client::prelude::{
-    Client, Command, Config as IrcConfig, Message as IrcMessage,
-};
+use irc::client::prelude::{Client, Command, Config as IrcConfig, Message as IrcMessage};
 use irc::proto::{BatchSubCommand, CapSubCommand};
 use isupport::Isupport;
 use metadata::MetadataStore;
