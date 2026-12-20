@@ -682,6 +682,7 @@ impl<'a> Builder<'a> {
             self.mention_count += 1;
             SpanStyle::default()
                 .background(self.mention_background.unwrap())
+                .background_radius(Dp(6.0))
                 .color(self.mention_content.unwrap_or(self.link_color))
         } else {
             SpanStyle::default()
