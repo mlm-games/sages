@@ -1834,6 +1834,46 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             .find(|field| field.name == BANNER_FIELD)
             .map(|field| field.value.clone())
     });
+    let banner_mxc = banner_value.as_deref().and_then(|raw| {
+        let value = serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_owned());
+        value.starts_with("mxc://").then_some(value)
+    });
+    let banner_image: Option<View> = if let Some(replaced) = banner_replace.get() {
+        let (bytes, _, path) = &*replaced;
+        let preview = remember_with_key(format!("security:banner-preview:{user}:{path}"), || {
+            s.create_image_preview(bytes)
+        });
+        preview.as_ref().as_ref().map(|preview| {
+            Image(
+                Modifier::new()
+                    .fill_max_width()
+                    .height(Dp(96.0))
+                    .clip_rounded(theme().shapes.medium),
+                preview.handle,
+            )
+            .image_fit(repose_core::ImageFit::Cover)
+        })
+    } else if !banner_remove.get() {
+        banner_mxc.as_deref().and_then(|mxc| {
+            let key = format!("{mxc}@1024");
+            let handle = s.image_handle(&key).or_else(|| {
+                s.request_image(mxc, 1024);
+                None
+            })?;
+            Some(
+                Image(
+                    Modifier::new()
+                        .fill_max_width()
+                        .height(Dp(96.0))
+                        .clip_rounded(theme().shapes.medium),
+                    handle,
+                )
+                .image_fit(repose_core::ImageFit::Cover),
+            )
+        })
+    } else {
+        None
+    };
     if can_fields.get() {
         let has_banner = banner_value.is_some();
         let dirty = banner_replace.get().is_some() || banner_remove.get();
@@ -1911,13 +1951,13 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     .gap(Dp(8.0)),
             )
             .child((
+                banner_image.unwrap_or_else(|| Box(Modifier::new())),
                 Row(Modifier::new()
                     .fill_max_width()
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::SPACE_BETWEEN))
                 .child((
-                    Text(l10n::text("profile_banner"))
-                        .size(theme().typography.body_medium),
+                    Text(l10n::text("profile_banner")).size(theme().typography.body_medium),
                     Row(Modifier::new().gap(Dp(8.0))).child((
                         TextButton(
                             Modifier::new(),
