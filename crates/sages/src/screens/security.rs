@@ -2021,7 +2021,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             )),
         );
         if let Some(Ok(list)) = fields.value() {
-            for f in list.iter().filter(|field| field.name != BIOGRAPHY_FIELD) {
+            for f in list.iter().filter(|field| field.name != BIOGRAPHY_FIELD && field.name != BANNER_FIELD) {
                 let (n, v) = (f.name.clone(), f.value.clone());
                 let (name, value, dialog, editing) = (
                     field_name.clone(),

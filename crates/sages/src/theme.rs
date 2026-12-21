@@ -94,6 +94,7 @@ pub fn install(
     theme_mode: ThemeMode,
     oled_black: bool,
     oled_grey_ramp: bool,
+    dim_foregrounds: bool,
     dynamic_colors: bool,
     app_font_google_sans: bool,
 ) {
@@ -104,7 +105,13 @@ pub fn install(
     let dark = resolve_dark(theme_mode, system_is_dark());
     #[cfg(target_os = "android")]
     set_android_bar_icons(dark);
-    set_theme_default(theme_for(dark, oled_black, oled_grey_ramp, dynamic_colors));
+    set_theme_default(theme_for(
+        dark,
+        oled_black,
+        oled_grey_ramp,
+        dim_foregrounds,
+        dynamic_colors,
+    ));
 }
 
 pub fn apply_log_level(settings: &crate::settings::Settings) {
@@ -153,6 +160,7 @@ pub fn apply(settings: &crate::settings::Settings) {
         dark,
         settings.oled_black,
         settings.oled_grey_ramp,
+        settings.oled_dim_foregrounds,
         settings.dynamic_colors,
     ));
 }
@@ -239,6 +247,7 @@ pub fn theme_for(
     dark: bool,
     oled_black: bool,
     oled_grey_ramp: bool,
+    dim_foregrounds: bool,
     dynamic_colors: bool,
 ) -> Theme {
     let mut colors = if dynamic_colors {
@@ -253,11 +262,13 @@ pub fn theme_for(
         mage_light_scheme()
     };
     if dark && oled_black {
-        // Pure white on black is the worst case for AMOLED burn-in; these keep
-        // AAA contrast against black while cutting the brightest pixels.
-        colors.on_background = Color(0xA9, 0xA9, 0xA9, 0xFF);
-        colors.on_surface = Color(0xA9, 0xA9, 0xA9, 0xFF);
-        colors.on_surface_variant = Color(0xA1, 0xA1, 0xA1, 0xFF);
+        if dim_foregrounds {
+            // Pure white on black is the worst case for AMOLED burn-in; these keep
+            // AAA contrast against black while cutting the brightest pixels.
+            colors.on_background = Color(0xA9, 0xA9, 0xA9, 0xFF);
+            colors.on_surface = Color(0xA9, 0xA9, 0xA9, 0xFF);
+            colors.on_surface_variant = Color(0xA1, 0xA1, 0xA1, 0xFF);
+        }
         colors.background = Color::BLACK;
         colors.surface = Color::BLACK;
         colors.surface_dim = Color::BLACK;

@@ -73,6 +73,7 @@ fn initialize() -> std::rc::Rc<store::Store> {
         settings.theme_mode,
         settings.oled_black,
         settings.oled_grey_ramp,
+        settings.oled_dim_foregrounds,
         settings.dynamic_colors,
         matches!(settings.app_font, settings::AppFontFamily::GoogleSansFlex),
     );
