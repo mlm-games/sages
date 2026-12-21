@@ -460,6 +460,13 @@ pub enum Command {
         lang: String,
         profile_tag: Option<String>,
     },
+    RegisterWebPushPusher {
+        endpoint: String,
+        p256dh: String,
+        auth: String,
+        lang: String,
+        profile_tag: Option<String>,
+    },
     PaginateBack {
         room_id: String,
     },
@@ -6758,6 +6765,35 @@ async fn background(
                     spawn_detached(async move {
                         if let Err(error) = core
                             .register_http_pusher(endpoint, app_id, device_name, lang, profile_tag)
+                            .await
+                        {
+                            let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
+                        }
+                    });
+                }
+            }
+            Command::RegisterWebPushPusher {
+                endpoint,
+                p256dh,
+                auth,
+                lang,
+                profile_tag,
+            } => {
+                if let Some((_, core)) = &session {
+                    let core = core.clone();
+                    let tx2 = tx.clone();
+                    let device_name = crate::platform::device_model();
+                    spawn_detached(async move {
+                        if let Err(error) = core
+                            .register_webpush_pusher(
+                                endpoint,
+                                p256dh,
+                                auth,
+                                "org.matrix.webpush".to_string(),
+                                device_name,
+                                lang,
+                                profile_tag,
+                            )
                             .await
                         {
                             let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));

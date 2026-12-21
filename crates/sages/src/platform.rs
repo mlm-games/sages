@@ -537,6 +537,11 @@ pub fn unified_push_endpoint() -> Option<String> {
     crate::web_push::endpoint()
 }
 
+#[cfg(target_family = "wasm")]
+pub fn web_push_keys() -> Option<(String, String)> {
+    crate::web_push::keys()
+}
+
 pub fn supports_unified_push() -> bool {
     cfg!(any(
         target_os = "android",

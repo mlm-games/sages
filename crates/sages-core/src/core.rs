@@ -3324,6 +3324,68 @@ impl CoreClient {
         self.sdk.pusher().set(pusher.into(), true).await.ffi()
     }
 
+    pub async fn register_webpush_pusher(
+        &self,
+        endpoint: String,
+        p256dh: String,
+        auth: String,
+        app_id: String,
+        device_name: String,
+        lang: String,
+        profile_tag: Option<String>,
+    ) -> Result<(), FfiError> {
+        use http::{Method, Request, header};
+        use matrix_sdk::bytes::Bytes;
+        let access_token = self
+            .sdk
+            .access_token()
+            .ok_or_else(|| FfiError::Msg("not logged in".into()))?;
+        let homeserver = self.sdk.homeserver();
+        let gateway_host = self
+            .sdk
+            .user_id()
+            .map(|user_id| user_id.server_name().to_string())
+            .or_else(|| homeserver.host_str().map(str::to_owned))
+            .unwrap_or_default();
+        let gateway = format!("https://{gateway_host}/_matrix/push/v1/notify");
+        let set_url = format!(
+            "{}/_matrix/client/v3/pushers/set",
+            homeserver.as_str().trim_end_matches('/')
+        );
+        let mut data = serde_json::Map::new();
+        data.insert("url".into(), gateway.into());
+        data.insert("endpoint".into(), endpoint.into());
+        data.insert("auth".into(), auth.into());
+        data.insert("events_only".into(), true.into());
+        data.insert("only_last_per_room".into(), true.into());
+        let mut body = serde_json::Map::new();
+        body.insert("app_id".into(), app_id.into());
+        body.insert("pushkey".into(), p256dh.into());
+        body.insert("kind".into(), "http".into());
+        body.insert("app_display_name".into(), "Sages".into());
+        body.insert("device_display_name".into(), device_name.into());
+        body.insert("lang".into(), lang.into());
+        if let Some(tag) = profile_tag {
+            body.insert("profile_tag".into(), tag.into());
+        }
+        body.insert("data".into(), data.into());
+        let payload = serde_json::to_vec(&serde_json::Value::Object(body))
+            .map_err(|e| FfiError::Msg(e.to_string()))?;
+        let request = Request::builder()
+            .method(Method::POST)
+            .uri(set_url)
+            .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Bytes::from(payload))
+            .map_err(|e| FfiError::Msg(e.to_string()))?;
+        self.sdk
+            .http_client()
+            .send_raw(request, None)
+            .await
+            .map_err(|e| FfiError::Msg(e.to_string()))?;
+        Ok(())
+    }
+
     pub async fn set_room_name(&self, room_id: String, name: String) -> Result<(), FfiError> {
         let room = self
             .room(&room_id)

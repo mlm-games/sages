@@ -3,10 +3,11 @@ use std::rc::Rc;
 
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{PushSubscriptionOptionsInit, ServiceWorkerRegistration};
+use web_sys::{PushEncryptionKeyName, PushSubscriptionOptionsInit, ServiceWorkerRegistration};
 
 thread_local! {
     static ENDPOINT: RefCell<Option<String>> = const { RefCell::new(None) };
+    static KEYS: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
     static ON_MESSAGE: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
     static ON_PAYLOAD: RefCell<Option<Rc<dyn Fn(String)>>> = const { RefCell::new(None) };
     static ON_ENDPOINT: RefCell<Option<Rc<dyn Fn(String)>>> = const { RefCell::new(None) };
@@ -25,6 +26,39 @@ pub fn set_listeners(
 
 pub fn endpoint() -> Option<String> {
     ENDPOINT.with(|slot| slot.borrow().clone())
+}
+
+pub fn keys() -> Option<(String, String)> {
+    KEYS.with(|slot| slot.borrow().clone())
+}
+
+fn subscription_key(
+    subscription: &web_sys::PushSubscription,
+    name: PushEncryptionKeyName,
+) -> Option<String> {
+    let buffer = subscription.get_key(name).ok().flatten()?;
+    let value: wasm_bindgen::JsValue = buffer.into();
+    Some(base64url(&js_sys::Uint8Array::new(&value).to_vec()))
+}
+
+fn base64url(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b1 = chunk[0] as u32;
+        let b2 = chunk.get(1).copied().unwrap_or(0) as u32;
+        let b3 = chunk.get(2).copied().unwrap_or(0) as u32;
+        let triple = (b1 << 16) | (b2 << 8) | b3;
+        encoded.push(ALPHABET[(triple >> 18) as usize & 63] as char);
+        encoded.push(ALPHABET[(triple >> 12) as usize & 63] as char);
+        if chunk.len() > 1 {
+            encoded.push(ALPHABET[(triple >> 6) as usize & 63] as char);
+        }
+        if chunk.len() > 2 {
+            encoded.push(ALPHABET[triple as usize & 63] as char);
+        }
+    }
+    encoded
 }
 
 /// Subscribe the open page to WebPush and report the endpoint to the pusher
@@ -79,6 +113,12 @@ pub fn register() {
         if endpoint.is_empty() {
             return;
         }
+        let p256dh = subscription_key(&subscription, PushEncryptionKeyName::P256dh);
+        let auth = subscription_key(&subscription, PushEncryptionKeyName::Auth);
+        let (Some(p256dh), Some(auth)) = (p256dh, auth) else {
+            return;
+        };
+        KEYS.with(|slot| *slot.borrow_mut() = Some((p256dh, auth)));
         ENDPOINT.with(|slot| *slot.borrow_mut() = Some(endpoint.clone()));
         let callback = ON_ENDPOINT.with(|slot| slot.borrow().clone());
         if let Some(callback) = callback {

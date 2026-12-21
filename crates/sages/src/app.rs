@@ -2317,6 +2317,20 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str, thread_ro
 }
 
 fn dispatch_register_pusher(store: &Store, endpoint: &str) {
+    #[cfg(target_family = "wasm")]
+    {
+        let Some((p256dh, auth)) = crate::platform::web_push_keys() else {
+            return;
+        };
+        let _ = store.commands.send(Command::RegisterWebPushPusher {
+            endpoint: endpoint.to_string(),
+            p256dh,
+            auth,
+            lang: crate::l10n::tag_for(store.settings.get().language),
+            profile_tag: store.active_user_id(),
+        });
+    }
+    #[cfg(not(target_family = "wasm"))]
     let _ = store.commands.send(Command::RegisterPusher {
         endpoint: endpoint.to_string(),
         app_id: "org.mlm.sages".to_string(),
