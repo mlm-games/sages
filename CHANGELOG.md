@@ -1,3 +1,12 @@
+## v0.3.4
+
+- feat: add system tray support
+- fix: register web push subscriptions
+- fix: complete unified push registration
+- fix: keep notification navigation same-origin
+- fix: center avatar edit badge and live map controls
+
+
 ## v0.3.3
 
 - No user-facing changes were mentioned since previous release
