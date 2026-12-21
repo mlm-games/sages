@@ -1325,6 +1325,120 @@ pub fn auto_download_rules(settings: &Settings) -> sages_core::MediaAutoDownload
     }
 }
 
+fn push_payload_events(raw: &str) -> Vec<(String, String)> {
+    fn push(events: &mut Vec<(String, String)>, room: Option<&str>, event: Option<&str>) {
+        let (Some(room), Some(event)) = (room, event) else {
+            return;
+        };
+        if room.is_empty() || event.is_empty() {
+            return;
+        }
+        let entry = (room.to_owned(), event.to_owned());
+        if !events.contains(&entry) {
+            events.push(entry);
+        }
+    }
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(obj) = root.as_object() else {
+        return Vec::new();
+    };
+    let mut events: Vec<(String, String)> = Vec::new();
+    if let Some(notification) = obj.get("notification").and_then(|v| v.as_object()) {
+        push(
+            &mut events,
+            notification.get("room_id").and_then(|v| v.as_str()),
+            notification.get("event_id").and_then(|v| v.as_str()),
+        );
+    }
+    push(
+        &mut events,
+        obj.get("room_id").and_then(|v| v.as_str()),
+        obj.get("event_id").and_then(|v| v.as_str()),
+    );
+    for key in ["events", "notifications"] {
+        for item in obj
+            .get(key)
+            .and_then(|v| v.as_array())
+            .into_iter()
+            .flatten()
+        {
+            push(
+                &mut events,
+                item.get("room_id").and_then(|v| v.as_str()),
+                item.get("event_id").and_then(|v| v.as_str()),
+            );
+        }
+    }
+    events
+}
+
+/// Post a notification for a push that arrived while the UI is not rendering.
+/// The room tag makes a later UI notification replace this one.
+async fn post_push_notification(
+    core: &CoreClient,
+    account: &str,
+    room_id: String,
+    event_id: String,
+) {
+    let Ok(Some(event)) = core.event_details(room_id.clone(), event_id).await else {
+        return;
+    };
+    if event.sender == account {
+        return;
+    }
+    let settings = crate::settings_file::load_settings();
+    if !settings.notifications_enabled {
+        return;
+    }
+    let is_mention = event.mentions_room || event.mentioned_user_ids.iter().any(|id| id == account);
+    let allowed = match core
+        .room_notification_mode(room_id.clone())
+        .await
+        .ok()
+        .flatten()
+    {
+        Some(sages_core::FfiRoomNotificationMode::AllMessages) => true,
+        Some(sages_core::FfiRoomNotificationMode::MentionsAndKeywordsOnly) => is_mention,
+        Some(sages_core::FfiRoomNotificationMode::Mute) => false,
+        None => true,
+    };
+    if !allowed {
+        return;
+    }
+    let room_name = core
+        .room_profile(room_id.clone())
+        .await
+        .ok()
+        .flatten()
+        .map(|profile| profile.name)
+        .unwrap_or_default();
+    let title = if room_name.trim().is_empty() {
+        crate::components::format::format_display_name(&event.sender)
+    } else {
+        room_name
+    };
+    let body = if settings.notification_show_preview
+        && !event.is_redacted
+        && !event.body.trim().is_empty()
+    {
+        event.body.clone()
+    } else {
+        crate::l10n::text("notif_new_message")
+    };
+    let quiet = crate::app::in_quiet_hours(&settings);
+    crate::platform::notify_room(
+        &title,
+        &body,
+        &event.room_id,
+        event.thread_root_event_id.as_deref(),
+        settings.notification_vibrate && !quiet,
+        settings.notification_sound && !quiet,
+        0,
+    );
+}
+
 fn summarize_push_payload(raw: &str) -> String {
     #[derive(PartialEq)]
     enum Parsed {
@@ -5297,6 +5411,7 @@ async fn background(
     } else {
         0.0
     };
+    let mut app_backgrounded = false;
 
     loop {
         let cmd = loop {
@@ -6576,7 +6691,18 @@ async fn background(
                 let _ = tx.send(Event::PushReceived);
             }
             Command::PushPayload(raw) => {
-                let _ = tx.send(Event::PushPayload(raw));
+                let _ = tx.send(Event::PushPayload(raw.clone()));
+                if app_backgrounded && let Some((account, core)) = &session {
+                    let core = core.clone();
+                    let account = account.clone();
+                    for (room_id, event_id) in push_payload_events(&raw) {
+                        let core = core.clone();
+                        let account = account.clone();
+                        spawn_detached(async move {
+                            post_push_notification(&core, &account, room_id, event_id).await;
+                        });
+                    }
+                }
             }
             Command::PushEndpointReceived(endpoint) => {
                 let _ = tx.send(Event::PushEndpointReceived(endpoint));
@@ -6618,9 +6744,11 @@ async fn background(
                 }
             }
             Command::AppBackgrounded(at) => {
+                app_backgrounded = true;
                 let _ = tx.send(Event::AppWentToBackground(at));
             }
             Command::AppForegrounded(at) => {
+                app_backgrounded = false;
                 let _ = tx.send(Event::AppWentToForeground(at));
             }
             Command::AppUnlockResult(ok) => {

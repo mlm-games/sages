@@ -2386,7 +2386,7 @@ fn mode_allows(mode: &sages_core::FfiRoomNotificationMode, is_mention: bool) -> 
     }
 }
 
-fn in_quiet_hours(settings: &crate::settings::Settings) -> bool {
+pub(crate) fn in_quiet_hours(settings: &crate::settings::Settings) -> bool {
     if !settings.quiet_hours_enabled {
         return false;
     }
