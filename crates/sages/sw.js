@@ -51,7 +51,7 @@ if (typeof window === "undefined") {
     const title = notification.title || data.title || "Sages";
     const body = notification.body || data.body || "";
     const tag = notification.room_id || data.room_id || "sages";
-    const url = notification.click_action || data.url || "./";
+    const url = sagesUrl(notification.click_action || data.url);
     event.waitUntil(
       Promise.all([
         self.registration.showNotification(title, {
@@ -70,10 +70,20 @@ if (typeof window === "undefined") {
     );
   });
 
+  function sagesUrl(raw) {
+    try {
+      const url = new URL(raw || "./", self.location.href);
+      if (url.origin === self.location.origin) {
+        return url.href;
+      }
+    } catch (e) {}
+    return new URL("./", self.location.href).href;
+  }
+
   self.addEventListener("notificationclick", (event) => {
     event.notification.close();
     const data = event.notification.data || {};
-    const url = data.url || "./";
+    const url = sagesUrl(data.url);
     event.waitUntil(
       self.clients
         .matchAll({ type: "window", includeUncontrolled: true })
