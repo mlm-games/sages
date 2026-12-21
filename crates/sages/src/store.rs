@@ -742,6 +742,8 @@ pub enum Event {
     ImageLoaded {
         key: String,
         bytes: Vec<u8>,
+        animation: Option<DecodedAnimation>,
+        raster: Option<(u32, u32, Vec<u8>)>,
     },
     ImageFailed {
         key: String,
@@ -6335,7 +6337,15 @@ async fn background(
                 #[cfg(not(target_family = "wasm"))]
                 tokio::task::spawn_blocking(move || {
                     let event = match local_thumbnail(&path) {
-                        Some(bytes) => Event::ImageLoaded { key, bytes },
+                        Some(bytes) => {
+                            let raster = crate::tgs::prepare(&bytes, 256, false).1;
+                            Event::ImageLoaded {
+                                key,
+                                bytes,
+                                animation: None,
+                                raster,
+                            }
+                        }
                         None => Event::ImageFailed {
                             key,
                             not_found: false,
@@ -6347,7 +6357,15 @@ async fn background(
                 {
                     let _ = spawn_detached(async move {
                         let event = match local_thumbnail(&path) {
-                            Some(bytes) => Event::ImageLoaded { key, bytes },
+                            Some(bytes) => {
+                                let raster = crate::tgs::prepare(&bytes, 256, false).1;
+                                Event::ImageLoaded {
+                                    key,
+                                    bytes,
+                                    animation: None,
+                                    raster,
+                                }
+                            }
                             None => Event::ImageFailed {
                                 key,
                                 not_found: false,
@@ -6371,7 +6389,17 @@ async fn background(
                         accounts::account_store_dir(&base, account_id).join("image_cache");
                     spawn_detached(async move {
                         if let Some(bytes) = read_cached_image(&cache_dir, &key) {
-                            let _ = tx2.send(Event::ImageLoaded { key, bytes });
+                            let (animation, raster) = crate::tgs::prepare(
+                                &bytes,
+                                max_px,
+                                !crate::settings_file::load_settings().reduce_motion,
+                            );
+                            let _ = tx2.send(Event::ImageLoaded {
+                                key,
+                                bytes,
+                                animation,
+                                raster,
+                            });
                             return;
                         }
                         let mut last_error = None;
@@ -6400,7 +6428,17 @@ async fn background(
                             match result {
                                 Ok(bytes) => {
                                     write_cached_image(&cache_dir, &key, &bytes);
-                                    let _ = tx2.send(Event::ImageLoaded { key, bytes });
+                                    let (animation, raster) = crate::tgs::prepare(
+                                        &bytes,
+                                        max_px,
+                                        !crate::settings_file::load_settings().reduce_motion,
+                                    );
+                                    let _ = tx2.send(Event::ImageLoaded {
+                                        key,
+                                        bytes,
+                                        animation,
+                                        raster,
+                                    });
                                     return;
                                 }
                                 Err(e) => {

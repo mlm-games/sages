@@ -22,6 +22,7 @@ mod store;
 #[allow(non_upper_case_globals)]
 mod symbols;
 mod theme;
+mod tgs;
 #[cfg(target_family = "wasm")]
 mod web_push;
 

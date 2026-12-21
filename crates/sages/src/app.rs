@@ -30,113 +30,6 @@ use crate::screens::{
 };
 use crate::store::{Command, Event, QrPhase, Route, Store};
 
-fn tgs_json(bytes: &[u8]) -> Option<Vec<u8>> {
-    if bytes.len() > 8 * 1024 * 1024 {
-        return None;
-    }
-    if bytes.starts_with(&[0x1f, 0x8b]) {
-        use std::io::Read;
-        let mut out = Vec::new();
-        flate2::read::GzDecoder::new(bytes)
-            .take(4 * 1024 * 1024 + 1)
-            .read_to_end(&mut out)
-            .ok()?;
-        if out.len() > 4 * 1024 * 1024 {
-            return None;
-        }
-        Some(out)
-    } else {
-        let start = bytes.iter().position(|b| !b.is_ascii_whitespace())?;
-        if bytes[start] != b'{' {
-            return None;
-        }
-        Some(bytes.to_vec())
-    }
-}
-
-/// Rasterises a TGS into a short looping frame sequence, so animated stickers
-/// (reaction emojis included) play through the same player as GIF/WebP.
-fn tgs_animation(bytes: &[u8], max_side: u32) -> Option<crate::store::DecodedAnimation> {
-    const MAX_FRAMES: usize = 24;
-    let json = tgs_json(bytes)?;
-    let text = std::str::from_utf8(&json).ok()?;
-    let animation = rasterlottie::Animation::from_json_str(text).ok()?;
-    if animation.width == 0 || animation.height == 0 || animation.frame_rate <= 0.0 {
-        return None;
-    }
-    let span = animation.out_point - animation.in_point;
-    if !(span > 0.0) {
-        return None;
-    }
-    let max_dim = animation.width.max(animation.height) as f32;
-    let scale = (max_side.clamp(16, 256) as f32 / max_dim).clamp(0.05, 4.0);
-    let config = rasterlottie::RenderConfig::new(rasterlottie::Rgba8::TRANSPARENT, scale);
-    let renderer = rasterlottie::Renderer::default();
-
-    let frames_wanted = (span.ceil() as usize).clamp(2, MAX_FRAMES);
-    let duration_ms = ((span / frames_wanted as f32) / animation.frame_rate * 1000.0)
-        .round()
-        .max(10.0) as u32;
-    let mut frames = Vec::with_capacity(frames_wanted);
-    let mut size = (0u32, 0u32);
-    for i in 0..frames_wanted {
-        let frame_no = animation.in_point + span * (i as f32 / frames_wanted as f32);
-        let frame = renderer.render_frame(&animation, frame_no, config).ok()?;
-        if frame.width == 0 || frame.height == 0 {
-            return None;
-        }
-        size = (frame.width, frame.height);
-        frames.push((frame.pixels, duration_ms));
-    }
-    Some(crate::store::DecodedAnimation {
-        width: size.0,
-        height: size.1,
-        frames,
-    })
-}
-
-fn tgs_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
-    let json = tgs_json(bytes)?;
-    let text = std::str::from_utf8(&json).ok()?;
-    let animation = rasterlottie::Animation::from_json_str(text).ok()?;
-    if animation.width == 0
-        || animation.height == 0
-        || animation.width > 1024
-        || animation.height > 1024
-    {
-        return None;
-    }
-    let span = animation.out_point - animation.in_point;
-    if !(span > 0.0) {
-        return None;
-    }
-    let max_dim = animation.width.max(animation.height) as f32;
-    let scale = (256.0 / max_dim).clamp(0.05, 4.0);
-    let config = rasterlottie::RenderConfig::new(rasterlottie::Rgba8::TRANSPARENT, scale);
-    let renderer = rasterlottie::Renderer::default();
-    let mut best: Option<(u64, rasterlottie::RasterFrame)> = None;
-    for i in 0..8 {
-        let frame_no = animation.in_point + span * (i as f32 / 8.0);
-        if let Ok(frame) = renderer.render_frame(&animation, frame_no, config) {
-            let coverage = frame
-                .pixels
-                .iter()
-                .skip(3)
-                .step_by(4)
-                .filter(|a| **a > 0)
-                .count() as u64;
-            if best.as_ref().is_none_or(|(c, _)| coverage > *c) {
-                best = Some((coverage, frame));
-            }
-        }
-    }
-    let (_, frame) = best?;
-    if frame.width == 0 || frame.height == 0 {
-        return None;
-    }
-    Some((frame.width, frame.height, frame.pixels))
-}
-
 fn mutate_timeline_items(items: &mut Vec<MessageEvent>, diff: TimelineDiffKind) {
     match diff {
         TimelineDiffKind::Reset { values } => *items = values,
@@ -743,7 +636,12 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::QrSyncingSecrets => {
                 store.qr_phase.set(QrPhase::SyncingSecrets);
             }
-            Event::ImageLoaded { key, bytes } => {
+            Event::ImageLoaded {
+                key,
+                bytes,
+                animation,
+                raster,
+            } => {
                 const MAX_AVATAR_MEDIA_BYTES: usize = 4 * 1024 * 1024;
                 let viewer_image = store
                     .avatar_viewer
@@ -751,17 +649,15 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .is_some_and(|(url, _)| format!("{url}@512") == key);
                 let animate = !store.settings.get().reduce_motion
                     && !(viewer_image && bytes.len() > MAX_AVATAR_MEDIA_BYTES);
-                let requested_px = key
-                    .rsplit('@')
-                    .next()
-                    .and_then(|rest| rest.split(':').next())
-                    .and_then(|px| px.parse::<u32>().ok())
-                    .unwrap_or(256);
+                // The TGS rasterisation runs in the image loader; a first
+                // animation frame is the static fallback when motion is off.
+                let static_frame = raster.or_else(|| {
+                    animation
+                        .as_ref()
+                        .map(|a| (a.width, a.height, a.frames[0].0.clone()))
+                });
                 let decoded = animate
-                    .then(|| {
-                        crate::store::decode_animation(&bytes)
-                            .or_else(|| tgs_animation(&bytes, requested_px))
-                    })
+                    .then(|| animation.or_else(|| crate::store::decode_animation(&bytes)))
                     .flatten();
                 if let Some(animation) = decoded {
                     let handle = render_cx.alloc_image_handle();
@@ -780,7 +676,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.image_loaded(key.clone(), handle);
                     store.install_animation(&key, handle, true, animation);
                 } else {
-                    let handle = match tgs_raster(&bytes) {
+                    let handle = match static_frame {
                         Some((width, height, rgba)) => {
                             let handle = render_cx.alloc_image_handle();
                             render_cx.set_image_rgba8(handle, width, height, rgba, true);
