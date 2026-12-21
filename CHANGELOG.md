@@ -1,3 +1,8 @@
+## v0.3.3
+
+- No user-facing changes were mentioned since previous release
+
+
 ## v0.3.2
 
 - move the low contrast dimming to another setting (for oled theme)
