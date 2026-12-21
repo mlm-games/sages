@@ -4,6 +4,22 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
+    inputs:
+      platforms:
+        description: "Desktop platforms to build and test"
+        type: choice
+        default: linux
+        options:
+          - linux
+          - macos
+          - windows
+          - arm
+          - all
+      android:
+        description: "Run the Android check"
+        type: boolean
+        default: true
 
 jobs:
   fmt:
@@ -17,9 +33,9 @@ jobs:
     uses: mlm-games/ci/.github/workflows/rust-app-ci.yml@main
     with:
       run-fmt: false
-      include-android: true
+      include-android: ${{ github.event_name != 'workflow_dispatch' || inputs.android }}
       features: "calls"
-      desktop-platforms: ${{ vars.DESKTOP_CI_PLATFORMS || '["ubuntu-latest"]' }}
+      desktop-platforms: ${{ (inputs.platforms == 'macos' && '["ubuntu-latest","macos-latest"]') || (inputs.platforms == 'windows' && '["ubuntu-latest","windows-latest"]') || (inputs.platforms == 'arm' && '["ubuntu-latest","ubuntu-26.04-arm"]') || (inputs.platforms == 'all' && '["ubuntu-latest","ubuntu-26.04-arm","macos-latest","windows-latest"]') || (inputs.platforms == 'linux' && '["ubuntu-latest"]') || vars.DESKTOP_CI_PLATFORMS || '["ubuntu-latest"]' }}
       android-check-rapk: true
       cargo-rapk-version: "0.26.4"
       android-rapk-args: "-p sages"
