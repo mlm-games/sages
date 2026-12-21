@@ -391,7 +391,15 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
                         ..repose_core::PaddingValues::default()
                     })),
             );
-            groups.push(Column(Modifier::new().fill_max_width().gap(Dp(4.0))).with_children(group));
+            groups.push(
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .padding_values(pad_hv(Dp(16.0), Dp(0.0)))
+                        .gap(Dp(4.0)),
+                )
+                .with_children(group),
+            );
         }
     }
     let scroll = repose_ui::scroll::remember_scroll_state(format!("settings:scroll:{search}"));
