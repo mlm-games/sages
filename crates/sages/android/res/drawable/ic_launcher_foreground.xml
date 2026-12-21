@@ -6,8 +6,8 @@
     android:viewportHeight="128">
   <group android:pivotX="64"
       android:pivotY="64"
-      android:scaleX="0.77"
-      android:scaleY="0.77">
+      android:scaleX="-0.77"
+      android:scaleY="-0.77">
     <path
         android:pathData="M128,24.55L128,103.45A24.55,24.55 0,0 1,103.45 128L24.55,128A24.55,24.55 0,0 1,-0 103.45L-0,24.55A24.55,24.55 0,0 1,24.55 0L103.45,0A24.55,24.55 0,0 1,128 24.55z"
         android:strokeLineJoin="round"
