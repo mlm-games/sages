@@ -485,14 +485,26 @@ pub fn swipe_row(
         ),
     );
 
+    let haptic_armed = remember_with_key(format!("{key}:haptic"), || Cell::new(false));
     let on_drag = {
         let offset = offset.clone();
         let scope = swipe_scope.clone();
+        let haptic_armed = haptic_armed.clone();
         move |delta: repose_core::Vec2| {
             let current = offset.get();
             let max = if right_enabled { cap } else { 0.0 };
             let min = if left_enabled { -cap } else { 0.0 };
-            offset.set((current + delta.x).clamp(min, max));
+            let next = (current + delta.x).clamp(min, max);
+            offset.set(next);
+            let armed = next.abs() >= threshold;
+            if armed != haptic_armed.get() {
+                haptic_armed.set(armed);
+                if armed {
+                    repose_core::haptics::perform(
+                        repose_core::haptics::HapticFeedbackType::GestureThreshold,
+                    );
+                }
+            }
             repose_core::scope_cache::mark_scope_dirty(&scope);
         }
     };
@@ -501,7 +513,9 @@ pub fn swipe_row(
         let scope = swipe_scope.clone();
         let on_action = on_action.clone();
         let cancelling = cancelling.clone();
+        let haptic_armed = haptic_armed.clone();
         move |_velocity: f32| {
+            haptic_armed.set(false);
             let committed = offset.get();
             let fired = (committed >= threshold && right_enabled)
                 || (committed <= -threshold && left_enabled);
