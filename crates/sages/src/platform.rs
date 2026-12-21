@@ -609,6 +609,27 @@ pub fn set_notification_click_handler(handler: impl Fn(String) + Send + Sync + '
 }
 
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+thread_local! {
+    /// One notification id per room tag, so a newer message replaces the
+    /// older notification instead of stacking a second one.
+    static NOTIFICATION_IDS: std::cell::RefCell<std::collections::HashMap<String, u32>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+fn notification_id(tag: &str) -> u32 {
+    NOTIFICATION_IDS.with(|ids| {
+        let mut ids = ids.borrow_mut();
+        if let Some(id) = ids.get(tag) {
+            return *id;
+        }
+        let id = ids.len() as u32 + 1;
+        ids.insert(tag.to_owned(), id);
+        id
+    })
+}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub fn notify_room(
     title: &str,
     body: &str,
@@ -622,6 +643,7 @@ pub fn notify_room(
     let room_id = room_id.as_str();
     let mut notification = notify_rust::Notification::new();
     notification.summary(title).body(body);
+    notification.id(notification_id(room_id));
     if sound {
         notification.sound_name("message-new-instant");
     } else if vibrate {
