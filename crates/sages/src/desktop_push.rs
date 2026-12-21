@@ -1,44 +1,175 @@
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
-use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use zbus::blocking::Connection;
-use zbus::zvariant::Value;
+use zbus::zvariant::{OwnedValue, Value};
 
 const CONNECTOR_PATH: &str = "/org/unifiedpush/Connector";
 const DISTRIBUTOR_PATH: &str = "/org/unifiedpush/Distributor";
-const DISTRIBUTOR_BUSES: &[&str] = &[
-    "org.unifiedpush.Distributor.ntfy",
-    "org.unifiedpush.Distributor.sunup",
-    "org.unifiedpush.Distributor.gcompat",
-    "org.unifiedpush.Distributor.kde",
-    "eu.uniformpush.distributor",
-];
+const DISTRIBUTOR_PREFIX: &str = "org.unifiedpush.Distributor.";
+const SERVICE_NAME: &str = "org.mlm.sages";
+const DESCRIPTION: &str = "Sages Matrix Client";
 const REGISTRATION_SUCCEEDED: &str = "REGISTRATION_SUCCEEDED";
+const STATE_FILE: &str = "unified_push.json";
 
 type Callback = Box<dyn Fn() + Send + Sync>;
 type StringCallback = Box<dyn Fn(String) + Send + Sync>;
 
+#[derive(Clone, Default, Serialize, Deserialize)]
+struct Registration {
+    token: String,
+    distributor: Option<String>,
+    endpoint: Option<String>,
+}
+
+fn state_path() -> PathBuf {
+    crate::platform::data_dir().join(STATE_FILE)
+}
+
+impl Registration {
+    fn load() -> Self {
+        let mut registration: Registration = std::fs::read(state_path())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default();
+        if registration.token.is_empty() {
+            registration.token = uuid::Uuid::new_v4().to_string();
+            registration.save();
+        }
+        registration
+    }
+
+    fn save(&self) {
+        let path = state_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let Ok(text) = serde_json::to_vec_pretty(self) else {
+            return;
+        };
+        let temporary = path.with_extension("json.tmp");
+        let write = || -> std::io::Result<()> {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&temporary)?;
+            file.write_all(&text)?;
+            file.sync_all()?;
+            std::fs::rename(&temporary, &path)
+        };
+        if let Err(error) = write() {
+            log::warn!("unified push state could not be saved: {error}");
+        }
+    }
+}
+
 struct Shared {
-    endpoint: Mutex<Option<String>>,
-    distributor: Mutex<Option<String>>,
+    registration: Mutex<Registration>,
     on_message: Mutex<Option<Callback>>,
     on_payload: Mutex<Option<StringCallback>>,
     on_endpoint: Mutex<Option<StringCallback>>,
-    registering: AtomicBool,
+    worker: Mutex<Option<mpsc::Sender<WorkerCommand>>>,
+}
+
+impl Shared {
+    fn token(&self) -> String {
+        self.registration
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .token
+            .clone()
+    }
+
+    fn endpoint(&self) -> Option<String> {
+        self.registration
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .endpoint
+            .clone()
+    }
+
+    fn distributor(&self) -> Option<String> {
+        self.registration
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .distributor
+            .clone()
+    }
+
+    fn update_endpoint(&self, endpoint: String) {
+        let changed = {
+            let mut registration = self
+                .registration
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if registration.endpoint.as_deref() == Some(endpoint.as_str()) {
+                false
+            } else {
+                registration.endpoint = Some(endpoint.clone());
+                registration.save();
+                true
+            }
+        };
+        if !changed {
+            return;
+        }
+        log::info!("unified push endpoint updated");
+        let callback = self
+            .on_endpoint
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(callback) = callback.as_ref() {
+            callback(endpoint);
+        }
+    }
+
+    fn clear_endpoint(&self) {
+        let mut registration = self
+            .registration
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if registration.endpoint.take().is_some() {
+            registration.save();
+            log::info!("unified push unregistered");
+        }
+    }
+
+    fn deliver_message(&self, message: Vec<u8>) {
+        let payload = String::from_utf8_lossy(&message).into_owned();
+        if !payload.is_empty() {
+            let callback = self
+                .on_payload
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            if let Some(callback) = callback.as_ref() {
+                callback(payload);
+            }
+        }
+        let callback = self
+            .on_message
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if let Some(callback) = callback.as_ref() {
+            callback();
+        }
+    }
 }
 
 fn shared() -> &'static Arc<Shared> {
     static SHARED: OnceLock<Arc<Shared>> = OnceLock::new();
     SHARED.get_or_init(|| {
         Arc::new(Shared {
-            endpoint: Mutex::new(None),
-            distributor: Mutex::new(None),
+            registration: Mutex::new(Registration::load()),
             on_message: Mutex::new(None),
             on_payload: Mutex::new(None),
             on_endpoint: Mutex::new(None),
-            registering: AtomicBool::new(false),
+            worker: Mutex::new(None),
         })
     })
 }
@@ -58,221 +189,331 @@ pub fn distributors() -> Vec<(String, String)> {
     let Ok(connection) = Connection::session() else {
         return Vec::new();
     };
-    DISTRIBUTOR_BUSES
-        .iter()
-        .filter(|bus| name_has_owner(&connection, bus))
+    bus_names(&connection)
+        .into_iter()
         .map(|bus| {
-            (
-                (*bus).to_string(),
-                bus.rsplit('.').next().unwrap_or(bus).to_string(),
-            )
+            let name = bus.rsplit('.').next().unwrap_or(&bus).to_string();
+            (bus, name)
         })
         .collect()
 }
 
-fn name_has_owner(connection: &Connection, name: &str) -> bool {
-    connection
-        .call_method(
+fn bus_names(connection: &Connection) -> Vec<String> {
+    let mut names = Vec::new();
+    for method in ["ListNames", "ListActivatableNames"] {
+        let reply = connection.call_method(
             Some("org.freedesktop.DBus"),
             "/org/freedesktop/DBus",
             Some("org.freedesktop.DBus"),
-            "NameHasOwner",
-            &(name,),
-        )
-        .ok()
-        .and_then(|reply| reply.body().deserialize::<bool>().ok())
-        .unwrap_or(false)
+            method,
+            &(),
+        );
+        if let Ok(reply) = reply
+            && let Ok(list) = reply.body().deserialize::<Vec<String>>()
+        {
+            names.extend(list);
+        }
+    }
+    names.retain(|name| name.starts_with(DISTRIBUTOR_PREFIX));
+    names.sort();
+    names.dedup();
+    names
+}
+
+fn choose_distributor(available: &[String], saved: Option<String>) -> Option<String> {
+    if let Some(saved) = saved
+        && available.contains(&saved)
+    {
+        return Some(saved);
+    }
+    if let Ok(preferred) = std::env::var("UNIFIEDPUSH_DISTRIBUTOR")
+        && available.contains(&preferred)
+    {
+        return Some(preferred);
+    }
+    match available {
+        [only] => Some(only.clone()),
+        _ => None,
+    }
 }
 
 pub fn select(package: &str) -> bool {
-    if !DISTRIBUTOR_BUSES.contains(&package) {
+    if !package.starts_with(DISTRIBUTOR_PREFIX) {
         return false;
     }
-    *shared()
-        .distributor
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Some(package.to_string());
+    let shared = shared();
+    {
+        let mut registration = shared
+            .registration
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        if registration.distributor.as_deref() == Some(package) {
+            return true;
+        }
+        registration.distributor = Some(package.to_string());
+        registration.save();
+    }
+    send(WorkerCommand::Register);
     true
 }
 
 pub fn endpoint() -> Option<String> {
-    shared()
-        .endpoint
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone()
+    shared().endpoint()
 }
 
 pub fn register() {
-    let shared = shared().clone();
-    if shared.registering.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    std::thread::spawn(move || {
-        if let Err(error) = run(shared.clone()) {
-            log::warn!("unified push registration failed: {error}");
-            shared.registering.store(false, Ordering::SeqCst);
-        }
-    });
+    let shared = shared();
+    ensure_worker(shared);
+    send(WorkerCommand::Register);
 }
 
-struct Connector {
-    token: String,
+fn send(command: WorkerCommand) {
+    let shared = shared();
+    let worker = shared
+        .worker
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if let Some(sender) = worker.as_ref() {
+        let _ = sender.send(command);
+    }
+}
+
+#[derive(Clone, Copy)]
+enum WorkerCommand {
+    Register,
+    Unregister,
+}
+
+fn ensure_worker(shared: &Arc<Shared>) {
+    let mut worker = shared
+        .worker
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    if worker.is_some() {
+        return;
+    }
+    let (sender, receiver) = mpsc::channel();
+    *worker = Some(sender);
+    let shared = shared.clone();
+    if let Err(error) = std::thread::Builder::new()
+        .name("unified-push".to_string())
+        .spawn(move || run_worker(shared, receiver))
+    {
+        log::warn!("unified push worker could not start: {error}");
+    }
+}
+
+fn run_worker(shared: Arc<Shared>, commands: mpsc::Receiver<WorkerCommand>) {
+    let connection = match Connection::session() {
+        Ok(connection) => connection,
+        Err(error) => {
+            log::warn!("unified push session bus unavailable: {error}");
+            return;
+        }
+    };
+    if let Err(error) = connection.request_name(SERVICE_NAME) {
+        log::warn!("unified push service name unavailable: {error}");
+        return;
+    }
+    let modern = Connector2 {
+        shared: shared.clone(),
+    };
+    if let Err(error) = connection.object_server().at(CONNECTOR_PATH, modern) {
+        log::warn!("unified push connector could not be exported: {error}");
+        return;
+    }
+    let legacy = Connector1 {
+        shared: shared.clone(),
+    };
+    if let Err(error) = connection.object_server().at(CONNECTOR_PATH, legacy) {
+        log::warn!("unified push legacy connector could not be exported: {error}");
+    }
+
+    let mut active: Option<String> = None;
+    for command in commands {
+        match command {
+            WorkerCommand::Register => {
+                let token = shared.token();
+                let available = bus_names(&connection);
+                let Some(distributor) = choose_distributor(&available, shared.distributor()) else {
+                    log::info!("unified push has no distributor to register with");
+                    continue;
+                };
+                if active.as_deref() != Some(distributor.as_str())
+                    && let Some(previous) = active.take()
+                {
+                    unregister(&connection, &previous, &token);
+                }
+                match register_with(&connection, &distributor, &token) {
+                    Ok(()) => {
+                        log::info!("unified push registered with {distributor}");
+                        active = Some(distributor);
+                    }
+                    Err(error) => {
+                        log::warn!("unified push registration with {distributor} failed: {error}");
+                    }
+                }
+            }
+            WorkerCommand::Unregister => {
+                let token = shared.token();
+                if let Some(previous) = active.take() {
+                    unregister(&connection, &previous, &token);
+                }
+            }
+        }
+    }
+}
+
+fn registration_args<'a>(service: &'a str, token: &'a str) -> HashMap<&'a str, Value<'a>> {
+    let mut args = HashMap::new();
+    args.insert("service", Value::from(service));
+    args.insert("token", Value::from(token));
+    args.insert("description", Value::from(DESCRIPTION));
+    args
+}
+
+fn register_with(connection: &Connection, distributor: &str, token: &str) -> Result<(), String> {
+    let modern = connection.call_method(
+        Some(distributor),
+        DISTRIBUTOR_PATH,
+        Some("org.unifiedpush.Distributor2"),
+        "Register",
+        &(registration_args(SERVICE_NAME, token),),
+    );
+    if let Ok(reply) = modern {
+        let result = reply
+            .body()
+            .deserialize::<HashMap<String, OwnedValue>>()
+            .map_err(|error| error.to_string())?;
+        let success = result
+            .get("success")
+            .and_then(|value| String::try_from(value.clone()).ok())
+            .unwrap_or_default();
+        if success == REGISTRATION_SUCCEEDED {
+            return Ok(());
+        }
+        let reason = result
+            .get("reason")
+            .and_then(|value| String::try_from(value.clone()).ok())
+            .unwrap_or_else(|| "registration failed".to_string());
+        return Err(reason);
+    }
+    let reply = connection
+        .call_method(
+            Some(distributor),
+            DISTRIBUTOR_PATH,
+            Some("org.unifiedpush.Distributor1"),
+            "Register",
+            &(SERVICE_NAME, token, DESCRIPTION),
+        )
+        .map_err(|error| error.to_string())?;
+    let (state, reason): (String, String) = reply
+        .body()
+        .deserialize()
+        .map_err(|error| error.to_string())?;
+    if state == REGISTRATION_SUCCEEDED {
+        Ok(())
+    } else {
+        Err(reason)
+    }
+}
+
+fn unregister(connection: &Connection, distributor: &str, token: &str) {
+    let mut args: HashMap<&str, Value<'_>> = HashMap::new();
+    args.insert("token", Value::from(token));
+    if connection
+        .call_method(
+            Some(distributor),
+            DISTRIBUTOR_PATH,
+            Some("org.unifiedpush.Distributor2"),
+            "Unregister",
+            &(args,),
+        )
+        .is_ok()
+    {
+        return;
+    }
+    let _ = connection.call_method(
+        Some(distributor),
+        DISTRIBUTOR_PATH,
+        Some("org.unifiedpush.Distributor1"),
+        "Unregister",
+        &(SERVICE_NAME, token),
+    );
+}
+
+fn argument<T: TryFrom<OwnedValue>>(args: &HashMap<String, OwnedValue>, key: &str) -> Option<T> {
+    args.get(key)
+        .and_then(|value| T::try_from(value.clone()).ok())
+}
+
+fn token_matches(shared: &Shared, args: &HashMap<String, OwnedValue>) -> bool {
+    argument::<String>(args, "token").is_some_and(|token| token == shared.token())
+}
+
+struct Connector2 {
+    shared: Arc<Shared>,
+}
+
+#[zbus::interface(name = "org.unifiedpush.Connector2")]
+impl Connector2 {
+    fn message(&self, args: HashMap<String, OwnedValue>) -> HashMap<String, OwnedValue> {
+        let mut reply = HashMap::new();
+        if !token_matches(&self.shared, &args) {
+            return reply;
+        }
+        if let Some(message) = argument::<Vec<u8>>(&args, "message") {
+            self.shared.deliver_message(message);
+        }
+        if let Some(id) = argument::<String>(&args, "id")
+            && !id.is_empty()
+        {
+            reply.insert(
+                "id".to_string(),
+                OwnedValue::from(zbus::zvariant::Str::from(id.as_str())),
+            );
+        }
+        reply
+    }
+
+    fn new_endpoint(&self, args: HashMap<String, OwnedValue>) -> HashMap<String, OwnedValue> {
+        if token_matches(&self.shared, &args)
+            && let Some(endpoint) = argument::<String>(&args, "endpoint")
+        {
+            self.shared.update_endpoint(endpoint);
+        }
+        HashMap::new()
+    }
+
+    fn unregistered(&self, args: HashMap<String, OwnedValue>) -> HashMap<String, OwnedValue> {
+        if token_matches(&self.shared, &args) {
+            self.shared.clear_endpoint();
+        }
+        HashMap::new()
+    }
+}
+
+struct Connector1 {
     shared: Arc<Shared>,
 }
 
 #[zbus::interface(name = "org.unifiedpush.Connector1")]
-impl Connector {
+impl Connector1 {
     fn new_endpoint(&self, token: String, endpoint: String) {
-        if token != self.token {
-            return;
-        }
-        log::info!("unified push endpoint received");
-        *self
-            .shared
-            .endpoint
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(endpoint.clone());
-        let callback = self
-            .shared
-            .on_endpoint
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take();
-        if let Some(callback) = callback {
-            callback(endpoint);
+        if token == self.shared.token() {
+            self.shared.update_endpoint(endpoint);
         }
     }
 
     fn message(&self, token: String, message: Vec<u8>, _message_identifier: String) {
-        if token != self.token {
-            return;
-        }
-        let raw = String::from_utf8_lossy(&message).into_owned();
-        {
-            let callbacks = self
-                .shared
-                .on_payload
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(callback) = callbacks.as_ref() {
-                callback(raw);
-            }
-        }
-        {
-            let callbacks = self
-                .shared
-                .on_message
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            if let Some(callback) = callbacks.as_ref() {
-                callback();
-            }
+        if token == self.shared.token() {
+            self.shared.deliver_message(message);
         }
     }
 
     fn unregistered(&self, token: String) {
-        if token == self.token {
-            log::info!("unified push unregistered");
+        if token == self.shared.token() {
+            self.shared.clear_endpoint();
         }
     }
-}
-
-fn run(shared: Arc<Shared>) -> Result<(), Box<dyn std::error::Error>> {
-    let connection = Connection::session()?;
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_nanos() as u64)
-        .unwrap_or(0);
-    let bus_name = format!(
-        "org.mlm.sages.Instance{:08x}",
-        (std::process::id() as u64 ^ stamp) as u32
-    );
-    connection.request_name(bus_name.as_str())?;
-    let token = format!("{}-{stamp}", std::process::id());
-    let connector = Connector {
-        token: token.clone(),
-        shared: shared.clone(),
-    };
-    connection.object_server().at(CONNECTOR_PATH, connector)?;
-
-    let chosen = shared
-        .distributor
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .clone();
-    let mut buses: Vec<&str> = chosen.iter().map(String::as_str).collect();
-    buses.extend(DISTRIBUTOR_BUSES.iter().copied());
-    buses.dedup();
-
-    let mut registered = false;
-    for bus in &buses {
-        if register_v1(&connection, bus, &bus_name, &token)
-            || register_v2(&connection, bus, &bus_name, &token)
-        {
-            log::info!("unified push registered with {bus}");
-            registered = true;
-            break;
-        }
-    }
-    if !registered {
-        return Err("no distributor accepted the registration".into());
-    }
-
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    while shared
-        .endpoint
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .is_none()
-    {
-        if std::time::Instant::now() >= deadline {
-            return Err("no endpoint from the distributor".into());
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-
-    loop {
-        std::thread::park();
-    }
-}
-
-fn register_v1(connection: &Connection, bus: &str, bus_name: &str, token: &str) -> bool {
-    let reply = connection.call_method(
-        Some(bus),
-        DISTRIBUTOR_PATH,
-        Some("org.unifiedpush.Distributor1"),
-        "Register",
-        &(bus_name, token, "Sages Matrix Client"),
-    );
-    let Ok(reply) = reply else {
-        return false;
-    };
-    let result = reply.body().deserialize::<(String, String)>();
-    matches!(result, Ok((ref state, _)) if state == REGISTRATION_SUCCEEDED)
-}
-
-fn register_v2(connection: &Connection, bus: &str, bus_name: &str, token: &str) -> bool {
-    let mut args: HashMap<&str, Value<'_>> = HashMap::new();
-    args.insert("service", Value::from(bus_name));
-    args.insert("token", Value::from(token));
-    args.insert("description", Value::from("Sages Matrix Client"));
-    let reply = connection.call_method(
-        Some(bus),
-        DISTRIBUTOR_PATH,
-        Some("org.unifiedpush.Distributor2"),
-        "Register",
-        &(args,),
-    );
-    let Ok(reply) = reply else {
-        return false;
-    };
-    let body = reply.body();
-    let result = body.deserialize::<HashMap<String, zbus::zvariant::OwnedValue>>();
-    result.is_ok_and(|result| {
-        result
-            .get("success")
-            .and_then(|value| String::try_from(value.clone()).ok())
-            .is_some_and(|state| state == REGISTRATION_SUCCEEDED)
-    })
 }
