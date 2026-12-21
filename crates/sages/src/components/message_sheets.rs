@@ -780,7 +780,6 @@ pub(crate) fn room_member_body(
                     ));
                 }
             }
-
         }
         // Kept outside the condition so the keyed AnimatedVisibility exists
         // before the action states arrive; otherwise it is created already

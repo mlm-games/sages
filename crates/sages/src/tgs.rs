@@ -24,9 +24,7 @@ pub(crate) fn prepare(
     if !is_tgs(bytes) {
         return (None, None);
     }
-    if animate
-        && let Some(animation) = tgs_animation(bytes, max_side)
-    {
+    if animate && let Some(animation) = tgs_animation(bytes, max_side) {
         return (Some(animation), None);
     }
     (None, tgs_raster(bytes))
@@ -138,4 +136,3 @@ pub(crate) fn tgs_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     }
     Some((frame.width, frame.height, frame.pixels))
 }
-
