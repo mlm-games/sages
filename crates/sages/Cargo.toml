@@ -139,7 +139,7 @@ name = "android.permission.FOREGROUND_SERVICE_LOCATION"
 [[package.metadata.android.application.activity]]
 name = "rust.rlobkit.BubbleActivity"
 exported = false
-launch_mode = "standard"
+document_launch_mode = "always"
 
 [[package.metadata.android.application.activity]]
 name = "org.mlm.sages.CallCaptureActivity"
