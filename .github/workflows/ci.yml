@@ -19,6 +19,7 @@ jobs:
       run-fmt: false
       include-android: true
       features: "calls"
+      desktop-platforms: ${{ vars.DESKTOP_CI_PLATFORMS || '["ubuntu-latest"]' }}
       android-check-rapk: true
       cargo-rapk-version: "0.26.4"
       android-rapk-args: "-p sages"
