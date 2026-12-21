@@ -1,3 +1,8 @@
+## v0.3.2
+
+- move the low contrast dimming to another setting (for oled theme)
+
+
 ## v0.3.1
 
 - profile banner (#227)
