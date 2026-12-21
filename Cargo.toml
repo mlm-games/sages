@@ -71,6 +71,7 @@ matrix-sdk-store-encryption = { git = "https://github.com/mlm-games/matrix-rust-
 matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
 matrix-sdk-search = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
 matrix-sdk-indexeddb = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
+winit = { git = "https://github.com/mlm-games/winit", branch = "0.30.x-cpick" }
 
 [patch."https://github.com/element-hq/matrix-rust-rtc"]
 matrix-rtc-matrix-sdk = { git = "https://github.com/mlm-games/sages-call", rev = "0ae804a3aa8d5ddf3c3e7706c342d1dbf97ac216" }

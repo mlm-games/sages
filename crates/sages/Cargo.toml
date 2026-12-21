@@ -214,6 +214,10 @@ zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2
 
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = "5"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
 
 [target.'cfg(not(any(target_os = "android", target_family = "wasm")))'.dependencies]
 dirs = "6"

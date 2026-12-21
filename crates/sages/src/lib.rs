@@ -26,6 +26,13 @@ mod theme;
 #[cfg(target_family = "wasm")]
 mod web_push;
 
+#[cfg(all(
+    not(target_os = "android"),
+    not(target_arch = "wasm32"),
+    any(target_os = "linux", target_os = "windows", target_os = "macos")
+))]
+mod tray;
+
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 pub fn desktop_main() {
     sages_core::init_tracing();
@@ -36,6 +43,41 @@ pub fn desktop_main() {
             .find_map(|arg| matrix_links::parse(&arg)),
     ));
     let pending_link2 = pending_link.clone();
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    let settings = settings_file::load_settings();
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    let _tray = {
+        let (command_tx, command_rx) = std::sync::mpsc::channel();
+        let tray = settings.enable_tray.then(|| tray::AppTray::new(command_tx));
+        if tray.is_some() {
+            let start_hidden = settings.start_in_tray && pending_link.borrow().is_none();
+            repose_platform::set_close_to_tray(true);
+            let command_rx = std::sync::Arc::new(std::sync::Mutex::new(command_rx));
+            repose_platform::set_about_to_wait_callback(Box::new(move || {
+                static FIRST_FRAME: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(true);
+                if start_hidden && FIRST_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                    repose_platform::hide_app_window();
+                }
+                let Ok(receiver) = command_rx.lock() else {
+                    return;
+                };
+                while let Ok(command) = receiver.try_recv() {
+                    match command {
+                        tray::TrayCommand::ToggleWindow => {
+                            if repose_platform::window_is_visible() {
+                                repose_platform::hide_app_window();
+                            } else {
+                                repose_platform::show_app_window();
+                            }
+                        }
+                        tray::TrayCommand::Quit => std::process::exit(0),
+                    }
+                }
+            }));
+        }
+        tray
+    };
     let store2 = store.clone();
     repose_platform::run_desktop_app_with_config(
         move |_sched, _rc| {
