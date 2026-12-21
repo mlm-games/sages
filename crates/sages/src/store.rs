@@ -2120,20 +2120,21 @@ impl Store {
                 let _ = theme_tx.send(Command::ThemeChanged);
             });
         }
-        #[cfg(target_os = "android")]
         {
             let push_tx = cmd_tx.clone();
-            rlobkit_app_events::push::set_on_push_message(move || {
-                let _ = push_tx.send(Command::PushReceived);
-            });
             let payload_tx = cmd_tx.clone();
-            rlobkit_app_events::push::set_on_push_payload_message(move |raw| {
-                let _ = payload_tx.send(Command::PushPayload(raw));
-            });
             let endpoint_tx = cmd_tx.clone();
-            rlobkit_app_events::push::set_on_endpoint(move |endpoint| {
-                let _ = endpoint_tx.send(Command::PushEndpointReceived(endpoint));
-            });
+            crate::platform::set_push_listeners(
+                move || {
+                    let _ = push_tx.send(Command::PushReceived);
+                },
+                move |raw| {
+                    let _ = payload_tx.send(Command::PushPayload(raw));
+                },
+                move |endpoint| {
+                    let _ = endpoint_tx.send(Command::PushEndpointReceived(endpoint));
+                },
+            );
         }
         let _ = cmd_tx.send(Command::SetScreenSecurity(settings.screen_security_enabled));
         let _ = cmd_tx.send(Command::SetLiveLocationMinDistance(

@@ -201,10 +201,16 @@ pub const PLATFORM_GATED_ROWS: &[(&str, &[SettingPlatform])] = &[
     ("call_notifications_enabled", &[SettingPlatform::Android]),
     (
         "select_unified_push_distributor",
-        &[SettingPlatform::Android],
+        &[SettingPlatform::Android, SettingPlatform::Jvm],
     ),
-    ("re_register_unified_push", &[SettingPlatform::Android]),
-    ("copy_unified_push_endpoint", &[SettingPlatform::Android]),
+    (
+        "re_register_unified_push",
+        &[SettingPlatform::Android, SettingPlatform::Jvm],
+    ),
+    (
+        "copy_unified_push_endpoint",
+        &[SettingPlatform::Android, SettingPlatform::Jvm],
+    ),
     ("start_in_tray", &[SettingPlatform::Jvm]),
     ("enable_tray", &[SettingPlatform::Jvm]),
     (

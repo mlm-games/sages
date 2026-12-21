@@ -34,6 +34,63 @@ if (typeof window === "undefined") {
         });
     }
   });
+  self.addEventListener("push", (event) => {
+    let payload = "";
+    try {
+      payload = event.data ? event.data.text() : "";
+    } catch (e) {
+      payload = "";
+    }
+    let data = {};
+    try {
+      data = payload ? JSON.parse(payload) : {};
+    } catch (e) {
+      data = {};
+    }
+    const notification = data.notification || {};
+    const title = notification.title || data.title || "Sages";
+    const body = notification.body || data.body || "";
+    const tag = notification.room_id || data.room_id || "sages";
+    const url = notification.click_action || data.url || "./";
+    event.waitUntil(
+      Promise.all([
+        self.registration.showNotification(title, {
+          body: body,
+          tag: tag,
+          data: { url: url },
+        }),
+        self.clients
+          .matchAll({ type: "window", includeUncontrolled: true })
+          .then((clients) => {
+            for (const client of clients) {
+              client.postMessage({ type: "SAGES_PUSH", payload: payload });
+            }
+          }),
+      ])
+    );
+  });
+
+  self.addEventListener("notificationclick", (event) => {
+    event.notification.close();
+    const data = event.notification.data || {};
+    const url = data.url || "./";
+    event.waitUntil(
+      self.clients
+        .matchAll({ type: "window", includeUncontrolled: true })
+        .then((clients) => {
+          for (const client of clients) {
+            if ("focus" in client) {
+              if ("navigate" in client) {
+                client.navigate(url);
+              }
+              return client.focus();
+            }
+          }
+          return self.clients.openWindow(url);
+        })
+    );
+  });
+
   self.addEventListener("install", () => self.skipWaiting());
   self.addEventListener("activate", (event) => {
     event.waitUntil(

@@ -1167,7 +1167,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 } else {
                     "notification_permission_denied"
                 }));
-                if ok && cfg!(target_os = "android") {
+                if ok && crate::platform::supports_unified_push() {
                     crate::platform::register_unified_push();
                 }
             }
@@ -1886,7 +1886,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     }
     let push_registered = remember_state_with_key("unified-push-init", || false);
     if !*push_registered.borrow()
-        && cfg!(target_os = "android")
+        && crate::platform::supports_unified_push()
         && crate::platform::notifications_granted()
     {
         *push_registered.borrow_mut() = true;

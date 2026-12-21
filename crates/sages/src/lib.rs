@@ -5,6 +5,8 @@ mod app;
 #[cfg(feature = "calls")]
 mod call_capture;
 mod components;
+#[cfg(target_os = "linux")]
+mod desktop_push;
 mod drafts;
 mod l10n;
 mod location;
@@ -20,6 +22,8 @@ mod store;
 #[allow(non_upper_case_globals)]
 mod symbols;
 mod theme;
+#[cfg(target_family = "wasm")]
+mod web_push;
 
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 pub fn desktop_main() {

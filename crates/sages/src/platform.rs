@@ -463,22 +463,127 @@ pub fn add_home_screen_shortcut(_label: &str, _room_id: &str) -> Result<(), Stri
 #[cfg(not(target_os = "android"))]
 pub fn set_screen_security_enabled(_enabled: bool) {}
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_os = "linux")]
+pub fn unified_push_distributors() -> Vec<(String, String)> {
+    crate::desktop_push::distributors()
+}
+
+#[cfg(all(
+    not(target_os = "android"),
+    not(target_os = "linux"),
+    not(target_family = "wasm")
+))]
 pub fn unified_push_distributors() -> Vec<(String, String)> {
     Vec::new()
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_family = "wasm")]
+pub fn unified_push_distributors() -> Vec<(String, String)> {
+    Vec::new()
+}
+
+#[cfg(target_os = "linux")]
+pub fn select_unified_push_distributor(package: &str) -> bool {
+    crate::desktop_push::select(package)
+}
+
+#[cfg(all(
+    not(target_os = "android"),
+    not(target_os = "linux"),
+    not(target_family = "wasm")
+))]
 pub fn select_unified_push_distributor(_package: &str) -> bool {
     false
 }
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_family = "wasm")]
+pub fn select_unified_push_distributor(_package: &str) -> bool {
+    false
+}
+
+#[cfg(target_os = "linux")]
+pub fn register_unified_push() {
+    crate::desktop_push::register();
+}
+
+#[cfg(all(
+    not(target_os = "android"),
+    not(target_os = "linux"),
+    not(target_family = "wasm")
+))]
 pub fn register_unified_push() {}
 
-#[cfg(not(target_os = "android"))]
+#[cfg(target_family = "wasm")]
+pub fn register_unified_push() {
+    crate::web_push::register();
+}
+
+#[cfg(target_os = "linux")]
+pub fn unified_push_endpoint() -> Option<String> {
+    crate::desktop_push::endpoint()
+}
+
+#[cfg(all(
+    not(target_os = "android"),
+    not(target_os = "linux"),
+    not(target_family = "wasm")
+))]
 pub fn unified_push_endpoint() -> Option<String> {
     None
+}
+
+#[cfg(target_family = "wasm")]
+pub fn unified_push_endpoint() -> Option<String> {
+    crate::web_push::endpoint()
+}
+
+pub fn supports_unified_push() -> bool {
+    cfg!(any(
+        target_os = "android",
+        target_os = "linux",
+        target_family = "wasm"
+    ))
+}
+
+#[cfg(target_os = "android")]
+pub fn set_push_listeners(
+    on_message: impl Fn() + Send + Sync + 'static,
+    on_payload: impl Fn(String) + Send + Sync + 'static,
+    on_endpoint: impl Fn(String) + Send + Sync + 'static,
+) {
+    rlobkit_app_events::push::set_on_push_message(on_message);
+    rlobkit_app_events::push::set_on_push_payload_message(on_payload);
+    rlobkit_app_events::push::set_on_endpoint(on_endpoint);
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_push_listeners(
+    on_message: impl Fn() + Send + Sync + 'static,
+    on_payload: impl Fn(String) + Send + Sync + 'static,
+    on_endpoint: impl Fn(String) + Send + Sync + 'static,
+) {
+    crate::desktop_push::set_listeners(on_message, on_payload, on_endpoint);
+}
+
+#[cfg(target_family = "wasm")]
+pub fn set_push_listeners(
+    on_message: impl Fn() + 'static,
+    on_payload: impl Fn(String) + 'static,
+    on_endpoint: impl Fn(String) + 'static,
+) {
+    crate::web_push::set_listeners(on_message, on_payload, on_endpoint);
+}
+
+#[cfg(all(
+    not(target_os = "android"),
+    not(target_os = "linux"),
+    not(target_family = "wasm")
+))]
+pub fn set_push_listeners(
+    _on_message: impl Fn() + Send + Sync + 'static,
+    _on_payload: impl Fn(String) + Send + Sync + 'static,
+    _on_endpoint: impl Fn(String) + Send + Sync + 'static,
+) {
 }
 
 #[cfg(not(target_os = "android"))]

@@ -211,6 +211,9 @@ cpal = "0.18"
 miniter-audio = { git = "https://github.com/mlm-games/Miniter", rev = "571e4824313cebad01bd468b44deefd510c5a5ce", optional = true, default-features = false, features = ["output", "resample"] }
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5"
+
 [target.'cfg(not(any(target_os = "android", target_family = "wasm")))'.dependencies]
 dirs = "6"
 nokhwa = { version = "0.10", features = ["input-native"] }
@@ -272,6 +275,13 @@ web-sys = { version = "0.3", features = [
   "Notification",
   "NotificationOptions",
   "NotificationPermission",
+  "ServiceWorker",
+  "ServiceWorkerContainer",
+  "ServiceWorkerRegistration",
+  "PushManager",
+  "PushSubscription",
+  "PushSubscriptionOptionsInit",
+  "MessageEvent",
 ] }
 console_error_panic_hook = "0.1"
 console_log = "1"
