@@ -1427,7 +1427,7 @@ async fn post_push_notification(
     } else {
         crate::l10n::text("notif_new_message")
     };
-    let quiet = crate::app::in_quiet_hours(&settings);
+    let quiet = crate::settings::in_quiet_hours(&settings);
     crate::platform::notify_room(
         &title,
         &body,

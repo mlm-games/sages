@@ -593,6 +593,7 @@ pub fn swipe_row(
     );
     let drag_down = modifier.on_pointer_down.take().unwrap();
     let drag_cancel = modifier.on_pointer_cancel.take().unwrap();
+    let cancel_haptic = haptic_armed.clone();
     let modifier = modifier
         .on_pointer_down(move |event| {
             if let Some(on_pointer_down) = &on_pointer_down {
@@ -603,6 +604,7 @@ pub fn swipe_row(
             }
         })
         .on_pointer_cancel(move |event| {
+            cancel_haptic.set(false);
             cancelling.set(true);
             drag_cancel(event);
             cancelling.set(false);

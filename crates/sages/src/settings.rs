@@ -2504,3 +2504,19 @@ impl Settings {
         }
     }
 }
+
+pub(crate) fn in_quiet_hours(settings: &Settings) -> bool {
+    if !settings.quiet_hours_enabled {
+        return false;
+    }
+    use chrono::Timelike;
+    let now = chrono::Local::now();
+    let minute = (now.hour() * 60 + now.minute()) as i64;
+    let start = settings.quiet_hours_start_minutes;
+    let end = settings.quiet_hours_end_minutes;
+    if start <= end {
+        minute >= start && minute < end
+    } else {
+        !(minute >= end && minute < start)
+    }
+}

@@ -2386,22 +2386,6 @@ fn mode_allows(mode: &sages_core::FfiRoomNotificationMode, is_mention: bool) -> 
     }
 }
 
-pub(crate) fn in_quiet_hours(settings: &crate::settings::Settings) -> bool {
-    if !settings.quiet_hours_enabled {
-        return false;
-    }
-    use chrono::Timelike;
-    let now = chrono::Local::now();
-    let minute = (now.hour() * 60 + now.minute()) as i64;
-    let start = settings.quiet_hours_start_minutes;
-    let end = settings.quiet_hours_end_minutes;
-    if start <= end {
-        minute >= start && minute < end
-    } else {
-        !(minute >= end && minute < start)
-    }
-}
-
 fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str, thread_root: Option<&str>) {
     let settings = store.settings.get();
     if !settings.notifications_enabled || !crate::platform::notifications_granted() {
@@ -2423,7 +2407,7 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str, thread_ro
     } else {
         0
     };
-    let quiet = in_quiet_hours(&settings);
+    let quiet = crate::settings::in_quiet_hours(&settings);
     store.note_notification_tag(crate::store::notification_tag(room_id, thread_root));
     crate::platform::notify_room(
         title,
