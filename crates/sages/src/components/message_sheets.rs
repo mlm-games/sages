@@ -684,8 +684,8 @@ pub(crate) fn room_member_body(
                 }),
             ));
         }
+        let moderation_start = rows.len();
         if can_moderate {
-            let moderation_start = rows.len();
             rows.push(Box(Modifier::new().height(Dp(8.0))));
             rows.push(HorizontalDivider(Default::default()));
             rows.push(Box(Modifier::new().height(Dp(8.0))));
@@ -781,13 +781,16 @@ pub(crate) fn room_member_body(
                 }
             }
 
-            let moderation_rows: Vec<View> = rows.split_off(moderation_start);
-            rows.push(details(
-                "moderation",
-                details_ready,
-                Column(Modifier::new()).with_children(moderation_rows),
-            ));
         }
+        // Kept outside the condition so the keyed AnimatedVisibility exists
+        // before the action states arrive; otherwise it is created already
+        // visible and never animates.
+        let moderation_rows: Vec<View> = rows.split_off(moderation_start);
+        rows.push(details(
+            "moderation",
+            details_ready && can_moderate,
+            Column(Modifier::new()).with_children(moderation_rows),
+        ));
     }
 
     if let Some(error) = error.get() {
