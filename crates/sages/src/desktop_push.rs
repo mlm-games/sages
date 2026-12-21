@@ -150,13 +150,21 @@ impl Connector {
         }
         let raw = String::from_utf8_lossy(&message).into_owned();
         {
-            let callbacks = self.shared.on_payload.lock().unwrap_or_else(|e| e.into_inner());
+            let callbacks = self
+                .shared
+                .on_payload
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if let Some(callback) = callbacks.as_ref() {
                 callback(raw);
             }
         }
         {
-            let callbacks = self.shared.on_message.lock().unwrap_or_else(|e| e.into_inner());
+            let callbacks = self
+                .shared
+                .on_message
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
             if let Some(callback) = callbacks.as_ref() {
                 callback();
             }
