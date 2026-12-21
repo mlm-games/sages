@@ -3,13 +3,13 @@ use std::rc::Rc;
 
 use repose_core::gesture::TransformableState;
 use repose_core::prelude::*;
-use repose_core::{FontWeight, PaddingValues};
+use repose_core::{Alignment, FontWeight, PaddingValues};
 use repose_material::Icon;
 use repose_material::material3::*;
 use repose_ui::*;
 use sages_core::{EventType, MessageEvent};
 
-use super::avatar::avatar;
+use super::avatar::palette_avatar;
 use super::core::ripple_clickable;
 use super::format;
 use super::map_host::{
@@ -18,7 +18,7 @@ use super::map_host::{
 };
 use super::message_bubble::BubbleArgs;
 use super::reactions::reaction_chips_row;
-use super::sheets::{scroll_sheet_content, sync_sheet_request};
+use super::sheets::scroll_sheet_content;
 use crate::l10n;
 use crate::store::{LocationViewer, Store};
 use crate::symbols::Symbols;
@@ -184,19 +184,19 @@ pub fn location_item(
 ) -> View {
     let th = theme();
     let live_info = event.live_location.as_ref().expect("location event");
-    let is_live = event.event_type == EventType::LiveLocation || live_info.is_live;
+    let live_event = event.event_type == EventType::LiveLocation;
+    let is_live = live_event
+        && !live_info.beacon_info_event_id.is_empty()
+        && store.live_location.get().iter().any(|share| {
+            share.is_live
+                && share.user_id == event.sender
+                && share.beacon_info_event_id == live_info.beacon_info_event_id
+        });
     let coords = parse_geo_uri(&live_info.geo_uri);
-    let own_active_share = is_live
-        && live_info.is_live
-        && store.active_user_id().as_deref() == Some(event.sender.as_str())
-        && store
-            .live_sharing_rooms
-            .get()
-            .iter()
-            .any(|room| room == &event.room_id);
+    let own_active_share = is_live && args.is_mine;
 
     let mut header_children: Vec<View> = vec![
-        crate::components::avatar::palette_avatar(
+        palette_avatar(
             &store,
             sender_name,
             event.sender_avatar_url.as_deref(),
@@ -322,31 +322,18 @@ pub fn location_item(
                 let store = store.clone();
                 let event_id = event.event_id.clone();
                 let room_id = event.room_id.clone();
-                let is_live = live_info.is_live;
                 move || {
                     if store.message_selection.get() {
                         store.toggle_message_selection(&event_id);
-                        return;
-                    }
-                    let Some((lat, lon)) = store
-                        .messages
-                        .get()
-                        .iter()
-                        .find(|message| message.event_id == event_id)
-                        .and_then(|message| message.live_location.clone())
-                        .and_then(|info| parse_geo_uri(&info.geo_uri))
-                    else {
-                        return;
-                    };
-                    store.location_viewer.set(Some(if is_live {
-                        LocationViewer::Live {
+                    } else if live_event {
+                        store.location_viewer.set(Some(LocationViewer::Live {
                             room_id: room_id.clone(),
-                            lat,
-                            lon,
-                        }
-                    } else {
-                        LocationViewer::Static { lat, lon }
-                    }));
+                        }));
+                    } else if let Some((lat, lon)) = coords {
+                        store
+                            .location_viewer
+                            .set(Some(LocationViewer::Static { lat, lon }));
+                    }
                 }
             })
             .on_long_click({
@@ -463,12 +450,12 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         remember_with_key("location-viewer:was-open", || Cell::new(false));
     let last_center_seq: Rc<Cell<u64>> =
         remember_with_key("location-viewer:center-seq", || Cell::new(0));
-    let follow_bounds: Rc<Cell<bool>> =
-        remember_with_key("location-viewer:follow", || Cell::new(false));
+    let follow_bounds = remember_with_key("location-viewer:follow", || signal(false));
     let bounds_fitted: Rc<Cell<bool>> =
         remember_with_key("location-viewer:bounds-fitted", || Cell::new(false));
     let selected_user: Rc<RefCell<Option<String>>> =
         remember_with_key("location-viewer:selected", || RefCell::new(None));
+    let sheet_state = remember_with_key("location-viewer:sheet", || SheetState::new(Dp(340.0)));
     let open = viewer.is_some();
     let was_open_prev = was_open.get();
     if was_open_prev && !open {
@@ -477,6 +464,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         gesture.borrow_mut().reset();
         applied_pins.borrow_mut().clear();
         follow_bounds.set(false);
+        sheet_state.dismiss();
         bounds_fitted.set(false);
         *selected_user.borrow_mut() = None;
     }
@@ -491,51 +479,32 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         return Box(Modifier::new());
     };
 
-    let (initial, is_live_view) = match &viewer {
-        LocationViewer::Static { lat, lon } => ((*lat, *lon), false),
-        LocationViewer::Live { lat, lon, .. } => ((*lat, *lon), true),
-    };
-    let mut live_entries: Vec<(String, f64, f64, String)> = Vec::new();
-    let pins: Vec<(f64, f64, String)> = match &viewer {
-        LocationViewer::Static { lat, lon } => {
-            vec![(*lat, *lon, color_hex(th.primary))]
-        }
-        LocationViewer::Live { .. } => {
-            let shares: Vec<(String, f64, f64, String)> = store
-                .live_location
-                .get()
-                .iter()
-                .filter(|share| share.is_live)
-                .filter_map(|share| {
-                    parse_geo_uri(&share.geo_uri)
-                        .map(|(lat, lon)| (share.user_id.clone(), lat, lon))
-                })
-                .enumerate()
-                .map(|(index, (user_id, lat, lon))| {
-                    (
-                        user_id,
-                        lat,
-                        lon,
-                        USER_COLORS[index % USER_COLORS.len()].to_string(),
-                    )
-                })
-                .collect();
-            if shares.is_empty() {
-                vec![(initial.0, initial.1, color_hex(th.primary))]
-            } else {
-                live_entries = shares.clone();
-                shares
-                    .into_iter()
-                    .map(|(_, lat, lon, color)| (lat, lon, color))
-                    .collect()
+    let is_live_view = matches!(viewer, LocationViewer::Live { .. });
+    let mut live_entries = Vec::new();
+    let mut active_count = 0;
+    let pins: Vec<_> = match &viewer {
+        LocationViewer::Static { lat, lon } => vec![(*lat, *lon, color_hex(th.primary))],
+        LocationViewer::Live { room_id: room } => {
+            if room == room_id {
+                for share in store.live_location.get().into_iter().filter(|s| s.is_live) {
+                    let color = USER_COLORS[active_count % USER_COLORS.len()];
+                    active_count += 1;
+                    if let Some((lat, lon)) = parse_geo_uri(&share.geo_uri) {
+                        live_entries.push((share.user_id, lat, lon, color.to_string()));
+                    }
+                }
             }
+            live_entries
+                .iter()
+                .map(|(_, lat, lon, color)| (*lat, *lon, color.clone()))
+                .collect()
         }
     };
-
-    let sheet_state = remember_with_key("location-viewer:sheet", || SheetState::new(Dp(340.0)));
-    let sheet_open: Rc<Cell<bool>> =
-        remember_with_key("location-viewer:sheet-open", || Cell::new(false));
-    sync_sheet_request(&sheet_state, sheet_open.get(), || sheet_open.set(false));
+    let Some(&(lat, lon, _)) = pins.first() else {
+        store.location_viewer.set(None);
+        return Box(Modifier::new());
+    };
+    let initial = (lat, lon);
     let sheet_own_active = is_live_view
         && store
             .live_sharing_rooms
@@ -547,11 +516,8 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
     let (size_w, size_h) = size_cell.get();
     let logical_w = size_w.round().max(0.0) as u32;
     let logical_h = size_h.round().max(0.0) as u32;
-    let (initial_center, initial_zoom) = if is_live_view {
-        fit_live_camera(&pins, logical_w.max(1), logical_h.max(1)).unwrap_or((initial, VIEWER_ZOOM))
-    } else {
-        (initial, VIEWER_ZOOM)
-    };
+    let live_bounds = fit_live_camera(&pins, logical_w, logical_h);
+    let (initial_center, initial_zoom) = live_bounds.unwrap_or((initial, VIEWER_ZOOM));
     if logical_w > 0 && logical_h > 0 {
         if host.borrow().is_none()
             && host_error.borrow().is_none()
@@ -590,11 +556,12 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 *applied_pins.borrow_mut() = pins_json;
             }
             created.pump();
-            if is_live_view && follow_bounds.get() && !bounds_fitted.get() {
-                if let Some((center, zoom)) = fit_live_camera(&pins, logical_w, logical_h) {
-                    created.jump_to(center.0, center.1, zoom, true);
-                    bounds_fitted.set(true);
-                }
+            if follow_bounds.get()
+                && !bounds_fitted.get()
+                && let Some((center, zoom)) = live_bounds
+            {
+                created.jump_to(center.0, center.1, zoom, true);
+                bounds_fitted.set(true);
             }
         }
         let seq = store.picker_center_seq.get();
@@ -646,6 +613,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
 
     let close_store = store.clone();
     let center_store = store.clone();
+    let center_follow = follow_bounds.clone();
     let viewer_centering = store.picker_centering.get();
     let top_buttons = Row(Modifier::new()
         .fill_max_width()
@@ -664,10 +632,11 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                     },
                 )
             } else {
-                Icon(Symbols::my_location_filled).size(Sp(24.0))
+                Icon(Symbols::my_location_filled)
             },
             move || {
                 if !center_store.picker_centering.get() {
+                    center_follow.set_neq(false);
                     center_store.center_picker_on_me();
                 }
             },
@@ -675,12 +644,14 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 enabled: !viewer_centering,
                 ..Default::default()
             },
-        ),
+        )
+        .semantics(Semantics::new(Role::Button).with_label(l10n::text("map_center_my_location"))),
         FilledIconButton(
-            Icon(Symbols::close).size(Sp(24.0)),
+            Icon(Symbols::close),
             move || close_store.location_viewer.set(None),
             IconButtonConfig::default(),
-        ),
+        )
+        .semantics(Semantics::new(Role::Button).with_label(l10n::text("map_close"))),
     ));
 
     let tap_down: Rc<RefCell<Option<(repose_core::input::PointerId, Vec2)>>> =
@@ -698,7 +669,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
             let mut tap = down_tap.borrow_mut();
             if tap.is_some() {
                 *tap = None;
-                down_follow.set(false);
+                down_follow.set_neq(false);
             } else {
                 *tap = Some((event.id, event.position));
             }
@@ -715,7 +686,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 let dy = event.position.y - start.y;
                 let slop = 12.0 * move_scale.get().max(0.01);
                 if dx * dx + dy * dy > slop * slop {
-                    move_follow.set(false);
+                    move_follow.set_neq(false);
                 }
             }
         }
@@ -785,6 +756,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         }
         inner_cancel(event);
     });
+    let dbl_follow = follow_bounds.clone();
     let map_box = Box(Modifier::new()
         .fill_max_size()
         .background(th.surface_container)
@@ -813,140 +785,109 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         .on_pointer_cancel(move |event| (cancel_handler)(event))
         .on_double_click(move || {
             if let Some(created) = dbl_host.borrow().as_ref() {
+                dbl_follow.set_neq(false);
                 let (lat, lon) = created.center();
                 created.jump_to(lat, lon, created.zoom() + 1.0, true);
             }
         })
         .transformable(&transforms, true, true))
-    .child(
-        ZStack(Modifier::new().fill_max_size().clip_to_bounds()).child((map_content, top_buttons)),
-    );
+    .child(map_content);
 
     let insets = repose_core::locals::window_insets();
-    let padded = Box(Modifier::new()
+    let controls = Modifier::new()
         .fill_max_size()
-        .background(th.background)
         .padding_values(PaddingValues {
             left: Px(insets.left).to_dp(),
             right: Px(insets.right).to_dp(),
             top: Px(insets.top).to_dp(),
             bottom: Px(insets.bottom).to_dp(),
-        }))
-    .child(map_box);
+        });
 
-    let mut overlay_children: Vec<View> = vec![padded];
+    let mut overlay_children = vec![top_buttons];
     if !is_live_view {
-        let copy_store = store.clone();
         overlay_children.push(
-            Column(
-                Modifier::new()
-                    .fill_max_size()
-                    .padding(Dp(24.0))
-                    .justify_content(JustifyContent::END)
-                    .align_items(AlignItems::CENTER),
-            )
+            Box(Modifier::new()
+                .fill_max_size()
+                .padding(Dp(32.0))
+                .content_alignment(Alignment::BottomCenter))
             .child(
-                Box(ripple_clickable(th.on_primary_container)
-                    .size(Dp(56.0), Dp(56.0))
-                    .clip_rounded(Dp(16.0))
-                    .background(th.primary_container)
-                    .on_click(move || {
-                        let _ = crate::platform::clipboard_write(&format!(
-                            "{}, {}",
-                            initial.0, initial.1
-                        ));
-                        crate::app::show_snackbar(l10n::text("map_coordinates_copied"));
-                        let _ = &copy_store;
-                    })
-                    .semantics(
-                        Semantics::new(Role::Button).with_label(l10n::text("map_copy_coordinates")),
-                    ))
-                .child(
-                    Center(Modifier::new().fill_max_size()).child(
-                        Icon(Symbols::content_copy)
-                            .size(Sp(24.0))
-                            .color(th.on_primary_container),
-                    ),
+                FAB(
+                    Icon(Symbols::content_copy),
+                    move || {
+                        if crate::platform::clipboard_write(&format!("{lat}, {lon}")).is_ok() {
+                            crate::app::show_snackbar(l10n::text("map_coordinates_copied"));
+                        }
+                    },
+                    FABConfig::default(),
+                )
+                .semantics(
+                    Semantics::new(Role::Button).with_label(l10n::text("map_copy_coordinates")),
                 ),
             ),
         );
     } else {
-        let own_active = store
-            .live_sharing_rooms
-            .get()
-            .iter()
-            .any(|room| room == room_id);
-        if !live_entries.is_empty() {
-            let fab_open = sheet_open.clone();
-            let mut fab_children: Vec<View> = Vec::new();
-            if !follow_bounds.get() {
-                if let Some((fit_center, fit_zoom)) =
-                    fit_live_camera(&pins, logical_w.max(1), logical_h.max(1))
-                        .or_else(|| pins.first().map(|pin| ((pin.0, pin.1), VIEWER_ZOOM)))
-                {
-                    let fit_host = host.clone();
-                    let fit_follow = follow_bounds.clone();
-                    let fit_fitted = bounds_fitted.clone();
-                    fab_children.push(
-                        Box(ripple_clickable(th.on_secondary_container)
-                            .size(Dp(56.0), Dp(56.0))
-                            .clip_rounded(Dp(16.0))
-                            .background(th.secondary_container)
-                            .on_click(move || {
-                                if let Some(created) = fit_host.borrow().as_ref() {
-                                    created.jump_to(fit_center.0, fit_center.1, fit_zoom, true);
-                                }
+        let end_slot = |bottom| {
+            Box(Modifier::new()
+                .fill_max_size()
+                .padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    right: Dp(16.0),
+                    top: Dp::ZERO,
+                    bottom,
+                })
+                .wrap_content_size(Alignment::CenterEnd, false))
+        };
+        if !follow_bounds.get()
+            && let Some((fit_center, fit_zoom)) = live_bounds
+        {
+            let fit_host = host.clone();
+            let fit_follow = follow_bounds.clone();
+            overlay_children.push(
+                end_slot(Dp(96.0)).child(
+                    FAB(
+                        Icon(Symbols::fullscreen),
+                        move || {
+                            if let Some(created) = fit_host.borrow().as_ref() {
+                                created.jump_to(fit_center.0, fit_center.1, fit_zoom, true);
                                 fit_follow.set(true);
-                                fit_fitted.set(true);
-                            })
-                            .semantics(
-                                Semantics::new(Role::Button).with_label(l10n::text("map_fit_all")),
-                            ))
-                        .child(
-                            Center(Modifier::new().fill_max_size()).child(
-                                Icon(Symbols::fullscreen)
-                                    .size(Sp(24.0))
-                                    .color(th.on_secondary_container),
-                            ),
-                        ),
-                    );
-                }
-            }
-            fab_children.push(
-                Box(ripple_clickable(th.on_primary_container)
-                    .size(Dp(56.0), Dp(56.0))
-                    .clip_rounded(Dp(16.0))
-                    .background(th.primary_container)
-                    .on_click(move || fab_open.set(true))
-                    .semantics(
-                        Semantics::new(Role::Button).with_label(l10n::text("map_view_all")),
-                    ))
-                .child(
-                    Center(Modifier::new().fill_max_size()).child(
-                        Icon(Symbols::list)
-                            .size(Sp(24.0))
-                            .color(th.on_primary_container),
-                    ),
+                                bounds_fitted.set(true);
+                            }
+                        },
+                        FABConfig {
+                            container_color: th.secondary_container,
+                            content_color: th.on_secondary_container,
+                            ..Default::default()
+                        },
+                    )
+                    .semantics(Semantics::new(Role::Button).with_label(l10n::text("map_fit_all"))),
                 ),
             );
-            overlay_children.push(
-                Column(
+        }
+        let mut list = Box(Modifier::new().wrap_content_size(Alignment::TopEnd, false))
+            .child(Icon(Symbols::list));
+        if active_count > 1 {
+            list = list.child(
+                Center(
                     Modifier::new()
-                        .fill_max_size()
-                        .padding_values(PaddingValues {
-                            left: Dp(16.0),
-                            right: Dp(16.0),
-                            top: Dp(16.0),
-                            bottom: Dp(96.0),
-                        })
-                        .gap(Dp(8.0))
-                        .align_items(AlignItems::END)
-                        .justify_content(JustifyContent::CENTER),
+                        .size(Dp(18.0), Dp(18.0))
+                        .clip_rounded(Dp(9.0))
+                        .background(th.primary),
                 )
-                .with_children(fab_children),
+                .child(
+                    Text(active_count.to_string())
+                        .size(th.typography.label_small)
+                        .color(th.on_primary),
+                ),
             );
         }
-        if own_active {
+        let sheet = sheet_state.clone();
+        overlay_children.push(
+            end_slot(Dp::ZERO).child(
+                FAB(list, move || sheet.show(), FABConfig::default())
+                    .semantics(Semantics::new(Role::Button).with_label(l10n::text("map_view_all"))),
+            ),
+        );
+        if sheet_own_active && !sheet_state.is_visible() {
             let stop_store = store.clone();
             let stop_room = room_id.to_owned();
             overlay_children.push(
@@ -973,10 +914,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                         Row(Modifier::new()
                             .align_items(AlignItems::CENTER)
                             .gap(theme::spacing::SM))
-                        .child((
-                            Icon(Symbols::stop_filled).size(Sp(24.0)),
-                            Text(l10n::text("live_location_stop_sharing")),
-                        ))
+                        .child((Icon(Symbols::stop_filled), Text(l10n::text("stop_sharing"))))
                     },
                 )),
             );
@@ -992,13 +930,18 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 .font_weight(FontWeight::BOLD)
                 .color(th.on_surface),
         ];
+        let messages = store.messages.get();
         for (user_id, lat, lon, color) in &live_entries {
             let row_host = host.clone();
-            let row_open = sheet_open.clone();
+            let row_sheet = sheet_state.clone();
             let row_selected = selected_user.clone();
             let row_follow = follow_bounds.clone();
             let row_user = user_id.clone();
-            let row_name = format::format_display_name(user_id);
+            let sender = messages.iter().rev().find(|m| &m.sender == user_id);
+            let row_name = sender
+                .and_then(|m| m.sender_display_name.clone())
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| format::format_display_name(user_id));
             let (row_lat, row_lon) = (*lat, *lon);
             let is_selected = selected_user.borrow().as_deref() == Some(user_id.as_str());
             rows.push(
@@ -1021,7 +964,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                             if let Some(created) = row_host.borrow().as_ref() {
                                 created.jump_to(row_lat, row_lon, VIEWER_ZOOM, true);
                             }
-                            row_open.set(false);
+                            row_sheet.dismiss();
                         }
                     }))
                 .child((
@@ -1029,10 +972,10 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                         .size(Dp(12.0), Dp(12.0))
                         .clip_rounded(Dp(6.0))
                         .background(parse_hex_color(color))),
-                    crate::components::avatar::palette_avatar(
+                    palette_avatar(
                         &store,
                         &row_name,
-                        None,
+                        sender.and_then(|m| m.sender_avatar_url.as_deref()),
                         Dp(40.0),
                         &row_user,
                     ),
@@ -1048,11 +991,11 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
         if sheet_own_active {
             let stop_store = store.clone();
             let stop_room = room_id.to_owned();
-            let stop_open = sheet_open.clone();
+            let stop_sheet = sheet_state.clone();
             rows.push(TextButton(
                 Modifier::new(),
                 move || {
-                    stop_open.set(false);
+                    stop_sheet.dismiss();
                     stop_store.stop_live_location(stop_room.clone());
                 },
                 ButtonConfig::default(),
@@ -1070,12 +1013,16 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
             .with_children(rows),
         )
     };
-    overlay_children.push(ModalBottomSheet(
-        sheet_state.clone(),
+    let sheet = ModalBottomSheet(
+        sheet_state,
         Modifier::new(),
         sheet_content,
         Default::default(),
-    ));
+    );
 
-    ZStack(Modifier::new().fill_max_size()).with_children(overlay_children)
+    ZStack(Modifier::new().fill_max_size()).child((
+        map_box,
+        ZStack(controls).with_children(overlay_children),
+        sheet,
+    ))
 }

@@ -148,7 +148,7 @@ pub enum AliasCheckState {
 #[derive(Clone, PartialEq)]
 pub enum LocationViewer {
     Static { lat: f64, lon: f64 },
-    Live { room_id: String, lat: f64, lon: f64 },
+    Live { room_id: String },
 }
 
 #[derive(Clone, Debug)]

@@ -16,7 +16,7 @@ use super::layout::*;
 use crate::{
     app::show_snackbar,
     components::{
-        avatar::{avatar, shaped_avatar},
+        avatar::{avatar, editable_avatar, shaped_avatar},
         core::{icon_button, pad_hv},
     },
     l10n,
@@ -375,39 +375,6 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         theme().primary_container,
         theme().on_primary_container,
     );
-    let photo = if can_edit_avatar {
-        let store = store.clone();
-        let (room, action) = (room_id.clone(), action.clone());
-        let (success, error) = (action_success.clone(), action_error.clone());
-        ZStack(Modifier::new().size(Dp(80.0), Dp(80.0))).child((
-            photo,
-            Box(Modifier::new()
-                .absolute()
-                .offset_right(Dp::ZERO)
-                .offset_bottom(Dp::ZERO)
-                .size(Dp(26.0), Dp(26.0))
-                .clip_rounded(Dp(13.0))
-                .background(theme().primary)
-                .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER)
-                .on_click(move || {
-                    pick_avatar(
-                        store.clone(),
-                        action.clone(),
-                        room.clone(),
-                        success.clone(),
-                        error.clone(),
-                    )
-                }))
-            .child(
-                Icon(Symbols::photo_camera)
-                    .size(Sp(15.0))
-                    .color(theme().on_primary),
-            ),
-        ))
-    } else {
-        photo
-    };
     let photo = if profile
         .avatar_url
         .as_deref()
@@ -422,6 +389,22 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 .set(Some((view_url.clone(), view_name.clone())));
         }))
         .child(photo)
+    } else {
+        photo
+    };
+    let photo = if can_edit_avatar {
+        let store = store.clone();
+        let (room, action) = (room_id.clone(), action.clone());
+        let (success, error) = (action_success.clone(), action_error.clone());
+        editable_avatar(photo, Dp(80.0), move || {
+            pick_avatar(
+                store.clone(),
+                action.clone(),
+                room.clone(),
+                success.clone(),
+                error.clone(),
+            )
+        })
     } else {
         photo
     };

@@ -21,7 +21,7 @@ use sages_core::{
 use super::layout::*;
 use crate::{
     components::{
-        avatar::avatar,
+        avatar::{avatar, editable_avatar},
         core::{empty_state, icon_button},
     },
     l10n,
@@ -1416,61 +1416,39 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 if profile.can_change_avatar {
                     let replace = avatar_replace.clone();
                     let remove = avatar_remove.clone();
-                    Box(Modifier::new().size(Dp(128.0), Dp(128.0))).child((
-                        avatar_view,
-                        Box(Modifier::new()
-                            .fill_max_size()
-                            .align_items(AlignItems::END)
-                            .justify_content(JustifyContent::FLEX_END))
-                        .child(Box(Modifier::new()
-                            .size(Dp(40.0), Dp(40.0))
-                            .clip_rounded(Dp(20.0))
-                            .background(theme().primary)
-                            .align_items(AlignItems::CENTER)
-                            .justify_content(JustifyContent::CENTER)
-                            .indication(ripple(RippleConfig::default()))
-                            .clickable()
-                            .on_click(move || {
-                                let replace = replace.clone();
-                                let remove = remove.clone();
-                                crate::platform::pick_file(
-                                    "Images".into(),
-                                    &["png", "jpg", "jpeg", "webp", "gif"],
-                                    move |path| {
-                                        let mime = match path
-                                            .extension()
-                                            .and_then(|ext| ext.to_str())
-                                            .unwrap_or_default()
-                                            .to_ascii_lowercase()
-                                            .as_str()
-                                        {
-                                            "jpg" | "jpeg" => "image/jpeg",
-                                            "webp" => "image/webp",
-                                            "gif" => "image/gif",
-                                            _ => "image/png",
-                                        };
-                                        match std::fs::read(&path) {
-                                            Ok(bytes) => {
-                                                replace.set(Some(Rc::new((
-                                                    bytes,
-                                                    mime.to_owned(),
-                                                    path.to_string_lossy().into_owned(),
-                                                ))));
-                                                remove.set(false);
-                                            }
-                                            Err(error) => {
-                                                crate::app::show_snackbar(error.to_string())
-                                            }
-                                        }
-                                    },
-                                );
-                            })))
-                        .child(
-                            Icon(Symbols::photo_camera)
-                                .size(Sp(24.0))
-                                .color(theme().on_primary),
-                        ),
-                    ))
+                    editable_avatar(avatar_view, Dp(128.0), move || {
+                        let replace = replace.clone();
+                        let remove = remove.clone();
+                        crate::platform::pick_file(
+                            "Images".into(),
+                            &["png", "jpg", "jpeg", "webp", "gif"],
+                            move |path| {
+                                let mime = match path
+                                    .extension()
+                                    .and_then(|ext| ext.to_str())
+                                    .unwrap_or_default()
+                                    .to_ascii_lowercase()
+                                    .as_str()
+                                {
+                                    "jpg" | "jpeg" => "image/jpeg",
+                                    "webp" => "image/webp",
+                                    "gif" => "image/gif",
+                                    _ => "image/png",
+                                };
+                                match std::fs::read(&path) {
+                                    Ok(bytes) => {
+                                        replace.set(Some(Rc::new((
+                                            bytes,
+                                            mime.to_owned(),
+                                            path.to_string_lossy().into_owned(),
+                                        ))));
+                                        remove.set(false);
+                                    }
+                                    Err(error) => crate::app::show_snackbar(error.to_string()),
+                                }
+                            },
+                        );
+                    })
                 } else {
                     avatar_view
                 }

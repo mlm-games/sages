@@ -1,13 +1,14 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use repose_core::Alignment;
 use repose_core::gesture::TransformableState;
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
-    CircularProgressIndicator, CircularProgressIndicatorConfig, FilledIconButton, IconButtonColors,
-    IconButtonConfig, Surface,
+    CircularProgressIndicator, CircularProgressIndicatorConfig, Surface,
 };
+use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::anim::animate_f32_snapping;
 use repose_ui::{Box, Center, Column, Image, ImageExt, Row, Text, TextStyle as _, ViewExt, ZStack};
 
@@ -74,6 +75,66 @@ pub fn palette_avatar(
 ) -> View {
     let (container, content) = avatar_colors_for(key);
     avatar(store, name, avatar_url, size, container, content)
+}
+
+pub fn editable_avatar(photo: View, size: Dp, on_edit: impl Fn() + 'static) -> View {
+    let badge_size = (size * 0.32).coerce_in(Dp(20.0), Dp(40.0));
+    let badge = Center(
+        Modifier::new()
+            .size(badge_size, badge_size)
+            .clip_rounded(badge_size * 0.5)
+            .background(theme().primary)
+            .indication(ripple(RippleConfig::default()))
+            .clickable()
+            .on_click(on_edit)
+            .semantics(
+                Semantics::new(Role::Button).with_label(crate::l10n::text("profile_change_photo")),
+            ),
+    )
+    .child(
+        Icon(Symbols::photo_camera)
+            .size((badge_size * 0.6).to_sp())
+            .color(theme().on_primary),
+    );
+    Box(Modifier::new()
+        .size(size, size)
+        .content_alignment(Alignment::BottomEnd))
+    .child((photo, badge))
+}
+
+#[cfg(test)]
+#[test]
+fn edit_badge_centers_the_camera_at_every_avatar_size() {
+    with_text_scale(TextScale(1.5), || {
+        for (avatar, badge) in [(128.0, 40.0), (80.0, 25.6), (48.0, 20.0)] {
+            let size = Dp(avatar);
+            let photo = Box(Modifier::new().size(size, size));
+            let view = Column(Modifier::new()).child(editable_avatar(photo, size, || {}));
+            let (scene, hits, _) = repose_ui::layout::LayoutEngine::new().layout_frame(
+                &view,
+                (200, 200),
+                &Default::default(),
+                &Default::default(),
+                None,
+            );
+            let target = hits.iter().find(|hit| hit.on_click.is_some()).unwrap().rect;
+            let (icon, font) = scene
+                .nodes
+                .iter()
+                .find_map(|node| match node {
+                    SceneNode::Text { rect, size, .. } => Some((*rect, size.0)),
+                    _ => None,
+                })
+                .unwrap();
+            eprintln!("{avatar}: badge {target:?}, icon {icon:?} font {font}");
+            assert!((target.w - badge).abs() < 0.5 && (target.h - badge).abs() < 0.5);
+            assert!((target.x + target.w - avatar).abs() < 0.5);
+            assert!((target.y + target.h - avatar).abs() < 0.5);
+            assert!((icon.x + icon.w / 2.0 - target.x - target.w / 2.0).abs() < 0.5);
+            assert!((icon.y + icon.h / 2.0 - target.y - target.h / 2.0).abs() < 0.5);
+            assert!((font - badge * 0.6).abs() < 0.5);
+        }
+    });
 }
 
 /// Round letter-avatar, falling back to the mxc image when it finishes loading.

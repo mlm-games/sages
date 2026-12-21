@@ -15,7 +15,7 @@ use super::layout::*;
 use crate::{
     app::show_snackbar,
     components::{
-        avatar::avatar,
+        avatar::{avatar, editable_avatar},
         core::{icon_button, list_item_divider, pad_hv},
     },
     l10n,
@@ -398,24 +398,9 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
             let store = store.clone();
             let room = space_id.clone();
             let action = mutation.clone();
-            ZStack(Modifier::new().size(Dp(48.0), Dp(48.0))).child((
-                picture,
-                Box(Modifier::new()
-                    .absolute()
-                    .offset_right(Dp::ZERO)
-                    .offset_bottom(Dp::ZERO)
-                    .size(Dp(20.0), Dp(20.0))
-                    .clip_rounded(Dp(10.0))
-                    .background(theme().primary)
-                    .align_items(AlignItems::CENTER)
-                    .justify_content(JustifyContent::CENTER)
-                    .on_click(move || pick_avatar(store.clone(), action.clone(), room.clone())))
-                .child(
-                    Icon(Symbols::photo_camera)
-                        .size(Sp(12.0))
-                        .color(theme().on_primary),
-                ),
-            ))
+            editable_avatar(picture, Dp(48.0), move || {
+                pick_avatar(store.clone(), action.clone(), room.clone())
+            })
         } else {
             picture
         };
