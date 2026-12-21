@@ -1345,6 +1345,7 @@ fn emote_body_text(event: &MessageEvent, container: Color, content: Color, font_
 /// Inline pill for a user mention: avatar plus label on a tinted rounded box.
 fn mention_chip_factory(
     store: &Rc<Store>,
+    room_id: String,
     background: Color,
     content: Color,
 ) -> Rc<dyn Fn(&str, &str) -> View> {
@@ -1359,9 +1360,25 @@ fn mention_chip_factory(
             Dp(16.0),
             user,
         );
+        let click_store = store.clone();
+        let click_room = room_id.clone();
+        let click_user = user.to_owned();
+        let click_name = name.clone();
         Row(Modifier::new()
             .clip_rounded(Dp(6.0))
             .background(background)
+            .then(ripple_clickable(content.with_alpha_f32(0.2)))
+            .on_click(move || {
+                click_store.select_room_member(
+                    crate::components::message_sheets::RoomMemberTarget::new(
+                        click_room.clone(),
+                        click_user.clone(),
+                        Some(click_name.clone()),
+                        None,
+                        String::new(),
+                    ),
+                );
+            })
             .padding_values(repose_core::PaddingValues {
                 left: Dp(6.0),
                 right: Dp(6.0),
@@ -1385,7 +1402,12 @@ fn bubble_body(store: &Rc<Store>, event: &MessageEvent, container: Color, conten
     let body = if event.event_type == sages_core::EventType::Emote && !event.is_redacted {
         emote_body_text(event, container, content, font_size)
     } else {
-        let chip = mention_chip_factory(store, content.with_alpha_f32(0.15), content);
+        let chip = mention_chip_factory(
+            store,
+            event.room_id.clone(),
+            content.with_alpha_f32(0.15),
+            content,
+        );
         body_text_with_chip(event, container, content, font_size, Some(chip))
     };
     if !collapsible_body(event) {
