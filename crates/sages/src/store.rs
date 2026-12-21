@@ -1078,12 +1078,16 @@ impl AttachmentDownload {
 
     #[cfg(target_os = "android")]
     fn export(attachment: &sages_core::AttachmentInfo) -> Self {
-        Self::Export(
-            attachment
-                .file_name
-                .clone()
-                .unwrap_or_else(|| "attachment".into()),
-        )
+        let name = attachment.file_name.clone().unwrap_or_else(|| {
+            let stem = match attachment.kind {
+                sages_core::AttachmentKind::Image => "image",
+                sages_core::AttachmentKind::Video => "video",
+                sages_core::AttachmentKind::Audio => "audio",
+                sages_core::AttachmentKind::File => "file",
+            };
+            format!("{stem}.{}", attachment_extension(attachment))
+        });
+        Self::Export(name)
     }
 }
 
