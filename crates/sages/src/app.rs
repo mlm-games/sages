@@ -302,6 +302,13 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 }
             }
             Event::Verification(verification) => {
+                if verification.incoming && verification.phase.is_none() {
+                    let _ = store.commands.send(Command::Verify {
+                        user: verification.user.clone(),
+                        device: verification.device.clone(),
+                        incoming: Some(verification.flow.clone()),
+                    });
+                }
                 store.verification.set(Some(verification));
             }
             Event::Connected { user_id, restored } => {

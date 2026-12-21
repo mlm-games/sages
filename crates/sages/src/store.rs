@@ -1480,6 +1480,7 @@ pub struct Verification {
     pub device: Option<String>,
     pub flow: String,
     pub phase: Option<sages_core::VerifEvent>,
+    pub incoming: bool,
 }
 
 struct VerificationInbox(EventSender, SessionGuard);
@@ -1491,6 +1492,7 @@ impl sages_core::VerificationInboxObserver for VerificationInbox {
                 device: Some(device),
                 flow,
                 phase: None,
+                incoming: true,
             }));
         }
     }
@@ -5390,6 +5392,7 @@ async fn background(
             } => {
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
+                    let is_incoming = incoming.is_some();
                     spawn_detached(async move {
                         let incoming_flow = incoming.clone().unwrap_or_default();
                         let result = core
@@ -5400,6 +5403,7 @@ async fn background(
                                         device: device.clone(),
                                         flow: flow.to_owned(),
                                         phase: Some(phase),
+                                        incoming: is_incoming,
                                     }));
                                 }
                             })
@@ -5418,6 +5422,7 @@ async fn background(
                                 device: device.clone(),
                                 flow: incoming_flow,
                                 phase: Some(sages_core::VerifEvent::Error { message }),
+                                incoming: is_incoming,
                             }));
                         }
                     });
@@ -5429,6 +5434,7 @@ async fn background(
                         phase: Some(sages_core::VerifEvent::Error {
                             message: crate::l10n::text("verification_service_unavailable"),
                         }),
+                        incoming: incoming.is_some(),
                     }));
                 }
             }

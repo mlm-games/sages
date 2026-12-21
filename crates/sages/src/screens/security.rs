@@ -2021,7 +2021,10 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             )),
         );
         if let Some(Ok(list)) = fields.value() {
-            for f in list.iter().filter(|field| field.name != BIOGRAPHY_FIELD && field.name != BANNER_FIELD) {
+            for f in list
+                .iter()
+                .filter(|field| field.name != BIOGRAPHY_FIELD && field.name != BANNER_FIELD)
+            {
                 let (n, v) = (f.name.clone(), f.value.clone());
                 let (name, value, dialog, editing) = (
                     field_name.clone(),
@@ -2845,7 +2848,9 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
                 matches,
                 action,
             });
-            st.verification.set(None);
+            if action == "cancel" {
+                st.verification.set(None);
+            }
         })
     };
     let dismissable = matches!(
@@ -2857,9 +2862,10 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         Rc::new(move || respond(false, "cancel"))
     };
 
+    let incoming = v.incoming;
     let phase_content = AnimatedContent(
         phase.clone(),
-        move |current| verification_phase_content(&current, &emojis),
+        move |current| verification_phase_content(&current, &emojis, incoming),
         AnimatedContentConfig {
             key: "verification_phase".into(),
             ..Default::default()
@@ -2929,9 +2935,10 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         Rc::new(move || st.verification.set(None))
     };
     let actions = match phase {
-        VerifyPhase::Requested => {
+        VerifyPhase::Requested if incoming => {
             Row(Modifier::new().fill_max_width().gap(Dp(8.0))).child((accept, confirm))
         }
+        VerifyPhase::Requested => action("cancel", false, cancel),
         VerifyPhase::Emojis => {
             Row(Modifier::new().fill_max_width().gap(Dp(8.0))).child((no_match, they_match))
         }
@@ -3009,7 +3016,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
 
     Dialog(
         state,
-        Modifier::new().min_width(Dp(720.0)).max_width(Dp(720.0)),
+        Modifier::new().fill_max_width(),
         DialogProperties {
             max_width: Some(Dp(720.0)),
             use_platform_default_width: false,
@@ -3020,7 +3027,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
         },
         Surface(
             SurfaceConfig {
-                modifier: Modifier::new().width(Dp(720.0)),
+                modifier: Modifier::new().fill_max_width(),
                 color: theme().surface,
                 shape_radius: theme().shapes.extra_large,
                 ..Default::default()
@@ -3054,7 +3061,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
     )
 }
 
-fn verification_phase_content(phase: &VerifyPhase, emojis: &[String]) -> View {
+fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: bool) -> View {
     let th = theme();
     let centered = |content: View| {
         Column(
@@ -3072,7 +3079,7 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String]) -> View {
                 Text(l10n::text("preparing_verification")),
             )),
         ),
-        VerifyPhase::Requested => centered(
+        VerifyPhase::Requested if incoming => centered(
             Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(l10n::text("verification_request_received"))
                     .size(th.typography.body_large)
@@ -3081,6 +3088,12 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String]) -> View {
                     .size(th.typography.body_medium)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
+            )),
+        ),
+        VerifyPhase::Requested => centered(
+            Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+                CircularProgressIndicator(None, Default::default()),
+                Text(l10n::text("waiting_for_acceptance")).text_align(TextAlign::Center),
             )),
         ),
         VerifyPhase::Waiting => centered(

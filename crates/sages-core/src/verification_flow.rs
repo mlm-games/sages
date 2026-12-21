@@ -378,23 +378,19 @@ pub async fn drive_incoming_verification(
     request: VerificationRequest,
 ) -> impl futures_util::Stream<Item = VerifEvent> {
     async_stream::stream! {
-        // Subscribe BEFORE accept so we never miss the Transitioned event
+        // The UI accepts the request; this stream only observes the flow.
+        let flow_id = request.flow_id().to_owned();
+        yield VerifEvent::Requested { flow_id };
         let mut req_changes = request.changes();
 
-        if let Err(e) = request.accept().await {
-            yield VerifEvent::Error { message: format!("Accept failed: {e}") };
-            return;
-        }
-        yield VerifEvent::Ready;
-
-        // Wait for other side to start SAS -> Transitioned
+        // Wait for the accept, then for the other side to start SAS.
         let sas = loop {
             let Some(state) = req_changes.next().await else {
                 yield VerifEvent::Error { message: "Stream ended waiting for SAS".into() };
                 return;
             };
             match state {
-                VerificationRequestState::Ready { .. } => { /* already emitted */ }
+                VerificationRequestState::Ready { .. } => { yield VerifEvent::Ready; }
                 VerificationRequestState::Transitioned { verification } => {
                     if let Verification::SasV1(sas) = verification { break sas; }
                     yield VerifEvent::Error { message: "Non-SAS method".into() };
