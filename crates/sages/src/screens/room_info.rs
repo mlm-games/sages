@@ -13,6 +13,7 @@ use sages_core::{
 };
 
 use super::layout::*;
+use crate::components::markdown::rich_text_from_markdown;
 use crate::{
     app::show_snackbar,
     components::{
@@ -681,7 +682,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                                     if is_name {
                                         core.set_room_name(room, value).await?;
                                     } else {
-                                        core.set_room_topic(room, value).await?;
+                                        let rich = rich_text_from_markdown(&value);
+                                        core.set_room_topic(room, rich.plain, rich.html).await?;
                                     }
                                     Ok(false)
                                 },

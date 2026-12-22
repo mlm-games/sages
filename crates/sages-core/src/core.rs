@@ -3396,14 +3396,20 @@ impl CoreClient {
             .map(|_| ())
     }
 
-    pub async fn set_room_topic(&self, room_id: String, topic: String) -> Result<(), FfiError> {
+    pub async fn set_room_topic(
+        &self,
+        room_id: String,
+        topic: String,
+        formatted_topic: Option<String>,
+    ) -> Result<(), FfiError> {
         let room = self
             .room(&room_id)
             .ok_or_else(|| FfiError::Msg("room not found".into()))?;
-        room.send_state_event(RoomTopicEventContent::new(topic))
-            .await
-            .ffi()
-            .map(|_| ())
+        let content = match formatted_topic.filter(|html| !html.trim().is_empty()) {
+            Some(html) => RoomTopicEventContent::html(topic, html),
+            None => RoomTopicEventContent::new(topic),
+        };
+        room.send_state_event(content).await.ffi().map(|_| ())
     }
 
     pub async fn set_room_avatar(
@@ -4959,21 +4965,33 @@ impl CoreClient {
     fn profile_bio(
         profile: &matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
     ) -> Option<String> {
+        Self::profile_bio_text(profile, Some("text/plain"))
+            .or_else(|| Self::profile_bio_text(profile, None))
+    }
+
+    fn profile_bio_html(
+        profile: &matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
+    ) -> Option<String> {
+        Self::profile_bio_text(profile, Some("text/html"))
+    }
+
+    fn profile_bio_text(
+        profile: &matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
+        mimetype: Option<&str>,
+    ) -> Option<String> {
         ["m.biography", "gay.fomx.biography"]
             .into_iter()
             .filter_map(|name| Self::profile_field(profile, name))
             .find_map(|entry| {
-                let values = entry.get("m.text")?.as_array()?;
-                values
+                entry
+                    .get("m.text")?
+                    .as_array()?
                     .iter()
-                    .find(|entry| {
-                        entry.get("mimetype").and_then(Self::profile_text) == Some("text/plain")
-                    })
-                    .or_else(|| values.iter().find(|entry| entry.get("mimetype").is_none()))
+                    .find(|entry| entry.get("mimetype").and_then(Self::profile_text) == mimetype)
                     .and_then(|entry| entry.get("body"))
                     .and_then(Self::profile_text)
+                    .map(str::to_owned)
             })
-            .map(str::to_owned)
     }
 
     fn profile_status(
@@ -5021,6 +5039,7 @@ impl CoreClient {
             user_id,
             pronouns: Self::profile_pronouns(&profile),
             bio: Self::profile_bio(&profile),
+            bio_html: Self::profile_bio_html(&profile),
             status_emoji,
             status_text,
             banner_url: Self::profile_field(&profile, PROFILE_BANNER_FIELD)

@@ -12,6 +12,7 @@ use sages_core::{
 };
 
 use super::layout::*;
+use crate::components::markdown::rich_text_from_markdown;
 use crate::{
     app::show_snackbar,
     components::{
@@ -970,7 +971,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                             if edit_topic
                                 && original.topic.as_deref().unwrap_or_default() != next_topic
                             {
-                                core.set_room_topic(room.clone(), next_topic).await?;
+                                let rich = rich_text_from_markdown(&next_topic);
+                                core.set_room_topic(room.clone(), rich.plain, rich.html).await?;
                             }
                             if manage
                                 && original.canonical_alias.as_deref().unwrap_or_default()

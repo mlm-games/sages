@@ -309,6 +309,7 @@ pub(crate) fn room_member_body(
         .then(|| profile.pronouns.join(", "))
         .filter(|text| !text.trim().is_empty());
     let bio = profile.bio.clone().filter(|text| !text.trim().is_empty());
+    let bio_html = profile.bio_html.clone().filter(|html| !html.trim().is_empty());
     let member_state = permissions.value().and_then(Result::ok);
     let status_line = {
         let nonblank = |value: Option<String>| value.filter(|text| !text.trim().is_empty());
@@ -434,12 +435,20 @@ pub(crate) fn room_member_body(
                 .clip_rounded(th.shapes.medium)
                 .background(th.surface_variant.with_alpha_f32(0.35))
                 .padding(Dp(12.0)))
-            .child(
-                Text(bio.clone().unwrap_or_default())
-                    .size(th.typography.body_medium)
-                    .max_lines(6)
-                    .overflow_ellipsize(),
-            ),
+            .child(match bio_html {
+                Some(html) => AnnotatedText(crate::components::formatted_body::parse_formatted_body(
+                    &crate::components::message::body_request(
+                        &html,
+                        th.surface_variant,
+                        th.on_surface,
+                    ),
+                )),
+                None => Text(bio.clone().unwrap_or_default()),
+            }
+            .color(th.on_surface)
+            .size(th.typography.body_medium)
+            .max_lines(6)
+            .overflow_ellipsize()),
         ),
     ];
     if let Some(banner) = profile_banner(&store, profile.banner_url.as_deref()) {

@@ -252,10 +252,19 @@ fn biography_body(value: Option<&str>) -> String {
     if let Some(text) = element.as_str() {
         return text.to_owned();
     }
-    element
-        .get("m.text")
-        .and_then(|text| text.as_array())
-        .and_then(|list| list.first())
+    let texts = element.get("m.text").and_then(|text| text.as_array());
+    let Some(texts) = texts else {
+        return String::new();
+    };
+    let plain = |item: &&serde_json::Value| {
+        item.get("mimetype")
+            .and_then(|mime| mime.as_str())
+            .is_none_or(|mime| mime == "text/plain")
+    };
+    texts
+        .iter()
+        .find(plain)
+        .or_else(|| texts.first())
         .and_then(|item| item.get("body"))
         .and_then(|body| body.as_str())
         .unwrap_or_default()
@@ -263,7 +272,13 @@ fn biography_body(value: Option<&str>) -> String {
 }
 
 fn biography_json(text: &str) -> String {
-    serde_json::json!({ "m.text": [{ "body": text }] }).to_string()
+    let rich = crate::components::markdown::rich_text_from_markdown(text);
+    let mut texts = Vec::new();
+    if let Some(html) = rich.html {
+        texts.push(serde_json::json!({ "body": html, "mimetype": "text/html" }));
+    }
+    texts.push(serde_json::json!({ "body": rich.plain }));
+    serde_json::json!({ "m.text": texts }).to_string()
 }
 
 #[cfg(target_family = "wasm")]

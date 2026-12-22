@@ -285,6 +285,20 @@ pub fn parse_composer_markdown(text: &str) -> Option<ComposerMarkdown> {
     })
 }
 
+pub struct RichText {
+    pub plain: String,
+    pub html: Option<String>,
+}
+
+pub fn rich_text_from_markdown(text: &str) -> RichText {
+    let plain = text.trim().to_owned();
+    let Some(parsed) = parse_composer_markdown(&plain) else {
+        return RichText { plain, html: None };
+    };
+    let html = (!parsed.has_spoilers).then_some(parsed.formatted_body);
+    RichText { plain: parsed.plain_body.trim().to_owned(), html }
+}
+
 /// Render a plain (unformatted) message body as display HTML. Used when the
 /// event carries no `formatted_body`.
 pub fn plain_body_to_html(text: &str) -> String {
