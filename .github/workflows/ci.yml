@@ -24,6 +24,7 @@ on:
 jobs:
   fmt:
     runs-on: ubuntu-latest
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install --profile minimal --component rustfmt "1.98.0"

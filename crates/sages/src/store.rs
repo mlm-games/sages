@@ -6916,7 +6916,8 @@ async fn background(
                                 core.set_room_name(room_id, name).await
                             }
                             SlashAction::SetRoomTopic(topic) => {
-                                let rich = crate::components::markdown::rich_text_from_markdown(&topic);
+                                let rich =
+                                    crate::components::markdown::rich_text_from_markdown(&topic);
                                 core.set_room_topic(room_id, rich.plain, rich.html).await
                             }
                             SlashAction::SetDisplayName(name) => {

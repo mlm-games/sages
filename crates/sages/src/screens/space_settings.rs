@@ -972,7 +972,8 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                                 && original.topic.as_deref().unwrap_or_default() != next_topic
                             {
                                 let rich = rich_text_from_markdown(&next_topic);
-                                core.set_room_topic(room.clone(), rich.plain, rich.html).await?;
+                                core.set_room_topic(room.clone(), rich.plain, rich.html)
+                                    .await?;
                             }
                             if manage
                                 && original.canonical_alias.as_deref().unwrap_or_default()

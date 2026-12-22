@@ -296,7 +296,10 @@ pub fn rich_text_from_markdown(text: &str) -> RichText {
         return RichText { plain, html: None };
     };
     let html = (!parsed.has_spoilers).then_some(parsed.formatted_body);
-    RichText { plain: parsed.plain_body.trim().to_owned(), html }
+    RichText {
+        plain: parsed.plain_body.trim().to_owned(),
+        html,
+    }
 }
 
 /// Render a plain (unformatted) message body as display HTML. Used when the
