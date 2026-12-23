@@ -61,12 +61,12 @@ fn action_card(
                     }),
                     Box(Modifier::new().height(Dp(8.0))),
                     Text(title)
-                        .type_style(theme().typography.title_small)
+                        .size(theme().typography.title_small)
                         .font_weight(FontWeight::SEMI_BOLD)
                         .text_align(TextAlign::Center)
                         .modifier(Modifier::new().fill_max_width()),
                     Text(subtitle)
-                        .type_style(theme().typography.body_small)
+                        .size(theme().typography.body_small)
                         .color(theme().on_surface_variant)
                         .text_align(TextAlign::Center)
                         .max_lines(2),
@@ -85,7 +85,7 @@ fn action_card(
                             }))
                         .child(
                             Text(badge)
-                                .type_style(theme().typography.label_small)
+                                .size(theme().typography.label_small)
                                 .color(theme().on_error_container),
                         ),
                     );
@@ -135,14 +135,14 @@ fn device_card(
             } else {
                 d.display_name.clone()
             })
-            .type_style(theme().typography.title_small)
+            .size(theme().typography.title_small)
             .font_weight(FontWeight::MEDIUM),
             Text(detail)
-                .type_style(theme().typography.body_small)
+                .size(theme().typography.body_small)
                 .color(theme().on_surface_variant),
             if d.signing_key_changed {
                 Text(l10n::text("device_key_changed_warning"))
-                    .type_style(theme().typography.body_small)
+                    .size(theme().typography.body_small)
                     .color(theme().error)
             } else {
                 Box(Modifier::new())
@@ -159,7 +159,7 @@ fn device_card(
                     }))
                 .child(
                     Text(l10n::text("this_device"))
-                        .type_style(theme().typography.label_small)
+                        .size(theme().typography.label_small)
                         .color(theme().on_primary_container),
                 )
             } else {
@@ -441,7 +441,7 @@ fn devices_tab(
 
     let mut items = vec![
         Text(l10n::text("encryption"))
-            .type_style(theme().typography.title_small)
+            .size(theme().typography.title_small)
             .font_weight(FontWeight::SEMI_BOLD)
             .color(theme().primary)
             .modifier(Modifier::new().padding_values(PaddingValues {
@@ -593,7 +593,7 @@ fn devices_tab(
     if key_storage == Some(false) {
         items.push(
             Text(l10n::text("key_storage_disabled_error"))
-                .type_style(theme().typography.body_small)
+                .size(theme().typography.body_small)
                 .color(theme().error)
                 .modifier(Modifier::new().padding_values(PaddingValues {
                     left: Dp(16.0),
@@ -660,7 +660,7 @@ fn devices_tab(
             .justify_content(JustifyContent::SPACE_BETWEEN))
         .child((
             Text(l10n::text("your_devices"))
-                .type_style(theme().typography.title_small)
+                .size(theme().typography.title_small)
                 .font_weight(FontWeight::SEMI_BOLD)
                 .color(theme().primary),
             if load.pending() {
@@ -753,11 +753,11 @@ fn devices_tab(
                     .color(theme().on_surface_variant.with_alpha_f32(0.6)),
                 Box(Modifier::new().height(Dp(16.0))),
                 Text(l10n::text("no_devices_found"))
-                    .type_style(theme().typography.title_medium)
+                    .size(theme().typography.title_medium)
                     .text_align(TextAlign::Center),
                 Box(Modifier::new().height(Dp(8.0))),
                 Text(l10n::text("try_refreshing"))
-                    .type_style(theme().typography.body_medium)
+                    .size(theme().typography.body_medium)
                     .color(theme().on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
@@ -808,13 +808,13 @@ fn devices_tab(
         Some(SecuritySheet::EnterKey) => {
             sheet_children.push(
                 Text(l10n::text("recovery_key_prompt_title"))
-                    .type_style(sheet_th.typography.title_large)
+                    .size(sheet_th.typography.title_large)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .text_align(TextAlign::Center),
             );
             sheet_children.push(
                 Text(l10n::text("recovery_key_prompt_body"))
-                    .type_style(sheet_th.typography.body_medium)
+                    .size(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
             );
@@ -911,14 +911,14 @@ fn devices_tab(
             };
             sheet_children.push(
                 Text(l10n::text(title_key))
-                    .type_style(sheet_th.typography.title_large)
+                    .size(sheet_th.typography.title_large)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .text_align(TextAlign::Center),
             );
             if !generated_key.is_empty() {
                 sheet_children.push(
                     Text(l10n::text("save_recovery_key_warning"))
-                        .type_style(sheet_th.typography.body_medium)
+                        .size(sheet_th.typography.body_medium)
                         .color(sheet_th.on_surface_variant)
                         .text_align(TextAlign::Center),
                 );
@@ -940,7 +940,7 @@ fn devices_tab(
                                     .collect::<Vec<_>>()
                                     .join(" "),
                             )
-                            .type_style(theme().typography.body_large)
+                            .size(theme().typography.body_large)
                             .font_family("monospace")
                             .text_align(TextAlign::Center)
                             .modifier(Modifier::new().padding(Dp(16.0)))
@@ -1009,7 +1009,7 @@ fn devices_tab(
                     } else {
                         "recovery_key_instructions"
                     }))
-                    .type_style(sheet_th.typography.body_medium)
+                    .size(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
                 );
@@ -1029,7 +1029,7 @@ fn devices_tab(
                     } else {
                         "recovery_key_instructions"
                     }))
-                    .type_style(sheet_th.typography.body_medium)
+                    .size(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
                 );
@@ -1134,7 +1134,7 @@ fn devices_tab(
     };
     let rename_dialog = AlertDialog(
         rename_state.clone(),
-        Text(l10n::text("rename_device")).type_style(theme().typography.headline_small),
+        Text(l10n::text("rename_device")).size(theme().typography.headline_small),
         OutlinedTextField(
             Modifier::new().fill_max_width(),
             rename_value.clone(),
@@ -1477,7 +1477,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 }
             },
             Text(user.clone())
-                .type_style(theme().typography.body_small)
+                .size(theme().typography.body_small)
                 .color(theme().on_surface_variant)
                 .max_lines(1)
                 .overflow_ellipsize(),
@@ -1723,7 +1723,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         let open_status = open_status.clone();
         let mut headline_children = vec![
             Text(status_line.clone())
-                .type_style(theme().typography.body_large)
+                .size(theme().typography.body_large)
                 .color(if status_set {
                     theme().on_surface
                 } else {
@@ -1745,7 +1745,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     }))
                 .child(
                     Text(l10n::text("in_call_chip"))
-                        .type_style(theme().typography.label_small)
+                        .size(theme().typography.label_small)
                         .color(theme().primary),
                 ),
             );
@@ -1784,7 +1784,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0)))
                         .with_children(headline_children),
                     Text(l10n::text("profile_status"))
-                        .type_style(theme().typography.body_medium)
+                        .size(theme().typography.body_medium)
                         .color(theme().on_surface_variant),
                 )),
                 Box(Modifier::new().padding_values(PaddingValues {
@@ -1955,7 +1955,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::SPACE_BETWEEN))
                 .child((
-                    Text(l10n::text("profile_banner")).type_style(theme().typography.body_medium),
+                    Text(l10n::text("profile_banner")).size(theme().typography.body_medium),
                     Row(Modifier::new().gap(Dp(8.0))).child((
                         TextButton(
                             Modifier::new(),
@@ -2004,7 +2004,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 .justify_content(JustifyContent::SPACE_BETWEEN))
             .child((
                 Text(l10n::text("profile_fields"))
-                    .type_style(theme().typography.title_small)
+                    .size(theme().typography.title_small)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .color(theme().primary),
                 TextButton(
@@ -2122,7 +2122,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     }
     items.push(
         Text(l10n::text("ignored_users"))
-            .type_style(theme().typography.title_small)
+            .size(theme().typography.title_small)
             .font_weight(FontWeight::SEMI_BOLD)
             .color(theme().primary)
             .modifier(Modifier::new().padding_values(PaddingValues {
@@ -2146,9 +2146,9 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                         .gap(Dp(4.0)),
                 )
                 .child((
-                    Text(l10n::text("no_ignored_users")).type_style(theme().typography.body_medium),
+                    Text(l10n::text("no_ignored_users")).size(theme().typography.body_medium),
                     Text(l10n::text("ignored_users_subtitle"))
-                        .type_style(theme().typography.body_small)
+                        .size(theme().typography.body_small)
                         .color(theme().on_surface_variant),
                 )),
             );
@@ -2227,7 +2227,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     } else {
                         "add_profile_field"
                     }))
-                    .type_style(theme().typography.headline_small)
+                    .size(theme().typography.headline_small)
                     .font_weight(FontWeight::SEMI_BOLD),
                     OutlinedTextField(
                         Modifier::new().fill_max_width(),
@@ -2337,7 +2337,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 let cancel_state = status_dialog.clone();
                 Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
                     Text(l10n::text("edit_status"))
-                        .type_style(theme().typography.headline_small)
+                        .size(theme().typography.headline_small)
                         .font_weight(FontWeight::SEMI_BOLD),
                     OutlinedTextField(
                         Modifier::new().fill_max_width(),
@@ -2476,7 +2476,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
                 settings_search_field(title_search.clone())
             } else {
                 Text(l10n::text("security_settings"))
-                    .type_style(theme().typography.title_large)
+                    .size(theme().typography.title_large)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .max_lines(1)
                     .overflow_ellipsize()
@@ -2583,7 +2583,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
     if !matches.is_empty() {
         body_children.push(
             Text(l10n::text("people_on_your_server"))
-                .type_style(theme().typography.label_medium)
+                .size(theme().typography.label_medium)
                 .color(theme().primary)
                 .modifier(Modifier::new().padding(Dp(4.0))),
         );
@@ -2645,7 +2645,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
                             .size(Sp(24.0))
                             .color(theme().on_surface_variant),
                         Text(l10n::text("verify_user"))
-                            .type_style(theme().typography.headline_small)
+                            .size(theme().typography.headline_small)
                             .font_weight(FontWeight::BOLD),
                     )),
                     body.clone(),
@@ -2666,7 +2666,8 @@ pub fn security_screen(store: Rc<Store>) -> View {
             },
         ),
     );
-    let account_switcher = remember_with_key("security:account-switcher", SheetState::modal);
+    let account_switcher =
+        remember_with_key("security:account-switcher", || SheetState::new(Dp(320.0)));
     crate::components::sheets::sync_sheet_request(
         &account_switcher,
         store.account_switcher_open.get(),
@@ -2741,11 +2742,10 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
                         ime_action: repose_core::ImeAction::Search,
                         ..repose_core::KeyboardOptions::DEFAULT
                     },
-                    on_submit: Some(Rc::new(|_| repose_core::hide_software_keyboard())),
                     ..Default::default()
                 },
             )
-            .type_style(theme().typography.title_medium)
+            .size(theme().typography.title_medium)
             .color(if value.is_empty() {
                 theme().on_surface_variant
             } else {
@@ -2963,7 +2963,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
             },
             move || {
                 Text(format!("{} • {}", identity_user, identity_device))
-                    .type_style(theme().typography.label_medium)
+                    .size(theme().typography.label_medium)
                     .modifier(Modifier::new().padding_values(PaddingValues {
                         left: Dp(16.0),
                         right: Dp(16.0),
@@ -2982,7 +2982,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
             },
             move || {
                 Text(v.user.clone())
-                    .type_style(theme().typography.label_medium)
+                    .size(theme().typography.label_medium)
                     .modifier(Modifier::new().padding_values(PaddingValues {
                         left: Dp(16.0),
                         right: Dp(16.0),
@@ -3003,7 +3003,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
             },
             move || {
                 Text(message.clone())
-                    .type_style(theme().typography.body_medium)
+                    .size(theme().typography.body_medium)
                     .color(theme().on_error_container)
                     .text_align(TextAlign::Center)
                     .modifier(Modifier::new().padding(Dp(16.0)))
@@ -3035,7 +3035,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
                         .size(Sp(48.0))
                         .color(theme().primary),
                     Text(l10n::text("verify_device"))
-                        .type_style(theme().typography.headline_small)
+                        .size(theme().typography.headline_small)
                         .font_weight(FontWeight::BOLD)
                         .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX),
                     identity.clone(),
@@ -3079,10 +3079,10 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
         VerifyPhase::Requested if incoming => centered(
             Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(l10n::text("verification_request_received"))
-                    .type_style(th.typography.body_large)
+                    .size(th.typography.body_large)
                     .text_align(TextAlign::Center),
                 Text(l10n::text("accept_to_continue_with_emoji_verification"))
-                    .type_style(th.typography.body_medium)
+                    .size(th.typography.body_medium)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
@@ -3119,7 +3119,7 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                         },
                         move || {
                             Text(emoji.clone())
-                                .type_style(th.typography.headline_medium)
+                                .size(th.typography.headline_medium)
                                 .modifier(Modifier::new().padding(Dp(16.0)))
                         },
                     ));
@@ -3140,11 +3140,11 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                 )
                 .child((
                     Text(l10n::text("compare_these_emojis"))
-                        .type_style(th.typography.body_large)
+                        .size(th.typography.body_large)
                         .font_weight(FontWeight::MEDIUM),
                     Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(rows),
                     Text(l10n::text("do_these_match_on_the_other_device"))
-                        .type_style(th.typography.body_medium)
+                        .size(th.typography.body_medium)
                         .color(th.on_surface_variant),
                 )),
             )
@@ -3174,7 +3174,7 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                     },
                 ),
                 Text(l10n::text("verification_complete"))
-                    .type_style(th.typography.title_large)
+                    .size(th.typography.title_large)
                     .font_weight(FontWeight::BOLD)
                     .color(th.primary),
             )),
@@ -3182,17 +3182,17 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
         VerifyPhase::Failed => centered(
             Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(l10n::text("verification_failed"))
-                    .type_style(th.typography.body_large)
+                    .size(th.typography.body_large)
                     .text_align(TextAlign::Center),
                 Text(l10n::text("you_can_cancel_and_try_again"))
-                    .type_style(th.typography.body_medium)
+                    .size(th.typography.body_medium)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
         ),
         VerifyPhase::Cancelled => centered(
             Text(l10n::text("verification_cancelled"))
-                .type_style(th.typography.body_large)
+                .size(th.typography.body_large)
                 .text_align(TextAlign::Center),
         ),
     }

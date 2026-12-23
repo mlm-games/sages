@@ -196,7 +196,7 @@ pub fn emoji_browser_with_text_reaction(
     if glyphs.is_empty() {
         rows.push(
             Text(l10n::text("search_no_results_found"))
-                .type_style(th.typography.body_medium)
+                .size(th.typography.body_medium)
                 .color(th.on_surface_variant)
                 .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                     top: theme::spacing::MD,
