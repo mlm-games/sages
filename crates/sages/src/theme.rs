@@ -1,5 +1,6 @@
 use repose_core::{
-    Brush, Color, ColorScheme, Dp, LinearGradient, Shapes, Theme, set_theme_default, theme,
+    Brush, Color, ColorScheme, Dp, FontWeight, LinearGradient, MotionScheme, Shapes, Sp, Theme,
+    Typography, set_theme_default, theme,
 };
 use repose_text::register_font_as;
 
@@ -272,29 +273,40 @@ pub fn theme_for(
         colors.background = Color::BLACK;
         colors.surface = Color::BLACK;
         colors.surface_dim = Color::BLACK;
-        colors.surface_bright = Color(0x1A, 0x1A, 0x1A, 0xFF);
         colors.surface_container_lowest = Color::BLACK;
-        colors.surface_container_low = Color(0x0A, 0x0A, 0x0A, 0xFF);
-        colors.surface_container = Color(0x12, 0x12, 0x12, 0xFF);
-        colors.surface_container_high = Color(0x1A, 0x1A, 0x1A, 0xFF);
-        colors.surface_container_highest = Color(0x22, 0x22, 0x22, 0xFF);
-        colors.surface_variant = Color(0x12, 0x12, 0x12, 0xFF);
-        colors.outline = Color(0x2E, 0x2E, 0x2E, 0xFF);
-        colors.outline_variant = Color(0x1A, 0x1A, 0x1A, 0xFF);
         colors.scrim = Color::BLACK;
+        let grey = |v| Color(v, v, v, 255);
         if oled_grey_ramp {
-            let grey = Color(0x12, 0x12, 0x12, 0xFF);
-            colors.background = grey;
-            colors.surface = grey;
-            colors.surface_dim = grey;
-            colors.surface_container_lowest = grey;
+            colors.surface_bright = grey(0x1A);
+            colors.surface_container_low = grey(0x0A);
+            colors.surface_container = grey(0x12);
+            colors.surface_container_high = grey(0x1A);
+            colors.surface_container_highest = grey(0x22);
+            colors.surface_variant = grey(0x12);
+            colors.outline = grey(0x2E);
+            colors.outline_variant = grey(0x1A);
+        } else {
+            colors.surface_bright = Color::BLACK;
+            colors.surface_container_low = Color::BLACK;
+            colors.surface_container = Color::BLACK;
+            colors.surface_container_high = Color::BLACK;
+            colors.surface_container_highest = Color::BLACK;
+            colors.surface_variant = grey(0x0C);
+            colors.outline = grey(0x3A);
+            colors.outline_variant = grey(0x24);
         }
     }
     themed(colors)
 }
 
 fn themed(colors: ColorScheme) -> Theme {
+    let mut typography = Typography::default();
+    typography.headline_large.font_weight = FontWeight::BOLD.0;
+    typography.title_large.font_weight = FontWeight::SEMI_BOLD.0;
+    typography.body_large.letter_spacing = Sp(0.5);
     Theme {
+        typography,
+        motion: MotionScheme::expressive(),
         focus: colors.focus,
         scrollbar_track: Color::TRANSPARENT,
         scrollbar_thumb: colors.outline.with_alpha(179),
@@ -302,7 +314,7 @@ fn themed(colors: ColorScheme) -> Theme {
         button_bg_hover: colors.primary_container,
         button_bg_pressed: colors.secondary_container,
         shapes: Shapes {
-            extra_large: Dp(28.0),
+            extra_large: Dp(24.0),
             ..Default::default()
         },
         colors,
