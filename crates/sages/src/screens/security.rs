@@ -1557,22 +1557,20 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     })
                     .gap(Dp(8.0)),
             )
-            .child((
-                OutlinedTextField(
-                    Modifier::new().fill_max_width(),
-                    text_now,
-                    {
-                        let biography = biography.clone();
-                        move |value| biography.set(value)
-                    },
-                    OutlinedTextFieldConfig {
-                        label: Some(l10n::text("profile_biography")),
-                        min_lines: 2,
-                        max_lines: 6,
-                        ..Default::default()
-                    },
-                ),
-            )),
+            .child((OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                text_now,
+                {
+                    let biography = biography.clone();
+                    move |value| biography.set(value)
+                },
+                OutlinedTextFieldConfig {
+                    label: Some(l10n::text("profile_biography")),
+                    min_lines: 2,
+                    max_lines: 6,
+                    ..Default::default()
+                },
+            ),)),
         );
     }
     let save_enabled = name_text.trim() != profile.display_name.clone().unwrap_or_default().trim()
@@ -1645,9 +1643,8 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                         if bio_changed {
                             if bio_value.is_empty() {
                                 if bio_has {
-                                    if let Err(error) = c
-                                        .delete_profile_field(BIOGRAPHY_FIELD.to_owned())
-                                        .await
+                                    if let Err(error) =
+                                        c.delete_profile_field(BIOGRAPHY_FIELD.to_owned()).await
                                     {
                                         failures.push(fallback(
                                             &error,
