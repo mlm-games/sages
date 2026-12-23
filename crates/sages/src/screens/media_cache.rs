@@ -1,16 +1,20 @@
 use std::rc::Rc;
+use std::time::Duration;
 
-use repose_core::{FontWeight, PaddingValues, prelude::*};
+use repose_core::{
+    FontWeight, PaddingValues, ProgressRangeInfo, StrokeCap, TextAlign,
+    animation::{AnimationSpec, Easing},
+    prelude::*,
+};
 use repose_material::ripple::{RippleConfig, ripple};
 use repose_material::{
     Icon,
     material3::{
         AlertDialog, AlertDialogConfig, Button, ButtonColors, ButtonConfig, CardConfig, Checkbox,
-        CheckboxConfig, CircularProgressIndicator, CircularProgressIndicatorConfig,
-        CircularWavyProgressIndicator, Dialog, DialogProperties, DialogState, DividerConfig,
-        DropdownMenu, DropdownMenuConfig, DropdownMenuEntry, DropdownMenuItem, ElevatedCard,
-        HorizontalDivider, IconButton, IconButtonConfig, ListItem, ListItemConfig, MenuState,
-        OutlinedButton, Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
+        CheckboxConfig, CircularWavyProgressIndicator, Dialog, DialogProperties, DialogState,
+        DividerConfig, DropdownMenu, DropdownMenuConfig, DropdownMenuEntry, DropdownMenuItem,
+        ElevatedCard, HorizontalDivider, IconButton, IconButtonConfig, ListItem, ListItemConfig,
+        MenuState, OutlinedButton, Surface, SurfaceConfig, TextButton, TopAppBar, TopAppBarConfig,
     },
 };
 use repose_ui::*;
@@ -145,17 +149,17 @@ fn media_items_dialog(
                     ),
                     Column(Modifier::new().weight(1.0)).child((
                         Text(body)
-                            .size(th.typography.body_large)
+                            .type_style(th.typography.body_large)
                             .single_line()
                             .overflow_ellipsize(),
                         Text(detail)
-                            .size(th.typography.body_small)
+                            .type_style(th.typography.body_small)
                             .color(th.on_surface_variant)
                             .single_line()
                             .overflow_ellipsize(),
                     )),
                     Text(size)
-                        .size(th.typography.label_large)
+                        .type_style(th.typography.label_large)
                         .font_weight(FontWeight::MEDIUM),
                 )),
                 list_item_divider(),
@@ -242,7 +246,7 @@ fn media_items_dialog(
                     if filtered.is_empty() {
                         Box(Modifier::new().fill_max_size()).child(
                             Text(l10n::text("media_cache_no_media"))
-                                .size(th.typography.body_large)
+                                .type_style(th.typography.body_large)
                                 .color(th.on_surface_variant),
                         )
                     } else {
@@ -272,29 +276,110 @@ fn share_bar_fraction(fraction: f32) -> View {
         .background(theme().primary)))
 }
 
+fn storage_ring(progress: f32, used: Option<String>, limit: Option<String>, loading: bool) -> View {
+    let th = theme();
+    let progress = repose_ui::anim::animate_f32(
+        "media:storage-progress",
+        progress.clamp(0.0, 1.0),
+        AnimationSpec::tween(Duration::from_millis(900), Easing::FastOutSlowIn),
+    );
+    let center = if loading {
+        CircularWavyProgressIndicator(None, Default::default())
+    } else {
+        Column(Modifier::new().align_items(AlignItems::CENTER)).child((
+            Text(used.unwrap_or_else(|| "-".to_owned()))
+                .type_style(th.typography.headline_medium)
+                .font_weight(FontWeight::BOLD),
+            Text(l10n::text("media_cache_storage_used"))
+                .type_style(th.typography.label_large)
+                .color(th.on_surface_variant),
+            limit
+                .into_iter()
+                .map(|label| {
+                    Text(label)
+                        .type_style(th.typography.label_small)
+                        .color(th.on_surface_variant)
+                })
+                .collect::<Vec<_>>(),
+        ))
+    };
+    Center(
+        Modifier::new()
+            .size(Dp(180.0), Dp(180.0))
+            .semantics(
+                Semantics::new(Role::ProgressBar)
+                    .with_progress_range(ProgressRangeInfo {
+                        current: progress,
+                        min: 0.0,
+                        max: 1.0,
+                        step: None,
+                    })
+                    .with_value(format!("{}%", (progress * 100.0).round() as i32)),
+            )
+            .draw_behind(move |scene, rect, alpha| {
+                let stroke = Dp(16.0).to_px();
+                let radius = (rect.w.min(rect.h) - stroke.0) * 0.5;
+                let circle = Rect {
+                    x: rect.x + rect.w * 0.5 - radius,
+                    y: rect.y + rect.h * 0.5 - radius,
+                    w: radius * 2.0,
+                    h: radius * 2.0,
+                };
+                let arc = |sweep, brush| SceneNode::Arc {
+                    rect: circle,
+                    start_angle: -std::f32::consts::FRAC_PI_2,
+                    sweep_angle: sweep * std::f32::consts::TAU,
+                    stroke_width: stroke,
+                    brush,
+                    cap: StrokeCap::Round,
+                };
+                scene.nodes.push(arc(
+                    1.0,
+                    Brush::Solid(th.surface_variant.with_alpha_f32(alpha)),
+                ));
+                if progress > 0.001 {
+                    scene.nodes.push(arc(
+                        progress,
+                        Brush::Sweep {
+                            center: Vec2 {
+                                x: radius,
+                                y: radius,
+                            },
+                            start_color: th.primary.with_alpha_f32(alpha),
+                            end_color: th.tertiary.with_alpha_f32(alpha),
+                        },
+                    ));
+                }
+            }),
+    )
+    .child(center)
+}
+
 fn summary_card(
     total: u64,
     limit: u64,
     overview: Option<sages_core::MediaCacheOverview>,
     loading: bool,
 ) -> View {
-    let used = format::format_bytes(total);
     let known = overview
         .as_ref()
         .and_then(|overview| overview.store_bytes)
         .is_some();
-    let ratio = if limit > 0 && known {
-        (total as f32 / limit as f32).min(1.0)
-    } else if known {
-        1.0
-    } else {
+    let ratio = if loading || !known {
         0.0
-    };
-    let limit_text = if limit == 0 {
-        l10n::text("media_cache_unlimited")
+    } else if limit > 0 {
+        (total as f32 / limit as f32).min(1.0)
     } else {
-        l10n::text_with("media_cache_of_limit", &[&format::format_bytes(limit)])
+        1.0
     };
+    let used = known.then(|| format::format_bytes(total));
+    let limit_text = (known && !loading).then(|| {
+        if limit == 0 {
+            l10n::text("media_cache_unlimited")
+        } else {
+            l10n::text_with("media_cache_of_limit", &[&format::format_bytes(limit)])
+        }
+    });
     Box(Modifier::new()
         .fill_max_width()
         .padding_values(PaddingValues {
@@ -303,53 +388,13 @@ fn summary_card(
             top: Dp(12.0),
             bottom: Dp(12.0),
         }))
-    .child(Surface(
-        SurfaceConfig {
-            modifier: Modifier::new()
-                .fill_max_width()
-                .padding_values(PaddingValues {
-                    left: Dp(16.0),
-                    right: Dp(16.0),
-                    top: Dp(24.0),
-                    bottom: Dp(24.0),
-                }),
-            color: theme().surface_container_low,
-            shape_radius: Dp(12.0),
+    .child(ElevatedCard(
+        CardConfig {
+            modifier: Modifier::new().fill_max_width(),
             ..Default::default()
         },
         move || {
-            let mut children: Vec<View> = vec![if loading {
-                ZStack(Modifier::new().size(Dp(180.0), Dp(180.0))).child(
-                    Center(Modifier::new().fill_max_size())
-                        .child(CircularWavyProgressIndicator(None, Default::default())),
-                )
-            } else {
-                ZStack(Modifier::new().size(Dp(180.0), Dp(180.0))).child((
-                    Center(Modifier::new().fill_max_size()).child(CircularProgressIndicator(
-                        Some(ratio),
-                        CircularProgressIndicatorConfig {
-                            modifier: Modifier::new().scale(4.5),
-                            arc_gradient: Some((theme().primary, theme().tertiary)),
-                            ..Default::default()
-                        },
-                    )),
-                    Center(Modifier::new().fill_max_size()).child(
-                        Column(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(2.0))).child(
-                            (
-                                Text(used.clone())
-                                    .size(theme().typography.headline_medium)
-                                    .font_weight(FontWeight::BOLD),
-                                Text(l10n::text("media_cache_storage_used"))
-                                    .size(theme().typography.label_large)
-                                    .color(theme().on_surface_variant),
-                                Text(limit_text.clone())
-                                    .size(theme().typography.label_small)
-                                    .color(theme().on_surface_variant),
-                            ),
-                        ),
-                    ),
-                ))
-            }];
+            let mut children = vec![storage_ring(ratio, used, limit_text, loading)];
             if !loading && let Some(overview) = &overview {
                 let mut stats: Vec<(String, String)> = Vec::new();
                 if let Some(bytes) = overview.store_bytes {
@@ -370,20 +415,19 @@ fn summary_card(
                     .map(|(value, label)| {
                         Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                             Text(value)
-                                .size(theme().typography.title_medium)
+                                .type_style(theme().typography.title_medium)
                                 .font_weight(FontWeight::SEMI_BOLD),
                             Text(label)
-                                .size(theme().typography.label_small)
+                                .type_style(theme().typography.label_small)
+                                .text_align(TextAlign::Center)
                                 .color(theme().on_surface_variant),
                         ))
                     })
                     .collect();
+                children.push(Box(Modifier::new().height(Dp(16.0))));
                 children.push(
                     Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
-                        Box(Modifier::new()
-                            .fill_max_width()
-                            .height(Dp(1.0))
-                            .background(theme().outline_variant)),
+                        HorizontalDivider(Default::default()),
                         Row(Modifier::new()
                             .fill_max_width()
                             .justify_content(JustifyContent::SPACE_EVENLY))
@@ -394,6 +438,7 @@ fn summary_card(
             Column(
                 Modifier::new()
                     .fill_max_width()
+                    .padding_values(pad_hv(Dp(16.0), Dp(24.0)))
                     .align_items(AlignItems::CENTER),
             )
             .with_children(children)
@@ -417,8 +462,8 @@ fn confirm_dialog(
     let confirm = on_confirm.clone();
     AlertDialog(
         state.clone(),
-        Text(title).size(th.typography.headline_small),
-        Text(body).size(th.typography.body_medium),
+        Text(title).type_style(th.typography.headline_small),
+        Text(body).type_style(th.typography.body_medium),
         Button(
             Modifier::new(),
             move || {
@@ -473,7 +518,7 @@ fn breakdown_card(title: String, rows: Vec<View>) -> View {
     )
     .child((
         Text(title)
-            .size(th.typography.title_small)
+            .type_style(th.typography.title_small)
             .color(th.on_surface_variant)
             .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
         Box(Modifier::new()
@@ -511,14 +556,14 @@ fn breakdown_row(
     let th = theme();
     let mut lines: Vec<View> = vec![
         Text(label)
-            .size(th.typography.body_large)
+            .type_style(th.typography.body_large)
             .max_lines(1)
             .overflow_ellipsize(),
     ];
     if let Some(detail) = detail {
         lines.push(
             Text(detail)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface_variant),
         );
     }
@@ -539,7 +584,7 @@ fn breakdown_row(
         Column(Modifier::new().weight(1.0)).with_children(lines),
         Box(Modifier::new().width(Dp(12.0))),
         Text(format::format_bytes(bytes))
-            .size(th.typography.label_large)
+            .type_style(th.typography.label_large)
             .font_weight(FontWeight::MEDIUM),
         Box(Modifier::new().width(Dp(4.0))),
         trailing,
