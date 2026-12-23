@@ -11,8 +11,8 @@ use sages_core::TimelineDiffKind;
 
 use repose_core::{PaddingValues, RenderContext};
 use repose_material::material3::{
-    CircularProgressIndicator, CircularProgressIndicatorConfig, DialogState, SnackbarDuration,
-    show_simple_snackbar,
+    CircularProgressIndicator, CircularProgressIndicatorConfig, DialogState, MaterialTheme,
+    SnackbarDuration, VerticalDivider, show_simple_snackbar,
 };
 use repose_navigation::{
     TransitionDir,
@@ -87,15 +87,37 @@ fn apply_timeline_diff(messages: &Signal<Rc<Vec<MessageEvent>>>, diff: TimelineD
     messages.set(Rc::new(items));
 }
 
-pub fn show_snackbar(message: String) {
-    let controller = SnackbarController::ambient();
+thread_local! {
+    static SNACKBARS: std::cell::RefCell<std::rc::Weak<SnackbarController>> =
+        const { std::cell::RefCell::new(std::rc::Weak::new()) };
+}
+
+fn post_snackbar(message: String, copy: bool) {
+    let Some(controller) = SNACKBARS.with_borrow(std::rc::Weak::upgrade) else {
+        return;
+    };
+    let normalized = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let normalized = normalized.strip_prefix("Error: ").unwrap_or(&normalized);
+    let normalized = normalized.strip_prefix("error: ").unwrap_or(normalized);
     show_simple_snackbar(
         &controller,
-        message,
-        None,
-        None,
+        normalized,
+        copy.then(|| crate::l10n::text("copy")),
+        copy.then(|| {
+            Rc::new(move || {
+                let _ = crate::platform::clipboard_write(&message);
+            }) as Rc<dyn Fn()>
+        }),
         SnackbarDuration::Short.to_millis(),
     );
+}
+
+pub fn show_snackbar(message: String) {
+    post_snackbar(message, false);
+}
+
+pub fn show_error(message: String) {
+    post_snackbar(message, true);
 }
 
 fn clear_login_flow(store: &Store) {
@@ -116,6 +138,12 @@ fn connection_banner(state: &ConnectionState) -> Option<ConnectionState> {
 }
 
 pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
+    let snackbars = remember_with_key("app:snackbars", || {
+        let controller = SnackbarController::ambient();
+        controller.set_queue_limit(32);
+        controller
+    });
+    SNACKBARS.with_borrow_mut(|slot| *slot = Rc::downgrade(&snackbars));
     let settings = store.settings.get();
     let variation =
         (settings.app_font == crate::settings::AppFontFamily::GoogleSansFlex).then(|| {
@@ -124,16 +152,15 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 settings.app_font_width, settings.app_font_roundness
             )
         });
-    match variation {
-        Some(variation) => {
-            let style = repose_core::TextStyle {
-                font_variation_settings: Some(variation),
-                ..Default::default()
-            };
-            repose_core::locals::with_text_style(style, || root_view_inner(store, render_cx))
-        }
-        None => root_view_inner(store, render_cx),
+    let mut th = theme();
+    if variation.is_some() {
+        th.typography.font_family = Some(crate::theme::FONT_GOOGLE_SANS_FLEX);
     }
+    MaterialTheme(th, || {
+        let mut style = th.typography.body_large.to_text_style();
+        style.font_variation_settings = variation;
+        repose_core::locals::with_text_style(style, || root_view_inner(store, render_cx))
+    })
 }
 
 fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
@@ -191,7 +218,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         ..active
                     }));
                 } else {
-                    show_snackbar(formatted);
+                    show_error(formatted);
                 }
             }
             Event::Verification(verification) => {
@@ -455,7 +482,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::RoomListFailed(msg) => {
                 store.rooms_loading.set(false);
-                show_snackbar(msg);
+                show_error(msg);
             }
             Event::TimelineDiff { room_id, diff } => {
                 if store.active_room.get().as_deref() == Some(room_id.as_str()) {
@@ -742,7 +769,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 });
             }
             Event::RoomActionFailed(msg) => {
-                show_snackbar(msg);
+                show_error(msg);
             }
             Event::FavouriteSet { value } => show_snackbar(crate::l10n::text(if value {
                 "added_to_favourites"
@@ -913,7 +940,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.live_location_busy.set(false);
                 store.location_picker_sending.set(false);
                 store.live_sharing_error.set(Some(message.clone()));
-                show_snackbar(message);
+                show_error(message);
             }
             Event::LiveLocationStopped => {
                 store.live_location_busy.set(false);
@@ -1114,7 +1141,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     "message_edited"
                 }));
             }
-            Event::EditFailed { message } => show_snackbar(crate::components::core::user_message(
+            Event::EditFailed { message } => show_error(crate::components::core::user_message(
                 &message,
                 Some("could_not_save_the_edit_try_again"),
             )),
@@ -1182,7 +1209,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::AttachmentDownloadFailed { .. } => {
                 store.attachment_busy.set(None);
-                show_snackbar(crate::l10n::text("download_failed"));
+                show_error(crate::l10n::text("download_failed"));
             }
             Event::VoiceTick {
                 event_id,
@@ -1208,7 +1235,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::ImagePacksFailed(msg) => {
                 store.image_packs_loading.set(false);
-                show_snackbar(msg);
+                show_error(msg);
             }
             Event::BookmarksReady(list) => {
                 store.bookmarks_loading.set(false);
@@ -1361,7 +1388,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::PublicRoomsFailed(message) => {
                 store.public_rooms_loading.set(false);
-                show_snackbar(message);
+                show_error(message);
             }
             Event::ForwardRoomStatus(status) => {
                 let mut statuses = store.forward_room_statuses.get();
@@ -1447,7 +1474,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     } else {
                         crate::components::core::user_message(&message, None)
                     };
-                    show_snackbar(shown);
+                    show_error(shown);
                 }
             }
             Event::MediaGalleryReady {
@@ -1500,7 +1527,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::MediaGalleryFailed(message) => {
                 store.media_gallery_loading.set(false);
-                show_snackbar(message);
+                show_error(message);
             }
             Event::MediaCacheReady(items) => {
                 store.media_cache_loading.set(false);
@@ -1514,7 +1541,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::MediaCacheFailed(message) => {
                 store.media_cache_loading.set(false);
-                show_snackbar(message);
+                show_error(message);
             }
             Event::SpaceUnreadReady(map) => {
                 store.space_unread.set(map);
@@ -1578,7 +1605,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     && matches!(store.current_route(), Some(Route::SpaceDetail { space_id: id, .. }) if id == space_id)
                 {
                     store.space_hierarchy_loading.set(false);
-                    show_snackbar(message);
+                    show_error(message);
                 }
             }
             Event::WallpaperUploadStarted => {
@@ -1594,7 +1621,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::WallpaperFailed(message) => {
                 store.wallpaper_uploading.set(false);
                 store.wallpaper_loading.set(false);
-                show_snackbar(message);
+                show_error(message);
             }
             Event::RoomInfoReady(snapshot) => {
                 if matches!(store.current_route(), Some(Route::RoomInfo { room_id } | Route::SpaceSettings { space_id: room_id }) if room_id == snapshot.room_id)
@@ -2020,6 +2047,13 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         )
     };
     let locked = store.app_locked.get();
+    if let Some(overlay) = repose_ui::overlay::ambient_overlay() {
+        overlay.set_suspended(locked);
+    }
+    if !matches!(route, Route::Room { .. } | Route::Thread { .. }) {
+        store.expanded_message_id.set_neq(None);
+    }
+    crate::components::message_bubble::full_message_overlay(store.clone());
     let lock_store = store.clone();
     let settings_now = store.settings.get();
     let ringing = if settings_now.call_notifications_enabled
@@ -2075,9 +2109,6 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             layers.push(incoming_call_screen(&store, call.clone()));
         }
     }
-    if locked {
-        layers.push(app_lock_screen(&lock_store));
-    }
     let expired_id = store.expired_account.get();
     let expired_state = remember_with_key("session-expired-dialog", DialogState::new);
     if expired_id.is_some() != expired_state.is_visible() {
@@ -2089,6 +2120,12 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     }
     if let Some(expired_id) = expired_id {
         layers.push(session_expired_dialog(&store, &expired_id, expired_state));
+    } else {
+        crate::components::core::dismiss_dialog(expired_state);
+    }
+    if locked {
+        layers.clear();
+        layers.push(app_lock_screen(&lock_store));
     }
     if let Some(call) = &ringing {
         if ringing_above_lock {
@@ -2221,13 +2258,13 @@ fn incoming_call_screen(store: &Rc<Store>, call: crate::store::IncomingCall) -> 
                 UiBox(Modifier::new().width(Dp(12.0))),
                 Column(Modifier::new().weight(1.0).min_width(Dp::ZERO)).child((
                     Text(call.caller_name.clone())
-                        .size(th.typography.title_small)
+                        .type_style(th.typography.title_small)
                         .font_weight(repose_core::FontWeight::SEMI_BOLD)
                         .color(th.on_surface)
                         .max_lines(1)
                         .overflow_ellipsize(),
                     Text(subtitle.clone())
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.primary)
                         .max_lines(1)
                         .overflow_ellipsize(),
@@ -2393,7 +2430,7 @@ fn session_expired_dialog(
         Text(crate::l10n::text("session_expired_title"))
             .font_weight(repose_core::FontWeight::SEMI_BOLD),
         Text(crate::l10n::text_with("session_expired_body", &[&user_id]))
-            .size(theme().typography.body_medium),
+            .type_style(theme().typography.body_medium),
         TextButton(
             Modifier::new(),
             move || {
@@ -2464,10 +2501,10 @@ fn app_lock_screen(store: &Rc<Store>) -> View {
                     .size(Sp(80.0))
                     .color(th.primary),
                 Text(crate::l10n::text("sages_is_locked"))
-                    .size(th.typography.headline_small)
+                    .type_style(th.typography.headline_small)
                     .color(th.on_background),
                 Text(crate::l10n::text("unlock_with_biometrics_or_device_pin"))
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant),
                 UiBox(Modifier::new().height(Dp(24.0))),
                 repose_material::material3::Button(
@@ -2513,7 +2550,7 @@ fn splash_screen() -> View {
         )
         .child((
             Text("Sages")
-                .size(th.typography.headline_large)
+                .type_style(th.typography.headline_large)
                 .color(th.on_surface),
             CircularProgressIndicator(None, CircularProgressIndicatorConfig::default()),
         )),
@@ -2563,10 +2600,7 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
         let detail = ZStack(Modifier::new().fill_max_size()).child((chat_layer, empty_layer));
         return Row(Modifier::new().fill_max_size()).child((
             Box(pane(percent)).child(list),
-            Box(Modifier::new()
-                .width(Dp(1.0))
-                .fill_max_height()
-                .background(theme().outline_variant)),
+            VerticalDivider(Default::default()),
             Box(pane(100.0 - percent)).child(detail),
         ));
     }
