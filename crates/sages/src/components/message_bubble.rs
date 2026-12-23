@@ -4,7 +4,9 @@ use std::rc::Rc;
 use repose_core::prelude::*;
 use repose_core::{FontWeight, Sp};
 use repose_material::Icon;
-use repose_material::material3::{DialogState, IconButton, IconButtonConfig};
+use repose_material::material3::{
+    Dialog, DialogProperties, DialogState, HorizontalDivider, IconButton, IconButtonConfig,
+};
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
@@ -18,9 +20,7 @@ use crate::components::core::{
     ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
 };
 use crate::components::format;
-use crate::components::message::{
-    body_text, body_text_with_chip, bubble_radii, message_annotated, redacted_body,
-};
+use crate::components::message::{body_text_with_chip, bubble_radii, redacted_body};
 use crate::components::poll::poll_bubble;
 use crate::components::reactions::reaction_chips_row;
 use crate::l10n;
@@ -234,7 +234,7 @@ fn reply_preview(
     if let Some(sender) = sender {
         text_children.push(
             Text(sender)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .font_weight(FontWeight::MEDIUM)
                 .color(th.on_surface_variant)
                 .single_line()
@@ -244,7 +244,7 @@ fn reply_preview(
     if let Some(body) = body {
         text_children.push(
             Text(body)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface_variant)
                 .max_lines(2)
                 .overflow_ellipsize(),
@@ -300,45 +300,17 @@ fn sender_info_row(
 ) -> View {
     let th = theme();
     let role = sender_role_text(store, &event.sender);
-    let measure_dp = |text: &str, font: Sp, weight: u16| {
-        let m = repose_ui::textfield::measure_text(
-            text,
-            font.to_px().0,
-            repose_ui::textfield::TextMeasureConfig {
-                font_weight: weight,
-                ..Default::default()
-            },
-        );
-        repose_core::Px(m.positions.last().copied().unwrap_or_default())
-            .to_dp()
-            .0
-    };
-    let mut avail = pane_width(store)
-        - theme::spacing::MD.0
-        - theme::spacing::MD.0
-        - theme::spacing::MD.0
-        - theme::spacing::MD.0;
-    if show_avatar {
-        avail -= 24.0 + theme::spacing::SM.0;
-    }
-    if let Some(role) = &role {
-        avail -= theme::spacing::XS.0
-            + measure_dp(
-                role,
-                th.typography.label_small.font_size,
-                FontWeight::NORMAL.0,
-            );
-    }
-    let truncated = measure_dp(
-        sender_name,
-        th.typography.label_small.font_size,
-        FontWeight::MEDIUM.0,
-    ) > avail.max(0.0);
+    let overflow = remember_with_key(format!("sender-name-overflow:{}", event.item_id), || {
+        signal(false)
+    });
+    let truncated = overflow.get();
     let text = Text(sender_name.to_string())
-        .size(th.typography.label_small)
+        .type_style(th.typography.label_small)
         .font_weight(FontWeight::MEDIUM)
         .color(th.primary)
         .max_lines(1)
+        .on_text_layout(move |layout| overflow.set_neq(layout.has_visual_overflow()))
+        .modifier(Modifier::new().min_width(Dp::ZERO).flex_shrink(1.0))
         .overflow_ellipsize();
     let mut row_children: Vec<View> = Vec::new();
     if show_avatar {
@@ -363,7 +335,7 @@ fn sender_info_row(
         label_children.push(Space(Modifier::new().width(theme::spacing::XS)));
         label_children.push(
             Text(role.clone())
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.on_surface.with_alpha_f32(0.6))
                 .max_lines(1)
                 .overflow_ellipsize(),
@@ -405,10 +377,16 @@ fn sender_info_row(
     let row = if !show_avatar {
         Row(label.then(padding).align_items(AlignItems::CENTER)).with_children(label_children)
     } else {
-        row_children.push(Row(label.align_items(AlignItems::CENTER)).with_children(label_children));
+        row_children.push(
+            Row(label
+                .align_items(AlignItems::CENTER)
+                .min_width(Dp::ZERO)
+                .flex_shrink(1.0))
+            .with_children(label_children),
+        );
         Row(padding.align_items(AlignItems::CENTER)).with_children(row_children)
     };
-    if !truncated {
+    if !truncated && !name_dialog.is_visible() {
         return row;
     }
     let dismiss_dialog = name_dialog.clone();
@@ -418,7 +396,9 @@ fn sender_info_row(
         ScrollArea(
             Modifier::new().fill_max_width().max_height(Dp(320.0)),
             remember_scroll_state(format!("sender-name-scroll:{}", event.item_id)),
-            Text(sender_name.to_string()).size(th.typography.body_large),
+            Text(sender_name.to_string())
+                .type_style(th.typography.body_large)
+                .selectable(|_| {}),
         ),
         repose_material::material3::TextButton(
             Modifier::new(),
@@ -445,7 +425,9 @@ fn failed_indicator(text: String) -> View {
         .gap(Dp(6.0)))
     .child((
         Icon(Symbols::error).size(Sp(14.0)).color(th.error),
-        Text(text).size(th.typography.label_small).color(th.error),
+        Text(text)
+            .type_style(th.typography.label_small)
+            .color(th.error),
     ))
 }
 
@@ -462,7 +444,7 @@ fn duration_badge(ms: u64) -> View {
         }))
     .child(
         Text(format::format_duration(ms))
-            .size(th.typography.label_small)
+            .type_style(th.typography.label_small)
             .color(th.surface),
     )
 }
@@ -542,7 +524,7 @@ fn media_tile(
                     .size(Sp(24.0))
                     .color(placeholder_content.with_alpha_f32(0.7)),
                     Text(l10n::text(if is_video { "video" } else { "image" }))
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(placeholder_content),
                 )),
             ),
@@ -700,7 +682,7 @@ fn file_bubble(
 
     let mut column_children = vec![
         Text(title)
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .font_weight(FontWeight::MEDIUM)
             .color(content)
             .max_lines(1)
@@ -710,7 +692,7 @@ fn file_bubble(
         column_children.push(Space(Modifier::new().height(Dp(2.0))));
         column_children.push(
             Text(subtitle)
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(content.with_alpha_f32(0.72))
                 .max_lines(1)
                 .overflow_ellipsize(),
@@ -860,7 +842,7 @@ fn voice_bubble(
     if let Some(title) = &title {
         heading_items.push(
             Text(title.clone())
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .font_weight(FontWeight::MEDIUM)
                 .color(content)
                 .max_lines(1)
@@ -870,7 +852,7 @@ fn voice_bubble(
     if let Some(subtitle) = &subtitle {
         heading_items.push(
             Text(subtitle.clone())
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(content.with_alpha_f32(0.7))
                 .max_lines(1)
                 .overflow_ellipsize(),
@@ -985,7 +967,7 @@ fn voice_bubble(
                         }))
                     .child(
                         Text(format_voice_speed(store.voice_speed_for(&event.event_id)))
-                            .size(th.typography.label_small)
+                            .type_style(th.typography.label_small)
                             .color(content.with_alpha_f32(0.75)),
                     ),
                     Box(Modifier::new().weight(1.0)),
@@ -994,7 +976,7 @@ fn voice_bubble(
                     } else {
                         duration
                     }))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(content.with_alpha_f32(0.6)),
                 )),
             );
@@ -1026,7 +1008,7 @@ fn thread_badge(count: u32, args: &BubbleArgs, on_click: Rc<dyn Fn()>) -> View {
                     .size(Sp(15.0))
                     .color(th.on_secondary_container),
                 Text(count.to_string())
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .font_weight(FontWeight::BOLD)
                     .color(th.on_secondary_container),
             )),
@@ -1244,7 +1226,7 @@ fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) 
     if let Some(site) = &preview.site_name {
         texts.push(
             Text(site.clone())
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.primary)
                 .max_lines(1)
                 .overflow_ellipsize(),
@@ -1253,7 +1235,7 @@ fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) 
     if let Some(title) = &preview.title {
         texts.push(
             Text(title.clone())
-                .size(th.typography.title_small)
+                .type_style(th.typography.title_small)
                 .font_weight(FontWeight::MEDIUM)
                 .color(th.on_surface)
                 .max_lines(2)
@@ -1264,7 +1246,7 @@ fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) 
         texts.push(Box(Modifier::new().height(theme::spacing::XS)));
         texts.push(
             Text(description.clone())
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface.with_alpha_f32(0.7))
                 .max_lines(3)
                 .overflow_ellipsize(),
@@ -1302,50 +1284,33 @@ fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) 
     .with_children(children)
 }
 
-fn collapsible_body(event: &MessageEvent) -> bool {
-    event.body.chars().count() > 1200 || event.body.matches('\n').count() >= 16
-}
-
-fn emote_body_text(event: &MessageEvent, container: Color, content: Color, font_size: f64) -> View {
+fn display_event(event: &MessageEvent) -> std::borrow::Cow<'_, MessageEvent> {
+    if event.event_type != sages_core::EventType::Emote || event.is_redacted {
+        return std::borrow::Cow::Borrowed(event);
+    }
     let raw_name = event
         .sender_display_name
         .as_deref()
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(&event.sender);
     let name = format::format_display_name(raw_name);
-    let prefix = format!("* {name} ");
-    if event.formatted_body.is_none() {
-        Text(format!("{prefix}{}", event.body.trim_end()))
-            .size(Sp(font_size as f32))
-            .font_style(repose_core::FontStyle::Italic)
-            .color(content)
-    } else {
-        let ann = message_annotated(event, container, content);
-        let shift = prefix.len();
-        let spans: Vec<repose_core::text::TextSpan> = ann
-            .spans
-            .iter()
-            .map(|span| repose_core::text::TextSpan {
-                start: span.start + shift,
-                end: span.end + shift,
-                style: span.style.clone(),
-                url: span.url.clone(),
-            })
-            .collect();
-        AnnotatedText(repose_core::AnnotatedString::new(
-            format!("{prefix}{}", ann.text),
-            spans,
-        ))
-        .size(Sp(font_size as f32))
-        .font_style(repose_core::FontStyle::Italic)
-        .color(content)
-    }
+    let mut display = event.clone();
+    display.body = format!("* {name} {}", event.body);
+    let name = super::slash_commands::escape_html(&name);
+    display.formatted_body = Some(match &event.formatted_body {
+        Some(html) => format!("* {name} {html}"),
+        None => format!(
+            "<i>* {name} {}</i>",
+            super::slash_commands::escape_html(&event.body)
+        ),
+    });
+    std::borrow::Cow::Owned(display)
 }
 
 /// Inline pill for a user mention: avatar plus label on a tinted rounded box.
 fn mention_chip_factory(
     store: &Rc<Store>,
-    room_id: String,
+    room_id: Option<String>,
     background: Color,
     content: Color,
 ) -> Rc<dyn Fn(&str, &str) -> View> {
@@ -1360,25 +1325,25 @@ fn mention_chip_factory(
             Dp(16.0),
             user,
         );
-        let click_store = store.clone();
-        let click_room = room_id.clone();
-        let click_user = user.to_owned();
-        let click_name = name.clone();
-        Row(Modifier::new()
-            .clip_rounded(Dp(6.0))
-            .background(background)
-            .then(ripple_clickable(content.with_alpha_f32(0.2)))
-            .on_click(move || {
-                click_store.select_room_member(
-                    crate::components::message_sheets::RoomMemberTarget::new(
-                        click_room.clone(),
-                        click_user.clone(),
-                        Some(click_name.clone()),
-                        None,
-                        String::new(),
-                    ),
-                );
-            })
+        let mut pill = Modifier::new().clip_rounded(Dp(6.0)).background(background);
+        if let Some(click_room) = room_id.clone() {
+            let click_store = store.clone();
+            let click_user = user.to_owned();
+            pill = pill
+                .then(ripple_clickable(content.with_alpha_f32(0.2)))
+                .on_click(move || {
+                    click_store.select_room_member(
+                        crate::components::message_sheets::RoomMemberTarget::new(
+                            click_room.clone(),
+                            click_user.clone(),
+                            Some(name.clone()),
+                            None,
+                            String::new(),
+                        ),
+                    );
+                });
+        }
+        Row(pill
             .padding_values(repose_core::PaddingValues {
                 left: Dp(6.0),
                 right: Dp(6.0),
@@ -1390,7 +1355,7 @@ fn mention_chip_factory(
         .child((
             avatar,
             Text(label.to_owned())
-                .size(theme().typography.body_medium)
+                .type_style(theme().typography.body_medium)
                 .color(content)
                 .single_line(),
         ))
@@ -1398,47 +1363,51 @@ fn mention_chip_factory(
 }
 
 fn bubble_body(store: &Rc<Store>, event: &MessageEvent, container: Color, content: Color) -> View {
+    let event = display_event(event);
     let font_size = store.settings.get().font_size;
-    let body = if event.event_type == sages_core::EventType::Emote && !event.is_redacted {
-        emote_body_text(event, container, content, font_size)
-    } else {
-        let chip = mention_chip_factory(
-            store,
-            event.room_id.clone(),
-            content.with_alpha_f32(0.15),
-            content,
-        );
-        body_text_with_chip(event, container, content, font_size, Some(chip))
-    };
-    if !collapsible_body(event) {
+    let chip = mention_chip_factory(
+        store,
+        Some(event.room_id.clone()),
+        content.with_alpha_f32(0.15),
+        content,
+    );
+    let mut body = body_text_with_chip(&event, container, content, font_size, Some(chip));
+    if event.event_type == sages_core::EventType::Emote && !event.is_redacted {
+        body = body.font_style(repose_core::FontStyle::Italic);
+    }
+    if event.body.encode_utf16().take(1201).count() <= 1200 && event.body.matches('\n').count() < 16
+    {
         return body;
     }
     let open_store = store.clone();
     let event_id = event.event_id.clone();
     Column(Modifier::new()).child((
         body.max_lines(12).overflow_ellipsize(),
-        Text(l10n::text("show_more"))
-            .size(theme().typography.label_large)
-            .color(content)
-            .modifier(
-                ripple_clickable(content)
-                    .padding_values(repose_core::PaddingValues {
-                        left: Dp(2.0),
-                        right: Dp(2.0),
-                        top: theme::spacing::XS,
-                        bottom: Dp(14.0),
-                    })
-                    .on_click(move || {
-                        open_store.expanded_message_id.set(Some(event_id.clone()));
-                    }),
-            ),
+        Box(Modifier::new().padding_values(repose_core::PaddingValues {
+            top: theme::spacing::XS,
+            ..Default::default()
+        }))
+        .child(
+            Text(l10n::text("show_more"))
+                .type_style(theme().typography.label_large)
+                .color(content)
+                .modifier(
+                    ripple_clickable(content)
+                        .clip_rounded(Dp(4.0))
+                        .padding_values(super::core::pad_hv(Dp(2.0), Dp(14.0)))
+                        .on_click(move || {
+                            open_store.expanded_message_id.set(Some(event_id.clone()));
+                        }),
+                ),
+        ),
     ))
 }
 
 pub fn full_message_overlay(store: Rc<Store>) -> View {
     let th = theme();
+    let state = remember_with_key("full-message-dialog", DialogState::new);
     let Some(event_id) = store.expanded_message_id.get() else {
-        return Box(Modifier::new());
+        return super::core::dismiss_dialog(state);
     };
     let event = store
         .messages
@@ -1448,60 +1417,86 @@ pub fn full_message_overlay(store: Rc<Store>) -> View {
         .find(|event| event.event_id == event_id)
         .cloned();
     let Some(event) = event else {
-        return Box(Modifier::new());
+        store.expanded_message_id.set(None);
+        return super::core::dismiss_dialog(state);
     };
+    let event = display_event(&event);
+    state.show();
     let close_store = store.clone();
+    let dismiss_store = store.clone();
+    let chip = mention_chip_factory(
+        &store,
+        None,
+        th.on_surface.with_alpha_f32(0.15),
+        th.on_surface,
+    );
+    let body = body_text_with_chip(
+        &event,
+        th.surface,
+        th.on_surface,
+        store.settings.get().font_size,
+        Some(chip),
+    )
+    .selectable(|_| {});
     let insets = repose_core::locals::window_insets();
-    Box(Modifier::new()
-        .fill_max_size()
-        .background(th.surface)
-        .padding_values(repose_core::PaddingValues {
-            left: Px(insets.left).to_dp(),
-            right: Px(insets.right).to_dp(),
-            top: Px(insets.top).to_dp(),
-            bottom: Px(insets.bottom).to_dp(),
-        }))
-    .child(
-        Column(Modifier::new().fill_max_size()).child((
-            Row(Modifier::new()
-                .fill_max_width()
-                .padding_values(repose_core::PaddingValues {
-                    left: theme::spacing::SM,
-                    right: theme::spacing::SM,
-                    top: theme::spacing::XS,
-                    bottom: theme::spacing::XS,
-                })
-                .align_items(AlignItems::CENTER))
-            .child((
-                Box(Modifier::new()
-                    .weight(1.0)
-                    .padding_values(crate::components::core::pad_h(theme::spacing::SM)))
-                .child(
-                    Text(l10n::text("message"))
-                        .size(th.typography.title_medium)
-                        .color(th.on_surface),
-                ),
-                IconButton(
-                    Icon(Symbols::close).size(Sp(24.0)),
-                    move || close_store.expanded_message_id.set(None),
-                    IconButtonConfig::default(),
+    Dialog(
+        state,
+        Modifier::new().fill_max_size(),
+        DialogProperties {
+            use_platform_default_width: false,
+            use_platform_insets: false,
+            dismiss_on_click_outside: false,
+            on_dismiss_request: Some(Rc::new(move || dismiss_store.expanded_message_id.set(None))),
+            ..Default::default()
+        },
+        Box(Modifier::new()
+            .fill_max_size()
+            .background(th.surface)
+            .padding_values(repose_core::PaddingValues {
+                left: Px(insets.left).to_dp(),
+                right: Px(insets.right).to_dp(),
+                top: Px(insets.top).to_dp(),
+                bottom: Px(insets.bottom.max(insets.ime_bottom)).to_dp(),
+            }))
+        .child(
+            Column(Modifier::new().fill_max_size()).child((
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(repose_core::PaddingValues {
+                        left: theme::spacing::SM,
+                        right: theme::spacing::SM,
+                        top: theme::spacing::XS,
+                        bottom: theme::spacing::XS,
+                    })
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Box(Modifier::new()
+                        .weight(1.0)
+                        .padding_values(crate::components::core::pad_h(theme::spacing::SM)))
+                    .child(
+                        Text(l10n::text("message"))
+                            .type_style(th.typography.title_medium)
+                            .color(th.on_surface),
+                    ),
+                    IconButton(
+                        Icon(Symbols::close).size(Sp(24.0)),
+                        move || close_store.expanded_message_id.set(None),
+                        IconButtonConfig {
+                            modifier: Modifier::new().semantics(
+                                Semantics::new(Role::Button).with_label(l10n::text("close")),
+                            ),
+                            ..Default::default()
+                        },
+                    ),
+                )),
+                HorizontalDivider(Default::default()),
+                ScrollArea(
+                    Modifier::new().fill_max_width().weight(1.0),
+                    remember_scroll_state(format!("full-message:{event_id}")),
+                    Box(Modifier::new().fill_max_width().padding(theme::spacing::MD)).child(body),
                 ),
             )),
-            Box(Modifier::new()
-                .fill_max_width()
-                .height(Dp(1.0))
-                .background(th.outline_variant)),
-            ScrollArea(
-                Modifier::new().fill_max_width().weight(1.0),
-                remember_scroll_state(format!("full-message:{event_id}")),
-                Box(Modifier::new().fill_max_width().padding(theme::spacing::MD)).child(body_text(
-                    &event,
-                    th.surface,
-                    th.on_surface,
-                    store.settings.get().font_size,
-                )),
-            ),
-        )),
+        ),
     )
 }
 
@@ -1818,7 +1813,7 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
     if show_sender_info {
         let mut label_children: Vec<View> = vec![
             Text(sender_name.clone())
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .font_weight(FontWeight::MEDIUM)
                 .color(th.primary)
                 .max_lines(1)
@@ -1828,7 +1823,7 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
             label_children.push(Space(Modifier::new().width(theme::spacing::XS)));
             label_children.push(
                 Text(role)
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(th.on_surface.with_alpha_f32(0.6))
                     .max_lines(1)
                     .overflow_ellipsize(),

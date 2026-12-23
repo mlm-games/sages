@@ -96,19 +96,25 @@ pub fn body_text_with_chip(
 ) -> View {
     let annotated = message_annotated_with_chip(event, container, content, chip);
     let body = event.body.trim_end();
-    let text = if event.formatted_body.is_none() && annotated.text.trim() == body.trim() {
+    let text = if event.formatted_body.is_none()
+        && annotated.spans.is_empty()
+        && annotated.inline_content.is_empty()
+        && annotated.text.trim() == body.trim()
+    {
         Text(body.to_owned())
     } else {
         AnnotatedText(annotated)
     };
-    text.color(content).size(Sp(font_size as f32))
+    text.type_style(repose_core::locals::theme().typography.body_medium)
+        .color(content)
+        .size(Sp(font_size as f32))
 }
 
 pub fn redacted_body(content: Color) -> View {
     Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).child((
         Icon(Symbols::delete).size(Sp(14.0)).color(content),
         Text(l10n::text("message_deleted"))
-            .size(theme().typography.body_medium)
+            .type_style(theme().typography.body_medium)
             .font_style(repose_core::FontStyle::Italic)
             .color(content),
     ))

@@ -79,7 +79,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                     .clip_rounded(Dp(4.0))
                     .background(th.primary)),
                 Text(l10n::text("thread_started"))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .font_weight(repose_core::FontWeight::MEDIUM)
                     .color(th.primary),
             )),
@@ -104,7 +104,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
             .child((image, {
                 let mut name_row: Vec<View> = vec![
                     Text(name.clone())
-                        .size(th.typography.title_small)
+                        .type_style(th.typography.title_small)
                         .font_weight(repose_core::FontWeight::SEMI_BOLD)
                         .color(if is_mine { th.primary } else { th.on_surface })
                         .max_lines(1)
@@ -116,7 +116,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                     name_row.push(Space(Modifier::new().width(crate::theme::spacing::XS)));
                     name_row.push(
                         Text(role)
-                            .size(th.typography.label_small)
+                            .type_style(th.typography.label_small)
                             .color(th.on_surface.with_alpha_f32(0.6))
                             .max_lines(1),
                     );
@@ -149,7 +149,7 @@ fn thread_root_card(store: Rc<Store>, event: &MessageEvent, bubble: View) -> Vie
                     Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0))).child((
                         Icon(Symbols::reply).size(Sp(16.0)).color(th.primary),
                         Text(l10n::text("reply_action"))
-                            .size(th.typography.label_medium)
+                            .type_style(th.typography.label_medium)
                             .color(th.primary),
                     )),
                 ),
@@ -163,13 +163,13 @@ fn thread_toolbar(store: &Rc<Store>, room_name: String) -> View {
     let back = store.clone();
     let mut title_children = vec![
         Text(l10n::text("thread"))
-            .size(th.typography.title_medium)
+            .type_style(th.typography.title_medium)
             .font_weight(repose_core::FontWeight::SEMI_BOLD),
     ];
     if !room_name.trim().is_empty() {
         title_children.push(
             Text(room_name)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface_variant)
                 .single_line()
                 .overflow_ellipsize(),
@@ -249,11 +249,11 @@ fn empty_thread_view(store: Rc<Store>) -> View {
             Box(Modifier::new().height(Dp(24.0))),
             Column(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
                 Text(l10n::text("thread_not_found"))
-                    .size(th.typography.title_medium)
+                    .type_style(th.typography.title_medium)
                     .color(th.on_surface)
                     .text_align(TextAlign::Center),
                 Text(l10n::text("failed_to_load_thread"))
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
@@ -538,16 +538,14 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         .child((
             LoadingIndicator(None, Default::default()),
             Text(l10n::text("loading_thread"))
-                .size(theme().typography.body_medium)
+                .type_style(theme().typography.body_medium)
                 .color(theme().on_surface_variant),
         ))
     } else {
         thread
     };
     let actions = remember_with_key("thread:actions", || SheetState::new(Dp(320.0)));
-    let receipts = remember_with_key("thread:receipts", || {
-        SheetState::new(Dp(320.0)).with_partial_expansion()
-    });
+    let receipts = remember_with_key("thread:receipts", SheetState::modal);
     let report = remember_with_key("thread:report", DialogState::new);
     sync_sheet_request(&actions, store.message_actions.get().is_some(), || {
         store.message_actions.set(None)
@@ -555,9 +553,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     sync_sheet_request(&receipts, store.read_receipts.get().is_some(), || {
         store.read_receipts.set(None)
     });
-    let stickers = remember_with_key("thread:stickers", || {
-        SheetState::new(Dp(360.0)).with_partial_expansion()
-    });
+    let stickers = remember_with_key("thread:stickers", SheetState::modal);
     sync_sheet_request(&stickers, store.sticker_picker_open.get(), || {
         store.sticker_picker_open.set(false)
     });
@@ -642,7 +638,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                     .size(Sp(16.0))
                     .color(th.on_error_container),
                 Text(error)
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(th.on_error_container),
             )),
         )
@@ -694,7 +690,6 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             store.clone(),
             &room_id.clone().unwrap_or_default(),
         ),
-        crate::components::message_bubble::full_message_overlay(store.clone()),
         crate::components::avatar::avatar_viewer_overlay(store.clone()),
         crate::components::composer::attachment_sheet(
             store,

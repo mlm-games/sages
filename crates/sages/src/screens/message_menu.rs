@@ -58,7 +58,7 @@ fn action_row(store: Rc<Store>, action: &'static str, index: usize) -> View {
             .size(Sp(22.0))
             .color(th.on_surface_variant),
         Text(l10n::text(&action_label_key(action)))
-            .size(th.typography.body_large)
+            .type_style(th.typography.body_large)
             .modifier(Modifier::new().weight(1.0)),
         handle,
     ));
@@ -94,7 +94,7 @@ pub fn message_menu_screen(store: Rc<Store>) -> View {
 
     let bar = TopAppBar(
         Text(l10n::text("setting_message_menu_order"))
-            .size(th.typography.title_large)
+            .type_style(th.typography.title_large)
             .font_weight(FontWeight::SEMI_BOLD),
         None,
         Some(IconButton(
@@ -120,7 +120,7 @@ pub fn message_menu_screen(store: Rc<Store>) -> View {
 
     let mut children: Vec<View> = vec![
         Text(l10n::text("message_menu_order_hint"))
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .color(th.on_surface_variant)
             .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                 left: theme::spacing::LG,
