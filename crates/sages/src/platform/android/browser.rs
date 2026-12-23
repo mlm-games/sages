@@ -1,4 +1,5 @@
-use std::{sync::Mutex, time::Duration};
+use std::sync::Mutex;
+use web_time::Duration;
 
 use jni::{
     EnvUnowned,

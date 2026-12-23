@@ -21,7 +21,7 @@ static PENDING_SHARES: std::sync::Mutex<Vec<crate::platform::SharedIntent>> =
 
 /// Signatures of intents handled in the last few seconds. Android can deliver
 /// the launching intent again after the activity is recreated.
-static RECENT_INTENTS: std::sync::Mutex<Vec<(u64, std::time::Instant)>> =
+static RECENT_INTENTS: std::sync::Mutex<Vec<(u64, web_time::Instant)>> =
     std::sync::Mutex::new(Vec::new());
 
 fn intent_signature(intent: &rlobkit_app_events::intents::AppIntent) -> u64 {
@@ -46,8 +46,8 @@ fn is_duplicate_intent(signature: u64) -> bool {
     let mut recent = RECENT_INTENTS
         .lock()
         .unwrap_or_else(|error| error.into_inner());
-    let now = std::time::Instant::now();
-    recent.retain(|(_, at)| now.duration_since(*at) < std::time::Duration::from_secs(5));
+    let now = web_time::Instant::now();
+    recent.retain(|(_, at)| now.duration_since(*at) < web_time::Duration::from_secs(5));
     if recent.iter().any(|(seen, _)| *seen == signature) {
         return true;
     }
@@ -182,6 +182,19 @@ pub fn viewer_cache_path(attachment: &sages_core::AttachmentInfo) -> PathBuf {
         "{}.bin",
         attachment.mxc_uri.replace(['/', ':'], "_")
     ))
+}
+
+pub fn system_uses_24_hour_time() -> Option<bool> {
+    with_context(|env, context| {
+        env.call_static_method(
+            jni_str!("android/text/format/DateFormat"),
+            jni_str!("is24HourFormat"),
+            jni_sig!("(Landroid/content/Context;)Z"),
+            &[(&context).into()],
+        )?
+        .z()
+    })
+    .ok()
 }
 
 pub fn system_is_dark() -> bool {

@@ -1,6 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::{Duration, Instant};
 
 use repose_core::FontWeight;
 use repose_core::TextAlign;
@@ -438,17 +438,16 @@ pub(super) fn message_row(
     let react_store = store.clone();
     let react_room = room_id.clone();
     let react_event = event_id.clone();
-    let react_thread = m.thread_root_event_id.clone();
+    let react_thread = if in_thread {
+        store.thread_root_id.get()
+    } else {
+        None
+    };
     let on_react: Rc<dyn Fn(String)> = Rc::new(move |key: String| {
         if !can_react || react_event.is_empty() {
             return;
         }
-        let _ = react_store.commands.send(Command::React {
-            room_id: react_room.clone(),
-            event_id: react_event.clone(),
-            key,
-            thread_root_event_id: react_thread.clone(),
-        });
+        react_store.react(&react_room, &react_event, react_thread.as_deref(), key);
     });
 
     let thread_store = store.clone();
@@ -823,29 +822,179 @@ pub(super) fn selected_message_bars(
     (top, bottom, Box(Modifier::new()))
 }
 
-fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u64>>>) -> View {
-    use chrono::{Datelike, Local, TimeZone};
-    use repose_material::material3::{
-        DatePicker, DatePickerConfig, DatePickerState, Dialog, DialogProperties, DialogState,
-    };
+#[derive(Default)]
+struct DateJump {
+    lookup: crate::request::Request<Option<String>>,
+    search: RefCell<Option<DateSearch>>,
+}
 
-    let dialog = remember_with_key("timeline:date-dialog", DialogState::new);
-    let request = remember_with_key(
-        format!("timeline:date-request:{room_id}"),
-        crate::request::Request::<Option<String>>::new,
-    );
-    if let Some(result) = request.take() {
-        match result {
-            Ok(event) => {
-                if let Some(event) = event.as_ref() {
-                    store.focus_room_event(room_id, Some(event.clone()));
-                } else {
-                    crate::app::show_snackbar(l10n::text("jump_to_date_no_messages"));
-                }
+struct DateSearch {
+    day: std::ops::Range<i64>,
+    event_id: Option<String>,
+    pages: u8,
+    phase: DatePhase,
+}
+
+#[derive(Clone, Copy)]
+enum DatePhase {
+    Lookup,
+    Snapshot(Instant),
+    Sync(Instant),
+    Ready,
+    Loading(usize),
+    Settling {
+        before: usize,
+        hit_start: bool,
+        until: Instant,
+    },
+    Exhausted,
+}
+
+impl DateSearch {
+    fn target(&self, events: &[MessageEvent]) -> Option<usize> {
+        if let Some(id) = &self.event_id {
+            return events.iter().position(|event| event.event_id == *id);
+        }
+        let end = self.day.end.max(0) as u64;
+        if events.first()?.timestamp_ms >= end {
+            return None;
+        }
+        let last = events.iter().rposition(|event| event.timestamp_ms < end)?;
+        Some(
+            events[..=last]
+                .iter()
+                .position(|event| event.timestamp_ms >= self.day.start.max(0) as u64)
+                .unwrap_or(last),
+        )
+    }
+
+    fn waiting(until: Instant) -> bool {
+        let now = Instant::now();
+        if until <= now {
+            return false;
+        }
+        repose_core::timer::scoped_delay_with_key(until, until - now, repose_core::request_frame);
+        true
+    }
+}
+
+impl DateJump {
+    fn begin(&self, store: &Store, room: String, day: std::ops::Range<i64>) {
+        let start = day.start;
+        self.search.replace(Some(DateSearch {
+            day,
+            event_id: None,
+            pages: 0,
+            phase: DatePhase::Lookup,
+        }));
+        store.focus_room_event(&room, None);
+        self.lookup.start(store, move |client| async move {
+            client.event_at_timestamp(room, start, false).await
+        });
+    }
+
+    fn finish_page(&self, result: &Result<Rc<bool>, String>) -> bool {
+        let mut active = self.search.borrow_mut();
+        let Some(search) = active.as_mut() else {
+            return false;
+        };
+        let DatePhase::Loading(before) = search.phase else {
+            return false;
+        };
+        search.phase = match result {
+            Ok(hit_start) => DatePhase::Settling {
+                before,
+                hit_start: **hit_start,
+                until: Instant::now() + Duration::from_secs(10),
+            },
+            Err(_) => DatePhase::Exhausted,
+        };
+        true
+    }
+
+    fn advance(
+        &self,
+        store: &Store,
+        room: &str,
+        events: &[MessageEvent],
+        page: &crate::request::Request<bool>,
+    ) -> Option<usize> {
+        let mut active = self.search.borrow_mut();
+        let search = active.as_mut()?;
+        if matches!(search.phase, DatePhase::Lookup) {
+            search.event_id = self.lookup.take()?.ok().and_then(|id| id.as_ref().clone());
+            search.phase = DatePhase::Snapshot(Instant::now() + Duration::from_secs(15));
+        }
+        let count = store.messages.get().len();
+        loop {
+            let waiting_for_snapshot = matches!(search.phase, DatePhase::Snapshot(until)
+                if store.timeline_loading.get() && DateSearch::waiting(until));
+            if (!waiting_for_snapshot || search.event_id.is_some())
+                && let Some(index) = search.target(events)
+            {
+                *active = None;
+                return Some(index);
             }
-            Err(error) => crate::app::show_snackbar(error),
+            search.phase = match search.phase {
+                DatePhase::Snapshot(_) if waiting_for_snapshot => return None,
+                DatePhase::Snapshot(_) if search.event_id.is_some() => {
+                    DatePhase::Sync(Instant::now() + Duration::from_millis(120 * 18))
+                }
+                DatePhase::Snapshot(_) => DatePhase::Ready,
+                DatePhase::Sync(until) if DateSearch::waiting(until) => return None,
+                DatePhase::Sync(_) => DatePhase::Ready,
+                DatePhase::Loading(_) | DatePhase::Lookup => return None,
+                DatePhase::Settling {
+                    before,
+                    hit_start,
+                    until,
+                } => {
+                    if count <= before && DateSearch::waiting(until) {
+                        return None;
+                    }
+                    if hit_start {
+                        DatePhase::Exhausted
+                    } else {
+                        DatePhase::Ready
+                    }
+                }
+                DatePhase::Ready if search.pages < 30 => {
+                    if !page.pending() {
+                        search.pages += 1;
+                        search.phase = DatePhase::Loading(count);
+                        let room = room.to_owned();
+                        page.start(store, move |client| async move {
+                            client.paginate_backwards(room, 50).await
+                        });
+                    }
+                    return None;
+                }
+                DatePhase::Ready | DatePhase::Exhausted => {
+                    if search.event_id.take().is_none() {
+                        *active = None;
+                        crate::app::show_snackbar(l10n::text("jump_to_date_no_messages"));
+                        return None;
+                    }
+                    search.pages = 0;
+                    DatePhase::Snapshot(Instant::now() + Duration::from_secs(15))
+                }
+            };
         }
     }
+}
+
+fn room_date_picker(
+    store: &Rc<Store>,
+    room_id: &str,
+    opened: Rc<Signal<Option<u64>>>,
+    jump: Rc<DateJump>,
+) -> View {
+    use chrono::Datelike;
+    use repose_material::material3::{
+        DatePickerDialog, DatePickerDialogConfig, DatePickerState, DialogState,
+    };
+
+    let dialog = remember_with_key(format!("timeline:date-dialog:{room_id}"), DialogState::new);
     let Some(epoch) = opened.get() else {
         return crate::components::core::dismiss_dialog(dialog);
     };
@@ -853,7 +1002,7 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
     let day = crate::components::format::local_from_epoch_ms(epoch as i64)
         .map(|time| time.date_naive())
         .unwrap_or_else(|| crate::components::format::local_now().date_naive());
-    let picker = remember_with_key(format!("timeline:date-picker:{epoch}"), || {
+    let picker = remember_with_key(dialog.key("calendar"), || {
         DatePickerState::new(day.year(), day.month(), day.day())
     });
     let close: Rc<dyn Fn()> = Rc::new(move || opened.set(None));
@@ -863,47 +1012,23 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
         let close = close.clone();
         move |year, month, day| {
             close();
-            let Some(naive) = chrono::NaiveDate::from_ymd_opt(year, month, day)
-                .and_then(|date| date.and_hms_opt(0, 0, 0))
-            else {
-                return;
-            };
-            let Some(date) = crate::components::format::local_from_naive(&naive) else {
-                return;
-            };
-            let timestamp = date.timestamp_millis();
-            let room_id = room_id.clone();
-            if let Some(event) = store.messages.get().iter().find(|event| {
-                !event.event_id.is_empty()
-                    && crate::components::format::local_from_epoch_ms(event.timestamp_ms as i64)
-                        .is_some_and(|time| time.date_naive() == date.date_naive())
-            }) {
-                store.focus_room_event(&room_id, Some(event.event_id.clone()));
-            } else {
-                request.start(&store, move |client| async move {
-                    client.event_at_timestamp(room_id, timestamp, false).await
-                });
+            if let Some(bounds) =
+                chrono::NaiveDate::from_ymd_opt(year, month, day).and_then(format::local_day_bounds)
+            {
+                jump.begin(&store, room_id.clone(), bounds);
             }
         }
     });
-    let content = DatePicker(
+    DatePickerDialog(
+        dialog,
         picker,
         confirm,
-        close.clone(),
-        DatePickerConfig {
+        close,
+        DatePickerDialogConfig {
             confirm_label: l10n::text("jump_to_date"),
             dismiss_label: l10n::text("cancel"),
             ..Default::default()
         },
-    );
-    Dialog(
-        dialog,
-        Modifier::new(),
-        DialogProperties {
-            on_dismiss_request: Some(close),
-            ..Default::default()
-        },
-        content,
     )
 }
 
@@ -977,19 +1102,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     });
     let highlight_target =
         remember_with_key(format!("timeline:highlight-target:{room_id}"), || {
-            signal(target.clone())
+            signal(None::<String>)
         });
     if highlight_target.get() != target {
         highlight_target.set(target.clone());
         highlight.set(target.clone());
-        if let Some(id) = target.clone() {
-            let clear = highlight.clone();
-            repose_core::timer::scoped_delay_with_key(
-                format!("timeline:highlight-clear:{room_id}:{id}"),
-                Duration::from_millis(1600),
-                move || clear.set(None),
-            );
-        }
     }
 
     let context_target = target.as_ref().filter(|id| {
@@ -1078,13 +1195,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         store.sticker_picker_open.set(false);
     });
 
-    sync_sheet_request(
-        &actions_state,
-        store.message_actions.get().is_some(),
-        || {
-            store.message_actions.set(None);
-        },
-    );
     sync_sheet_request(&receipts_state, store.read_receipts.get().is_some(), || {
         store.read_receipts.set(None);
     });
@@ -1139,7 +1249,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             if let Some(expires) = derived.next_retention_expiry {
                 repose_core::timer::scoped_delay_with_key(
                     (room_id.clone(), expires),
-                    std::time::Duration::from_millis(expires.saturating_sub(now_ms)),
+                    Duration::from_millis(expires.saturating_sub(now_ms)),
                     repose_core::request_frame,
                 );
             }
@@ -1179,7 +1289,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     next_retention_expiry = Some(expires);
                     repose_core::timer::scoped_delay_with_key(
                         (room_id.clone(), expires),
-                        std::time::Duration::from_millis(expires.saturating_sub(now_ms)),
+                        Duration::from_millis(expires.saturating_sub(now_ms)),
                         repose_core::request_frame,
                     );
                 }
@@ -1281,7 +1391,12 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let message_count = messages.len();
     let date_open = remember_with_key(format!("timeline:date-open:{room_id}"), || signal(None));
     let date_for_rows = date_open.clone();
-    let date_dialog = room_date_picker(&store, &room_id, date_open.clone());
+    let date_jump = remember_with_key(format!("timeline:date-search:{room_id}"), DateJump::default);
+    if target.is_some() {
+        date_jump.lookup.clear();
+        date_jump.search.borrow_mut().take();
+    }
+    let date_dialog = room_date_picker(&store, &room_id, date_open.clone(), date_jump.clone());
     let newest_event_id = messages
         .iter()
         .find(|message| !message.event_id.is_empty())
@@ -1367,7 +1482,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let previous_page = remember_with_key(format!("timeline:page-tail:{room_id}"), || {
         RefCell::new(None)
     });
-    if let Some(result) = page.take() {
+    if let Some(result) = page.take()
+        && !date_jump.finish_page(&result)
+    {
         match result {
             Ok(reached_start) => history_end.set(*reached_start),
             Err(error) => crate::app::show_snackbar(error),
@@ -1382,26 +1499,35 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let opened_unread = remember_with_key(format!("timeline:opened-unread:{room_id}"), || {
         Cell::new(false)
     });
-    let seek_page = remember_with_key(
-        format!("timeline:unread-seek:{room_id}"),
-        crate::request::Request::<bool>::new,
-    );
     let seek_attempts =
         remember_with_key(format!("timeline:unread-seek-attempts:{room_id}"), || {
             Cell::new(0u32)
         });
-    if let Some(result) = seek_page.take() {
-        match result {
-            Ok(reached_start) if *reached_start => opened_unread.set(true),
-            Ok(_) => {}
-            Err(error) => {
-                opened_unread.set(true);
-                crate::app::show_snackbar(error);
-            }
-        }
+    let seeking_date = date_jump.search.borrow().is_some();
+    let date_index = if seeking_date {
+        opened_unread.set(true);
+        date_jump.advance(&store, &room_id, &derived.chronological, &page)
+    } else {
+        None
+    };
+    if let Some(index) = date_index {
+        highlight.set(Some(derived.chronological[index].event_id.clone()));
+    } else if seeking_date && date_jump.search.borrow().is_none() {
+        highlight.set(None);
     }
-    let waiting_to_open_unread =
-        settings_snapshot.open_at_unread && !opened_unread.get() && unread.is_some() && near_bottom;
+    if let Some(id) = highlight.get() {
+        let clear = highlight.clone();
+        repose_core::timer::scoped_delay_with_key(
+            (room_id.clone(), id),
+            Duration::from_millis(1600),
+            move || clear.set(None),
+        );
+    }
+    let waiting_to_open_unread = !seeking_date
+        && settings_snapshot.open_at_unread
+        && !opened_unread.get()
+        && unread.is_some()
+        && near_bottom;
     let last_marked = remember_with_key(format!("timeline:last-marked:{room_id}"), || {
         RefCell::new(None)
     });
@@ -1419,6 +1545,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         }
     }
     let mark_conditions = !has_context
+        && !seeking_date
         && target.is_none()
         && first_item.is_some()
         && near_bottom
@@ -1452,6 +1579,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     }
     if store.settings.get().auto_back_pagination
         && !has_context
+        && !seeking_date
+        && !waiting_to_open_unread
         && !room_id.is_empty()
         && !history_end.get()
         && !page.pending()
@@ -1544,7 +1673,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             );
         } else {
             let p_page = page.clone();
-            let pending = p_page.pending();
+            let pending = p_page.pending() || seeking_date || waiting_to_open_unread;
             let p_store = store.clone();
             let p_room = room_id.clone();
             let p_prev = previous_page.clone();
@@ -1612,7 +1741,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         });
     let hide_scroll_date =
         remember_with_key(format!("timeline:hide-scroll-date:{room_id}"), || {
-            repose_core::timer::Debouncer::new(std::time::Duration::from_millis(750))
+            repose_core::timer::Debouncer::new(Duration::from_millis(750))
         });
     let was_scrolling = remember_with_key(format!("timeline:date-was-scrolling:{room_id}"), || {
         Cell::new(false)
@@ -1799,7 +1928,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         && message_count > 0
         && last_visible > 0
         && pending_return.peek().is_some();
-    if restoring_position && let Some(position) = pending_return.get() {
+    if let Some(index) = date_index {
+        list.scroll_to_item(message_count - 1 - index, 0.0);
+        pending_return.set(None);
+        return_position.set(None);
+    } else if restoring_position && let Some(position) = pending_return.get() {
         let index = messages
             .iter()
             .position(|message| message.item_id == position.item_id)
@@ -1836,10 +1969,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             }
         } else if history_end.get() || seek_attempts.get() >= 30 {
             opened_unread.set(true);
-        } else if !seek_page.pending() {
+        } else if !page.pending() {
             seek_attempts.set(seek_attempts.get() + 1);
             let seek_room = room_id.clone();
-            seek_page.start(&store, move |client| async move {
+            page.start(&store, move |client| async move {
                 client.paginate_backwards(seek_room, 50).await
             });
         }
@@ -1978,7 +2111,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .child(state),
         );
     }
-    if waiting_to_open_unread {
+    if waiting_to_open_unread || date_jump.search.borrow().is_some() {
         let th = theme();
         layers.push(
             Row(Modifier::new()
@@ -2002,7 +2135,12 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                                 ..Default::default()
                             },
                         ),
-                        Text(l10n::text("loading_unread")).type_style(th.typography.body_small),
+                        Text(l10n::text(if waiting_to_open_unread {
+                            "loading_unread"
+                        } else {
+                            "loading_jump_to_date"
+                        }))
+                        .type_style(th.typography.body_small),
                     )),
                 ),
             ),
@@ -2492,12 +2630,14 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         if let Some(ev) = event
                             && !ev.reactions.is_empty()
                         {
+                            let react = store.clone();
+                            let (room, id) = (room_id.clone(), ev.event_id.clone());
                             if let Some(chips) = crate::components::reactions::reaction_chips_row(
                                 store.clone(),
-                                &room_id,
-                                &ev.event_id,
-                                ev.reactions.iter().take(6).cloned().collect(),
-                                store.settings.get().show_reaction_avatars,
+                                ev,
+                                false,
+                                Some(6),
+                                Rc::new(move |key| react.react(&room, &id, None, key)),
                             ) {
                                 rows.push(chips);
                             }

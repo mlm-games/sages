@@ -659,7 +659,7 @@ pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
     };
     let current_zoom = zoom_for(&event.item_id);
     let chrome_spec = AnimationSpec::tween(
-        std::time::Duration::from_millis(300),
+        web_time::Duration::from_millis(300),
         repose_core::animation::Easing::FastOutSlowIn,
     );
     ZStack(Modifier::new().fill_max_size().background(Color::BLACK)).child((

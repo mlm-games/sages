@@ -6,7 +6,7 @@ use repose_ui::*;
 use sages_core::{DirectoryUser, PublicRoom, RoomJoinRule, RoomPreview, RoomPreviewMembership};
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use super::layout::*;
 use crate::{

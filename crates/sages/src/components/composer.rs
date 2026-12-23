@@ -1,8 +1,8 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    time::Duration,
 };
+use web_time::Duration;
 
 use repose_core::prelude::*;
 use repose_core::{
@@ -961,19 +961,7 @@ fn composer_suggestions(
             }
         }
     } else {
-        let request = remember_with_key(
-            format!("composer:emotes:{room}"),
-            crate::request::Request::<Vec<sages_core::ImagePackSummary>>::new,
-        );
-        let loaded =
-            remember_with_key(format!("composer:emotes-ready:{room}"), || Cell::new(false));
-        if !loaded.replace(true) {
-            let room = room.to_owned();
-            request.start(store, move |core| async move {
-                core.list_image_packs(room).await
-            });
-        }
-        if let Some(Ok(packs)) = request.value() {
+        if let Some(Ok(packs)) = store.room_image_packs(room) {
             let emote_query = normalized.trim_matches(':');
             let mut ranked: Vec<(u32, usize, usize, usize, &sages_core::ImagePackImageEntry)> =
                 Vec::new();
@@ -1025,7 +1013,10 @@ fn composer_suggestions(
                 ));
             }
         }
-        for emoji in super::emoji_picker::search(&normalized, 12) {
+        let matches = remember_with_key(format!("composer:emoji:{normalized}"), || {
+            super::emoji_picker::search(&normalized)
+        });
+        for emoji in matches.iter() {
             rows.push(repose_material::material3::ListItem(
                 emoji.name.to_owned(),
                 None,

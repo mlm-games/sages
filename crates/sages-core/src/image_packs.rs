@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Read;
-use std::time::Duration;
+use web_time::Duration;
 
 use futures_util::StreamExt;
 use matrix_sdk::{

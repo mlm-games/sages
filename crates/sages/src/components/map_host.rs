@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use web_time::Duration;
 
 #[cfg(feature = "map")]
 use mln_rs::mln_engine::camera::{

@@ -1,4 +1,5 @@
 use std::{cell::Cell, rc::Rc};
+use web_time::Duration;
 
 use repose_core::{PaddingValues, prelude::*};
 use repose_material::Icon;
@@ -40,33 +41,19 @@ pub fn sticker_picker(
         );
     }
     let key = sheet_key;
-    let local = remember_with_key(
-        format!("{key}:local"),
-        Request::<Vec<ImagePackSummary>>::new,
-    );
     let discover = remember_with_key(
         format!("{key}:discover"),
         Request::<Vec<ImagePackSummary>>::new,
     );
     let updating = remember_with_key(format!("{key}:update"), Request::<()>::new);
-    let initialized = remember_with_key(format!("{key}:initialized"), || Cell::new(false));
     let showing_discovery = remember_with_key(format!("{key}:mode"), || signal(false));
     let update_error = remember_with_key(format!("{key}:error"), || signal(None::<String>));
     let in_discovery = showing_discovery.get();
 
-    if !initialized.replace(true) {
-        let room = room_id.clone();
-        local.start(&store, move |core| async move {
-            core.list_image_packs(room).await
-        });
-    }
     if let Some(result) = updating.take() {
         match result {
             Ok(_) => {
-                let room = room_id.clone();
-                local.start(&store, move |core| async move {
-                    core.list_image_packs(room).await
-                });
+                store.reload_image_packs(&room_id);
                 if in_discovery {
                     discover.start(&store, move |core| async move {
                         core.list_all_image_packs(false).await
@@ -77,7 +64,7 @@ pub fn sticker_picker(
         }
     }
 
-    let room_packs = local.value();
+    let room_packs = store.room_image_packs(&room_id);
     let active_packs = if in_discovery {
         discover.value()
     } else {
@@ -212,7 +199,7 @@ pub fn sticker_picker(
                     continue;
                 }
                 found = true;
-                let (source, key, enabled) = (
+                let (source, state_key, enabled) = (
                     pack.source_room.clone(),
                     pack.state_key.clone(),
                     pack.is_global,
@@ -222,7 +209,7 @@ pub fn sticker_picker(
                     let updating = updating.clone();
                     move || {
                         if !updating.pending() {
-                            let (source, key) = (source.clone(), key.clone());
+                            let (source, key) = (source.clone(), state_key.clone());
                             updating.start(&store, move |core| async move {
                                 core.set_image_pack_enabled(source, key, !enabled).await
                             });
@@ -313,35 +300,36 @@ pub fn sticker_picker(
                         ),
                     )),
                 );
-                let avail = (repose_core::locals::get_window_container_width() - 32.0).max(64.0);
-                let cols = ((avail + 8.0) / 72.0).floor().max(1.0);
-                let cell = Dp(((avail - 8.0 * (cols - 1.0)) / cols).max(0.0));
+                let grid = pack_grid(&format!("{key}:{}", pack.pack_id));
                 let tiles = filtered_images
                     .iter()
                     .map(|&image| {
-                        Box(Modifier::new()
-                            .size(cell, cell)
-                            .align_items(AlignItems::CENTER)
-                            .justify_content(JustifyContent::CENTER))
-                        .child(sticker_tile(
+                        let sender = store.clone();
+                        let room_id = room_id.clone();
+                        let thread = thread_root_event_id.clone();
+                        let chosen = image.clone();
+                        pack_image_tile(
                             &store,
-                            &room_id,
-                            thread_root_event_id.as_deref(),
+                            &format!("{key}:{}:{}", pack.pack_id, image.shortcode),
                             image,
-                            cell,
-                        ))
+                            Dp(56.0),
+                            move || {
+                                let _ = sender.commands.send(Command::SendSticker {
+                                    room_id: room_id.clone(),
+                                    mxc_url: chosen.mxc_url.clone(),
+                                    body: chosen
+                                        .body
+                                        .clone()
+                                        .unwrap_or_else(|| chosen.shortcode.clone()),
+                                    info_json: chosen.info_json.clone(),
+                                    thread_root_event_id: thread.clone(),
+                                });
+                                sender.sticker_picker_open.set(false);
+                            },
+                        )
                     })
                     .collect();
-                pack_views.push(
-                    FlowRow(
-                        Modifier::new()
-                            .fill_max_width()
-                            .gap(Dp(8.0))
-                            .row_gap(Dp(8.0)),
-                        Default::default(),
-                    )
-                    .with_children(tiles),
-                );
+                pack_views.push(Column(grid).with_children(tiles));
             }
             if !found {
                 if any_sticker_pack && !needle.is_empty() {
@@ -438,47 +426,101 @@ pub fn sticker_picker(
     ModalBottomSheet(state, Modifier::new(), content, Default::default())
 }
 
-fn sticker_tile(
-    store: &Rc<Store>,
-    room_id: &str,
-    thread_root: Option<&str>,
+pub fn pack_grid(key: &str) -> Modifier {
+    let columns = remember_with_key(format!("{key}:columns"), || signal(1usize));
+    let count = columns.get();
+    Modifier::new()
+        .fill_max_width()
+        .grid(count, Dp(8.0), Dp(8.0))
+        .on_size_changed(move |size| {
+            let width = Px(size.x).to_dp().0;
+            columns.set_neq((((width + 8.0) / 72.0) as usize).max(1));
+        })
+}
+
+pub fn pack_image_tile(
+    store: &Store,
+    key: &str,
     image: &ImagePackImageEntry,
     cell: Dp,
+    click: impl Fn() + 'static,
 ) -> View {
-    let source = image.thumbnail_mxc_uri.as_deref().unwrap_or(&image.mxc_url);
-    let handle = store.image_handle(&format!("{source}@128"));
-    if handle.is_none() {
-        store.request_image(source, 128);
-    }
-    let (store, image, room_id, thread_root) = (
-        store.clone(),
-        image.clone(),
-        room_id.to_owned(),
-        thread_root.map(str::to_owned),
+    let interactions = remember_with_key(
+        format!("{key}:interaction"),
+        repose_core::MutableInteractionSource::new,
     );
-    Box(Modifier::new()
-        .size(cell, cell)
-        .clip_rounded(Dp(8.0))
-        .background(theme().surface_variant)
-        .align_items(AlignItems::CENTER)
-        .justify_content(JustifyContent::CENTER)
-        .on_click(move || {
-            let _ = store.commands.send(Command::SendSticker {
-                room_id: room_id.clone(),
-                mxc_url: image.mxc_url.clone(),
-                body: image
-                    .body
-                    .clone()
-                    .unwrap_or_else(|| image.shortcode.clone()),
-                info_json: image.info_json.clone(),
-                thread_root_event_id: thread_root.clone(),
-            });
-            store.sticker_picker_open.set(false);
-        }))
-    .child(match handle {
-        Some(handle) => {
-            Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
+    let mime = image
+        .mime
+        .as_deref()
+        .unwrap_or_default()
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let animated = image.is_animated == Some(true)
+        || matches!(
+            mime.as_str(),
+            "image/gif"
+                | "image/webp"
+                | "image/apng"
+                | "application/x-tgsticker"
+                | "application/tgs"
+                | "image/tgs"
+        );
+    let mut handle = None;
+    if animated {
+        let source = interactions.source();
+        let active = source.collect_is_pressed()
+            || source.collect_is_hovered()
+            || source.collect_is_focused();
+        let previous = remember_with_key(format!("{key}:active"), || Cell::new(false));
+        let play = remember_with_key(format!("{key}:play"), || signal(false));
+        let timer = remember_with_key(format!("{key}:delay"), || {
+            repose_core::timer::Debouncer::new(Duration::from_millis(120))
+        });
+        if previous.replace(active) != active {
+            if active {
+                let play = play.clone();
+                timer.call(move || play.set(true));
+            } else {
+                timer.cancel_pending();
+                play.set_neq(false);
+            }
         }
-        None => Box(Modifier::new()),
-    })
+        if play.get() {
+            handle = store.image_handle(&Store::file_image_key(&image.mxc_url, 128));
+            if handle.is_none() {
+                store.request_image_file(&image.mxc_url, 128);
+            }
+        }
+    }
+    if handle.is_none() {
+        let source = image.thumbnail_mxc_uri.as_deref().unwrap_or(&image.mxc_url);
+        handle = store.image_handle(&format!("{source}@128"));
+        if handle.is_none() {
+            store.request_image(source, 128);
+        }
+    }
+    Center(Modifier::new().fill_max_width().height(cell)).child(
+        Box(Modifier::new()
+            .size(cell, cell)
+            .clip_rounded(Dp(8.0))
+            .background(theme().surface_variant)
+            .semantics(
+                Semantics::new(Role::Button).with_label(
+                    image
+                        .body
+                        .clone()
+                        .unwrap_or_else(|| image.shortcode.clone()),
+                ),
+            )
+            .clickable_with_source(&interactions)
+            .on_click(click))
+        .child(match handle {
+            Some(handle) => Image(Modifier::new().fill_max_size(), handle)
+                .image_fit(repose_core::ImageFit::Contain),
+            None => Box(Modifier::new()),
+        }),
+    )
 }

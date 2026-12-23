@@ -532,9 +532,6 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     let actions = remember_with_key("thread:actions", || SheetState::new(Dp(320.0)));
     let receipts = remember_with_key("thread:receipts", SheetState::modal);
     let report = remember_with_key("thread:report", DialogState::new);
-    sync_sheet_request(&actions, store.message_actions.get().is_some(), || {
-        store.message_actions.set(None)
-    });
     sync_sheet_request(&receipts, store.read_receipts.get().is_some(), || {
         store.read_receipts.set(None)
     });

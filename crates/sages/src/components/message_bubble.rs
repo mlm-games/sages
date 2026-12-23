@@ -1203,20 +1203,6 @@ fn bubble_interaction(args: &BubbleArgs, color: Color) -> Modifier {
     secondary_click(m, args.on_secondary_click.clone())
 }
 
-fn reactions_row(
-    store: &Rc<Store>,
-    event: &MessageEvent,
-    show_reaction_avatars: bool,
-) -> Option<View> {
-    reaction_chips_row(
-        store.clone(),
-        &event.room_id,
-        &event.event_id,
-        event.reactions.clone(),
-        show_reaction_avatars,
-    )
-}
-
 const LINK_PREVIEW_IMAGE_PX: u32 = 640;
 
 fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) -> View {
@@ -1764,7 +1750,13 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         .with_children(bubble_row_children),
     );
 
-    if let Some(reactions) = reactions_row(&store, event, args.show_reaction_avatars) {
+    if let Some(reactions) = reaction_chips_row(
+        store.clone(),
+        event,
+        args.show_reaction_avatars,
+        None,
+        args.on_react.clone(),
+    ) {
         column_children.push(
             Box(Modifier::new()
                 .padding_values(crate::components::core::pad_h(theme::spacing::XS))
@@ -1958,7 +1950,13 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
     column_children
         .push(ZStack(Modifier::new().width(Dp(tile_w)).height(Dp(tile_h))).with_children(layers));
 
-    if let Some(reactions) = reactions_row(&store, event, args.show_reaction_avatars) {
+    if let Some(reactions) = reaction_chips_row(
+        store.clone(),
+        event,
+        args.show_reaction_avatars,
+        None,
+        args.on_react.clone(),
+    ) {
         column_children.push(
             Box(Modifier::new()
                 .padding_values(crate::components::core::pad_h(theme::spacing::XS))

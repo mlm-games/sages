@@ -371,7 +371,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -382,7 +382,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.60.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -1545,9 +1545,9 @@ dependencies = [
 
 [[package]]
 name = "chrono"
-version = "0.4.45"
+version = "0.4.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
+checksum = "5431821880927e54cba8ee9780c01a498b96e7ae3e8fc9916bdd85c073c1e8cb"
 dependencies = [
  "iana-time-zone",
  "js-sys",
@@ -2564,7 +2564,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.60.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -2909,7 +2909,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4370,7 +4370,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.56.0",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -6907,7 +6907,7 @@ dependencies = [
  "objc2-ui-kit 0.3.2",
  "png",
  "thiserror 2.0.21",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7329,7 +7329,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -8053,7 +8053,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.45.0",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -8791,7 +8791,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -9185,8 +9185,9 @@ dependencies = [
 
 [[package]]
 name = "repose-app"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e44dfa01ab7b6966d6abc1c1edb500d9e98830d2f62681b8434e5ddebc2c8275"
 dependencies = [
  "log",
  "repose-core",
@@ -9197,8 +9198,9 @@ dependencies = [
 
 [[package]]
 name = "repose-canvas"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a75efe451d80ed460fad8e32eece48228bfc551e3146cf493bf9367304948d3c"
 dependencies = [
  "lyon_path",
  "lyon_tessellation",
@@ -9208,8 +9210,9 @@ dependencies = [
 
 [[package]]
 name = "repose-core"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19bf9423a5f4e5cff288e9f3c48c53a14d4e2cb19ef54793a51c9f9e234b0ee5"
 dependencies = [
  "accesskit",
  "log",
@@ -9222,8 +9225,9 @@ dependencies = [
 
 [[package]]
 name = "repose-devtools"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "16242cc93a57a3a0002f11feb8e41a753fbd4a140a6e7ee5d26564cbf71b70bc"
 dependencies = [
  "repose-core",
  "web-time",
@@ -9232,8 +9236,9 @@ dependencies = [
 
 [[package]]
 name = "repose-macros"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "19a408c56c49601ce342d35f619983b3fd60f50d2497eb0a3cded6c4763e6234"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9242,9 +9247,11 @@ dependencies = [
 
 [[package]]
 name = "repose-material"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ecb02e566da5621db3cbde929c8bbd0fce8725b3154f6f2a5ceb8d3fe4f4403a"
 dependencies = [
+ "chrono",
  "repose-canvas",
  "repose-core",
  "repose-text",
@@ -9255,8 +9262,9 @@ dependencies = [
 
 [[package]]
 name = "repose-navigation"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "180eaab49a9d7e73fdfebd16b50ddacbfd4f68faad7c71508232832320bd424f"
 dependencies = [
  "log",
  "repose-core",
@@ -9267,8 +9275,9 @@ dependencies = [
 
 [[package]]
 name = "repose-platform"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "812b7e99109de596adc7f9b4c97d62f8bf590ddf7d8d5cf46c976d211da165b8"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -9304,8 +9313,9 @@ dependencies = [
 
 [[package]]
 name = "repose-render-wgpu"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "154bedce6880d4c82b87e106afa76496b3efa9c16a2995b800c2e11efe141296"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -9325,8 +9335,9 @@ dependencies = [
 
 [[package]]
 name = "repose-text"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e29f91a642baf29168f1239181e3bb942570046c95eeeb791fcacd601125d0f"
 dependencies = [
  "font-awl",
  "js-sys",
@@ -9345,8 +9356,9 @@ dependencies = [
 
 [[package]]
 name = "repose-tree"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "319d0397f8b51b908857c1dfaa55a34f809e84f5ed9bc237828839364e7ec541"
 dependencies = [
  "log",
  "rapidhash",
@@ -9359,8 +9371,9 @@ dependencies = [
 
 [[package]]
 name = "repose-ui"
-version = "0.39.72"
-source = "git+https://github.com/mlm-games/repose?rev=989eee77#989eee772ef9293547a4df3e182664addbf68a1d"
+version = "0.39.73"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9cac24d486d151500cd879541d58c70858e8eed22265442bb84513ffa5c6086"
 dependencies = [
  "log",
  "repose-core",
@@ -10040,7 +10053,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10108,7 +10121,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10181,6 +10194,7 @@ dependencies = [
  "jni 0.21.1",
  "jni 0.22.4",
  "js-sys",
+ "libc",
  "libwebrtc",
  "log",
  "matrix-sdk",
@@ -10190,6 +10204,7 @@ dependencies = [
  "ndk-context",
  "nokhwa",
  "notify-rust",
+ "objc2-foundation 0.3.2",
  "open",
  "pollster 1.0.3",
  "pulldown-cmark",
@@ -10227,6 +10242,7 @@ dependencies = [
  "web-time",
  "webrtc-sys-build",
  "wgpu 30.0.2",
+ "windows-sys 0.61.2",
  "winit",
  "zbus 5.19.0",
  "zip 8.6.0",
@@ -10979,7 +10995,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11540,7 +11556,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12033,7 +12049,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "png",
  "thiserror 2.0.21",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -12168,7 +12184,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -13412,7 +13428,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -14461,7 +14477,7 @@ dependencies = [
  "memchr",
  "nix 0.32.0",
  "typed-path 0.13.0",
- "windows-sys 0.60.2",
+ "windows-sys 0.61.2",
  "zeroize",
 ]
 

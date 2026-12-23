@@ -10,6 +10,7 @@ use repose_core::prelude::*;
 use repose_core::signal::signal;
 use serde::{Deserialize, Serialize};
 use tokio::sync::oneshot;
+use web_time::{Duration, Instant};
 
 use repose_core::{ImageHandle, RenderContext};
 use sages_core::driver::{
@@ -236,7 +237,10 @@ pub enum Command {
     },
     SessionJob(crate::request::SessionJob),
     Scheduled(crate::components::scheduled::Operation),
-    RefreshServerScheduled,
+    RefreshServerScheduled {
+        account: String,
+        revision: u64,
+    },
     OpenScheduledRoom {
         room_id: String,
         fallback: String,
@@ -383,6 +387,7 @@ pub enum Command {
         room_id: String,
         event_id: String,
         key: String,
+        shortcode: Option<String>,
         thread_root_event_id: Option<String>,
     },
     RedactEvent {
@@ -580,6 +585,7 @@ pub enum Command {
         offset: u32,
         generation: u64,
     },
+    CloseThread,
     OpenThread {
         room_id: String,
         root_event_id: String,
@@ -713,6 +719,7 @@ pub enum Event {
     },
     SharedIntent(crate::platform::SharedIntent),
     ScheduledFinished(
+        Option<SessionGuard>,
         crate::components::scheduled::Operation,
         crate::components::scheduled::Outcome,
     ),
@@ -760,7 +767,12 @@ pub enum Event {
         key: String,
         not_found: bool,
     },
-    ServerScheduled(Vec<sages_core::DelayedEventInfo>),
+    ServerScheduled {
+        account: String,
+        guard: SessionGuard,
+        revision: u64,
+        infos: Vec<sages_core::DelayedEventInfo>,
+    },
     QrReady(QrMatrix),
     QrScanned,
     QrWaitingForToken {
@@ -836,8 +848,8 @@ pub enum Event {
     SlashLeftRoom {
         room_id: String,
     },
-    AppWentToBackground(crate::platform::LifecycleInstant),
-    AppWentToForeground(crate::platform::LifecycleInstant),
+    AppWentToBackground(Instant),
+    AppWentToForeground(Instant),
     AppCredentialResult {
         request: u64,
         success: bool,
@@ -1835,6 +1847,7 @@ pub struct Store {
     pub schedule_action: Signal<Option<crate::components::scheduled::PendingAction>>,
     pub scheduled_pending: Signal<std::collections::HashSet<String>>,
     pub scheduled_server: Signal<Vec<crate::components::scheduled::Entry>>,
+    pub scheduled_revision: std::cell::Cell<u64>,
     pub total_unread: Signal<u64>,
     pub typing_users: Signal<Vec<String>>,
     pub live_location: Signal<Vec<sages_core::LiveLocationShareInfo>>,
@@ -1856,7 +1869,7 @@ pub struct Store {
     unlock_on_resume: std::cell::Cell<bool>,
     pub record_audio_permission_seq: Signal<u64>,
     pub incoming_calls: Signal<Vec<IncomingCall>>,
-    app_backgrounded_at: std::cell::Cell<Option<crate::platform::LifecycleInstant>>,
+    app_backgrounded_at: std::cell::Cell<Option<Instant>>,
     pub location_picker_sending: Signal<bool>,
     pub picker_initial: Signal<Option<(f64, f64)>>,
     pub picker_centering: Signal<bool>,
@@ -1926,6 +1939,8 @@ pub struct Store {
     pub attachment_busy: Signal<Option<String>>,
     pub attachment_txn: Signal<Option<(String, String)>>,
     pub image_packs: Signal<Vec<ImagePackSummary>>,
+    pack_room: RefCell<Option<String>>,
+    room_packs: crate::request::Request<Vec<ImagePackSummary>>,
     pub image_packs_loading: Signal<bool>,
     pub bookmarks: Signal<Vec<Bookmark>>,
     pub bookmarks_loading: Signal<bool>,
@@ -2205,12 +2220,9 @@ fn animate(store: Rc<Store>, key: String, generation: u64) {
             .delay_ms
             .max(10)
     };
-    repose_core::timer::delay(
-        std::time::Duration::from_millis(delay_ms as u64),
-        move || {
-            animate(store, key, generation);
-        },
-    );
+    repose_core::timer::delay(Duration::from_millis(delay_ms as u64), move || {
+        animate(store, key, generation);
+    });
 }
 
 pub fn base_store_dir() -> PathBuf {
@@ -2326,9 +2338,9 @@ impl Store {
             selected_rooms: signal(Vec::new()),
             offline_banner: signal(None),
             connection_state: signal(None),
-            offline_banner_debouncer: repose_core::timer::Debouncer::new(
-                std::time::Duration::from_millis(1000),
-            ),
+            offline_banner_debouncer: repose_core::timer::Debouncer::new(Duration::from_millis(
+                1000,
+            )),
 
             room_actions_sheet: signal(None),
             decline_invite: signal(None),
@@ -2360,6 +2372,7 @@ impl Store {
             schedule_action: signal(None),
             scheduled_pending: signal(std::collections::HashSet::new()),
             scheduled_server: signal(Vec::new()),
+            scheduled_revision: std::cell::Cell::new(0),
             total_unread: signal(0),
             typing_users: signal(Vec::new()),
             live_location: signal(Vec::new()),
@@ -2456,6 +2469,8 @@ impl Store {
             attachment_busy: signal(None),
             attachment_txn: signal(None),
             image_packs: signal(Vec::new()),
+            pack_room: RefCell::new(None),
+            room_packs: Default::default(),
             image_packs_loading: signal(false),
             bookmarks: signal(Vec::new()),
             bookmarks_loading: signal(false),
@@ -2834,11 +2849,15 @@ impl Store {
     }
 
     pub fn reset_account_state(&self) {
+        self.close_thread();
+        self.reset_scheduling();
         self.clear_images();
         self.pending_share.set(None);
         self.total_unread.set(0);
         self.bookmarks.set(Vec::new());
         self.image_packs.set(Vec::new());
+        self.pack_room.borrow_mut().take();
+        self.room_packs.clear();
         self.spaces.set(Vec::new());
         self.thread_unread.set(std::collections::HashMap::new());
         self.pinned_details.set(std::collections::HashMap::new());
@@ -2861,7 +2880,7 @@ impl Store {
         }
     }
 
-    fn remember_failed_image(&self, key: String, ttl: std::time::Duration) {
+    fn remember_failed_image(&self, key: String, ttl: Duration) {
         let mut failed = self.image_failed.borrow_mut();
         failed.insert(key, web_time::Instant::now() + ttl);
         if failed.len() > 256
@@ -2876,12 +2895,12 @@ impl Store {
 
     pub fn finish_image(&self, key: String) {
         self.image_pending.borrow_mut().remove(&key);
-        self.remember_failed_image(key, std::time::Duration::from_secs(15 * 60));
+        self.remember_failed_image(key, Duration::from_secs(15 * 60));
     }
 
     pub fn finish_image_transient(&self, key: String) {
         self.image_pending.borrow_mut().remove(&key);
-        self.remember_failed_image(key, std::time::Duration::from_secs(30));
+        self.remember_failed_image(key, Duration::from_secs(30));
     }
 
     pub fn image_loaded(&self, key: String, handle: ImageHandle) {
@@ -3060,7 +3079,7 @@ impl Store {
         }
     }
 
-    pub fn set_backgrounded(&self, background: bool, at: crate::platform::LifecycleInstant) {
+    pub fn set_backgrounded(&self, background: bool, at: Instant) {
         if self.app_in_background.get() == background {
             return;
         }
@@ -3404,10 +3423,22 @@ impl Store {
         self.scheduled_edit.set(Some(entry));
     }
 
-    pub fn clear_scheduled_edit(&self) {
+    pub fn reset_scheduling(&self) {
+        self.scheduled_pending.set(Default::default());
+        self.scheduled_server.set(Vec::new());
+        self.scheduled_revision.set(0);
         self.scheduled_edit.set(None);
-        let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
-        self.message_text.set(String::new());
+        self.schedule_action.set(None);
+    }
+
+    pub fn finish_scheduling(&self, room: &str) {
+        if self.scheduled_edit.get().is_some() {
+            self.scheduled_edit.set(None);
+            self.message_text.set(self.composer_backup.take());
+        } else {
+            self.message_text.set(String::new());
+            self.save_room_draft(room, "");
+        }
     }
 
     pub fn send_composer(&self, room_id: &str) {
@@ -3441,7 +3472,7 @@ impl Store {
         let due = self
             .room_drafts_saved_at
             .get()
-            .is_none_or(|at| now.duration_since(at) >= std::time::Duration::from_secs(1));
+            .is_none_or(|at| now.duration_since(at) >= Duration::from_secs(1));
         if due {
             self.room_drafts_saved_at.set(Some(now));
             self.persist_room_drafts();
@@ -3449,7 +3480,7 @@ impl Store {
             let room_id = room_id.to_string();
             repose_core::timer::scoped_delay_with_key(
                 format!("drafts:trailing:{room_id}"),
-                std::time::Duration::from_secs(1),
+                Duration::from_secs(1),
                 move || {
                     if let Some(store) = ACTIVE_STORE
                         .with(|slot| slot.borrow().as_ref().and_then(std::rc::Weak::upgrade))
@@ -3664,10 +3695,7 @@ impl Store {
         let summary = summarize_push_payload(raw);
         let mut entries = self.push_history.get();
         let id = entries.first().map(|entry| entry.id + 1).unwrap_or(1);
-        let timestamp_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        let timestamp_ms = now_ms();
         entries.insert(
             0,
             PushHistoryEntry {
@@ -3892,11 +3920,7 @@ impl Store {
                 {
                     self.mark_room_read(&room_id);
                 }
-                Some(Route::Thread { room_id, .. }) => {
-                    self.persist_room_drafts();
-                    let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
-                    self.message_text.set(self.room_draft(&room_id));
-                }
+                Some(Route::Thread { .. }) => self.close_thread(),
                 Some(Route::Connect) => {
                     if self.browser_login_cancel.borrow().is_some() {
                         self.cancel_browser_login();
@@ -3989,6 +4013,54 @@ impl Store {
             })
     }
 
+    pub fn room_image_packs(
+        &self,
+        room: &str,
+    ) -> Option<Result<Rc<Vec<ImagePackSummary>>, String>> {
+        if self.pack_room.borrow().as_deref() != Some(room) {
+            self.reload_image_packs(room);
+        }
+        self.room_packs.value()
+    }
+
+    pub fn reload_image_packs(&self, room: &str) {
+        self.pack_room.replace(Some(room.to_owned()));
+        let room = room.to_owned();
+        self.room_packs.start(self, move |core| async move {
+            core.list_image_packs(room).await
+        });
+    }
+
+    pub fn reaction_shortcode(&self, room: &str, key: &str) -> Option<String> {
+        if !key.starts_with("mxc://") {
+            return None;
+        }
+        self.room_image_packs(room)?
+            .ok()?
+            .iter()
+            .flat_map(|pack| &pack.images)
+            .find(|image| image.mxc_url == key)
+            .map(|image| image.shortcode.clone())
+    }
+
+    pub fn react(&self, room: &str, event: &str, thread: Option<&str>, key: String) {
+        if event.trim().is_empty()
+            || key.trim().is_empty()
+            || self.chat_permissions.get().is_some_and(|permissions| {
+                permissions.send_reaction.presentation != sages_core::ActionPresentation::Enabled
+            })
+        {
+            return;
+        }
+        let _ = self.commands.send(Command::React {
+            room_id: room.to_owned(),
+            event_id: event.to_owned(),
+            shortcode: self.reaction_shortcode(room, &key),
+            key,
+            thread_root_event_id: thread.map(str::to_owned),
+        });
+    }
+
     pub fn active_room_profile_snapshot(&self) -> Option<sages_core::RoomProfile> {
         let room_id = self.active_room.get()?;
         self.room_profile_for(&room_id)
@@ -4017,6 +4089,32 @@ impl Store {
         result
     }
 
+    fn close_thread(&self) {
+        if self.thread_root_id.get().is_none() {
+            return;
+        }
+        let _ = self.commands.send(Command::CloseThread);
+        self.persist_room_drafts();
+        self.thread_room_id.set(None);
+        self.thread_root_id.set(None);
+        self.thread_messages.set(Rc::new(Vec::new()));
+        self.thread_live_messages.set(Rc::new(Vec::new()));
+        self.thread_next_batch.set(None);
+        self.thread_error.set(None);
+        self.thread_loading.set(false);
+        self.composer_backup.take();
+        self.reply_to.set(None);
+        self.editing.set(None);
+        self.message_actions.set(None);
+        self.sticker_picker_open.set(false);
+        self.message_text.set(
+            self.active_room
+                .get()
+                .map(|room| self.room_draft(&room))
+                .unwrap_or_default(),
+        );
+    }
+
     pub fn open_thread(
         &self,
         room_id: String,
@@ -4025,6 +4123,7 @@ impl Store {
         focused_event_id: Option<String>,
     ) {
         self.thread_room_id.set(Some(room_id.clone()));
+        self.reload_image_packs(&room_id);
         self.thread_root_id.set(Some(root_event_id.clone()));
         self.thread_messages.set(Rc::new(Vec::new()));
         self.thread_live_messages.set(Rc::new(Vec::new()));
@@ -4079,6 +4178,7 @@ impl Store {
             self.open_room(room_id, event_id);
             return;
         }
+        self.close_thread();
         let mut stack = self.nav.get();
         if let Some(index) = stack.iter().rposition(|route| {
             matches!(route,
@@ -4167,6 +4267,7 @@ impl Store {
             if std::fs::create_dir_all(&dir).is_err() {
                 continue;
             }
+            #[cfg(not(target_family = "wasm"))]
             prune_shared_files(&dir);
             let safe: String = file
                 .name
@@ -4202,6 +4303,7 @@ impl Store {
         {
             self.mark_room_read(&previous);
         }
+        self.close_thread();
         self.active_room_name.set(name.to_owned());
         self.persist_room_drafts();
         let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
@@ -4211,6 +4313,7 @@ impl Store {
         self.sticker_picker_open.set(false);
         self.messages.set(Rc::new(Vec::new()));
         self.active_room.set(Some(room_id.to_string()));
+        self.reload_image_packs(room_id);
         self.active_room_profile.set(None);
         self.active_room_power_levels.set(None);
         let _ = self.commands.send(Command::LoadRoomProfile {
@@ -4558,7 +4661,7 @@ fn start_forwarder<T>(
                     }
                     Err(crossbeam_channel::TryRecvError::Disconnected) => break,
                     Err(crossbeam_channel::TryRecvError::Empty) => {
-                        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(16)).await;
+                        matrix_sdk::sleep::sleep(Duration::from_millis(16)).await;
                     }
                 }
             }
@@ -4800,6 +4903,7 @@ fn finish_login_account(
     });
     start_sync_state(core, tx, guard.clone());
     start_room_list(core, store_dir.to_path_buf(), tx, guard.clone());
+    spawn_server_scheduled(account_id.to_owned(), core.clone(), guard.clone(), 0, tx);
     let c = core.clone();
     spawn_detached(async move { c.ensure_sync_active().await });
     (core.clone(), guard)
@@ -4826,11 +4930,24 @@ fn is_transient_network_error(e: &str) -> bool {
     .any(|needle| e.contains(needle))
 }
 
-fn spawn_server_scheduled(core: std::sync::Arc<sages_core::CoreClient>, tx: &EventSender) {
+fn spawn_server_scheduled(
+    account: String,
+    core: Arc<CoreClient>,
+    guard: SessionGuard,
+    revision: u64,
+    tx: &EventSender,
+) {
     let tx = tx.clone();
     spawn_detached(async move {
-        if let Ok(infos) = core.list_delayed_events().await {
-            let _ = tx.send(Event::ServerScheduled(infos));
+        if let Ok(infos) = core.list_delayed_events().await
+            && guard.is_current()
+        {
+            let _ = tx.send(Event::ServerScheduled {
+                account,
+                guard,
+                revision,
+                infos,
+            });
         }
     });
 }
@@ -4937,6 +5054,7 @@ async fn restore_active(
                     });
                     start_sync_state(&core, tx, guard.clone());
                     start_room_list(&core, store_dir, tx, guard.clone());
+                    spawn_server_scheduled(active.clone(), core.clone(), guard.clone(), 0, tx);
                     let sync_core = core.clone();
                     spawn_detached(async move {
                         sync_core.ensure_sync_active().await;
@@ -4968,7 +5086,7 @@ async fn restore_active(
                 log::warn!(
                     "session restore attempt {attempt} failed ({e}); retrying in {delay_ms}ms"
                 );
-                matrix_sdk::sleep::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                matrix_sdk::sleep::sleep(Duration::from_millis(delay_ms)).await;
             }
         }
     }
@@ -5540,7 +5658,7 @@ async fn background(
                 Ok(cmd) => break Some(cmd),
                 Err(crossbeam_channel::TryRecvError::Disconnected) => break None,
                 Err(crossbeam_channel::TryRecvError::Empty) => {
-                    matrix_sdk::sleep::sleep(std::time::Duration::from_millis(16)).await;
+                    matrix_sdk::sleep::sleep(Duration::from_millis(16)).await;
                 }
             }
         };
@@ -5725,29 +5843,26 @@ async fn background(
                 }
             }
             Command::Scheduled(operation) => {
+                let guard = session_guard.clone();
                 let core = session
                     .as_ref()
-                    .filter(|(account, _)| account == &operation.account)
+                    .filter(|(account, _)| {
+                        account == &operation.account
+                            && guard.as_ref().is_some_and(SessionGuard::is_current)
+                    })
                     .map(|(_, core)| core.clone());
                 let tx = tx.clone();
                 spawn_detached(async move {
                     let outcome = operation.execute(core.as_deref()).await;
-                    let _ = tx.send(Event::ScheduledFinished(operation, outcome));
+                    let _ = tx.send(Event::ScheduledFinished(guard, operation, outcome));
                 });
             }
-            Command::RefreshServerScheduled => {
-                if let Some((_, core)) = &session {
-                    let (core, tx) = (core.clone(), tx.clone());
-                    spawn_detached(async move {
-                        if let Ok(infos) = core.list_delayed_events().await {
-                            let _ = tx.send(Event::ServerScheduled(infos));
-                        }
-                    });
-                }
-            }
-            Command::RefreshServerScheduled => {
-                if let Some((_, core)) = &session {
-                    spawn_server_scheduled(core.clone(), &tx);
+            Command::RefreshServerScheduled { account, revision } => {
+                if let (Some((id, core)), Some(guard)) = (&session, &session_guard)
+                    && id == &account
+                    && guard.is_current()
+                {
+                    spawn_server_scheduled(account, core.clone(), guard.clone(), revision, &tx);
                 }
             }
             Command::SetInviteBlocking(blocked) => {
@@ -5810,7 +5925,7 @@ async fn background(
                 let base2 = base.clone();
                 let probe_generation2 = probe_generation.clone();
                 spawn_detached(async move {
-                    matrix_sdk::sleep::sleep(std::time::Duration::from_millis(600)).await;
+                    matrix_sdk::sleep::sleep(Duration::from_millis(600)).await;
                     if probe_generation2.load(Ordering::SeqCst) != generation {
                         return;
                     }
@@ -5857,14 +5972,6 @@ async fn background(
                 .await;
                 if let Some((id, core, guard)) = result {
                     session_guard = Some(guard);
-                    {
-                        let (core, tx) = (core.clone(), tx.clone());
-                        spawn_detached(async move {
-                            if let Ok(infos) = core.list_delayed_events().await {
-                                let _ = tx.send(Event::ServerScheduled(infos));
-                            }
-                        });
-                    }
                     session = Some((id, core));
                 }
             }
@@ -5916,14 +6023,6 @@ async fn background(
                             &session_generation,
                         );
                         session_guard = Some(guard);
-                        {
-                            let (core, tx) = (core.clone(), tx.clone());
-                            spawn_detached(async move {
-                                if let Ok(infos) = core.list_delayed_events().await {
-                                    let _ = tx.send(Event::ServerScheduled(infos));
-                                }
-                            });
-                        }
                         session = Some((id, core));
                     }
                     Err(message) => {
@@ -6080,7 +6179,7 @@ async fn background(
                                                 }
                                                 Err(crossbeam_channel::TryRecvError::Empty) => {
                                                     matrix_sdk::sleep::sleep(
-                                                        std::time::Duration::from_millis(16),
+                                                        Duration::from_millis(16),
                                                     )
                                                     .await;
                                                 }
@@ -6332,7 +6431,7 @@ async fn background(
                         .map(|u| u.server_name().to_string())
                         .unwrap_or_default();
                     spawn_detached(async move {
-                        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(400)).await;
+                        matrix_sdk::sleep::sleep(Duration::from_millis(400)).await;
                         let full = format!("#{alias}:{server_domain}");
                         let resolved = core.resolve_room_id(full).await.ok().flatten();
                         let state = if resolved.is_some() {
@@ -6528,8 +6627,7 @@ async fn background(
                                     .get((attempt - 1) as usize)
                                     .copied()
                                     .unwrap_or(4000);
-                                matrix_sdk::sleep::sleep(std::time::Duration::from_millis(delay))
-                                    .await;
+                                matrix_sdk::sleep::sleep(Duration::from_millis(delay)).await;
                             }
                             let result = if let Some(encrypted) = encrypted.clone() {
                                 core.encrypted_media_bytes(&encrypted).await
@@ -6596,6 +6694,7 @@ async fn background(
                 room_id,
                 event_id,
                 key,
+                shortcode,
                 thread_root_event_id,
             } => {
                 if let Some((_, core)) = &session {
@@ -6606,7 +6705,7 @@ async fn background(
                             let _ = core.record_emoji_use(key.clone()).await;
                         }
                         if let Err(e) = core
-                            .react(room_id, event_id, key, None, thread_root_event_id)
+                            .react(room_id, event_id, key, shortcode, thread_root_event_id)
                             .await
                         {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
@@ -7144,7 +7243,7 @@ async fn background(
                         typing_timeouts.insert(
                             room_id.clone(),
                             spawn_detached(async move {
-                                matrix_sdk::sleep::sleep(std::time::Duration::from_secs(4)).await;
+                                matrix_sdk::sleep::sleep(Duration::from_secs(4)).await;
                                 if guard.is_current() {
                                     let _ = core.set_typing(room, false).await;
                                 }
@@ -7412,7 +7511,7 @@ async fn background(
                         position_ms: 0,
                     });
                     loop {
-                        std::thread::sleep(std::time::Duration::from_millis(100));
+                        std::thread::sleep(Duration::from_millis(100));
                         let (stop, current_speed, seek) = control.snapshot();
                         if stop {
                             player.stop();
@@ -7828,6 +7927,11 @@ async fn background(
                             )
                             .await;
                     });
+                }
+            }
+            Command::CloseThread => {
+                if let Some(task) = thread_task.take() {
+                    task.abort();
                 }
             }
             Command::OpenThread {
@@ -8887,8 +8991,10 @@ async fn background(
                 }
             }
             Command::SessionReady { id, core, guard } => {
+                if !guard.is_current() {
+                    continue;
+                }
                 session_guard = Some(guard);
-                spawn_server_scheduled(core.clone(), &tx);
                 session = Some((id, core.clone()));
                 let _ = ensure_location_coordinator(
                     &mut location_coordinator,
@@ -9192,12 +9298,13 @@ fn local_thumbnail(path: &str) -> Option<Vec<u8>> {
 
 /// Remove shared files that were never attached to a sent message, so the
 /// directory does not grow forever.
+#[cfg(not(target_family = "wasm"))]
 fn prune_shared_files(dir: &Path) {
-    const MAX_AGE: std::time::Duration = std::time::Duration::from_secs(7 * 24 * 3600);
+    const MAX_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
-    let now = std::time::SystemTime::now();
+    let now = web_time::SystemTime::now();
     for entry in entries.flatten() {
         let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) else {
             continue;

@@ -1,4 +1,5 @@
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc};
+use web_time::Duration;
 
 use repose_core::animation::{AnimationSpec, Easing, SpringSpec};
 use repose_core::modifier::PaddingValues;

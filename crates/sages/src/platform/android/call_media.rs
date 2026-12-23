@@ -1,5 +1,5 @@
 use std::sync::{Arc, Mutex, atomic::AtomicBool};
-use std::time::Instant;
+use web_time::Instant;
 
 use jni::{
     EnvUnowned, jni_sig, jni_str,

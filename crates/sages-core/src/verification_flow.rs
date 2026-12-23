@@ -7,7 +7,7 @@ use matrix_sdk::encryption::verification::{
 use matrix_sdk::ruma::{OwnedDeviceId, OwnedUserId, UserId};
 use matrix_sdk::sleep::sleep;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use web_time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "phase")]

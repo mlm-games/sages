@@ -1,5 +1,6 @@
 use std::{future::Future, rc::Rc, sync::Arc};
 
+use repose_core::animation::{AnimationSpec, SpringSpec};
 use repose_core::{FontWeight, PaddingValues, TextAlign, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
 use repose_ui::{
@@ -603,42 +604,33 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             .map(|rc| *rc)
             .unwrap_or(false);
         if verified {
-            items.push(group(vec![ListItem(
-                l10n::text("verified"),
-                None,
-                None,
-                Some(
+            items.push(group(vec![setting_surface(
+                setting_content(
                     Icon(Symbols::verified_user_filled)
                         .size(Sp(24.0))
                         .color(repose_core::Color(0x4C, 0xAF, 0x50, 0xFF)),
+                    l10n::text("verified"),
+                    None,
+                    None,
                 ),
-                None,
-                None,
-                None,
-                settings_row_config(),
+                false,
+                || {},
             )]));
         } else {
             let start = store.clone();
-            items.push(group(vec![ListItem(
-                l10n::text("verify_user"),
+            items.push(group(vec![settings_action(
+                "verify_user",
                 Some(label),
-                None,
-                Some(Icon(Symbols::verified_user_filled).size(Sp(24.0))),
-                Some(TextButton(
-                    Modifier::new(),
-                    move || {
-                        let _ = start.commands.send(Command::Verify {
-                            user: user.clone(),
-                            device: None,
-                            incoming: None,
-                        });
-                    },
-                    Default::default(),
-                    || Text(l10n::text("start")),
-                )),
-                None,
-                None,
-                settings_row_config(),
+                Symbols::verified_user_filled,
+                Some("start"),
+                true,
+                move || {
+                    let _ = start.commands.send(Command::Verify {
+                        user: user.clone(),
+                        device: None,
+                        incoming: None,
+                    });
+                },
             )]));
         }
     }
@@ -713,10 +705,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     if can_edit_avatar && profile.avatar_url.is_some() {
         let (store, action, room) = (store.clone(), action.clone(), room_id.clone());
         let (success, error) = (action_success.clone(), action_error.clone());
-        items.push(group(vec![nav_row(
+        items.push(group(vec![settings_action(
             "profile_remove_photo",
             None,
             Symbols::delete,
+            None,
+            !action.pending(),
             move || {
                 let room = room.clone();
                 perform_msg(
@@ -750,12 +744,21 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         theme().primary_container,
                         theme().on_primary_container,
                     );
-                    action_row_with_title(title.clone(), None, None, pic, move || {
-                        store.push_route(Route::SpaceDetail {
-                            space_id: space.clone(),
-                            name: title.clone(),
-                        })
-                    })
+                    setting_surface(
+                        setting_content(
+                            pic,
+                            title.clone(),
+                            None,
+                            Some(setting_icon(Symbols::keyboard_arrow_right)),
+                        ),
+                        true,
+                        move || {
+                            store.push_route(Route::SpaceDetail {
+                                space_id: space.clone(),
+                                name: title.clone(),
+                            })
+                        },
+                    )
                 })
                 .collect(),
         ));
@@ -769,7 +772,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         .unwrap_or_else(|| profile.member_count as usize);
     let mut room_options = vec![nav_row(
         "members_room",
-        Some(l10n::text_with("members", &[&members_count.to_string()])),
+        Some(l10n::text_with("n_members", &[&members_count.to_string()])),
         Symbols::group,
         {
             let select = select.clone();
@@ -822,21 +825,15 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     ));
     if privacy.typing.is_some() || privacy.read_receipts.is_some() {
         let (store, room) = (store.clone(), room_id.clone());
-        room_options.push(ListItem(
-            l10n::text("room_privacy_reset"),
+        room_options.push(settings_action(
+            "room_privacy_reset",
             None,
-            None,
-            Some(Icon(Symbols::refresh).size(Sp(24.0))),
-            Some(
-                Text(l10n::text("reset"))
-                    .type_style(theme().typography.label_large)
-                    .color(theme().primary),
-            ),
-            Some(Rc::new(move || {
+            Symbols::refresh,
+            Some("reset"),
+            true,
+            move || {
                 store.update_room_privacy(&room, |privacy| *privacy = Default::default());
-            })),
-            None,
-            settings_row_config(),
+            },
         ));
     }
     for (key, icon, route) in [
@@ -879,24 +876,19 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Symbols::lock_filled,
             ));
         } else {
-            security.push(ListItem(
-                l10n::text("encryption"),
+            security.push(settings_action(
+                "encryption",
                 Some(l10n::text("not_enabled")),
-                None,
-                Some(Icon(Symbols::lock_open).size(Sp(24.0))),
-                Some(
-                    Text(l10n::text("enable"))
-                        .type_style(theme().typography.label_large)
-                        .color(theme().primary)
-                        .modifier(Modifier::new().padding(Dp(8.0))),
-                ),
-                Some({
+                Symbols::lock_open,
+                Some("enable"),
+                !action.pending(),
+                {
                     let st = store.clone();
                     let act = action.clone();
                     let success = action_success.clone();
                     let error = action_error.clone();
                     let room_click = room_id.clone();
-                    Rc::new(move || {
+                    move || {
                         let room = room_click.clone();
                         perform_msg(
                             &st,
@@ -910,10 +902,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                                 Ok(false)
                             },
                         );
-                    })
-                }),
-                None,
-                settings_row_config(),
+                    }
+                },
             ));
         }
         if can_manage {
@@ -947,6 +937,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Symbols::meeting_room,
                 current,
                 join_options,
+                !action.pending(),
                 Rc::new(move |index| {
                     let rule = selected_rules[index].clone();
                     if matches!(
@@ -1008,6 +999,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Symbols::history,
                 current,
                 history_options,
+                !action.pending(),
                 Rc::new(move |index| {
                     let visibility = selected_visibilities[index].clone();
                     let (st, room, action) = (st.clone(), room.clone(), action_history.clone());
@@ -1038,47 +1030,36 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             let room = room_id.clone();
             let action_directory = action.clone();
             let (success, error) = (action_success.clone(), action_error.clone());
-            security.push(ListItem(
-                l10n::text("listed_in_room_directory"),
+            security.push(room_switch(
+                "listed_in_room_directory",
+                Symbols::public,
                 None,
-                None,
-                Some(
-                    Icon(Symbols::public)
-                        .size(Sp(24.0))
-                        .color(theme().on_surface_variant),
-                ),
-                Some(Switch(
-                    is_public,
-                    move |checked| {
-                        let visibility = if checked {
-                            RoomDirectoryVisibility::Public
-                        } else {
-                            RoomDirectoryVisibility::Private
-                        };
-                        let (st, room, action) =
-                            (st.clone(), room.clone(), action_directory.clone());
-                        let (success, error) = (success.clone(), error.clone());
-                        perform_msg(
-                            &st,
-                            &action,
-                            &success,
-                            &error,
-                            Some("visibility_updated"),
-                            Some("failed_to_update_visibility"),
-                            move |core| {
-                                let (room, visibility) = (room.clone(), visibility.clone());
-                                Box::pin(async move {
-                                    core.set_room_directory_visibility(room, visibility).await?;
-                                    Ok(false)
-                                })
-                            },
-                        );
-                    },
-                    SwitchConfig::default(),
-                )),
-                None,
-                None,
-                settings_row_config(),
+                is_public,
+                !action.pending(),
+                move |checked| {
+                    let visibility = if checked {
+                        RoomDirectoryVisibility::Public
+                    } else {
+                        RoomDirectoryVisibility::Private
+                    };
+                    let (st, room, action) = (st.clone(), room.clone(), action_directory.clone());
+                    let (success, error) = (success.clone(), error.clone());
+                    perform_msg(
+                        &st,
+                        &action,
+                        &success,
+                        &error,
+                        Some("visibility_updated"),
+                        Some("failed_to_update_visibility"),
+                        move |core| {
+                            let (room, visibility) = (room.clone(), visibility.clone());
+                            Box::pin(async move {
+                                core.set_room_directory_visibility(room, visibility).await?;
+                                Ok(false)
+                            })
+                        },
+                    );
+                },
             ));
         }
         items.push(group(security));
@@ -1089,27 +1070,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             .active_user_id()
             .and_then(|user| snapshot.power_levels.users.get(&user).copied())
             .unwrap_or(snapshot.power_levels.users_default);
-        let mut permissions = vec![ListItem(
-            l10n::text("your_role"),
-            None,
-            None,
-            Some(
-                Icon(Symbols::badge)
-                    .size(Sp(24.0))
-                    .color(theme().on_surface_variant),
-            ),
-            Some(
-                Text(role_name(level))
-                    .type_style(theme().typography.body_medium)
-                    .color(theme().on_surface_variant),
-            ),
-            None,
-            None,
-            ListItemConfig {
-                modifier: Modifier::new().fill_max_width(),
-                ..settings_row_config()
-            },
-        )];
+        let mut permissions = vec![info_row("your_role", role_name(level), Symbols::badge)];
         let select_permissions = select.clone();
         permissions.push(nav_row(
             "room_permissions_section",
@@ -1151,10 +1112,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         if shortcut_supported {
             let shortcut_room = room_id.clone();
             let shortcut_label = shortcut_title.clone();
-            shortcuts.push(nav_row(
+            shortcuts.push(settings_action(
                 "add_to_home_screen",
                 Some(l10n::text("create_a_launcher_shortcut_for_this_room")),
                 Symbols::home,
+                None,
+                true,
                 move || match crate::platform::add_home_screen_shortcut(
                     &shortcut_label,
                     &shortcut_room,
@@ -1167,10 +1130,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         }
         if bubble_supported {
             let bubble_room = room_id.clone();
-            shortcuts.push(nav_row(
+            shortcuts.push(settings_action(
                 "open_in_bubble",
                 None,
                 Symbols::chat_bubble,
+                None,
+                true,
                 move || {
                     if !crate::platform::open_room_in_bubble(&shortcut_title, &bubble_room) {
                         show_snackbar(l10n::text("bubble_unavailable"));
@@ -1223,7 +1188,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     items.push(group(advanced));
     items.push(Box(Modifier::new().height(Dp(16.0))));
     let mut danger = Vec::new();
-    danger.push(danger_row("report_this_room", Symbols::report, {
+    danger.push(danger_row("report_this_room", Symbols::report, true, {
         let select = select.clone();
         move || select(Panel::Report, String::new())
     }));
@@ -1232,10 +1197,15 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     } else {
         "leave_room_action"
     };
-    danger.push(danger_row(leave_key, Symbols::exit_to_app, {
-        let select = select.clone();
-        move || select(Panel::Leave, String::new())
-    }));
+    danger.push(danger_row(
+        leave_key,
+        Symbols::exit_to_app,
+        !action.pending(),
+        {
+            let select = select.clone();
+            move || select(Panel::Leave, String::new())
+        },
+    ));
     items.push(group(danger));
     items.push(Box(Modifier::new().height(Dp(16.0))));
     let frame = page(
@@ -1630,7 +1600,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     let ready = invite_space_ready.clone();
                     repose_core::timer::scoped_delay_with_key(
                         format!("room-info:invite-space-retry:{room_id}"),
-                        std::time::Duration::from_secs(2),
+                        web_time::Duration::from_secs(2),
                         move || ready.set(true),
                     );
                 }
@@ -2499,26 +2469,29 @@ fn group(items: Vec<View>) -> View {
     Box(Modifier::new()
         .fill_max_width()
         .padding_values(crate::components::core::pad_hv(Dp(12.0), Dp(4.0))))
-    .child(
-        Column(
-            Modifier::new()
-                .fill_max_width()
-                .clip_rounded(theme().shapes.medium)
-                .background(theme().surface_container_low)
-                .padding_values(PaddingValues {
-                    top: Dp(4.0),
-                    bottom: Dp(4.0),
-                    ..PaddingValues::default()
-                }),
-        )
-        .with_children(separated),
-    )
+    .child(ElevatedCard(
+        CardConfig {
+            modifier: Modifier::new().fill_max_width(),
+            ..Default::default()
+        },
+        || {
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        top: Dp(4.0),
+                        bottom: Dp(4.0),
+                        ..PaddingValues::default()
+                    }),
+            )
+            .with_children(separated)
+        },
+    ))
 }
 
 fn room_section(key: &str) -> View {
     Row(Modifier::new()
         .fill_max_width()
-        .justify_content(JustifyContent::CENTER)
         .padding_values(PaddingValues {
             left: Dp(16.0),
             top: Dp(12.0),
@@ -2532,23 +2505,79 @@ fn room_section(key: &str) -> View {
     )
 }
 
-fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + 'static) -> View {
-    ListItem(
-        l10n::text(key),
-        detail,
-        None,
-        Some(Icon(icon).size(Sp(24.0))),
-        Some(Icon(Symbols::keyboard_arrow_right).size(Sp(24.0))),
-        Some(Rc::new(click)),
-        None,
-        ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small.font_size),
-            supporting_line_height: Some(theme().typography.body_small.line_height),
-            supporting_max_lines: Some(2),
-            supporting_ellipsis: true,
-            ..settings_row_config()
+fn setting_icon(icon: Symbol) -> View {
+    Icon(icon).size(Sp(24.0)).color(theme().on_surface_variant)
+}
+
+fn setting_content(
+    leading: View,
+    title: String,
+    subtitle: Option<View>,
+    trailing: Option<View>,
+) -> View {
+    let mut labels = vec![Text(title).type_style(theme().typography.body_large)];
+    labels.extend(subtitle);
+    let mut children = vec![
+        leading,
+        Space(Modifier::new().width(Dp(12.0))),
+        Column(Modifier::new().weight(1.0)).with_children(labels),
+    ];
+    children.extend(trailing);
+    Row(Modifier::new()
+        .fill_max_width()
+        .padding(Dp(12.0))
+        .align_items(AlignItems::CENTER))
+    .with_children(children)
+}
+
+fn setting_surface(content: View, enabled: bool, click: impl Fn() + 'static) -> View {
+    ClickableSurface(
+        click,
+        SurfaceConfig {
+            modifier: Modifier::new().fill_max_width(),
+            shape_radius: theme().shapes.medium,
+            enabled,
+            ..Default::default()
         },
+        || content,
     )
+}
+
+fn setting_subtitle(text: String) -> View {
+    Text(text)
+        .type_style(theme().typography.body_small)
+        .color(theme().on_surface_variant)
+}
+
+fn settings_action(
+    key: &str,
+    detail: Option<String>,
+    icon: Symbol,
+    action: Option<&str>,
+    enabled: bool,
+    click: impl Fn() + 'static,
+) -> View {
+    let content = setting_content(
+        setting_icon(icon),
+        l10n::text(key),
+        detail.map(|text| setting_subtitle(text).max_lines(2).overflow_ellipsize()),
+        action.map(|key| {
+            Text(l10n::text(key))
+                .type_style(theme().typography.label_large)
+                .color(theme().primary)
+        }),
+    );
+    setting_surface(content, enabled, click)
+}
+
+fn nav_row(key: &str, detail: Option<String>, icon: Symbol, click: impl Fn() + 'static) -> View {
+    let content = setting_content(
+        setting_icon(icon),
+        l10n::text(key),
+        detail.map(|text| setting_subtitle(text).max_lines(2).overflow_ellipsize()),
+        Some(setting_icon(Symbols::keyboard_arrow_right)),
+    );
+    setting_surface(content, true, click)
 }
 
 const MEMBER_SUGGESTION_LIMIT: usize = 5;
@@ -2655,53 +2684,50 @@ fn dropdown_row(
     icon: Symbol,
     current: String,
     options: Vec<(String, bool)>,
+    enabled: bool,
     on_select: Rc<dyn Fn(usize)>,
 ) -> View {
     let state = remember_with_key(format!("room-info:dropdown:{key}"), MenuState::new);
     let expanded = remember_with_key(format!("room-info:dropdown-expanded:{key}"), || {
         signal(false)
     });
-    let is_expanded = expanded.get();
+    let is_expanded = expanded.get() && enabled;
     let mut entries = Vec::new();
     for (index, (label, selected)) in options.iter().enumerate() {
         let select = on_select.clone();
         let expanded = expanded.clone();
-        entries.push(DropdownMenuEntry::Item(
-            DropdownMenuItem::new(label.clone(), move || {
-                // Keep the hoisted flag in step with the menu, or its overlay
-                // entry can outlive this row and block input.
-                expanded.set(false);
-                select(index);
-            })
-            .leading_icon(if *selected {
-                Icon(Symbols::check).size(Sp(20.0))
-            } else {
-                Box(Modifier::new())
-            }),
-        ));
+        let mut item = DropdownMenuItem::new(label.clone(), move || {
+            expanded.set(false);
+            select(index);
+        });
+        if *selected {
+            item = item.leading_icon(Icon(Symbols::check).size(Sp(24.0)));
+        }
+        entries.push(DropdownMenuEntry::Item(item));
     }
-    let trigger = ListItem(
-        l10n::text(key),
-        Some(current),
-        None,
-        Some(Icon(icon).size(Sp(24.0)).color(theme().on_surface_variant)),
-        Some(
-            Icon(Symbols::arrow_drop_down)
-                .size(Sp(24.0))
-                .color(theme().on_surface_variant),
-        ),
-        None,
-        None,
-        ListItemConfig {
-            modifier: Modifier::new().fill_max_width(),
+    let open = expanded.clone();
+    let trigger = ClickableSurface(
+        move || open.set(true),
+        SurfaceConfig {
+            modifier: Modifier::new().fill_max_width().focusable(false),
+            shape_radius: theme().shapes.medium,
+            enabled,
             ..Default::default()
+        },
+        || {
+            setting_content(
+                setting_icon(icon),
+                l10n::text(key),
+                Some(setting_subtitle(current)),
+                Some(setting_icon(Symbols::arrow_drop_down)),
+            )
         },
     );
     ExposedDropdownMenuBox(
         is_expanded,
         {
             let expanded = expanded.clone();
-            move |open| expanded.set(open)
+            move |open| expanded.set(enabled && open)
         },
         trigger,
         state,
@@ -3798,66 +3824,67 @@ fn role_name(level: i64) -> String {
 }
 
 fn info_row(key: &str, value: String, icon: Symbol) -> View {
-    ListItem(
+    setting_content(
+        setting_icon(icon),
         l10n::text(key),
         None,
-        None,
-        Some(Icon(icon).size(Sp(24.0))),
         Some(
             Text(value)
                 .type_style(theme().typography.body_medium)
                 .color(theme().on_surface_variant),
         ),
-        None,
-        None,
-        settings_row_config(),
     )
 }
 
 fn copy_row(key: &str, value: String, icon: Symbol) -> View {
     let copied = value.clone();
-    ListItem(
+    let content = setting_content(
+        setting_icon(icon),
         l10n::text(key),
-        Some(value),
-        None,
-        Some(Icon(icon).size(Sp(24.0))),
+        Some(setting_subtitle(value).max_lines(1).overflow_ellipsize()),
         Some(
             Icon(Symbols::content_copy)
                 .size(Sp(20.0))
-                .color(theme().on_surface_variant),
+                .color(theme().on_surface_variant)
+                .semantics(
+                    repose_core::Semantics::new(repose_core::Role::Image)
+                        .with_label(l10n::text("copy")),
+                ),
         ),
-        Some(Rc::new(move || {
-            let _ = crate::platform::clipboard_write(&copied);
-        })),
-        None,
-        ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small.font_size),
-            supporting_line_height: Some(theme().typography.body_small.line_height),
-            supporting_max_lines: Some(1),
-            supporting_ellipsis: true,
-            ..settings_row_config()
-        },
-    )
+    );
+    setting_surface(content, true, move || {
+        let _ = crate::platform::clipboard_write(&copied);
+    })
 }
 
-fn danger_row(key: &str, icon: Symbol, click: impl Fn() + 'static) -> View {
-    let colors = ListItemColors {
-        container_color: theme().surface,
-        headline_color: theme().error,
-        leading_icon_color: theme().error,
-        ..settings_list_colors()
+fn danger_row(key: &str, icon: Symbol, enabled: bool, click: impl Fn() + 'static) -> View {
+    let th = theme();
+    let color = if enabled {
+        th.error
+    } else {
+        th.error.with_alpha_f32(0.38)
     };
-    ListItem(
-        l10n::text(key),
-        None,
-        None,
-        Some(Icon(icon).size(Sp(24.0)).color(theme().error)),
-        None,
-        Some(Rc::new(click)),
-        None,
-        ListItemConfig {
-            colors,
-            ..settings_row_config()
+    ClickableSurface(
+        click,
+        SurfaceConfig {
+            enabled,
+            modifier: Modifier::new().fill_max_width(),
+            shape_radius: th.shapes.medium,
+            color: if enabled {
+                th.surface
+            } else {
+                th.surface_variant
+            },
+            content_color: Some(color),
+            ..Default::default()
+        },
+        || {
+            setting_content(
+                Icon(icon).size(Sp(24.0)).color(color),
+                l10n::text(key),
+                None,
+                None,
+            )
         },
     )
 }
@@ -3948,7 +3975,7 @@ fn member_row(
         headline.push(
             Box(Modifier::new()
                 .background(th.primary_container)
-                .clip_rounded(Dp(4.0))
+                .clip_rounded(th.shapes.small)
                 .padding_values(PaddingValues {
                     left: Dp(6.0),
                     right: Dp(6.0),
@@ -3966,7 +3993,7 @@ fn member_row(
         trailing.push(
             Row(Modifier::new()
                 .background(th.primary.with_alpha_f32(0.12))
-                .clip_rounded(Dp(4.0))
+                .clip_rounded(th.shapes.small)
                 .padding_values(PaddingValues {
                     left: Dp(8.0),
                     right: Dp(8.0),
@@ -4001,7 +4028,7 @@ fn member_row(
         trailing.push(
             Box(Modifier::new()
                 .background(color.with_alpha_f32(0.1))
-                .clip_rounded(Dp(4.0))
+                .clip_rounded(th.shapes.small)
                 .padding_values(PaddingValues {
                     left: Dp(8.0),
                     right: Dp(8.0),
@@ -4036,12 +4063,17 @@ fn member_row(
         Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).with_children(headline);
     let middle = Column(Modifier::new().weight(1.0)).child((
         headline_view,
-        Column(Modifier::new()).with_children(supporting),
+        Column(
+            Modifier::new()
+                .animate_content_size(AnimationSpec::spring(SpringSpec::new(0.8, 300.0))),
+        )
+        .with_children(supporting),
     ));
     let trailing_view =
         Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(6.0))).with_children(trailing);
     let row_modifier = Modifier::new()
         .fill_max_width()
+        .min_height(Dp(72.0))
         .padding_values(PaddingValues {
             left: Dp(16.0),
             right: Dp(16.0),
@@ -4049,7 +4081,7 @@ fn member_row(
             bottom: Dp(8.0),
         })
         .align_items(AlignItems::CENTER)
-        .gap(Dp(12.0));
+        .gap(Dp(16.0));
     let row_modifier = if is_me {
         row_modifier
     } else {
@@ -4121,6 +4153,72 @@ fn toggle_tag(
     )
 }
 
+fn room_switch(
+    key: &str,
+    icon: Symbol,
+    detail: Option<String>,
+    checked: bool,
+    enabled: bool,
+    change: impl Fn(bool) + 'static,
+) -> View {
+    let th = theme();
+    let label = l10n::text(key);
+    let tint = |color: repose_core::Color| {
+        if enabled {
+            color
+        } else {
+            color.with_alpha_f32(0.38)
+        }
+    };
+    ToggleableSurface(
+        checked,
+        change,
+        SurfaceConfig {
+            modifier: Modifier::new().fill_max_width().semantics(
+                repose_core::Semantics::new(repose_core::Role::Switch).with_label(label.clone()),
+            ),
+            enabled,
+            shape_radius: th.shapes.medium,
+            color: if enabled {
+                th.surface
+            } else {
+                th.surface.with_alpha_f32(0.6)
+            },
+            ..Default::default()
+        },
+        || {
+            let mut labels = vec![
+                Text(label)
+                    .type_style(th.typography.body_large)
+                    .color(tint(th.on_surface)),
+            ];
+            if let Some(detail) = detail {
+                labels.push(
+                    Text(detail)
+                        .type_style(th.typography.body_small)
+                        .color(tint(th.on_surface_variant)),
+                );
+            }
+            Row(Modifier::new()
+                .fill_max_width()
+                .align_items(AlignItems::CENTER)
+                .padding_values(pad_hv(Dp(16.0), Dp(12.0)))
+                .gap(Dp(16.0)))
+            .child((
+                Icon(icon).size(Sp(24.0)).color(tint(th.on_surface_variant)),
+                Column(Modifier::new().weight(1.0)).with_children(labels),
+                SwitchIndicator(
+                    checked,
+                    SwitchConfig {
+                        enabled,
+                        ..Default::default()
+                    },
+                ),
+            ))
+        },
+    )
+}
+
 fn privacy_row(
     store: &Rc<Store>,
     room: &str,
@@ -4139,22 +4237,13 @@ fn privacy_row(
         "room_privacy_following_account_off"
     };
     let checked = value.unwrap_or(default);
-    let control = SwitchIndicator(checked, SwitchConfig::default());
-    ListItem(
-        l10n::text(key),
+    room_switch(
+        key,
+        icon,
         Some(l10n::text(description)),
-        None,
-        Some(Icon(icon).size(Sp(24.0))),
-        Some(control),
-        Some(Rc::new(move || {
-            store.update_room_privacy(&room, |privacy| write(privacy, !checked))
-        })),
-        None,
-        ListItemConfig {
-            supporting_font_size: Some(theme().typography.body_small.font_size),
-            supporting_line_height: Some(theme().typography.body_small.line_height),
-            ..settings_row_config()
-        },
+        checked,
+        true,
+        move |next| store.update_room_privacy(&room, |privacy| write(privacy, next)),
     )
 }
 

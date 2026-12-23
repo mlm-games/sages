@@ -97,5 +97,5 @@ where
 }
 
 pub async fn sleep_ms(ms: u64) {
-    matrix_sdk::sleep::sleep(std::time::Duration::from_millis(ms)).await;
+    matrix_sdk::sleep::sleep(web_time::Duration::from_millis(ms)).await;
 }

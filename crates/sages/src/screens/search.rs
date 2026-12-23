@@ -1,5 +1,6 @@
 use std::sync::atomic::Ordering;
-use std::{cell::RefCell, rc::Rc, time::Duration};
+use std::{cell::RefCell, rc::Rc};
+use web_time::Duration;
 
 use repose_core::prelude::*;
 use repose_core::{FontWeight, PaddingValues, Sp};

@@ -213,11 +213,18 @@ miniter-audio = { git = "https://github.com/mlm-games/Miniter", rev = "571e48243
 zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 zbus = "5"
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString"] }
 
 [target.'cfg(not(any(target_os = "android", target_family = "wasm")))'.dependencies]
 dirs = "6"

@@ -357,10 +357,10 @@ pub fn location_item(
     let mut children: Vec<View> = vec![content];
     if let Some(reactions) = reaction_chips_row(
         store.clone(),
-        &event.room_id,
-        &event.event_id,
-        event.reactions.clone(),
+        event,
         args.show_reaction_avatars,
+        None,
+        args.on_react.clone(),
     ) {
         children.push(
             Box(Modifier::new()

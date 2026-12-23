@@ -289,25 +289,25 @@ fn preference(
     if id == "message_double_tap_reaction" {
         let choose_store = s.clone();
         let dismiss = emoji_sheet.clone();
+        let content = if emoji_sheet.is_visible() {
+            let close = emoji_sheet.clone();
+            crate::components::emoji_picker::emoji_browser(
+                choose_store.clone(),
+                "settings:double-tap-reaction",
+                Rc::new(move |emoji| {
+                    choose_store.update_settings(|settings| {
+                        settings.message_double_tap_reaction = emoji;
+                    });
+                    dismiss.dismiss();
+                }),
+                Rc::new(move || close.dismiss()),
+            )
+        } else {
+            Box(Modifier::new())
+        };
         ZStack(Modifier::new()).child((
             row_view,
-            ModalBottomSheet(
-                emoji_sheet.clone(),
-                Modifier::new(),
-                Column(Modifier::new().fill_max_width().padding(Dp(16.0))).child(
-                    crate::components::emoji_picker::emoji_browser(
-                        choose_store.clone(),
-                        "settings:double-tap-reaction",
-                        Rc::new(move |emoji| {
-                            choose_store.update_settings(|settings| {
-                                settings.message_double_tap_reaction = emoji;
-                            });
-                            dismiss.dismiss();
-                        }),
-                    ),
-                ),
-                Default::default(),
-            ),
+            ModalBottomSheet(emoji_sheet, Modifier::new(), content, Default::default()),
         ))
     } else {
         row_view

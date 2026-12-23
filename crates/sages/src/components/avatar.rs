@@ -393,11 +393,11 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
         repose_ui::anim_ext::AnimatedVisibilityConfig {
             key: "avatar-viewer:chrome-bar".into(),
             enter: repose_ui::anim_ext::fadeIn(AnimationSpec::tween(
-                std::time::Duration::from_millis(300),
+                web_time::Duration::from_millis(300),
                 repose_core::animation::Easing::FastOutSlowIn,
             )),
             exit: repose_ui::anim_ext::fadeOut(AnimationSpec::tween(
-                std::time::Duration::from_millis(300),
+                web_time::Duration::from_millis(300),
                 repose_core::animation::Easing::FastOutSlowIn,
             )),
             ..Default::default()

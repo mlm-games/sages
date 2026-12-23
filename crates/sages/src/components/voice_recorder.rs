@@ -6,8 +6,8 @@ use std::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
+use web_time::Duration;
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use repose_core::{FontWeight, Role, Semantics, prelude::*};

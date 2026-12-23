@@ -28,9 +28,9 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
 };
 use tracing::{trace, warn};
+use web_time::Duration;
 
 #[cfg(target_os = "android")]
 mod android_tls;
@@ -49,7 +49,7 @@ mod types;
 mod verification_flow;
 pub use verification_flow::{EmojiEntry, VerifEvent};
 
-pub use core::{CoreClient, ROOM_MENTION_LINK, TimelineManager};
+pub use core::{CoreClient, DelayedContent, ROOM_MENTION_LINK, TimelineManager};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ChangePasswordKind {
@@ -585,30 +585,34 @@ fn map_sender_profile(
     }
 }
 
-fn extract_reactions(item: &EventTimelineItem, me: &str) -> Vec<ReactionSummary> {
+fn extract_reactions(
+    item: &EventTimelineItem,
+    me: &str,
+    user_limit: usize,
+) -> Vec<ReactionSummary> {
     use matrix_sdk_ui::timeline::EventSendState;
     let mut reactions = Vec::new();
     for (key, senders) in item.reactions().iter() {
-        let live_senders: Vec<_> = senders
-            .iter()
-            .filter(|(_, info)| {
-                !matches!(info.send_state, Some(EventSendState::SendingFailed { .. }))
-            })
-            .collect();
-        if live_senders.is_empty() {
+        let mut count = 0;
+        let mut mine = false;
+        let mut user_ids = Vec::new();
+        for (sender, info) in senders.iter() {
+            if matches!(info.send_state, Some(EventSendState::SendingFailed { .. })) {
+                continue;
+            }
+            count += 1;
+            mine |= sender.as_str() == me;
+            if user_ids.len() < user_limit {
+                user_ids.push(sender.to_string());
+            }
+        }
+        if count == 0 {
             continue;
         }
-        let count = live_senders.len() as u32;
-        let me_reacted = live_senders.iter().any(|(sender, _)| sender.as_str() == me);
-        let user_ids: Vec<String> = live_senders
-            .iter()
-            .take(3)
-            .map(|(u, _)| u.to_string())
-            .collect();
         reactions.push(ReactionSummary {
             key: key.clone(),
             count,
-            mine: me_reacted,
+            mine,
             user_ids,
         });
     }
@@ -1074,7 +1078,7 @@ fn map_timeline_event(
     let (sender_display_name, sender_avatar_url) =
         map_sender_profile(ev.sender(), ev.sender_profile());
 
-    let reactions = extract_reactions(ev, me);
+    let reactions = extract_reactions(ev, me, 3);
 
     let shield = map_shield(ev);
     let send_failure = match send_state {
@@ -4203,7 +4207,7 @@ pub fn spawn_session_supervision(
             }
             let event = tokio::select! {
                 event = rx.recv() => event,
-                _ = matrix_sdk::sleep::sleep(std::time::Duration::from_secs(30)) => continue,
+                _ = matrix_sdk::sleep::sleep(Duration::from_secs(30)) => continue,
             };
             if generation.load(Ordering::SeqCst) != gen_at_spawn {
                 break;
@@ -4388,7 +4392,7 @@ async fn probe_get_json(
 ) -> Result<serde_json::Value, FfiError> {
     let resp = tokio::select! {
         r = client.get(url).send() => r.map_err(|e| FfiError::Msg(e.to_string()))?,
-        _ = matrix_sdk::sleep::sleep(std::time::Duration::from_secs(8)) => {
+        _ = matrix_sdk::sleep::sleep(Duration::from_secs(8)) => {
             return Err(FfiError::Msg("homeserver probe timed out".into()));
         }
     };

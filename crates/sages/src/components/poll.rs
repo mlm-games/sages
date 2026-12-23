@@ -584,7 +584,7 @@ fn poll_option(
             0.0
         },
         repose_core::AnimationSpec::tween(
-            std::time::Duration::from_millis(300),
+            web_time::Duration::from_millis(300),
             Easing::Custom(repose_core::animation::CubicBezier::new(0.4, 0.0, 0.2, 1.0)),
         ),
     );

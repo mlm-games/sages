@@ -1,8 +1,8 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, Mutex},
-    time::Duration,
 };
+use web_time::Duration;
 
 use futures_util::StreamExt;
 
@@ -12,7 +12,8 @@ use matrix_sdk::{
     notification_settings::RoomNotificationMode,
     ruma::{
         EventId, OwnedDeviceId, OwnedEventId, OwnedRoomAliasId, OwnedRoomId, OwnedRoomOrAliasId,
-        OwnedServerName, OwnedUserId, RoomVersionId, SpaceChildOrder, UInt, UserId,
+        OwnedServerName, OwnedTransactionId, OwnedUserId, RoomVersionId, SpaceChildOrder,
+        TransactionId, UInt, UserId,
         api::client::{
             directory::get_public_rooms_filtered,
             presence::{get_presence::v3 as get_presence_v3, set_presence::v3 as set_presence_v3},
@@ -733,6 +734,80 @@ impl TimelineManager {
     }
 }
 
+#[derive(Clone)]
+pub struct DelayedContent {
+    event_type: String,
+    content: serde_json::Value,
+    txn_id: OwnedTransactionId,
+}
+
+impl DelayedContent {
+    fn message(content: RoomMessageEventContent) -> Result<Self, FfiError> {
+        Ok(Self {
+            event_type: "m.room.message".into(),
+            content: serde_json::to_value(content).ffi()?,
+            txn_id: TransactionId::new(),
+        })
+    }
+
+    pub fn text(body: &str, formatted: Option<&str>) -> Result<Self, FfiError> {
+        Self::message(text_content(body, formatted))
+    }
+
+    pub fn attachment(
+        attachment: AttachmentInfo,
+        body: Option<String>,
+        formatted: Option<String>,
+    ) -> Result<Self, FfiError> {
+        Self::message(CoreClient::attachment_content(attachment, body, formatted)?)
+    }
+
+    pub fn poll(
+        question: String,
+        answers: Vec<String>,
+        max_selections: u32,
+    ) -> Result<Self, FfiError> {
+        let definition = PollDefinition {
+            question,
+            answers,
+            kind: PollKind::Disclosed,
+            max_selections,
+        };
+        Ok(Self {
+            event_type: "org.matrix.msc3381.poll.start".into(),
+            content: serde_json::to_value(build_unstable_poll_content(&definition)?).ffi()?,
+            txn_id: TransactionId::new(),
+        })
+    }
+
+    pub fn raw(event_type: String, json: &str) -> Result<Self, FfiError> {
+        let content: serde_json::Value = serde_json::from_str(json).ffi()?;
+        if event_type.trim().is_empty() || !content.is_object() {
+            return Err(FfiError::Msg("invalid delayed event".into()));
+        }
+        Ok(Self {
+            event_type,
+            content,
+            txn_id: TransactionId::new(),
+        })
+    }
+
+    pub async fn send(self, room: &Room, delay_ms: u64) -> Result<String, FfiError> {
+        let response = room
+            .send_raw(&self.event_type, self.content)
+            .with_transaction_id(&self.txn_id)
+            .into_delayed(Duration::from_millis(delay_ms))
+            .await
+            .ffi()?;
+        if response.delay_id.is_empty() {
+            return Err(FfiError::Msg(
+                "homeserver did not schedule the message".into(),
+            ));
+        }
+        Ok(response.delay_id)
+    }
+}
+
 pub struct CoreClient {
     pub sdk: SdkClient,
     pub(crate) queue_errors:
@@ -1180,9 +1255,12 @@ impl CoreClient {
         formatted_body: Option<&str>,
         delay_ms: u64,
     ) -> Result<String, FfiError> {
-        let content = serde_json::to_value(text_content(body, formatted_body)).ffi()?;
-        self.send_delayed_raw(room_id, "m.room.message", content, delay_ms)
-            .await
+        self.schedule_content(
+            room_id,
+            DelayedContent::text(body, formatted_body)?,
+            delay_ms,
+        )
+        .await
     }
 
     pub async fn update_scheduled_message(
@@ -1981,9 +2059,9 @@ impl CoreClient {
         let _ = timeline.paginate_forwards(30).await;
         let mut items = timeline.subscribe().await.0;
         let mut stable = 0;
-        let deadline = web_time::Instant::now() + std::time::Duration::from_secs(4);
+        let deadline = web_time::Instant::now() + Duration::from_secs(4);
         while items.len() < 61 && web_time::Instant::now() < deadline {
-            matrix_sdk::sleep::sleep(std::time::Duration::from_millis(100)).await;
+            matrix_sdk::sleep::sleep(Duration::from_millis(100)).await;
             let snapshot = timeline.subscribe().await.0;
             if snapshot.len() == items.len() {
                 stable += 1;
@@ -3281,7 +3359,7 @@ impl CoreClient {
             let custom_url = format!("{scheme}://{host_port}/_matrix/push/v1/notify");
             let response = reqwest::Client::new()
                 .get(&custom_url)
-                .timeout(std::time::Duration::from_secs(5))
+                .timeout(Duration::from_secs(5))
                 .send()
                 .await;
             let Ok(response) = response else {
@@ -4167,11 +4245,10 @@ impl CoreClient {
         tl.send(content.into()).await.ffi().map(|_| ())
     }
 
-    async fn send_delayed_raw(
+    async fn schedule_content(
         &self,
         room_id: &str,
-        event_type: &str,
-        content: serde_json::Value,
+        event: DelayedContent,
         delay_ms: u64,
     ) -> Result<String, FfiError> {
         if !self.supports_delayed_events().await? {
@@ -4179,20 +4256,8 @@ impl CoreClient {
                 "homeserver does not support delayed events".into(),
             ));
         }
-        let room = self
-            .room(room_id)
-            .ok_or_else(|| FfiError::Msg("room not found".into()))?;
-        let response = room
-            .send_raw(event_type, content)
-            .into_delayed(Duration::from_millis(delay_ms))
-            .await
-            .ffi()?;
-        if response.delay_id.is_empty() {
-            return Err(FfiError::Msg(
-                "homeserver did not schedule the message".into(),
-            ));
-        }
-        Ok(response.delay_id)
+        let room = self.require_room(room_id)?;
+        event.send(&room, delay_ms).await
     }
 
     pub async fn send_delayed_raw_json(
@@ -4202,10 +4267,12 @@ impl CoreClient {
         content_json: String,
         delay_ms: u64,
     ) -> Result<String, FfiError> {
-        let content: serde_json::Value =
-            serde_json::from_str(&content_json).map_err(|e| FfiError::Msg(e.to_string()))?;
-        self.send_delayed_raw(&room_id, &event_type, content, delay_ms)
-            .await
+        self.schedule_content(
+            &room_id,
+            DelayedContent::raw(event_type, &content_json)?,
+            delay_ms,
+        )
+        .await
     }
 
     pub async fn upload_attachment_for_delayed(
@@ -4253,11 +4320,9 @@ impl CoreClient {
         formatted_body: Option<String>,
         delay_ms: u64,
     ) -> Result<String, FfiError> {
-        let content = Self::attachment_content(att, body, formatted_body)?;
-        self.send_delayed_raw(
+        self.schedule_content(
             &room_id,
-            "m.room.message",
-            serde_json::to_value(content).ffi()?,
+            DelayedContent::attachment(att, body, formatted_body)?,
             delay_ms,
         )
         .await
@@ -4271,17 +4336,9 @@ impl CoreClient {
         max_selections: u64,
         delay_ms: u64,
     ) -> Result<String, FfiError> {
-        let definition = PollDefinition {
-            question,
-            answers,
-            kind: PollKind::Disclosed,
-            max_selections: max_selections as u32,
-        };
-        let content = build_unstable_poll_content(&definition)?;
-        self.send_delayed_raw(
+        self.schedule_content(
             &room_id,
-            "org.matrix.msc3381.poll.start",
-            serde_json::to_value(content).ffi()?,
+            DelayedContent::poll(question, answers, max_selections as u32)?,
             delay_ms,
         )
         .await
@@ -4315,34 +4372,8 @@ impl CoreClient {
             .item_by_event_id(&eid)
             .await
             .ok_or_else(|| FfiError::Msg("event not found".into()))?;
-        let me = self.sdk.user_id();
-        let mut out = Vec::new();
-        for (key, by_sender) in item.reactions().iter() {
-            let live: Vec<_> = by_sender
-                .iter()
-                .filter(|(_, info)| {
-                    !matches!(
-                        info.send_state,
-                        Some(matrix_sdk_ui::timeline::EventSendState::SendingFailed { .. })
-                    )
-                })
-                .collect();
-            if live.is_empty() {
-                continue;
-            }
-            let count = live.len() as u32;
-            let mine = me
-                .map(|u| live.iter().any(|(sender, _)| *sender == u))
-                .unwrap_or(false);
-            let user_ids: Vec<String> = live.iter().map(|(u, _)| u.to_string()).collect();
-            out.push(ReactionSummary {
-                key: key.to_string(),
-                count,
-                mine,
-                user_ids,
-            });
-        }
-        Ok(out)
+        let me = self.sdk.user_id().map_or("", |user| user.as_str());
+        Ok(crate::extract_reactions(&item, me, usize::MAX))
     }
 
     pub async fn reaction_profiles(
@@ -4362,7 +4393,10 @@ impl CoreClient {
                     user_id.clone(),
                     DirectoryUser {
                         user_id: user_id.clone(),
-                        display_name: member.display_name().map(str::to_owned),
+                        display_name: member
+                            .display_name()
+                            .filter(|name| !name.trim().is_empty())
+                            .map(str::to_owned),
                         avatar_url: member.avatar_url().map(ToString::to_string),
                     },
                 );
@@ -4400,7 +4434,7 @@ impl CoreClient {
         let Ok(rid) = OwnedRoomId::try_from(room_id) else {
             return HashMap::new();
         };
-        let me = self.sdk.user_id();
+        let me = self.sdk.user_id().map_or("", |user| user.as_str());
         let mut result = HashMap::new();
         for eid_str in event_ids {
             let Ok(eid) = OwnedEventId::try_from(eid_str.clone()) else {
@@ -4413,33 +4447,7 @@ impl CoreClient {
             let Some(item) = tl.item_by_event_id(&eid).await else {
                 continue;
             };
-            let mut summaries = Vec::new();
-            for (key, senders) in item.reactions().iter() {
-                let live: Vec<_> = senders
-                    .iter()
-                    .filter(|(_, info)| {
-                        !matches!(
-                            info.send_state,
-                            Some(matrix_sdk_ui::timeline::EventSendState::SendingFailed { .. })
-                        )
-                    })
-                    .collect();
-                if live.is_empty() {
-                    continue;
-                }
-                let count = live.len() as u32;
-                let mine = me
-                    .map(|u| live.iter().any(|(s, _)| *s == u))
-                    .unwrap_or(false);
-                let user_ids: Vec<String> =
-                    live.iter().take(3).map(|(u, _)| u.to_string()).collect();
-                summaries.push(ReactionSummary {
-                    key: key.clone(),
-                    count,
-                    mine,
-                    user_ids,
-                });
-            }
+            let summaries = crate::extract_reactions(&item, me, 3);
             if !summaries.is_empty() {
                 result.insert(eid_str, summaries);
             }
@@ -4797,7 +4805,7 @@ impl CoreClient {
         use matrix_sdk::attachment::{AttachmentConfig, AttachmentInfo, BaseAudioInfo};
         let room = self.require_room(&room_id)?;
         let info = BaseAudioInfo {
-            duration: Some(std::time::Duration::from_millis(duration_ms)),
+            duration: Some(Duration::from_millis(duration_ms)),
             size: matrix_sdk::ruma::UInt::new(wav.len() as u64),
             waveform: Some(waveform),
         };
@@ -4858,7 +4866,6 @@ impl CoreClient {
                 .unwrap_or_else(|| "file".to_string())
         });
         use matrix_sdk::ruma::UInt;
-        use std::time::Duration;
         let mut config = matrix_sdk::attachment::AttachmentConfig::new();
         config = crate::with_uploaded_image_info(config, &data, &mime_type);
         if mime_type.type_() == mime::AUDIO
@@ -7271,7 +7278,7 @@ impl CoreClient {
             .await
             .map_err(FfiError::from)?;
         policy.last_access_expiry =
-            keep_days.map(|days| std::time::Duration::from_secs(days.min(3650) * 86_400));
+            keep_days.map(|days| Duration::from_secs(days.min(3650) * 86_400));
         policy.max_cache_size = max_cache_bytes;
         policy.max_file_size = max_file_bytes;
         self.sdk

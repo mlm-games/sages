@@ -1,4 +1,5 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use web_time::Duration;
 
 use crossbeam_channel::Receiver;
 use repose_core::{FontWeight, TextAlign, prelude::*};

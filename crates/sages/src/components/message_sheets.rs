@@ -1105,12 +1105,12 @@ fn reaction_icon(store: &Store, key: &str, size: Dp) -> View {
 
 fn send_sheet_reaction(store: &Store, event: &MessageEvent, key: String) {
     if !event.event_id.is_empty() && !key.trim().is_empty() {
-        let _ = store.commands.send(Command::React {
-            room_id: event.room_id.clone(),
-            event_id: event.event_id.clone(),
+        store.react(
+            &event.room_id,
+            &event.event_id,
+            store.thread_root_id.get().as_deref(),
             key,
-            thread_root_event_id: event.thread_root_event_id.clone(),
-        });
+        );
         store.message_actions.set(None);
     }
 }
@@ -1190,40 +1190,21 @@ fn reaction_picker(
     mode: ReactionPicker,
     picker: Rc<Signal<Option<ReactionPicker>>>,
 ) -> View {
-    let th = theme();
-    let mut rows = Vec::new();
-    let close = picker.clone();
-    rows.push(
-        Row(Modifier::new()
-            .fill_max_width()
-            .align_items(AlignItems::CENTER))
-        .child((
-            crate::components::core::icon_button(Symbols::arrow_back, move || close.set(None)),
-            Text(l10n::text(if mode == ReactionPicker::Emoji {
-                "quick_reactions"
-            } else {
-                "quick_reactions_from_packs"
-            }))
-            .type_style(th.typography.title_medium),
-        )),
-    );
-    if mode == ReactionPicker::Emoji {
+    let send: Rc<dyn Fn(String)> = Rc::new({
+        let store = store.clone();
         let event = event.clone();
-        let text_event = event.clone();
-        let text_store = store.clone();
+        move |key| send_sheet_reaction(&store, &event, key)
+    });
+    if mode == ReactionPicker::Emoji {
         let schedule_store = store.clone();
         let room = event.room_id.clone();
         let id = event.event_id.clone();
-        rows.push(super::emoji_picker::emoji_browser_with_text_reaction(
-            store.clone(),
+        return super::emoji_picker::emoji_browser_with_text_reaction(
+            store,
             "room:reaction-emoji",
+            send.clone(),
+            Some(send),
             Rc::new(move |key| {
-                send_sheet_reaction(&store, &event, key);
-            }),
-            Some(Rc::new(move |text| {
-                send_sheet_reaction(&text_store, &text_event, text);
-            })),
-            Some(Rc::new(move |key| {
                 picker.set(None);
                 scheduled::schedule_action(
                     &schedule_store,
@@ -1231,122 +1212,61 @@ fn reaction_picker(
                     &id,
                     scheduled::MessageAction::Reaction(key),
                 );
-            })),
-        ));
-        return Column(
-            Modifier::new()
-                .fill_max_width()
-                .padding_values(repose_core::PaddingValues {
-                    left: Dp(12.0),
-                    right: Dp(12.0),
-                    top: Dp(12.0),
-                    bottom: theme::spacing::XXL,
-                })
-                .gap(Dp(8.0)),
-        )
-        .with_children(rows);
-    }
-    let keys: Vec<String> = {
-        let key = format!("message:reaction-packs:{}", event.room_id);
-        let request = remember_with_key(
-            &key,
-            crate::request::Request::<Vec<sages_core::ImagePackSummary>>::new,
+            }),
         );
-        let started = remember_with_key(format!("{key}:started"), || Cell::new(false));
-        if !started.replace(true) {
+    }
+    match store.room_image_packs(&event.room_id) {
+        Some(Ok(packs)) => super::reactions::image_picker(
+            &store,
+            "message:reaction-packs",
+            &packs,
+            store
+                .room_profile_for(&event.room_id)
+                .is_some_and(|profile| profile.is_encrypted),
+            send,
+        ),
+        Some(Err(error)) => {
             let room = event.room_id.clone();
-            request.start(&store, move |client| async move {
-                client.list_image_packs(room).await
-            });
-        }
-        match request.value() {
-            Some(Ok(packs)) => packs
-                .iter()
-                .flat_map(|pack| pack.images.iter())
-                .map(|image| image.mxc_url.clone())
-                .collect(),
-            Some(Err(message)) => {
-                rows.push(Text(message).color(th.error));
-                return Column(Modifier::new().fill_max_width().padding_values(
-                    repose_core::PaddingValues {
-                        left: Dp(12.0),
-                        right: Dp(12.0),
-                        top: Dp(12.0),
-                        bottom: theme::spacing::XXL,
-                    },
-                ))
-                .with_children(rows);
-            }
-            None => {
-                rows.push(repose_material::material3::CircularProgressIndicator(
-                    None,
-                    Default::default(),
-                ));
-                return Column(Modifier::new().fill_max_width().padding_values(
-                    repose_core::PaddingValues {
-                        left: Dp(12.0),
-                        right: Dp(12.0),
-                        top: Dp(12.0),
-                        bottom: theme::spacing::XXL,
-                    },
-                ))
-                .with_children(rows);
-            }
-        }
-    };
-    if keys.is_empty() {
-        rows.push(Text(l10n::text("no_quick_reactions")).color(th.on_surface_variant));
-    } else {
-        rows.push(
-            FlowRow(
-                Modifier::new().fill_max_width().gap(Dp(4.0)),
-                Default::default(),
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .align_items(AlignItems::CENTER),
             )
-            .with_children(
-                keys.into_iter()
-                    .map(|key| {
-                        let store = store.clone();
-                        let event = event.clone();
-                        let icon = reaction_icon(&store, &key, Dp(24.0));
-                        Box(Modifier::new()
-                            .size(Dp(48.0), Dp(48.0))
-                            .align_items(AlignItems::CENTER)
-                            .justify_content(JustifyContent::CENTER)
-                            .on_click(move || send_sheet_reaction(&store, &event, key.clone())))
-                        .child(icon)
-                    })
-                    .collect(),
-            ),
-        );
+            .child((
+                Text(error).color(theme().error),
+                TextButton(
+                    Modifier::new(),
+                    move || store.reload_image_packs(&room),
+                    Default::default(),
+                    || Text(l10n::text("retry")),
+                ),
+            ))
+        }
+        None => Center(Modifier::new().fill_max_width().height(Dp(200.0)))
+            .child(CircularProgressIndicator(None, Default::default())),
     }
-    Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding_values(repose_core::PaddingValues {
-                left: Dp(12.0),
-                right: Dp(12.0),
-                top: Dp(12.0),
-                bottom: theme::spacing::XXL,
-            })
-            .gap(Dp(8.0)),
-    )
-    .with_children(rows)
 }
 
 pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let th = theme();
     let snapshot = store.message_actions.get();
     let mut children: Vec<View> = Vec::new();
-    let picker = remember_with_key("message:reaction-picker", || signal(None::<ReactionPicker>));
+    let picker = remember_with_key(state.key("reaction-picker"), || {
+        signal(None::<ReactionPicker>)
+    });
+    let picker_state = remember_with_key(state.key("reaction-sheet"), SheetState::modal);
     if snapshot.is_none() {
-        picker.set(None);
+        picker.set_neq(None);
     }
+    sync_sheet_request(&picker_state, picker.get().is_some(), || picker.set(None));
+    sync_sheet_request(&state, snapshot.is_some() && picker.get().is_none(), || {
+        store.message_actions.set(None)
+    });
 
     if let Some(event) = snapshot {
         if let Some(mode) = picker.get() {
             let content = reaction_picker(store, &event, mode, picker);
-            let content = scroll_sheet_content(&state, content);
-            return ModalBottomSheet(state, Modifier::new(), content, Default::default());
+            return ModalBottomSheet(picker_state, Modifier::new(), content, Default::default());
         }
         let is_mine = store.active_user_id().as_deref() == Some(event.sender.as_str());
         let in_thread = store.thread_root_id.get().is_some();
@@ -1360,9 +1280,6 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             && permissions.as_ref().is_some_and(|permissions| {
                 permissions.pin.presentation == sages_core::ActionPresentation::Enabled
             });
-        let can_react = permissions.as_ref().is_none_or(|permissions| {
-            permissions.send_reaction.presentation == sages_core::ActionPresentation::Enabled
-        });
         let cancel_store = store.clone();
         let reply_store = store.clone();
         let edit_store = store.clone();
@@ -1388,7 +1305,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
 
         children.push(message_preview(&store, &event));
 
-        if can_react && !is_redacted && !event_id.is_empty() {
+        if !is_redacted {
             children.push(Box(Modifier::new().height(theme::spacing::SM)));
             children.push(
                 Text(l10n::text("quick_reactions"))
@@ -1957,6 +1874,7 @@ fn message_info_user(
 
 fn reaction_group(
     store: &Rc<Store>,
+    room: &str,
     reaction: &sages_core::ReactionSummary,
     profiles: Option<&ReactionProfiles>,
 ) -> View {
@@ -1974,7 +1892,7 @@ fn reaction_group(
                 .align_items(AlignItems::CENTER)
                 .gap(Dp(6.0)))
             .child((
-                super::reactions::reaction_key_view(store.clone(), &reaction.key),
+                super::reactions::reaction_key_view(store, room, &reaction.key),
                 Text(reaction.count.to_string())
                     .type_style(th.typography.label_large)
                     .color(th.on_surface_variant),
@@ -2218,7 +2136,9 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
             let profiles = requests.profiles(&store, reactions_list);
             reactions_list
                 .iter()
-                .map(|reaction| reaction_group(&store, reaction, profiles.as_deref()))
+                .map(|reaction| {
+                    reaction_group(&store, &event.room_id, reaction, profiles.as_deref())
+                })
                 .collect()
         };
         children.push(section("reactions", reactions));

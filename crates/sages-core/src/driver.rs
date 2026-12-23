@@ -4,6 +4,7 @@
 //! Nothing crosses an FFI boundary anymore.
 
 use std::sync::Arc;
+use web_time::Duration;
 
 use crossbeam_channel::Sender;
 use futures_util::StreamExt;
@@ -43,9 +44,9 @@ impl SessionGuard {
     }
 }
 
-fn restart_backoff(attempt: u32) -> std::time::Duration {
+fn restart_backoff(attempt: u32) -> Duration {
     let shift = attempt.min(5);
-    std::time::Duration::from_millis(200u64 << shift).min(std::time::Duration::from_secs(5))
+    Duration::from_millis(200u64 << shift).min(Duration::from_secs(5))
 }
 
 /// Subscribe to the sliding-sync room list and forward full snapshots.
@@ -107,7 +108,7 @@ async fn run_room_list_once(
         {
             break s;
         }
-        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
+        matrix_sdk::sleep::sleep(Duration::from_millis(200)).await;
     };
 
     let rls = svc.room_list_service();
@@ -339,13 +340,13 @@ async fn run_sync_state_once(
         {
             break s;
         }
-        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
+        matrix_sdk::sleep::sleep(Duration::from_millis(200)).await;
     };
 
     let mut sub = svc.state();
     let unread = core
         .sdk
-        .observe_total_unread_notifications(std::time::Duration::from_millis(250));
+        .observe_total_unread_notifications(Duration::from_millis(250));
     tokio::pin!(unread);
     while guard.is_current() {
         let update = tokio::select! {

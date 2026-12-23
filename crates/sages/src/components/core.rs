@@ -1,6 +1,6 @@
 use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use web_time::Duration;
 
 use repose_core::animation::{
     AnimationSpec, CubicBezier, Easing, RepeatableSpec, SpringSpec, StartOffset, reduce_motion,

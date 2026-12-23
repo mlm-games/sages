@@ -790,7 +790,7 @@ fn devices_tab(
         "security:enter-key-focus",
         repose_core::runtime::FocusRequester::new,
     );
-    repose_core::timer::scoped_delay(std::time::Duration::from_millis(300), {
+    repose_core::timer::scoped_delay(web_time::Duration::from_millis(300), {
         let focus = enter_focus.clone();
         let active = active_sheet.clone();
         move || {
@@ -1044,7 +1044,7 @@ fn devices_tab(
                             if change {
                                 check.start(&st, |core| async move {
                                     core.sdk
-                                        .has_encrypted_rooms(std::time::Duration::from_secs(10))
+                                        .has_encrypted_rooms(web_time::Duration::from_secs(10))
                                         .await
                                         .map_err(|error| {
                                             sages_core::FfiError::Msg(error.to_string())
@@ -2704,7 +2704,7 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
         "security:search-focus",
         repose_core::runtime::FocusRequester::new,
     );
-    repose_core::timer::scoped_delay(std::time::Duration::from_millis(250), {
+    repose_core::timer::scoped_delay(web_time::Duration::from_millis(250), {
         let focus = focus.clone();
         move || focus.request_focus()
     });

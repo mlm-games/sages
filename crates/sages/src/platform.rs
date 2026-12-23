@@ -1,15 +1,80 @@
 use std::path::PathBuf;
 
-#[cfg(not(target_family = "wasm"))]
-pub type LifecycleInstant = std::time::Instant;
-#[cfg(target_family = "wasm")]
-pub type LifecycleInstant = web_time::Instant;
-
 #[cfg(target_os = "android")]
 mod android;
 
 #[cfg(target_os = "android")]
 pub use android::*;
+
+#[cfg(target_family = "wasm")]
+pub fn system_uses_24_hour_time() -> Option<bool> {
+    use js_sys::{Array, Intl::DateTimeFormat, Object, Reflect};
+    let options = Object::new();
+    Reflect::set(&options, &"hour".into(), &"numeric".into()).ok()?;
+    let resolved = DateTimeFormat::new(&Array::new(), &options).resolved_options();
+    Reflect::get(&resolved, &"hour12".into())
+        .ok()?
+        .as_bool()
+        .map(|hour12| !hour12)
+}
+
+#[cfg(target_os = "linux")]
+pub fn system_uses_24_hour_time() -> Option<bool> {
+    unsafe {
+        let locale = libc::newlocale(libc::LC_TIME_MASK, c"".as_ptr(), std::ptr::null_mut());
+        if locale.is_null() {
+            return None;
+        }
+        let pattern = libc::nl_langinfo_l(libc::T_FMT, locale);
+        let cycle = if pattern.is_null() {
+            None
+        } else {
+            std::ffi::CStr::from_ptr(pattern)
+                .to_bytes()
+                .split(|b| *b == b'%')
+                .skip(1)
+                .find_map(
+                    |part| match part.strip_prefix(b"O").unwrap_or(part).first()? {
+                        b'H' | b'k' | b'T' | b'R' => Some(true),
+                        b'I' | b'l' | b'r' => Some(false),
+                        _ => None,
+                    },
+                )
+        };
+        libc::freelocale(locale);
+        cycle
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub fn system_uses_24_hour_time() -> Option<bool> {
+    use windows_sys::Win32::Globalization::{GetLocaleInfoEx, LOCALE_ITIME};
+    let mut value = [0u16; 2];
+    let len = unsafe { GetLocaleInfoEx(std::ptr::null(), LOCALE_ITIME, value.as_mut_ptr(), 2) };
+    (len == 2).then_some(value[0] == u16::from(b'1'))
+}
+
+#[cfg(target_os = "macos")]
+pub fn system_uses_24_hour_time() -> Option<bool> {
+    use objc2_foundation::{NSDateFormatter, NSLocale, NSString};
+    let pattern = NSDateFormatter::dateFormatFromTemplate_options_locale(
+        &NSString::from_str("j"),
+        0,
+        Some(&NSLocale::currentLocale()),
+    )?;
+    Some(pattern.to_string().contains(['H', 'k']))
+}
+
+#[cfg(not(any(
+    target_os = "android",
+    target_os = "linux",
+    target_os = "windows",
+    target_os = "macos",
+    target_family = "wasm"
+)))]
+pub fn system_uses_24_hour_time() -> Option<bool> {
+    None
+}
 
 #[cfg(not(target_os = "android"))]
 pub fn set_navigation_bar_hidden(_hide: bool) {}
@@ -367,7 +432,7 @@ pub async fn oauth_popup_wait(url: &str, redirect_origin: &str) -> Result<String
     }
     let mut closed_polls = 0u32;
     loop {
-        matrix_sdk::sleep::sleep(std::time::Duration::from_millis(200)).await;
+        matrix_sdk::sleep::sleep(web_time::Duration::from_millis(200)).await;
         let callback = take_oauth_callback();
         let closed = popup.0.closed().unwrap_or(false);
         // Read the location even when closed: a severed opener can report a

@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::atomic::Ordering;
-use std::time::Duration;
+use web_time::Duration;
 
 use repose_core::prelude::*;
 
@@ -118,6 +118,18 @@ pub fn show_snackbar(message: String) {
 
 pub fn show_error(message: String) {
     post_snackbar(message, true);
+}
+
+pub fn show_retry(message: String, retry: impl Fn() + 'static) {
+    if let Some(controller) = SNACKBARS.with_borrow(std::rc::Weak::upgrade) {
+        show_simple_snackbar(
+            &controller,
+            message,
+            Some(crate::l10n::text("retry")),
+            Some(Rc::new(retry)),
+            SnackbarDuration::Long.to_millis(),
+        );
+    }
 }
 
 fn show_sending_paused(store: &Store, guard: Rc<sages_core::driver::SessionGuard>) {
@@ -254,8 +266,10 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.push_route(Route::JoinRoom(link));
                 }
             }
-            Event::ScheduledFinished(operation, outcome) => {
-                crate::components::scheduled::complete(&store, operation, outcome);
+            Event::ScheduledFinished(guard, operation, outcome) => {
+                if guard.as_ref().is_none_or(|guard| guard.is_current()) {
+                    crate::components::scheduled::complete(&store, operation, outcome, guard);
+                }
             }
             Event::VerificationInboxError(message) => {
                 let formatted = crate::l10n::text_with("verification_inbox_error", &[&message]);
@@ -279,6 +293,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.verification.set(Some(verification));
             }
             Event::Connected { user_id, restored } => {
+                store.reset_scheduling();
                 store.booting.set(false);
                 clear_splash_gate();
                 store.end_call();
@@ -538,18 +553,22 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         TimelineDiffKind::PushBack { value } => std::slice::from_ref(value),
                         _ => &[],
                     };
-                    let fired: Vec<sages_core::MessageEvent> = match &diff {
+                    let delta = match &diff {
                         TimelineDiffKind::Append { values }
-                        | TimelineDiffKind::Reset { values } => values.clone(),
+                        | TimelineDiffKind::Reset { values } => values.as_slice(),
                         TimelineDiffKind::PushBack { value }
                         | TimelineDiffKind::PushFront { value }
                         | TimelineDiffKind::UpdateByItemId { value, .. }
                         | TimelineDiffKind::UpsertByItemId { value, .. }
-                        | TimelineDiffKind::InsertNear { value, .. } => vec![value.clone()],
-                        _ => Vec::new(),
+                        | TimelineDiffKind::InsertNear { value, .. } => std::slice::from_ref(value),
+                        _ => &[],
                     };
-                    crate::components::scheduled::forget_fired(&store, &fired);
-                    crate::components::scheduled::cancel_on_new_message(&store, &room_id, arrivals);
+                    crate::components::scheduled::forget_fired(&store, delta);
+                    if !matches!(&diff, TimelineDiffKind::Reset { .. }) && !delta.is_empty() {
+                        crate::components::scheduled::cancel_on_new_message(
+                            &store, &room_id, delta,
+                        );
+                    }
                     for event in arrivals {
                         detect_timeline_ringing(&store, event);
                     }
@@ -768,8 +787,16 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.finish_image_transient(key);
                 }
             }
-            Event::ServerScheduled(infos) => {
-                if let Some(account) = store.active_account.get() {
+            Event::ServerScheduled {
+                account,
+                guard,
+                revision,
+                infos,
+            } => {
+                if guard.is_current()
+                    && revision == store.scheduled_revision.get()
+                    && store.active_account.get().as_ref() == Some(&account)
+                {
                     store
                         .scheduled_server
                         .set(crate::components::scheduled::server_entries(
@@ -878,6 +905,13 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.open_room_named(&room_id, &name, None);
             }
             Event::ImagePacksChanged => {
+                if let Some(room) = store
+                    .thread_room_id
+                    .get()
+                    .or_else(|| store.active_room.get())
+                {
+                    store.reload_image_packs(&room);
+                }
                 let _ = store
                     .commands
                     .send(Command::ListImagePacks { refresh: false });
@@ -1805,7 +1839,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             repose_platform::add_lifecycle_listener(Box::new(move |state| {
                 let at = repose_platform::lifecycle_transition()
                     .map(|(_, instant)| instant)
-                    .unwrap_or_else(std::time::Instant::now);
+                    .unwrap_or_else(web_time::Instant::now);
                 let _ = commands.send(Command::SetAppBackgrounded(matches!(
                     state,
                     repose_platform::AppLifecycle::Background
