@@ -44,7 +44,7 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
 
     let mut children: Vec<View> = vec![
         Text(crate::l10n::text("qr_login_title"))
-            .size(theme().typography.headline_small)
+            .type_style(theme().typography.headline_small)
             .font_weight(repose_core::FontWeight::SEMI_BOLD)
             .text_align(TextAlign::Center),
     ];
@@ -55,7 +55,7 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             children.push(progress(48.0));
             children.push(
                 Text(crate::l10n::text("qr_login_waiting"))
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().on_surface_variant)
                     .text_align(TextAlign::Center),
             );
@@ -70,7 +70,7 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             }
             children.push(
                 Text(crate::l10n::text("qr_login_instruction"))
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().on_surface_variant)
                     .text_align(TextAlign::Center),
             );
@@ -78,12 +78,12 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         QrPhase::Scanned => {
             children.push(
                 Text(crate::l10n::text("qr_login_scanned_title"))
-                    .size(theme().typography.title_medium)
+                    .type_style(theme().typography.title_medium)
                     .font_weight(repose_core::FontWeight::SEMI_BOLD),
             );
             children.push(
                 Text(crate::l10n::text("qr_login_enter_code"))
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().on_surface_variant)
                     .text_align(TextAlign::Center),
             );
@@ -99,6 +99,11 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                 OutlinedTextFieldConfig {
                     label: Some(crate::l10n::text("qr_login_code_label")),
                     single_line: true,
+                    keyboard_options: repose_core::KeyboardOptions {
+                        keyboard_type: repose_core::KeyboardType::Number,
+                        ime_action: repose_core::ImeAction::Done,
+                        ..repose_core::KeyboardOptions::DEFAULT
+                    },
                     on_submit: Some({
                         let store = store.clone();
                         Rc::new(move |_| submit_check_code(&store))
@@ -123,7 +128,7 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             children.push(progress(40.0));
             children.push(
                 Text(crate::l10n::text_with("qr_login_user_code", &[&user_code]))
-                    .size(theme().typography.body_large)
+                    .type_style(theme().typography.body_large)
                     .text_align(TextAlign::Center),
             );
         }
@@ -131,7 +136,7 @@ pub fn qr_login_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             children.push(progress(40.0));
             children.push(
                 Text(crate::l10n::text("qr_login_syncing"))
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().on_surface_variant)
                     .text_align(TextAlign::Center),
             );

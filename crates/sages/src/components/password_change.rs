@@ -13,11 +13,17 @@ fn field(
     value: Signal<String>,
     error: Signal<Option<String>>,
     enabled: bool,
+    focus: Option<&FocusRequester>,
+    next: Option<Rc<FocusRequester>>,
 ) -> View {
     let visible = (*remember(|| signal(false))).clone();
     let revealed = enabled && visible.get();
+    let mut modifier = Modifier::new().fill_max_width();
+    if let Some(focus) = focus {
+        modifier = modifier.focus_requester(focus.clone());
+    }
     OutlinedSecureTextField(
-        Modifier::new().fill_max_width(),
+        modifier,
         value.get(),
         move |text| {
             value.set(text);
@@ -25,6 +31,15 @@ fn field(
         },
         OutlinedTextFieldConfig {
             label: Some(l10n::text(label)),
+            keyboard_options: repose_core::KeyboardOptions {
+                ime_action: if next.is_some() {
+                    repose_core::ImeAction::Next
+                } else {
+                    repose_core::ImeAction::Done
+                },
+                ..repose_core::KeyboardOptions::SECURE_TEXT_FIELD
+            },
+            keyboard_actions: next.map(super::core::next_field),
             placeholder: placeholder.map(l10n::text),
             enabled,
             visual_transformation: revealed.then(|| Rc::new(IdentityVisualTransformation) as _),
@@ -84,7 +99,7 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             replacement.set(String::new());
             confirmation.set(String::new());
         }
-        return Spacer();
+        return super::core::dismiss_dialog(state);
     }
     let new_password = replacement.get();
     let confirmed = confirmation.get();
@@ -102,9 +117,11 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         && new_password == confirmed;
     let validation_text = |key: &str| {
         Text(l10n::text(key))
-            .size(theme().typography.body_small)
+            .type_style(theme().typography.body_small)
             .color(theme().error)
     };
+    let new_focus = remember(FocusRequester::new);
+    let confirm_focus = remember(FocusRequester::new);
     let mut fields = vec![
         field(
             "current_password",
@@ -112,6 +129,8 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             current.clone(),
             error.clone(),
             !busy,
+            None,
+            Some(new_focus.clone()),
         ),
         field(
             "new_password",
@@ -119,6 +138,8 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             replacement.clone(),
             error.clone(),
             !busy,
+            Some(&new_focus),
+            Some(confirm_focus.clone()),
         ),
         field(
             "confirm_new_password",
@@ -126,6 +147,8 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             confirmation.clone(),
             error.clone(),
             !busy,
+            Some(&confirm_focus),
+            None,
         ),
     ];
     if too_short {
@@ -150,13 +173,14 @@ pub fn dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                     ..Default::default()
                 },
             ),
-            Text(l10n::text("sign_out_of_other_devices")).size(theme().typography.body_medium),
+            Text(l10n::text("sign_out_of_other_devices"))
+                .type_style(theme().typography.body_medium),
         )),
     );
     if let Some(message) = error.get() {
         fields.push(
             Text(message)
-                .size(theme().typography.body_small)
+                .type_style(theme().typography.body_small)
                 .color(theme().error),
         );
     }

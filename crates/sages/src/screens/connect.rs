@@ -3,7 +3,10 @@ use std::{cell::RefCell, rc::Rc, time::Duration};
 use repose_core::animation::{AnimationSpec, Easing, SpringSpec};
 use repose_core::modifier::PaddingValues;
 use repose_core::prelude::*;
-use repose_core::{FontWeight, TextAlign};
+use repose_core::{
+    FontWeight, ImeAction, KeyboardActions, KeyboardOptions, KeyboardType, TextAlign,
+    TextObfuscationMode,
+};
 use repose_material::Icon;
 use repose_material::material3::{
     AlertDialog, AlertDialogConfig, Button, ButtonColors, ButtonConfig, Card, CardConfig,
@@ -20,6 +23,7 @@ use repose_ui::anim_ext::{
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
+use crate::components::core::{dismiss_dialog, finish_editing, next_field};
 use crate::components::qr_login_dialog::qr_login_dialog;
 use crate::store::{BrowserLogin, Command, PasswordLoginKind, QrPhase, Store};
 use crate::symbols::Symbols;
@@ -57,12 +61,12 @@ fn login_title(busy: bool, waiting: Option<&'static str>, adding_account: bool) 
             )
             .child((
                 Text(crate::l10n::text(headline))
-                    .size(th.typography.headline_medium)
+                    .type_style(th.typography.headline_medium)
                     .font_weight(FontWeight::BOLD)
                     .color(th.on_surface),
                 spacer(8.0),
                 Text(crate::l10n::text(subtitle))
-                    .size(th.typography.body_large)
+                    .type_style(th.typography.body_large)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
             ))
@@ -85,15 +89,11 @@ fn try_password_login(store: &Store) {
     let pass = store.password.get();
     let kind = store.password_login_kind.get();
     let country = store.phone_country.get().trim().to_string();
-    let fields_ready = if kind == PasswordLoginKind::Phone {
-        country.len() == 2
-    } else {
-        !user.is_empty()
-    };
-    if hs.is_empty() || !fields_ready || pass.is_empty() {
-        return;
-    }
-    if kind == PasswordLoginKind::Phone && country.len() != 2 {
+    if hs.is_empty()
+        || user.is_empty()
+        || pass.trim().is_empty()
+        || (kind == PasswordLoginKind::Phone && country.encode_utf16().count() != 2)
+    {
         return;
     }
     store.busy.set(true);
@@ -174,8 +174,8 @@ pub fn connect_screen(store: Rc<Store>) -> View {
 
     let can_submit_password = !busy
         && !store.username.get().trim().is_empty()
-        && !store.password.get().is_empty()
-        && (kind != PasswordLoginKind::Phone || phone_country.trim().chars().count() == 2);
+        && !store.password.get().trim().is_empty()
+        && (kind != PasswordLoginKind::Phone || phone_country.trim().encode_utf16().count() == 2);
 
     let homeserver = store.homeserver.get();
     let username = store.username.get();
@@ -226,6 +226,12 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         },
         OutlinedTextFieldConfig {
             label: Some(crate::l10n::text("homeserver")),
+            keyboard_options: KeyboardOptions {
+                keyboard_type: KeyboardType::Uri,
+                ime_action: ImeAction::Done,
+                ..KeyboardOptions::DEFAULT
+            },
+            keyboard_actions: Some(finish_editing()),
             placeholder: Some(crate::l10n::text("homeserver_placeholder")),
             leading_icon: Some(Icon(Symbols::home).size(Sp(24.0))),
             trailing_icon: homeserver_trailing_icon(
@@ -436,7 +442,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                             ..Default::default()
                         }),
                         Text(crate::l10n::text("or_use_password"))
-                            .size(th.typography.body_small)
+                            .type_style(th.typography.body_small)
                             .color(th.on_surface_variant)
                             .single_line(),
                         HorizontalDivider(DividerConfig {
@@ -506,6 +512,11 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                     },
                     OutlinedTextFieldConfig {
                         label: Some(crate::l10n::text("country_code")),
+                        keyboard_options: KeyboardOptions {
+                            ime_action: ImeAction::Next,
+                            ..KeyboardOptions::DEFAULT
+                        },
+                        keyboard_actions: Some(next_field(username_focus.clone())),
                         placeholder: Some("US".to_string()),
                         leading_icon: Some(Icon(Symbols::flag).size(Sp(24.0))),
                         single_line: true,
@@ -521,7 +532,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                     Text(crate::l10n::text(
                         "not_normally_configured_available_for_special_cases",
                     ))
-                    .size(th.typography.body_small)
+                    .type_style(th.typography.body_small)
                     .color(th.on_surface_variant),
                 );
             }
@@ -537,6 +548,16 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                 },
                 OutlinedTextFieldConfig {
                     label: Some(identifier_label),
+                    keyboard_options: KeyboardOptions {
+                        keyboard_type: match kind {
+                            PasswordLoginKind::Username => KeyboardType::Text,
+                            PasswordLoginKind::Email => KeyboardType::Email,
+                            PasswordLoginKind::Phone => KeyboardType::Phone,
+                        },
+                        ime_action: ImeAction::Next,
+                        ..KeyboardOptions::DEFAULT
+                    },
+                    keyboard_actions: Some(next_field(password_focus.clone())),
                     placeholder: Some(identifier_placeholder),
                     leading_icon: Some(Icon(identifier_icon).size(Sp(24.0))),
                     single_line: true,
@@ -575,9 +596,24 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                     single_line: true,
                     enabled: !busy,
                     colors: Some(field_colors.clone()),
-                    on_submit: Some({
-                        let store = store.clone();
-                        Rc::new(move |_| try_password_login(&store))
+                    text_obfuscation_mode: if *password_visible.get() {
+                        TextObfuscationMode::Visible
+                    } else {
+                        TextObfuscationMode::Hidden
+                    },
+                    keyboard_options: KeyboardOptions {
+                        ime_action: ImeAction::Done,
+                        ..KeyboardOptions::SECURE_TEXT_FIELD
+                    },
+                    keyboard_actions: Some(KeyboardActions {
+                        on_done: Some({
+                            let store = store.clone();
+                            Rc::new(move |_| {
+                                repose_core::clear_focus(false);
+                                try_password_login(&store);
+                            })
+                        }),
+                        ..Default::default()
                     }),
                     ..Default::default()
                 },
@@ -649,7 +685,7 @@ pub fn connect_screen(store: Rc<Store>) -> View {
                         .size(Sp(20.0))
                         .color(th.on_error_container),
                     Text(message)
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_error_container)
                         .selectable(|_| {}),
                 ))
@@ -770,23 +806,27 @@ pub fn connect_screen(store: Rc<Store>) -> View {
         });
     let modifier = modifier.background_brush(crate::theme::login_background());
     let mut screen = ZStack(modifier).child(layout);
+    let dialog = remember_with_key("login-qr-dialog", DialogState::new);
     if qr_phase != QrPhase::Idle {
-        let dialog = remember_with_key("login-qr-dialog", DialogState::new);
         dialog.show();
         screen = screen.child(qr_login_dialog(store.clone(), dialog));
+    } else {
+        dismiss_dialog(dialog);
     }
     let gate = store.local_network_gate.get();
     let gate_asked = store.local_network_asked.get();
-    if gate.is_some() && gate_asked && crate::platform::has_local_network_permission() {
+    let granted = gate.is_some() && gate_asked && crate::platform::has_local_network_permission();
+    if granted {
         store.local_network_gate.set(None);
         store.begin_probe();
-    } else if gate.is_some() {
-        let dialog = remember_with_key("login-local-network-dialog", DialogState::new);
-        if !dialog.is_visible() {
-            dialog.show();
-        }
+    }
+    let dialog = remember_with_key("login-local-network-dialog", DialogState::new);
+    if gate.is_some() && !granted {
+        dialog.show();
         let confirm_store = store.clone();
         let dismiss_store = store.clone();
+        let dismiss = Rc::new(move || dismiss_store.local_network_gate.set(None));
+        let cancel = dismiss.clone();
         screen = screen.child(AlertDialog(
             dialog,
             Text(crate::l10n::text("local_network_permission_title")),
@@ -813,12 +853,20 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             ),
             Some(TextButton(
                 Modifier::new(),
-                move || dismiss_store.local_network_gate.set(None),
+                move || cancel(),
                 ButtonConfig::default(),
                 || Text(crate::l10n::text("local_network_not_now")),
             )),
-            AlertDialogConfig::default(),
+            AlertDialogConfig {
+                properties: repose_material::material3::DialogProperties {
+                    on_dismiss_request: Some(dismiss),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
         ));
+    } else {
+        dismiss_dialog(dialog);
     }
     screen
 }

@@ -45,12 +45,10 @@ impl GrantDialog {
     pub fn view(self: &Rc<Self>, store: &Rc<Store>) -> Option<View> {
         let state = remember_with_key("security:qr-grant-dialog", DialogState::new);
         if !*self.open.borrow() {
-            state.dismiss();
+            super::core::dismiss_dialog(state);
             return None;
         }
-        if !state.is_visible() {
-            state.show();
-        }
+        state.show();
         let request = self.request.borrow().clone();
         if let Some(result) = request.take() {
             match result {
@@ -175,7 +173,7 @@ impl GrantDialog {
         items.insert(
             0,
             center(l10n::text(title))
-                .size(theme().typography.headline_small)
+                .type_style(theme().typography.headline_small)
                 .font_weight(FontWeight::SEMI_BOLD),
         );
         items.push(TextButton(

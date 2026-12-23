@@ -2,12 +2,15 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use repose_core::animation::{AnimationSpec, CubicBezier, Easing, RepeatableSpec, SpringSpec};
+use repose_core::animation::{
+    AnimationSpec, CubicBezier, Easing, RepeatableSpec, SpringSpec, StartOffset, reduce_motion,
+};
 use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::{
-    BadgeConfig, DividerConfig, HorizontalDivider, Surface, SurfaceConfig, TextBadge,
+    BadgeConfig, Dialog, DialogState, DividerConfig, HorizontalDivider, Surface, SurfaceConfig,
+    TextBadge,
 };
 use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::anim::animate_f32_from;
@@ -18,6 +21,25 @@ use crate::symbols::Symbols;
 use crate::theme;
 
 use repose_core::PaddingValues;
+
+pub fn dismiss_dialog(state: Rc<DialogState>) -> View {
+    state.dismiss();
+    Dialog(state, Modifier::new(), Default::default(), Spacer())
+}
+
+pub fn next_field(target: Rc<FocusRequester>) -> repose_core::KeyboardActions {
+    repose_core::KeyboardActions {
+        on_next: Some(Rc::new(move |_| target.request_focus())),
+        ..Default::default()
+    }
+}
+
+pub fn finish_editing() -> repose_core::KeyboardActions {
+    repose_core::KeyboardActions {
+        on_done: Some(Rc::new(|_| repose_core::clear_focus(false))),
+        ..Default::default()
+    }
+}
 
 pub(crate) fn ripple_clickable(color: Color) -> Modifier {
     Modifier::new()
@@ -179,14 +201,14 @@ pub fn empty_state(
         .child(icon),
         Box(Modifier::new().height(theme::spacing::LG)),
         Text(title)
-            .size(th.typography.title_medium)
+            .type_style(th.typography.title_medium)
             .text_align(TextAlign::Center),
     ];
     if let Some(subtitle) = subtitle {
         children.push(Box(Modifier::new().height(theme::spacing::SM)));
         children.push(
             Text(subtitle)
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.on_surface_variant)
                 .text_align(TextAlign::Center),
         );
@@ -210,14 +232,14 @@ pub fn section_header(title: String, count: Option<usize>, icon: Option<View>) -
     }
     children.push(
         Text(title)
-            .size(th.typography.label_large)
+            .type_style(th.typography.label_large)
             .color(th.primary)
             .font_weight(FontWeight::MEDIUM),
     );
     if let Some(count) = count {
         children.push(
             Text(format!("({count})"))
-                .size(th.typography.label_medium)
+                .type_style(th.typography.label_medium)
                 .color(th.on_surface_variant),
         );
     }
@@ -266,7 +288,7 @@ pub fn status_banner(message: Option<String>, banner_type: BannerType) -> View {
             row.push(Box(Modifier::new().width(theme::spacing::SM)));
             row.push(
                 Text(banner_text.clone())
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(content)
                     .single_line(),
             );
@@ -308,33 +330,59 @@ pub fn silent_unread_dot() -> View {
     )
 }
 
-pub fn shimmer_list(item_count: usize) -> View {
-    Column(Modifier::new().fill_max_width()).with_children(
-        (0..item_count)
-            .map(|_| shimmer_list_item())
+pub fn typing_dots() -> View {
+    let color = theme().primary;
+    Row(Modifier::new().gap(Dp(2.0))).with_children(
+        (0..3)
+            .map(|i| {
+                let alpha = if reduce_motion() {
+                    1.0
+                } else {
+                    animate_f32_from(
+                        format!("typing:dot:{i}"),
+                        0.3,
+                        1.0,
+                        AnimationSpec::tween(Duration::from_millis(600), Easing::Linear).repeated(
+                            RepeatableSpec::infinite()
+                                .reverse()
+                                .start_offset(StartOffset::Delay(Duration::from_millis(i * 100))),
+                        ),
+                    )
+                };
+                Box(Modifier::new()
+                    .size(Dp(6.0), Dp(6.0))
+                    .clip_rounded(Dp(3.0))
+                    .background(color.with_alpha_f32(alpha)))
+            })
             .collect::<Vec<_>>(),
     )
 }
 
-fn shimmer_list_item() -> View {
-    let th = theme();
-    let base = th.on_surface;
-    let alpha = repose_ui::anim::animate_f32_from(
-        "shimmer_pulse",
-        0.08,
-        0.18,
-        repose_core::animation::AnimationSpec::tween(
-            Duration::from_millis(1000),
-            Easing::EaseInOut,
+pub fn shimmer_list(item_count: usize) -> View {
+    let alpha = if reduce_motion() {
+        0.5
+    } else {
+        animate_f32_from(
+            "shimmer_pulse",
+            0.3,
+            0.7,
+            AnimationSpec::tween(Duration::from_millis(1000), Easing::FastOutSlowIn)
+                .repeated(RepeatableSpec::infinite().reverse()),
         )
-        .repeated(RepeatableSpec::infinite().reverse()),
-    );
-    let fill = base.with_alpha_f32(alpha);
+    };
+    let fill = theme().on_surface.with_alpha_f32(alpha);
+    Column(Modifier::new().fill_max_width()).with_children(
+        (0..item_count)
+            .map(|_| shimmer_list_item(fill))
+            .collect::<Vec<_>>(),
+    )
+}
+
+fn shimmer_list_item(fill: Color) -> View {
     Row(Modifier::new()
         .fill_max_width()
         .padding(theme::spacing::LG)
-        .gap(theme::spacing::MD)
-        .align_items(AlignItems::CENTER))
+        .gap(theme::spacing::MD))
     .child((
         Box(Modifier::new()
             .size(Dp(48.0), Dp(48.0))
@@ -379,7 +427,7 @@ pub fn day_divider(text: String, on_click: impl Fn() + 'static) -> View {
                     .padding_values(pad_hv(theme::spacing::MD, Dp(4.0))))
                 .child(
                     Text(text)
-                        .size(th.typography.label_small)
+                        .type_style(th.typography.label_small)
                         .color(th.on_surface_variant),
                 )
             },
@@ -412,7 +460,7 @@ pub fn unread_divider() -> View {
             },
             || {
                 Text(crate::l10n::text("unread_messages"))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(th.primary)
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(10.0), Dp(3.0))))
             },
@@ -431,22 +479,6 @@ pub struct SwipeVisual {
     pub content: Color,
     pub icon: repose_material::Symbol,
     pub label: &'static str,
-}
-
-fn reveal_width_px(icon_only: bool, label: &str) -> f32 {
-    let icon = if icon_only { Dp(24.0) } else { Dp(20.0) }.to_px().0;
-    let spacer = if icon_only { 0.0 } else { Dp(8.0).to_px().0 };
-    let text = if icon_only {
-        0.0
-    } else {
-        let style = theme().typography.label_medium.font_size.to_px().0;
-        repose_ui::textfield::measure_text(label, style, Default::default())
-            .positions
-            .last()
-            .copied()
-            .unwrap_or_default()
-    };
-    icon + spacer + text + Dp(32.0).to_px().0
 }
 
 /// Generic horizontal swipe reveal: a colour + icon + label behind the row,
@@ -469,29 +501,19 @@ pub fn swipe_row(
     }
     let offset = remember_with_key(format!("{key}:offset"), || signal(0f32));
     let swipe_scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
-    let threshold = Dp(72.0).to_px().0 as f32;
+    let threshold = Dp(72.0).to_px().0;
     let cancelling = Rc::new(Cell::new(false));
-    let cap = f32::max(
-        threshold * 1.2,
-        f32::max(
-            reveal_width_px(
-                icon_only,
-                &right.map_or(String::new(), |visual| crate::l10n::text(visual.label)),
-            ),
-            reveal_width_px(
-                icon_only,
-                &left.map_or(String::new(), |visual| crate::l10n::text(visual.label)),
-            ),
-        ),
-    );
+    let reveal_width = remember_with_key(format!("{key}:reveal"), || Cell::new(0.0f32));
 
     let haptic_armed = remember_with_key(format!("{key}:haptic"), || Cell::new(false));
     let on_drag = {
         let offset = offset.clone();
+        let reveal_width = reveal_width.clone();
         let scope = swipe_scope.clone();
         let haptic_armed = haptic_armed.clone();
         move |delta: repose_core::Vec2| {
             let current = offset.get();
+            let cap = (threshold * 1.2).max(reveal_width.get());
             let max = if right_enabled { cap } else { 0.0 };
             let min = if left_enabled { -cap } else { 0.0 };
             let next = (current + delta.x).clamp(min, max);
@@ -501,7 +523,7 @@ pub fn swipe_row(
                 haptic_armed.set(armed);
                 if armed {
                     repose_core::haptics::perform(
-                        repose_core::haptics::HapticFeedbackType::GestureThreshold,
+                        repose_core::haptics::HapticFeedbackType::LongPress,
                     );
                 }
             }
@@ -522,6 +544,11 @@ pub fn swipe_row(
             offset.set(0.0);
             repose_core::scope_cache::mark_scope_dirty(&scope);
             if fired && !cancelling.get() {
+                if !icon_only {
+                    repose_core::haptics::perform(
+                        repose_core::haptics::HapticFeedbackType::LongPress,
+                    );
+                }
                 on_action(committed >= threshold);
             }
         }
@@ -537,52 +564,49 @@ pub fn swipe_row(
     };
     let animated = animate_f32_from(format!("{key}:swipe"), 0.0, offset.get(), spec);
     let progress = (animated.abs() / threshold).clamp(0.0, 1.0);
-    let visual = if animated > 0.0 { right } else { left };
-    let (colour, reveal_tint, icon, label) = visual
-        .map(|v| (v.colour, v.content, v.icon, v.label))
-        .unwrap_or((Color::TRANSPARENT, Color::TRANSPARENT, Symbols::done, ""));
-    let reveal = if icon_only {
-        Row(Modifier::new()
-            .fill_max_size()
-            .padding_values(pad_h(Dp(16.0)))
-            .align_items(AlignItems::CENTER)
-            .justify_content(if animated > 0.0 {
-                JustifyContent::FLEX_START
-            } else {
-                JustifyContent::FLEX_END
-            }))
-        .child(
-            Icon(icon)
-                .size(Sp(24.0))
-                .color(reveal_tint.with_alpha_f32(progress)),
-        )
+    let going_right = animated > 0.0;
+    let rtl = repose_core::locals::text_direction() == repose_core::locals::TextDirection::Rtl;
+    let visual = if going_right { right } else { left };
+    let at_start = if icon_only {
+        going_right
     } else {
-        Row(Modifier::new()
-            .fill_max_size()
-            .align_items(AlignItems::CENTER)
-            .justify_content(if animated > 0.0 {
-                JustifyContent::FLEX_START
-            } else {
-                JustifyContent::FLEX_END
-            })
-            .padding(Dp(16.0)))
-        .child((
-            Icon(icon)
-                .size(Sp(20.0))
-                .color(reveal_tint.with_alpha_f32(progress)),
-            Box(Modifier::new().width(Dp(8.0))),
-            Text(crate::l10n::text(label))
-                .size(theme().typography.label_medium)
-                .color(reveal_tint.with_alpha_f32(progress)),
-        ))
+        going_right != rtl
     };
-    let behind = if icon_only {
-        reveal
+    let alignment = if at_start {
+        JustifyContent::FLEX_START
     } else {
-        Box(Modifier::new()
-            .fill_max_size()
-            .background(colour.with_alpha_f32(progress)))
-        .child(reveal)
+        JustifyContent::FLEX_END
+    };
+    let reveal = Modifier::new()
+        .fill_max_size()
+        .padding_values(pad_h(theme::spacing::LG))
+        .align_items(AlignItems::CENTER)
+        .justify_content(alignment);
+    let behind = if let Some(visual) = visual.filter(|_| !icon_only || progress > 0.05) {
+        let tint = visual.content.with_alpha_f32(progress);
+        if icon_only {
+            Row(reveal).child(Icon(visual.icon).size(Sp(24.0)).color(tint))
+        } else {
+            let icon = Icon(visual.icon).size(Sp(20.0)).color(tint);
+            let label = Text(crate::l10n::text(visual.label))
+                .type_style(theme().typography.label_medium)
+                .color(tint)
+                .single_line()
+                .overflow_ellipsize();
+            let content = Row(Modifier::new()
+                .gap(theme::spacing::SM)
+                .align_items(AlignItems::CENTER)
+                .on_size_changed(move |size| reveal_width.set(size.x)))
+            .child(if at_start {
+                (icon, label)
+            } else {
+                (label, icon)
+            });
+            Row(reveal.background(visual.colour.with_alpha_f32(progress))).child(content)
+        }
+    } else {
+        reveal_width.set(0.0);
+        Box(Modifier::new())
     };
     let on_pointer_down = modifier.on_pointer_down.take();
     let mut modifier = modifier.clip_to_bounds().draggable_with_config(
