@@ -9186,8 +9186,7 @@ dependencies = [
 [[package]]
 name = "repose-app"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28802c4a33cd1d7bcccc954444f13e01cc4b4841b34bfc8c8b80ddd8dfc1578a"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "log",
  "repose-core",
@@ -9199,8 +9198,7 @@ dependencies = [
 [[package]]
 name = "repose-canvas"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88813ec1b72015542d65059679b0c68051b8c42233d02c21a3b5011d5541d5a5"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "lyon_path",
  "lyon_tessellation",
@@ -9211,8 +9209,7 @@ dependencies = [
 [[package]]
 name = "repose-core"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6925e28908dde8d1fd5015a6cb50eebd718af5c9d0ba43a8c8a5ede52374b81b"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "accesskit",
  "log",
@@ -9226,8 +9223,7 @@ dependencies = [
 [[package]]
 name = "repose-devtools"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "749d4c08568f8e8225435b98b66b74202a9872305681aa323876f585d22cca71"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "repose-core",
  "web-time",
@@ -9237,8 +9233,7 @@ dependencies = [
 [[package]]
 name = "repose-macros"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "26ea71aa88fab08accad9f35cdaf0432cfb970e57160f0391643787a4e49407a"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9248,8 +9243,7 @@ dependencies = [
 [[package]]
 name = "repose-material"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dbea9e0fbe8b14b7c898d5580bcee022b826cf3a3c97a470dc0b4fffc6100526"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "repose-canvas",
  "repose-core",
@@ -9262,8 +9256,7 @@ dependencies = [
 [[package]]
 name = "repose-navigation"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "626e4c5b371dab7323d683f3f97e2cefa572dac189a22c2c373d5b284aec2d07"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "log",
  "repose-core",
@@ -9275,8 +9268,7 @@ dependencies = [
 [[package]]
 name = "repose-platform"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3f9aabf6a171828c334c659e53aea695170c1deb332024fa0401fb724f90e70a"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -9313,8 +9305,7 @@ dependencies = [
 [[package]]
 name = "repose-render-wgpu"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e726a184621a33b4b19068907d460010e57b4eef0f61b6cfa0196a5dc4e0b0c"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -9335,8 +9326,7 @@ dependencies = [
 [[package]]
 name = "repose-text"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f4504ff58fc0f98b5fb995742f2fc3d4dc192ebd64bfd7c7263a5ab4a4776885"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "font-awl",
  "js-sys",
@@ -9356,8 +9346,7 @@ dependencies = [
 [[package]]
 name = "repose-tree"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3c59b435fa68312c608d984d254b7318f2fa955566294fcf05c4e063ee1f898"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "log",
  "rapidhash",
@@ -9371,8 +9360,7 @@ dependencies = [
 [[package]]
 name = "repose-ui"
 version = "0.39.72"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb08505e32b6ce83d9d6363cc87df5c04410f820c460f98cbb56117a977371ec"
+source = "git+https://github.com/mlm-games/repose?rev=413493ee#413493eeb60624c6f7db25fd0904277efee8cc26"
 dependencies = [
  "log",
  "repose-core",
@@ -9520,9 +9508,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-app-events"
-version = "0.8.47"
+version = "0.8.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b3517eb97aee85f61d552a13314c2e7d56ad84cd22d4b650ac74994331272e1"
+checksum = "c471a3d41364a5083d52732c677d1554328cd4f9b08b241ab6dbe3c9d32d4b23"
 dependencies = [
  "jni 0.22.4",
  "jni-min-helper",
@@ -9536,9 +9524,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-core"
-version = "0.8.47"
+version = "0.8.48"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d4a30296080e6e518157c0faf19d22296bd24a7299d043eb49d2f9eb106708d"
+checksum = "b4312e45aa9829c869e6a0b4b5fd266c9bd4cb94c144d641beaa10285bf3350b"
 dependencies = [
  "bytes",
  "dirs",
