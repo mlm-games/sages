@@ -54,7 +54,7 @@ pub fn confirmation_dialog(
     AlertDialog(
         state,
         Text(title).font_weight(FontWeight::SEMI_BOLD),
-        Text(message).size(theme().typography.body_medium),
+        Text(message).type_style(theme().typography.body_medium),
         Button(
             Modifier::new(),
             confirm,
@@ -154,7 +154,7 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             ),
             icon,
             Text(l10n::text_with("block_user_named", &[&inviter]))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .font_weight(FontWeight::MEDIUM)
                 .modifier(Modifier::new().flex_shrink(1.0).min_width(Dp(0.0))),
         ))
@@ -179,7 +179,7 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             ),
             icon,
             Text(l10n::text("report_this_room"))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .font_weight(FontWeight::MEDIUM)
                 .modifier(Modifier::new().flex_shrink(1.0).min_width(Dp(0.0))),
         ))
@@ -212,7 +212,7 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                 .map(|n| format!(" from {n}"))
                 .unwrap_or_default()
         ))
-        .size(th.typography.body_medium),
+        .type_style(th.typography.body_medium),
     ];
     if let Some(block_row) = block_row {
         text_children.push(block_row);
@@ -367,10 +367,10 @@ pub fn room_actions_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 let room_id = room_id.clone();
                 move || {
                     Column(Modifier::new().padding(theme::spacing::MD)).child((
-                        Text(room_name).size(th.typography.title_medium),
+                        Text(room_name).type_style(th.typography.title_medium),
                         Box(Modifier::new().height(theme::spacing::XS)),
                         Text(room_id)
-                            .size(th.typography.body_small)
+                            .type_style(th.typography.body_small)
                             .color(th.on_surface_variant),
                     ))
                 }

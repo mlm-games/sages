@@ -35,7 +35,7 @@ fn section_header(text: String, spacer: bool) -> View {
     }
     children.push(
         Text(text)
-            .size(th.typography.title_medium)
+            .type_style(th.typography.title_medium)
             .font_weight(FontWeight::MEDIUM)
             .modifier(Modifier::new().padding_values(PaddingValues {
                 top: Dp(8.0),
@@ -64,9 +64,9 @@ fn switch_row(
         .align_items(AlignItems::CENTER))
     .child((
         Column(Modifier::new().weight(1.0)).child((
-            Text(title).size(th.typography.body_large),
+            Text(title).type_style(th.typography.body_large),
             Text(subtitle)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface_variant),
         )),
         Switch(checked, on_change, SwitchConfig::default()),
@@ -105,7 +105,7 @@ fn mode_dropdown(
         .justify_content(JustifyContent::SPACE_BETWEEN)
         .align_items(AlignItems::CENTER))
     .child((
-        Column(Modifier::new()).child(Text(title).size(th.typography.body_large)),
+        Column(Modifier::new()).child(Text(title).type_style(th.typography.body_large)),
         DropdownMenu(
             menu,
             Modifier::new(),
@@ -246,14 +246,14 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
             Box(Modifier::new().height(Dp(16.0))),
             section_header(l10n::text("notification_keywords"), false),
             Text(l10n::text("notification_keywords_description"))
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface_variant),
         )),
     );
     if keywords.is_empty() {
         rows.push(
             Text(l10n::text("notification_keywords_empty"))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.on_surface_variant)
                 .modifier(Modifier::new().padding_values(PaddingValues {
                     top: Dp(4.0),
@@ -277,7 +277,7 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
                     .align_items(AlignItems::CENTER))
                 .child((
                     Text(keyword.clone())
-                        .size(th.typography.body_large)
+                        .type_style(th.typography.body_large)
                         .modifier(Modifier::new().weight(1.0)),
                     IconButton(
                         Icon(Symbols::delete).size(Sp(24.0)),
@@ -343,7 +343,7 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
         super::layout::field("notification_keywords_hint", &keyword),
         if keyword_failed {
             Text(l10n::text("error"))
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.error)
                 .modifier(Modifier::new().padding_values(PaddingValues {
                     top: Dp(4.0),
@@ -355,7 +355,7 @@ pub fn notification_rules_screen(store: Rc<Store>) -> View {
     ));
     let dialog = AlertDialog(
         keyword_dialog.clone(),
-        Text(l10n::text("notification_keywords_add")).size(th.typography.headline_small),
+        Text(l10n::text("notification_keywords_add")).type_style(th.typography.headline_small),
         dialog_body,
         TextButton(
             Modifier::new(),

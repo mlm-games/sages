@@ -23,7 +23,7 @@ pub fn start_chat_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let th = theme();
     let my_user_id = store.active_user_id();
     let title = Text(l10n::text("start_chat"))
-        .size(th.typography.title_large)
+        .type_style(th.typography.title_large)
         .font_weight(FontWeight::NORMAL);
 
     let new_room_store = store.clone();
@@ -147,9 +147,11 @@ pub fn create_room_sheet(
         && (!name_text.trim().is_empty() || public)
         && (!public || (!alias.is_empty() && matches!(alias_check, AliasCheckState::Available)));
 
-    let title = Text(l10n::text("new_room_action")).size(th.typography.title_medium);
+    let title = Text(l10n::text("new_room_action")).type_style(th.typography.title_medium);
 
     let name_error = public && name_text.trim().is_empty();
+    let topic_focus = remember(FocusRequester::new);
+    let invitee_focus = remember(FocusRequester::new);
     let name_field = OutlinedTextField(
         Modifier::new().fill_max_width(),
         name_text.clone(),
@@ -166,6 +168,11 @@ pub fn create_room_sheet(
         },
         OutlinedTextFieldConfig {
             label: Some(l10n::text("name")),
+            keyboard_options: repose_core::KeyboardOptions {
+                ime_action: repose_core::ImeAction::Next,
+                ..repose_core::KeyboardOptions::DEFAULT
+            },
+            keyboard_actions: Some(super::core::next_field(topic_focus.clone())),
             single_line: true,
             is_error: name_error,
             supporting_text: name_error
@@ -175,7 +182,9 @@ pub fn create_room_sheet(
     );
 
     let topic_field = OutlinedTextField(
-        Modifier::new().fill_max_width(),
+        Modifier::new()
+            .fill_max_width()
+            .focus_requester(topic_focus.as_ref().clone()),
         topic_text,
         {
             let topic = topic.clone();
@@ -221,7 +230,7 @@ pub fn create_room_sheet(
             SwitchConfig::default(),
         ),
         Text(l10n::text("make_this_room_public"))
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .modifier(Modifier::new().flex_shrink(1.0).min_width(Dp(0.0))),
     ));
 
@@ -239,6 +248,11 @@ pub fn create_room_sheet(
         },
         OutlinedTextFieldConfig {
             label: Some(l10n::text("room_address")),
+            keyboard_options: repose_core::KeyboardOptions {
+                ime_action: repose_core::ImeAction::Next,
+                ..repose_core::KeyboardOptions::DEFAULT
+            },
+            keyboard_actions: Some(super::core::next_field(invitee_focus.clone())),
             single_line: true,
             is_error: matches!(
                 alias_check,
@@ -323,7 +337,9 @@ pub fn create_room_sheet(
         .align_items(AlignItems::CENTER))
     .child((
         Box(Modifier::new().flex_grow(1.0).min_width(Dp(0.0))).child(OutlinedTextField(
-            Modifier::new().fill_max_width(),
+            Modifier::new()
+                .fill_max_width()
+                .focus_requester(invitee_focus.as_ref().clone()),
             invitee_text,
             {
                 let invitee_input = invitee_input.clone();
@@ -331,6 +347,11 @@ pub fn create_room_sheet(
             },
             OutlinedTextFieldConfig {
                 label: Some(l10n::text("at_user_server_optional")),
+                keyboard_options: repose_core::KeyboardOptions {
+                    ime_action: repose_core::ImeAction::Done,
+                    ..repose_core::KeyboardOptions::DEFAULT
+                },
+                keyboard_actions: Some(super::core::finish_editing()),
                 single_line: true,
                 ..Default::default()
             },
@@ -374,7 +395,11 @@ pub fn create_room_sheet(
         ));
     }
     if let Some(error) = error {
-        form_children.push(Text(error).size(th.typography.body_small).color(th.error));
+        form_children.push(
+            Text(error)
+                .type_style(th.typography.body_small)
+                .color(th.error),
+        );
     }
 
     let form = Column(Modifier::new().fill_max_width().gap(theme::spacing::MD))

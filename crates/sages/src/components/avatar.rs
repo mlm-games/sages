@@ -384,7 +384,7 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
                     close_chrome_store.avatar_viewer.set(None)
                 }),
                 Text(name.clone())
-                    .size(th.typography.title_small)
+                    .type_style(th.typography.title_small)
                     .color(Color::WHITE)
                     .max_lines(1)
                     .overflow_ellipsize(),

@@ -73,7 +73,7 @@ fn bookmark_row(store: Rc<Store>, bookmark: &Bookmark, use_24_hour: bool) -> Vie
     if let Some(sender) = sender {
         lines.push(
             Text(sender)
-                .size(th.typography.label_medium)
+                .type_style(th.typography.label_medium)
                 .font_weight(FontWeight::MEDIUM)
                 .color(th.primary)
                 .max_lines(1)
@@ -82,17 +82,17 @@ fn bookmark_row(store: Rc<Store>, bookmark: &Bookmark, use_24_hour: bool) -> Vie
     }
     lines.push(
         Text(bookmark.preview.clone())
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .max_lines(2)
             .overflow_ellipsize(),
     );
     lines.push(
         Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
             Text(timestamp)
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.on_surface_variant),
             Text(bookmark.room_name.clone())
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.on_surface_variant)
                 .max_lines(1)
                 .overflow_ellipsize(),

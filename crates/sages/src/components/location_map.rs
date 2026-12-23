@@ -206,7 +206,7 @@ pub fn location_item(
         Space(Modifier::new().width(theme::spacing::SM)),
         Column(Modifier::new().weight(1.0).gap(Dp(0.0))).child((
             Text(sender_name.to_string())
-                .size(th.typography.label_medium)
+                .type_style(th.typography.label_medium)
                 .font_weight(FontWeight::MEDIUM)
                 .max_lines(1)
                 .overflow_ellipsize(),
@@ -215,11 +215,11 @@ pub fn location_item(
             } else {
                 "timeline_shared_location"
             }))
-            .size(th.typography.label_small)
+            .type_style(th.typography.label_small)
             .color(th.outline),
         )),
         Text(format::format_time(event.timestamp_ms, args.use_24_hour))
-            .size(th.typography.label_small)
+            .type_style(th.typography.label_small)
             .color(th.outline),
     ];
     if own_active_share {
@@ -284,7 +284,7 @@ pub fn location_item(
                             }))
                         .child(
                             Text(l10n::text("live"))
-                                .size(th.typography.label_small)
+                                .type_style(th.typography.label_small)
                                 .font_weight(FontWeight::BOLD)
                                 .color(th.on_error),
                         ),
@@ -594,7 +594,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
     let map_content = if failed {
         Center(Modifier::new().fill_max_size()).child(
             Text(l10n::text("could_not_get_location"))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.error)
                 .text_align(repose_core::TextAlign::Center),
         )
@@ -875,7 +875,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                 )
                 .child(
                     Text(active_count.to_string())
-                        .size(th.typography.label_small)
+                        .type_style(th.typography.label_small)
                         .color(th.on_primary),
                 ),
             );
@@ -926,7 +926,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
     } else {
         let mut rows: Vec<View> = vec![
             Text(l10n::text("live_locations_title"))
-                .size(th.typography.title_large)
+                .type_style(th.typography.title_large)
                 .font_weight(FontWeight::BOLD)
                 .color(th.on_surface),
         ];
@@ -980,7 +980,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                         &row_user,
                     ),
                     Text(row_name)
-                        .size(th.typography.body_large)
+                        .type_style(th.typography.body_large)
                         .color(th.on_surface)
                         .max_lines(1)
                         .overflow_ellipsize()

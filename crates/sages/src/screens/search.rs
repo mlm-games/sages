@@ -105,7 +105,7 @@ fn result_item(
     if let Some(overline) = overline {
         lines.push(
             Text(overline)
-                .size(th.typography.label_medium)
+                .type_style(th.typography.label_medium)
                 .font_weight(FontWeight::MEDIUM)
                 .color(th.primary)
                 .max_lines(1)
@@ -113,7 +113,7 @@ fn result_item(
         );
     }
     let mut headline = Text(hit.body.clone())
-        .size(th.typography.body_medium)
+        .type_style(th.typography.body_medium)
         .color(th.on_surface);
     if headline_max_lines != usize::MAX {
         headline = headline.max_lines(headline_max_lines).overflow_ellipsize();
@@ -124,7 +124,7 @@ fn result_item(
         if show_mentions && hit.mentions_me {
             supporting.push(
                 Text(l10n::text("mentions"))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .font_weight(FontWeight::MEDIUM)
                     .color(th.primary),
             );
@@ -135,7 +135,7 @@ fn result_item(
                     hit.timestamp_ms,
                     store.settings.get().use_24_hour_time,
                 ))
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.on_surface_variant),
             );
         }
@@ -203,12 +203,12 @@ fn empty_state(icon: repose_material::Symbol, title: String, subtitle: Option<St
             .size(Sp(64.0))
             .color(th.on_surface_variant.with_alpha_f32(0.6)),
         Text(title)
-            .size(th.typography.title_medium)
+            .type_style(th.typography.title_medium)
             .color(th.on_surface_variant),
         subtitle
             .map(|text| {
                 Text(text)
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant)
             })
             .unwrap_or(Box(Modifier::new())),
@@ -216,9 +216,7 @@ fn empty_state(icon: repose_material::Symbol, title: String, subtitle: Option<St
 }
 
 pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
-    let state = remember_with_key(format!("room-search:{room}"), || {
-        SheetState::new(Dp(380.0)).with_partial_expansion()
-    });
+    let state = remember_with_key(format!("room-search:{room}"), SheetState::modal);
     let open =
         store.room_search_open.get() && store.search_scoped_room.get().as_deref() == Some(room);
     crate::components::sheets::sync_sheet_request(&state, open, || {
@@ -279,6 +277,10 @@ pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
             trailing_icon: (!query.is_empty()).then(|| {
                 crate::components::core::icon_button(Symbols::close, move || clear.clear_search())
             }),
+            keyboard_options: repose_core::KeyboardOptions {
+                ime_action: repose_core::ImeAction::Search,
+                ..repose_core::KeyboardOptions::DEFAULT
+            },
             on_submit: Some(Rc::new(move |query| {
                 *submit_previous.borrow_mut() = query.clone();
                 submit_query(&submit, query, None);
@@ -306,7 +308,7 @@ pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
                     .color(th.on_surface_variant),
                 Space(Modifier::new().height(theme::spacing::MD)),
                 Text(l10n::text("search_no_results_found"))
-                    .size(th.typography.body_large)
+                    .type_style(th.typography.body_large)
                     .color(th.on_surface_variant),
             ))
         } else {
@@ -329,7 +331,7 @@ pub fn room_search_sheet(store: Rc<Store>, room: &str) -> View {
                 "search_results_count",
                 &[&hits.len().to_string()],
             ))
-            .size(th.typography.label_medium)
+            .type_style(th.typography.label_medium)
             .color(th.on_surface_variant)
             .modifier(Modifier::new().padding_values(crate::components::core::pad_h(Dp(16.0)))),
         );
@@ -510,7 +512,7 @@ pub fn search_screen(store: Rc<Store>) -> View {
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::SPACE_BETWEEN))
                 .child((
-                    Text(l10n::text("recent_searches")).size(theme().typography.title_small),
+                    Text(l10n::text("recent_searches")).type_style(theme().typography.title_small),
                     repose_material::material3::TextButton(
                         Modifier::new(),
                         move || clear.clear_search_history(),

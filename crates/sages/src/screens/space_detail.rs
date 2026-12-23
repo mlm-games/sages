@@ -149,9 +149,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         SheetState::new(Dp(320.0))
     });
     let create_room_sheet_state =
-        remember_with_key(format!("space:create-room:{space_id}"), || {
-            SheetState::new(Dp(520.0)).with_partial_expansion()
-        });
+        remember_with_key(format!("space:create-room:{space_id}"), SheetState::modal);
     let invite_state = remember_with_key(format!("space:invite:{space_id}"), DialogState::new);
     let invite_user_id = remember_with_key(format!("space:invite-user:{space_id}"), || {
         signal(String::new())
@@ -205,7 +203,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     let back = store.clone();
     let bar = TopAppBar(
         Text(title)
-            .size(theme().typography.title_medium)
+            .type_style(theme().typography.title_medium)
             .font_weight(FontWeight::SEMI_BOLD)
             .max_lines(1)
             .overflow_ellipsize(),
@@ -266,7 +264,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             move || {
                 let mut name_row: Vec<View> = vec![
                     Text(space.name.clone())
-                        .size(theme().typography.title_large)
+                        .type_style(theme().typography.title_large)
                         .font_weight(FontWeight::BOLD),
                 ];
                 if space.is_public {
@@ -280,7 +278,9 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                                 top: Dp(2.0),
                                 bottom: Dp(2.0),
                             }))
-                        .child(Text(l10n::text("public")).size(theme().typography.label_small)),
+                        .child(
+                            Text(l10n::text("public")).type_style(theme().typography.label_small),
+                        ),
                     );
                 }
                 let identity = Row(Modifier::new()
@@ -296,7 +296,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                             "members",
                             &[&space.member_count.to_string()],
                         ))
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .color(theme().on_surface_variant),
                     )),
                 ));
@@ -320,7 +320,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                                 theme().on_surface_variant,
                             ),
                         ))
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .color(theme().on_surface_variant),
                     );
                 } else if let Some(topic) = space
@@ -330,7 +330,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
                 {
                     content = content.child(
                         Text(topic.clone())
-                            .size(theme().typography.body_medium)
+                            .type_style(theme().typography.body_medium)
                             .color(theme().on_surface_variant),
                     );
                 }
@@ -495,14 +495,14 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             .semantics(Semantics::new(Role::Button).with_label(l10n::text("move_to_section")));
             let trailing = Row(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(child.member_count.to_string())
-                    .size(theme().typography.label_medium)
+                    .type_style(theme().typography.label_medium)
                     .color(theme().on_surface_variant),
                 more,
             ));
             let row_topic = topic;
             let mut text_lines: Vec<View> = vec![
                 Text(child_name.clone())
-                    .size(theme().typography.body_large)
+                    .type_style(theme().typography.body_large)
                     .color(theme().on_surface)
                     .font_weight(if has_unread {
                         FontWeight::BOLD
@@ -515,7 +515,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             if let Some(topic_text) = &row_topic {
                 text_lines.push(
                     Text(topic_text.clone())
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .color(theme().on_surface_variant)
                         .max_lines(1)
                         .overflow_ellipsize(),
@@ -666,7 +666,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             )
             .child((
                 Text(l10n::text("actions"))
-                    .size(theme().typography.title_large)
+                    .type_style(theme().typography.title_large)
                     .modifier(Modifier::new().padding_values(PaddingValues {
                         top: theme::spacing::SM,
                         bottom: theme::spacing::SM,
@@ -781,7 +781,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
     };
     let body = if available.is_empty() {
         Text(l10n::text("all_your_rooms_are_already_in_this_space"))
-            .size(theme().typography.body_medium)
+            .type_style(theme().typography.body_medium)
             .color(theme().on_surface_variant)
     } else {
         let mut rows: Vec<View> = Vec::new();
@@ -944,7 +944,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
         ));
     }
     let sheet_title = Text(l10n::text("sections"))
-        .size(theme().typography.title_large)
+        .type_style(theme().typography.title_large)
         .modifier(Modifier::new().padding_values(PaddingValues {
             top: theme::spacing::SM,
             bottom: theme::spacing::SM,
@@ -1121,7 +1121,7 @@ pub fn space_detail_screen(store: Rc<Store>, space_id: String, name: String) -> 
             }
             suggestion_rows.push(
                 Text(label)
-                    .size(theme().typography.label_medium)
+                    .type_style(theme().typography.label_medium)
                     .color(theme().primary)
                     .modifier(Modifier::new().padding(Dp(4.0))),
             );

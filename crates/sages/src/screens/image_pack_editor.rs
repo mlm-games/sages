@@ -274,7 +274,7 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
     };
     let bar = TopAppBar(
         Text(l10n::text("sticker_pack_new_pack"))
-            .size(theme().typography.title_large)
+            .type_style(theme().typography.title_large)
             .font_weight(FontWeight::BOLD),
         None,
         Some(pack_button(Symbols::close, !saving, close, None)),
@@ -599,7 +599,7 @@ fn pack_grid(
             tiles.push(tile(
                 preview,
                 Text(image.shortcode.clone())
-                    .size(theme().typography.label_medium)
+                    .type_style(theme().typography.label_medium)
                     .color(theme().on_surface_variant)
                     .max_lines(1)
                     .overflow_ellipsize()
@@ -645,6 +645,10 @@ fn pack_grid(
                 OutlinedTextFieldConfig {
                     placeholder: Some(l10n::text("sticker_pack_shortcode")),
                     single_line: true,
+                    keyboard_options: repose_core::KeyboardOptions {
+                        ime_action: repose_core::ImeAction::Done,
+                        ..repose_core::KeyboardOptions::DEFAULT
+                    },
                     is_error: image.error.is_some(),
                     supporting_text: Some(image.error.map(l10n::text).unwrap_or_default()),
                     enabled: editable,
@@ -897,7 +901,7 @@ fn tile(preview: View, label: View, editable: bool, remove: impl Fn() + 'static)
 
 fn notice(key: &str) -> View {
     Text(l10n::text(key))
-        .size(theme().typography.body_small)
+        .type_style(theme().typography.body_small)
         .color(theme().on_surface_variant)
         .modifier(
             Modifier::new().padding_values(crate::components::core::pad_hv(Dp(16.0), Dp(8.0))),

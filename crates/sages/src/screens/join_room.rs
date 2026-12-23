@@ -52,7 +52,7 @@ fn status_note(text: String, icon: repose_material::Symbol, error: bool) -> View
             .child((
                 Icon(icon).size(Sp(24.0)).color(color),
                 Text(text.clone())
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(color)
                     .modifier(Modifier::new().weight(1.0)),
             ))
@@ -63,7 +63,7 @@ fn status_note(text: String, icon: repose_material::Symbol, error: bool) -> View
 fn centered_note(text: String, error: bool) -> View {
     let th = theme();
     Text(text)
-        .size(if error {
+        .type_style(if error {
             th.typography.body_medium
         } else {
             th.typography.label_medium
@@ -105,7 +105,7 @@ fn action_error_banner(error: Rc<Signal<Option<String>>>) -> Option<View> {
         .child((
             Icon(Symbols::error).size(Sp(24.0)).color(th.error),
             Text(message)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.error)
                 .modifier(Modifier::new().weight(1.0)),
             crate::components::core::icon_button(Symbols::close, move || clear.set(None))
@@ -234,7 +234,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
     let back = store.clone();
     let bar = TopAppBar(
         Text(title)
-            .size(theme().typography.title_large)
+            .type_style(theme().typography.title_large)
             .max_lines(1)
             .overflow_ellipsize(),
         None,
@@ -520,7 +520,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                     theme().on_primary_container,
                 ),
                 Text(name.clone())
-                    .size(theme().typography.headline_small)
+                    .type_style(theme().typography.headline_small)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .text_align(TextAlign::Center),
             ];
@@ -529,7 +529,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
             {
                 content.push(
                     Text(alias.clone())
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .color(theme().primary)
                         .single_line()
                         .overflow_ellipsize(),
@@ -541,7 +541,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                         "members",
                         &[&info.member_count.to_string()],
                     ))
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().on_surface_variant),
                 );
             }
@@ -576,7 +576,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                 if info.heroes.len() > 6 {
                     pile = pile.child(
                         Text(format!("+{}", info.heroes.len() - 6))
-                            .size(theme().typography.label_large)
+                            .type_style(theme().typography.label_large)
                             .color(theme().on_surface_variant)
                             .modifier(Modifier::new().padding_values(PaddingValues {
                                 left: Dp(8.0),
@@ -590,7 +590,7 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
                 content.push(Box(Modifier::new().height(Dp(8.0))));
                 content.push(
                     Text(topic.clone())
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .text_align(TextAlign::Center)
                         .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp::ZERO))),
                 );

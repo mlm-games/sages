@@ -142,7 +142,7 @@ fn empty_tab(icon: repose_material::Symbol, text: String) -> View {
             Icon(icon).size(Sp(48.0)).color(theme().on_surface_variant),
             Space(Modifier::new().height(Dp(12.0))),
             Text(text)
-                .size(theme().typography.body_medium)
+                .type_style(theme().typography.body_medium)
                 .color(theme().on_surface_variant)
                 .text_align(TextAlign::Center),
         )),
@@ -308,7 +308,7 @@ fn month_tiles(
                             }))
                         .child(
                             Text(format::format_duration(duration))
-                                .size(th.typography.label_small)
+                                .type_style(th.typography.label_small)
                                 .color(th.surface),
                         ),
                     ),
@@ -554,7 +554,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                                     },
                                     move || {
                                         Text(month_text.clone())
-                                            .size(theme().typography.title_small)
+                                            .type_style(theme().typography.title_small)
                                             .color(theme().on_surface_variant)
                                             .modifier(Modifier::new().padding_values(
                                                 crate::components::core::pad_hv(
@@ -643,12 +643,12 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                             ),
                             Column(Modifier::new().weight(1.0).min_width(Dp::ZERO)).child((
                                 Text(link.url.clone())
-                                    .size(th.typography.body_medium)
+                                    .type_style(th.typography.body_medium)
                                     .color(th.primary)
                                     .max_lines(2)
                                     .overflow_ellipsize(),
                                 Text(sender_localpart(&link.sender))
-                                    .size(th.typography.body_small)
+                                    .type_style(th.typography.body_small)
                                     .color(th.on_surface_variant)
                                     .max_lines(1)
                                     .overflow_ellipsize(),
@@ -747,13 +747,13 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         ));
                         let mut texts: Vec<View> = vec![
                             Text(headline.clone())
-                                .size(th.typography.body_medium)
+                                .type_style(th.typography.body_medium)
                                 .max_lines(1)
                                 .overflow_ellipsize(),
                         ];
                         let mut sub: Vec<View> = vec![
                             Text(sender.clone())
-                                .size(th.typography.body_small)
+                                .type_style(th.typography.body_small)
                                 .color(th.on_surface_variant)
                                 .max_lines(1)
                                 .overflow_ellipsize(),
@@ -761,7 +761,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                         if let Some(size) = &size_text {
                             sub.push(
                                 Text(size.clone())
-                                    .size(th.typography.body_small)
+                                    .type_style(th.typography.body_small)
                                     .color(th.on_surface_variant),
                             );
                         }
@@ -844,7 +844,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                 Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                     Icon(icon).size(Sp(24.0)),
                     Text(label)
-                        .size(theme().typography.label_small)
+                        .type_style(theme().typography.label_small)
                         .single_line(),
                 ))
             },
@@ -999,8 +999,16 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
         ),
         AnimatedVisibilityConfig {
             key: "gallery:selection-actions".into(),
-            enter: EnterTransition::expand_vertically().and(EnterTransition::fade_in()),
-            exit: ExitTransition::shrink_vertically().and(ExitTransition::fade_out()),
+            enter: if repose_core::animation::reduce_motion() {
+                EnterTransition::fade_in()
+            } else {
+                EnterTransition::slide_in_vertically(1.0)
+            },
+            exit: if repose_core::animation::reduce_motion() {
+                ExitTransition::fade_out()
+            } else {
+                ExitTransition::slide_out_vertically(1.0)
+            },
             ..Default::default()
         },
     );
@@ -1034,9 +1042,9 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                                     Column(Modifier::new().weight(1.0).min_width(Dp::ZERO)).child(
                                         (
                                             Text(l10n::text("media_previews_blocked"))
-                                                .size(th.typography.body_medium),
+                                                .type_style(th.typography.body_medium),
                                             Text(l10n::text("media_previews_blocked_description"))
-                                                .size(th.typography.body_small),
+                                                .type_style(th.typography.body_small),
                                         ),
                                     ),
                                     TextButton(

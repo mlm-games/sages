@@ -47,11 +47,11 @@ pub fn live_location_sheet(store: Rc<Store>, room_id: &str, state: &SheetState) 
         } else {
             "live_location_title_share"
         }))
-        .size(th.typography.title_large)
+        .type_style(th.typography.title_large)
         .font_weight(FontWeight::BOLD),
         Box(Modifier::new().height(theme::spacing::SM)),
         Text(l10n::text(description))
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .color(th.on_surface_variant)
             .text_align(repose_core::TextAlign::Center),
     ];
@@ -59,7 +59,7 @@ pub fn live_location_sheet(store: Rc<Store>, room_id: &str, state: &SheetState) 
         column_children.push(Box(Modifier::new().height(theme::spacing::SM)));
         column_children.push(
             Text(error)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.error)
                 .text_align(repose_core::TextAlign::Center),
         );
@@ -68,7 +68,7 @@ pub fn live_location_sheet(store: Rc<Store>, room_id: &str, state: &SheetState) 
         column_children.push(Box(Modifier::new().height(theme::spacing::SM)));
         column_children.push(
             Text(l10n::text("live_location_web_foreground_desc"))
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.error)
                 .text_align(repose_core::TextAlign::Center),
         );
@@ -122,7 +122,7 @@ pub fn live_location_sheet(store: Rc<Store>, room_id: &str, state: &SheetState) 
         let selected = remember_with_key("live-location-duration", || signal(15_u32));
         column_children.push(
             Text(l10n::text("live_location_share_for"))
-                .size(th.typography.label_large)
+                .type_style(th.typography.label_large)
                 .font_weight(FontWeight::MEDIUM),
         );
         column_children.push(Box(Modifier::new().height(theme::spacing::MD)));
@@ -190,7 +190,7 @@ pub fn live_location_sheet(store: Rc<Store>, room_id: &str, state: &SheetState) 
         column_children.push(Box(Modifier::new().height(theme::spacing::MD)));
         column_children.push(
             Text(l10n::text("live_location_shared_with_members"))
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface_variant)
                 .text_align(repose_core::TextAlign::Center),
         );

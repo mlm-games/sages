@@ -271,7 +271,7 @@ impl Recorder {
                     .clip_rounded(Dp(4.0))
                     .background(theme().error.with_alpha_f32(pulse))),
                 Text(time(duration))
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .modifier(Modifier::new().min_width(Dp(36.0))),
                 Box(Modifier::new().weight(1.0)).child(waveform(&live, |_| {})),
                 FilledIconButton(
@@ -295,14 +295,15 @@ impl Recorder {
         room: &str,
         thread: Option<&str>,
     ) -> Option<View> {
-        let recording = self.finished.borrow().clone()?;
         let state = remember_with_key(
             format!("voice-preview:{room}:{}", thread.unwrap_or_default()),
             DialogState::new,
         );
-        if !state.is_visible() {
-            state.show();
-        }
+        let Some(recording) = self.finished.borrow().clone() else {
+            super::core::dismiss_dialog(state);
+            return None;
+        };
+        state.show();
         let busy = self.upload.pending();
         let playing = self
             .playback
@@ -433,7 +434,7 @@ impl Recorder {
                     ),
                     Box(Modifier::new().height(Dp(2.0))),
                     Text(position_label)
-                        .size(theme().typography.label_small)
+                        .type_style(theme().typography.label_small)
                         .color(theme().on_surface_variant),
                 )),
             ),
@@ -477,10 +478,10 @@ impl Recorder {
         };
         let heading = Column(Modifier::new().fill_max_width()).child((
             Text(l10n::text("voice_message"))
-                .size(theme().typography.title_medium)
+                .type_style(theme().typography.title_medium)
                 .color(theme().on_surface),
             Text(crate::components::format::format_duration(duration_ms))
-                .size(theme().typography.body_small)
+                .type_style(theme().typography.body_small)
                 .color(theme().on_surface_variant),
         ));
         let actions = Row(Modifier::new()
@@ -509,9 +510,9 @@ impl Recorder {
                 .justify_content(JustifyContent::CENTER))
             .child(send_button),
         ));
-        Some(Dialog(
+        Some(BasicAlertDialog(
             state,
-            Modifier::new().max_width(Dp(480.0)),
+            Modifier::new().fill_max_width(),
             DialogProperties {
                 on_dismiss_request: Some(dismiss),
                 ..Default::default()

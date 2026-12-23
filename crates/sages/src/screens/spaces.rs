@@ -285,7 +285,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
     let th = theme();
     let mut sheet_children: Vec<View> = vec![
         Text(l10n::text("create_space"))
-            .size(th.typography.title_large)
+            .type_style(th.typography.title_large)
             .font_weight(FontWeight::BOLD),
         Surface(
             SurfaceConfig {
@@ -365,14 +365,14 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
                         } else {
                             "private_space"
                         }))
-                        .size(th.typography.title_small)
+                        .type_style(th.typography.title_small)
                         .font_weight(FontWeight::MEDIUM),
                         Text(l10n::text(if public {
                             "anyone_can_find_and_join"
                         } else {
                             "only_invited_users_can_join"
                         }))
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_surface_variant),
                     )),
                     Switch(
@@ -390,7 +390,7 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
             },
         ),
         Text(l10n::text("invite_users_optional"))
-            .size(th.typography.title_small)
+            .type_style(th.typography.title_small)
             .font_weight(FontWeight::MEDIUM),
         Row(Modifier::new()
             .fill_max_width()
@@ -408,6 +408,10 @@ pub fn spaces_screen(store: Rc<Store>) -> View {
                     label: Some(l10n::text("user_placeholder")),
                     single_line: true,
                     enabled: !creating_now,
+                    keyboard_options: repose_core::KeyboardOptions {
+                        ime_action: repose_core::ImeAction::Done,
+                        ..repose_core::KeyboardOptions::DEFAULT
+                    },
                     on_submit: Some(add_invitee.clone()),
                     ..Default::default()
                 },
@@ -528,7 +532,7 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
     );
     let mut heading = vec![
         Text(space.name.clone())
-            .size(th.typography.title_medium)
+            .type_style(th.typography.title_medium)
             .font_weight(if has_unread {
                 FontWeight::BOLD
             } else {
@@ -556,7 +560,7 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
             AnnotatedText(crate::components::formatted_body::parse_formatted_body(
                 &crate::components::message::body_request(html, th.surface, th.on_surface_variant),
             ))
-            .size(th.typography.body_small)
+            .type_style(th.typography.body_small)
             .color(th.on_surface_variant)
             .max_lines(2)
             .overflow_ellipsize(),
@@ -568,7 +572,7 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
     {
         details.push(
             Text(topic.clone())
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .max_lines(2)
                 .overflow_ellipsize()
                 .color(th.on_surface_variant),
@@ -579,7 +583,7 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
             "members",
             &[&space.member_count.to_string()],
         ))
-        .size(th.typography.label_small)
+        .type_style(th.typography.label_small)
         .color(th.on_surface_variant)
         .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
             top: Dp(4.0),

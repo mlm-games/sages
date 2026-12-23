@@ -79,7 +79,7 @@ fn action_banner(store: Rc<Store>) -> View {
             row.push(
                 Column(Modifier::new().weight_with_fill(1.0, false)).child(
                     Text(text)
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_surface_variant)
                         .max_lines(1)
                         .overflow_ellipsize(),
@@ -132,7 +132,7 @@ fn action_banner(store: Rc<Store>) -> View {
                 Column(Modifier::new().weight(1.0)).with_children({
                     let mut children: Vec<View> = vec![
                         Text(label.clone())
-                            .size(th.typography.label_medium)
+                            .type_style(th.typography.label_medium)
                             .color(content)
                             .single_line()
                             .overflow_ellipsize(),
@@ -247,12 +247,12 @@ fn attachment_progress(store: Rc<Store>) -> View {
                     Space(Modifier::new().width(theme::spacing::MD)),
                     Column(Modifier::new().weight(1.0)).child((
                         Text(name)
-                            .size(th.typography.body_medium)
+                            .type_style(th.typography.body_medium)
                             .color(th.on_surface)
                             .max_lines(1)
                             .overflow_ellipsize(),
                         Text(secondary)
-                            .size(th.typography.body_small)
+                            .type_style(th.typography.body_small)
                             .color(th.on_surface_variant),
                     )),
                     cancel,
@@ -362,7 +362,7 @@ fn attachment_tray(store: Rc<Store>) -> View {
             contents.push(
                 Box(Modifier::new().max_width(Dp(160.0))).child(
                     Text(label)
-                        .size(th.typography.label_large)
+                        .type_style(th.typography.label_large)
                         .color(th.on_surface_variant)
                         .max_lines(1)
                         .overflow_ellipsize(),
@@ -436,9 +436,9 @@ pub(crate) fn picker_option(
     .child((
         tile,
         Column(Modifier::new().gap(Dp(2.0))).child((
-            Text(l10n::text(title)).size(th.typography.body_large),
+            Text(l10n::text(title)).type_style(th.typography.body_large),
             Text(l10n::text(detail))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.on_surface_variant),
         )),
     ))
@@ -799,7 +799,7 @@ fn composer_suggestions(
                 None,
                 Some(
                     Text(suggestion.command.to_string())
-                        .size(th.typography.label_large)
+                        .type_style(th.typography.label_large)
                         .color(th.primary),
                 ),
                 None,
@@ -1005,7 +1005,7 @@ fn composer_suggestions(
                             }))
                         .child(
                             Text(l10n::text("you"))
-                                .size(th.typography.label_small)
+                                .type_style(th.typography.label_small)
                                 .color(th.on_primary_container),
                         )
                     }),
@@ -1150,7 +1150,7 @@ pub fn attachment_sheet_state(room_id: &str, thread_root: Option<&str>) -> Rc<Sh
             "composer:attachments:{room_id}:{}",
             thread_root.unwrap_or_default()
         ),
-        || SheetState::new(Dp(180.0)).with_partial_expansion(),
+        SheetState::modal,
     )
 }
 
@@ -1162,7 +1162,7 @@ pub fn attachment_sheet(
     let th = theme();
     let mut attachment_actions = vec![
         Text(l10n::text("picker_share"))
-            .size(th.typography.title_medium)
+            .type_style(th.typography.title_medium)
             .modifier(Modifier::new().padding_values(super::core::pad_hv(Dp(16.0), Dp(8.0)))),
     ];
     if attach_state.is_visible()
@@ -1285,7 +1285,7 @@ pub fn attachment_sheet(
         );
         attachment_actions.push(
             Text(l10n::text("picker_interactive"))
-                .size(th.typography.label_medium)
+                .type_style(th.typography.label_medium)
                 .color(th.on_surface_variant)
                 .modifier(Modifier::new().padding_values(super::core::pad_hv(Dp(16.0), Dp(8.0)))),
         );
@@ -1374,10 +1374,11 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let recorder = super::voice_recorder::remember_recorder(&room_id, thread_root.as_deref());
     recorder.set_commands(store.commands.clone());
     recorder.maybe_retry_after_permission(store.record_audio_permission_seq.get());
-    if let Some(view) = recorder.bar(&store) {
+    let recording_bar = recorder.bar(&store);
+    let preview = recorder.preview(&store, &room_id, thread_root.as_deref());
+    if let Some(view) = recording_bar {
         return view;
     }
-    let preview = recorder.preview(&store, &room_id, thread_root.as_deref());
     let can_record = text.trim().is_empty()
         && store.attachments.get().is_empty()
         && store.editing.get().is_none()
@@ -1594,6 +1595,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let shortcut_first = first_suggestion_cell(&room_id, thread_root.is_some());
     let shortcut_room = room_id.clone();
     let shortcut_thread_root = thread_root.clone();
+    let submit_ime = submit.clone();
     let shortcut = move |event: repose_core::input::KeyEvent| {
         if event.event_type != KeyEventType::Down {
             return false;
@@ -1721,6 +1723,19 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         },
         OutlinedTextFieldConfig {
             placeholder: Some(l10n::text(placeholder)),
+            keyboard_options: repose_core::KeyboardOptions {
+                capitalization: repose_core::KeyboardCapitalization::Sentences,
+                ime_action: if enter_sends && upload_busy.is_none() {
+                    repose_core::ImeAction::Send
+                } else {
+                    repose_core::ImeAction::Default
+                },
+                ..repose_core::KeyboardOptions::DEFAULT
+            },
+            keyboard_actions: Some(repose_core::KeyboardActions {
+                on_send: Some(Rc::new(move |_| submit_ime())),
+                ..Default::default()
+            }),
             single_line: false,
             max_lines: lines.max(1) as usize,
             center_content_vertically: true,

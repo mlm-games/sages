@@ -276,12 +276,12 @@ fn top_chrome(event: &MessageEvent, store: Rc<Store>) -> View {
             .semantics(Semantics::new(Role::Button).with_label(crate::l10n::text("back"))),
             Column(Modifier::new().weight(1.0)).child((
                 Text(name)
-                    .size(theme().typography.title_small)
+                    .type_style(theme().typography.title_small)
                     .color(Color::WHITE)
                     .max_lines(1)
                     .overflow_ellipsize(),
                 Text(time)
-                    .size(theme().typography.label_small)
+                    .type_style(theme().typography.label_small)
                     .color(Color::WHITE.with_alpha_f32(0.75))
                     .max_lines(1)
                     .overflow_ellipsize(),
@@ -304,7 +304,7 @@ fn bottom_chrome(event: &MessageEvent, index: usize, total: usize) -> View {
         caption
             .map(|caption| {
                 Text(caption)
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(Color::WHITE)
                     .max_lines(4)
                     .overflow_ellipsize()
@@ -314,7 +314,7 @@ fn bottom_chrome(event: &MessageEvent, index: usize, total: usize) -> View {
         (total > 1)
             .then(|| {
                 Text(format!("{} / {}", index + 1, total))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(Color::WHITE.with_alpha_f32(0.75))
             })
             .unwrap_or_else(|| Box(Modifier::new())),
@@ -355,7 +355,7 @@ fn image_page(
         Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
     });
     let loading = Text(l10n::text("loading"))
-        .size(theme().typography.body_medium)
+        .type_style(theme().typography.body_medium)
         .color(Color::WHITE.with_alpha_f32(0.75));
     let stack = ZStack(Modifier::new().fill_max_size().background(Color::BLACK))
         .child(image.unwrap_or_else(|| Center(Modifier::new().fill_max_size()).child(loading)));

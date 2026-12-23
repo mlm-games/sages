@@ -424,10 +424,10 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
                     picture.clone(),
                     Column(Modifier::new().weight(1.0)).child((
                         Text(name.clone())
-                            .size(theme().typography.title_medium)
+                            .type_style(theme().typography.title_medium)
                             .font_weight(FontWeight::BOLD),
                         Text(members.clone())
-                            .size(theme().typography.body_small)
+                            .type_style(theme().typography.body_small)
                             .color(theme().on_surface_variant),
                     )),
                 ))
@@ -436,13 +436,13 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     } else if !store.room_info_loading.get() {
         items.push(
             Text(fallback)
-                .size(theme().typography.title_medium)
+                .type_style(theme().typography.title_medium)
                 .modifier(Modifier::new().padding(Dp(16.0))),
         );
     }
     items.push(
         Text(l10n::text("actions"))
-            .size(theme().typography.title_small)
+            .type_style(theme().typography.title_small)
             .color(theme().primary)
             .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
     );
@@ -711,7 +711,7 @@ pub fn space_settings_screen(store: Rc<Store>, space_id: String, fallback: Strin
     if children.is_empty() && !busy {
         items.push(
             Text(l10n::text("no_rooms_in_this_space_yet"))
-                .size(theme().typography.body_medium)
+                .type_style(theme().typography.body_medium)
                 .color(theme().on_surface_variant)
                 .modifier(Modifier::new().padding(Dp(16.0))),
         );
@@ -1348,7 +1348,7 @@ fn allowed(action: &ActionAvailability) -> bool {
 
 fn section_title(title: String) -> View {
     Text(title)
-        .size(theme().typography.title_small)
+        .type_style(theme().typography.title_small)
         .color(theme().primary)
         .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
 }

@@ -182,7 +182,7 @@ pub fn sticker_picker(
             {
                 pack_views.push(
                     Text(l10n::text("sticker_pack_unencrypted_notice"))
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_surface_variant),
                 );
             }
@@ -248,7 +248,7 @@ pub fn sticker_picker(
                         Column(Modifier::new().weight(1.0)).child({
                             let mut lines = vec![
                                 Text(title.clone())
-                                    .size(th.typography.label_medium)
+                                    .type_style(th.typography.label_medium)
                                     .max_lines(1)
                                     .overflow_ellipsize(),
                             ];
@@ -259,7 +259,7 @@ pub fn sticker_picker(
                                             .clone()
                                             .unwrap_or_else(|| pack.source_room.clone()),
                                     )
-                                    .size(th.typography.label_small)
+                                    .type_style(th.typography.label_small)
                                     .color(th.on_surface_variant)
                                     .max_lines(1)
                                     .overflow_ellipsize(),
@@ -269,7 +269,7 @@ pub fn sticker_picker(
                         }),
                         if let Some(attribution) = &pack.attribution {
                             Text(attribution.clone())
-                                .size(th.typography.label_small)
+                                .type_style(th.typography.label_small)
                                 .color(th.on_surface_variant)
                                 .max_lines(1)
                                 .overflow_ellipsize()
@@ -353,7 +353,7 @@ pub fn sticker_picker(
                             .justify_content(JustifyContent::CENTER))
                         .child(
                             Text(l10n::text("search_no_results"))
-                                .size(th.typography.body_medium)
+                                .type_style(th.typography.body_medium)
                                 .color(th.on_surface_variant),
                         ),
                     );

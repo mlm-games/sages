@@ -136,10 +136,13 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             std::cell::Cell::new(false)
         });
     let dialog = remember_with_key(format!("room-info:dialog:{room_id}"), DialogState::new);
-    let permissions_sheet_state =
-        remember_with_key(format!("room-info:permissions-sheet:{room_id}"), || {
-            SheetState::new(Dp(480.0)).with_partial_expansion()
-        });
+    let report_sheet_state = remember_with_key(format!("room-info:report-sheet:{room_id}"), || {
+        SheetState::new(Dp(480.0))
+    });
+    let permissions_sheet_state = remember_with_key(
+        format!("room-info:permissions-sheet:{room_id}"),
+        SheetState::modal,
+    );
     let members_sheet_state =
         remember_with_key(format!("room-info:members-sheet:{room_id}"), || {
             SheetState::new(Dp(480.0))
@@ -147,21 +150,21 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     let member_sheet_state = remember_with_key(format!("room-info:member-sheet:{room_id}"), || {
         SheetState::new(Dp(480.0))
     });
-    let notifications_sheet_state =
-        remember_with_key(format!("room-info:notifications-sheet:{room_id}"), || {
-            SheetState::new(Dp(480.0)).with_partial_expansion()
-        });
-    let power_levels_sheet_state =
-        remember_with_key(format!("room-info:power-levels-sheet:{room_id}"), || {
-            SheetState::new(Dp(480.0)).with_partial_expansion()
-        });
+    let notifications_sheet_state = remember_with_key(
+        format!("room-info:notifications-sheet:{room_id}"),
+        SheetState::modal,
+    );
+    let power_levels_sheet_state = remember_with_key(
+        format!("room-info:power-levels-sheet:{room_id}"),
+        SheetState::modal,
+    );
     let knocks_sheet_state = remember_with_key(format!("room-info:knocks-sheet:{room_id}"), || {
         SheetState::new(Dp(480.0))
     });
-    let addresses_sheet_state =
-        remember_with_key(format!("room-info:addresses-sheet:{room_id}"), || {
-            SheetState::new(Dp(480.0)).with_partial_expansion()
-        });
+    let addresses_sheet_state = remember_with_key(
+        format!("room-info:addresses-sheet:{room_id}"),
+        SheetState::modal,
+    );
     let alt_edit = remember_with_key(format!("room-info:alt-edit:{room_id}"), || {
         signal(Vec::<String>::new())
     });
@@ -318,9 +321,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let addresses_sheet = addresses_sheet_state.clone();
         let addresses_reset = addresses_reset.clone();
         let report_category = report_category.clone();
+        let report_sheet = report_sheet_state.clone();
         move |next, initial| {
             input.set(initial);
-            if matches!(next, Panel::Report) {
+            let is_report = matches!(next, Panel::Report);
+            if is_report {
                 report_category.set(None);
             }
             if matches!(next, Panel::Invite) {
@@ -346,7 +351,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             power_levels_sheet.dismiss();
             knocks_sheet.dismiss();
             addresses_sheet.dismiss();
-            if is_permissions {
+            report_sheet.dismiss();
+            if is_report {
+                report_sheet.show();
+            } else if is_permissions {
                 sheet.show();
             } else if is_members {
                 members_sheet.show();
@@ -423,7 +431,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         Box(Modifier::new().height(Dp(12.0))),
         Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER)).child((
             Text(profile.name.clone())
-                .size(theme().typography.headline_small)
+                .type_style(theme().typography.headline_small)
                 .text_align(TextAlign::Center)
                 .max_lines(2)
                 .overflow_ellipsize(),
@@ -433,7 +441,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
     if let Some(alias) = &profile.canonical_alias {
         header.push(
             Text(alias.clone())
-                .size(theme().typography.body_medium)
+                .type_style(theme().typography.body_medium)
                 .color(theme().on_surface_variant)
                 .text_align(TextAlign::Center),
         );
@@ -442,7 +450,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         header.push(Box(Modifier::new().height(Dp(8.0))));
         header.push(
             Text(topic.clone())
-                .size(theme().typography.body_small)
+                .type_style(theme().typography.body_small)
                 .color(theme().on_surface_variant)
                 .text_align(TextAlign::Center)
                 .max_lines(3)
@@ -495,14 +503,14 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 move || {
                     let mut children = vec![
                         Text(heading.clone())
-                            .size(theme().typography.title_small)
+                            .type_style(theme().typography.title_small)
                             .font_weight(FontWeight::MEDIUM),
                     ];
                     if let Some(body) = &body {
                         children.push(Box(Modifier::new().height(Dp(4.0))));
                         children.push(
                             Text(body.clone())
-                                .size(theme().typography.body_small)
+                                .type_style(theme().typography.body_small)
                                 .color(theme().on_surface),
                         );
                     }
@@ -821,7 +829,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             Some(Icon(Symbols::refresh).size(Sp(24.0))),
             Some(
                 Text(l10n::text("reset"))
-                    .size(theme().typography.label_large)
+                    .type_style(theme().typography.label_large)
                     .color(theme().primary),
             ),
             Some(Rc::new(move || {
@@ -878,7 +886,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Some(Icon(Symbols::lock_open).size(Sp(24.0))),
                 Some(
                     Text(l10n::text("enable"))
-                        .size(theme().typography.label_large)
+                        .type_style(theme().typography.label_large)
                         .color(theme().primary)
                         .modifier(Modifier::new().padding(Dp(8.0))),
                 ),
@@ -1092,7 +1100,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             ),
             Some(
                 Text(role_name(level))
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().on_surface_variant),
             ),
             None,
@@ -1434,7 +1442,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     }
                     MemberRow::BannedHeader(count) => {
                         Text(l10n::text_count("banned_count", count as u64))
-                            .size(theme().typography.label_medium)
+                            .type_style(theme().typography.label_medium)
                             .color(theme().error)
                             .modifier(Modifier::new().padding_values(PaddingValues {
                                 left: Dp(16.0),
@@ -1544,11 +1552,11 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 let th = theme();
                 let mut lines: Vec<View> = vec![
                     Text(display.clone())
-                        .size(th.typography.body_large)
+                        .type_style(th.typography.body_large)
                         .max_lines(1)
                         .overflow_ellipsize(),
                     Text(knock.user_id.clone())
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_surface_variant)
                         .max_lines(1)
                         .overflow_ellipsize(),
@@ -1559,7 +1567,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     .filter(|reason| !reason.trim().is_empty())
                 {
                     lines.push(Box(Modifier::new().height(Dp(4.0))));
-                    lines.push(Text(reason).size(th.typography.body_small));
+                    lines.push(Text(reason).type_style(th.typography.body_small));
                 }
                 entries.push(
                     Row(Modifier::new()
@@ -1594,7 +1602,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                     .justify_content(JustifyContent::CENTER))
                 .child(
                     Text(l10n::text("no_pending_knock_requests"))
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .color(theme().on_surface_variant),
                 )
             } else {
@@ -1791,7 +1799,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 Text(l10n::text(
                     "enter_the_matrix_id_of_the_user_you_want_to_invite",
                 ))
-                .size(theme().typography.body_medium),
+                .type_style(theme().typography.body_medium),
                 Box(Modifier::new().height(Dp(12.0))),
                 OutlinedTextField(
                     Modifier::new().fill_max_width(),
@@ -1822,7 +1830,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 }
                 suggestion_rows.push(
                     Text(label)
-                        .size(theme().typography.label_medium)
+                        .type_style(theme().typography.label_medium)
                         .color(theme().primary)
                         .modifier(Modifier::new().padding(Dp(4.0))),
                 );
@@ -1966,10 +1974,10 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             &action_error,
         )
     } else if is_report {
-        report_dialog(
+        report_sheet(
             &store,
             &room_id,
-            dialog.clone(),
+            report_sheet_state,
             &input,
             &report_category,
             &action,
@@ -1986,7 +1994,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             .align_items(AlignItems::CENTER)
             .padding_values(pad_hv(Dp(16.0), Dp(12.0))))
         .child((
-            Text(l10n::text_count("members_count", count)).size(th.typography.title_medium),
+            Text(l10n::text_count("members_count", count)).type_style(th.typography.title_medium),
             FilledTonalButton(
                 Modifier::new(),
                 move || invite_select(Panel::Invite, String::new()),
@@ -2023,7 +2031,8 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
             .fill_max_width()
             .padding_values(pad_hv(Dp(16.0), Dp(12.0))))
         .child(
-            Text(l10n::text_count("knock_requests_count", count)).size(th.typography.title_medium),
+            Text(l10n::text_count("knock_requests_count", count))
+                .type_style(th.typography.title_medium),
         );
         let decline_confirm = {
             let st = store.clone();
@@ -2147,7 +2156,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                         .padding(Dp(12.0)))
                     .child((
                         Text(alias_value.clone())
-                            .size(theme().typography.body_medium)
+                            .type_style(theme().typography.body_medium)
                             .modifier(Modifier::new().weight(1.0)),
                         crate::components::core::icon_button(Symbols::delete, move || {
                             let mut next = alt_edit.get().clone();
@@ -2218,7 +2227,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 }),
         )
         .with_children(vec![
-            Text(l10n::text("edit_room_addresses")).size(th.typography.title_large),
+            Text(l10n::text("edit_room_addresses")).type_style(th.typography.title_large),
             Box(Modifier::new().height(Dp(16.0))),
             OutlinedTextField(
                 Modifier::new().fill_max_width(),
@@ -2235,7 +2244,7 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 },
             ),
             Box(Modifier::new().height(Dp(12.0))),
-            Text(l10n::text("alternative_addresses")).size(th.typography.title_small),
+            Text(l10n::text("alternative_addresses")).type_style(th.typography.title_small),
             Box(Modifier::new().height(Dp(8.0))),
             Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0))).child((
                 OutlinedTextField(
@@ -2518,7 +2527,7 @@ fn room_section(key: &str) -> View {
         }))
     .child(
         Text(l10n::text(key))
-            .size(theme().typography.title_small)
+            .type_style(theme().typography.title_small)
             .color(theme().primary),
     )
 }
@@ -2813,7 +2822,7 @@ fn permission_slider_row(
                         "role_chip",
                         &[&badge_text, &level.to_string()],
                     ))
-                    .size(theme().typography.label_small)
+                    .type_style(theme().typography.label_small)
                     .color(badge_color)
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(8.0), Dp(4.0))))
                 },
@@ -2838,7 +2847,7 @@ fn permission_slider_row(
                 )
             } else {
                 Text(l10n::text("you_don_t_have_permission_to_change_this"))
-                    .size(theme().typography.body_small)
+                    .type_style(theme().typography.body_small)
                     .color(theme().on_surface_variant)
             };
             Column(
@@ -2855,7 +2864,7 @@ fn permission_slider_row(
                 .child((
                     Icon(icon).size(Sp(24.0)).color(theme().primary),
                     Text(l10n::text(key))
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .modifier(Modifier::new().weight(1.0)),
                     badge,
                 )),
@@ -2996,11 +3005,11 @@ fn power_levels_sheet(
                 Icon(icon).size(Sp(24.0)).color(color),
                 Column(Modifier::new().weight(1.0)).child((
                     Text(name.clone())
-                        .size(th.typography.body_medium)
+                        .type_style(th.typography.body_medium)
                         .max_lines(1)
                         .overflow_ellipsize(),
                     Text(role_label)
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_surface_variant)
                         .max_lines(1)
                         .overflow_ellipsize(),
@@ -3008,7 +3017,7 @@ fn power_levels_sheet(
             )),
             if can_edit {
                 Text(l10n::text("tap_to_edit"))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(th.primary)
             } else {
                 Box(Modifier::new())
@@ -3030,7 +3039,7 @@ fn power_levels_sheet(
         Modifier::new().fill_max_width(),
         remember_scroll_state(format!("room-info:power-levels-scroll:{room_id}")),
         Column(Modifier::new().fill_max_width().padding(Dp(16.0))).with_children(vec![
-            Text(l10n::text("manage_permissions")).size(th.typography.title_large),
+            Text(l10n::text("manage_permissions")).type_style(th.typography.title_large),
             Box(Modifier::new().height(Dp(12.0))),
             Surface(
                 SurfaceConfig {
@@ -3040,7 +3049,8 @@ fn power_levels_sheet(
                 },
                 move || {
                     Column(Modifier::new().padding(Dp(12.0))).child((
-                        Text(l10n::text("default_permissions")).size(th.typography.title_small),
+                        Text(l10n::text("default_permissions"))
+                            .type_style(th.typography.title_small),
                         Box(Modifier::new().height(Dp(8.0))),
                         Text(l10n::text_with(
                             "power_levels_summary",
@@ -3051,12 +3061,12 @@ fn power_levels_sheet(
                                 &levels.invite.to_string(),
                             ],
                         ))
-                        .size(th.typography.body_small),
+                        .type_style(th.typography.body_small),
                     ))
                 },
             ),
             Box(Modifier::new().height(Dp(16.0))),
-            Text(l10n::text("members_room")).size(th.typography.title_small),
+            Text(l10n::text("members_room")).type_style(th.typography.title_small),
             Box(Modifier::new().height(Dp(8.0))),
             Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(cards),
             Box(Modifier::new().height(Dp(16.0))),
@@ -3172,12 +3182,12 @@ fn power_levels_sheet(
                 Text(l10n::text("set_custom_power_level")),
                 Column(Modifier::new().fill_max_width().gap(Dp(8.0))).child((
                     Text(l10n::text_with("custom_power_level_for", &[&name]))
-                        .size(th.typography.body_medium),
+                        .type_style(th.typography.body_medium),
                     Text(l10n::text_with(
                         "current_power_level",
                         &[&current_int.to_string()],
                     ))
-                    .size(th.typography.body_large)
+                    .type_style(th.typography.body_large)
                     .color(th.primary),
                     Slider(
                         current,
@@ -3190,7 +3200,7 @@ fn power_levels_sheet(
                         "level_with_label",
                         &[&current_int.to_string(), &role_label],
                     ))
-                    .size(th.typography.body_small)
+                    .type_style(th.typography.body_small)
                     .color(th.on_surface_variant),
                 )),
                 Button(
@@ -3325,7 +3335,7 @@ fn permissions_sheet(
         )
         .child((
             Text(l10n::text("room_permissions"))
-                .size(theme().typography.title_large)
+                .type_style(theme().typography.title_large)
                 .font_weight(FontWeight::SEMI_BOLD)
                 .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX),
             TabRow(selected, tab_views, TabRowConfig::default()),
@@ -3391,9 +3401,9 @@ pub(crate) fn join_rule_space_picker_sheet(
                         Icon(Symbols::workspaces).size(Sp(24.0)).color(th.primary),
                         Box(Modifier::new().width(Dp(12.0))),
                         Column(Modifier::new().weight(1.0)).child((
-                            Text(space.name.clone()).size(th.typography.body_large),
+                            Text(space.name.clone()).type_style(th.typography.body_large),
                             Text(space.topic.clone().unwrap_or_else(|| space.room_id.clone()))
-                                .size(th.typography.body_small)
+                                .type_style(th.typography.body_small)
                                 .color(th.on_surface_variant)
                                 .max_lines(2)
                                 .overflow_ellipsize(),
@@ -3412,7 +3422,7 @@ pub(crate) fn join_rule_space_picker_sheet(
         Text(l10n::text(
             "no_spaces_available_join_or_create_a_space_first_then_set_this_access_level",
         ))
-        .size(th.typography.body_medium)
+        .type_style(th.typography.body_medium)
         .color(th.error)
     } else {
         panel_list_sized("join-rule:space-list", rows, 300.0)
@@ -3459,14 +3469,14 @@ pub(crate) fn join_rule_space_picker_sheet(
         } else {
             "space_members_can_join"
         }))
-        .size(th.typography.title_large),
+        .type_style(th.typography.title_large),
         Box(Modifier::new().height(Dp(8.0))),
         Text(l10n::text(if asks {
             "members_of_the_selected_spaces_can_ask_to_join_a_room_admin_approves_each_request"
         } else {
             "members_of_the_selected_spaces_can_join_without_an_invite"
         }))
-        .size(th.typography.body_medium)
+        .type_style(th.typography.body_medium)
         .color(th.on_surface_variant),
         Box(Modifier::new().height(Dp(16.0))),
         list,
@@ -3498,7 +3508,7 @@ fn notifications_sheet(
     let th = theme();
     let mut children = vec![
         Text(l10n::text("notification_settings"))
-            .size(th.typography.title_medium)
+            .type_style(th.typography.title_medium)
             .font_weight(FontWeight::SEMI_BOLD)
             .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(12.0)))),
     ];
@@ -3549,14 +3559,14 @@ fn notifications_sheet(
                 Box(Modifier::new().width(Dp(12.0))),
                 Column(Modifier::new().weight(1.0)).child((
                     Text(l10n::text(title_key))
-                        .size(th.typography.body_large)
+                        .type_style(th.typography.body_large)
                         .font_weight(if selected {
                             FontWeight::BOLD
                         } else {
                             FontWeight::NORMAL
                         }),
                     Text(l10n::text(subtitle_key))
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_surface_variant),
                 )),
             ];
@@ -3606,10 +3616,10 @@ fn notifications_sheet(
     )
 }
 
-fn report_dialog(
+fn report_sheet(
     store: &Rc<Store>,
     room_id: &str,
-    dialog: Rc<DialogState>,
+    sheet: Rc<SheetState>,
     reason: &Rc<Signal<String>>,
     category: &Rc<Signal<Option<&'static str>>>,
     action: &Rc<Request<bool>>,
@@ -3652,12 +3662,11 @@ fn report_dialog(
     let submit_action = action.clone();
     let submit_success = success.clone();
     let submit_error = error.clone();
-    let submit_sheet = dialog.clone();
+    let submit_sheet = sheet.clone();
     let submit_room = room_id.to_owned();
     let submit_reason = reason.clone();
     let submit_category = category.clone();
-    let cancel = dialog.clone();
-    let dismiss_button = dialog.clone();
+    let cancel = sheet.clone();
     let children: Vec<View> = vec![
         Row(Modifier::new()
             .fill_max_width()
@@ -3665,15 +3674,15 @@ fn report_dialog(
             .gap(crate::theme::spacing::SM))
         .child((
             header_icon,
-            Text(l10n::text("report_room")).size(th.typography.title_large),
+            Text(l10n::text("report_room")).type_style(th.typography.title_large),
         )),
         Box(Modifier::new().height(crate::theme::spacing::SM)),
         Text(l10n::text("report_this_room_to_the_server_administrators"))
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .color(th.on_surface_variant),
         Box(Modifier::new().height(crate::theme::spacing::LG)),
         Text(l10n::text("category"))
-            .size(th.typography.label_large)
+            .type_style(th.typography.label_large)
             .color(th.on_surface),
         Box(Modifier::new().height(crate::theme::spacing::SM)),
         FlowRow(
@@ -3703,9 +3712,7 @@ fn report_dialog(
             },
         ),
         Box(Modifier::new().height(crate::theme::spacing::LG)),
-        Box(Modifier::new().height(crate::theme::spacing::LG)),
     ];
-    let content = Column(Modifier::new().fill_max_width()).with_children(children);
     let confirm = Button(
         Modifier::new(),
         move || {
@@ -3741,20 +3748,36 @@ fn report_dialog(
         },
         || Text(l10n::text("report")),
     );
-    AlertDialog(
-        dialog,
-        Text(l10n::text("report_this_room")),
-        content,
-        confirm,
-        Some(TextButton(
+    let buttons = Row(Modifier::new()
+        .fill_max_width()
+        .gap(crate::theme::spacing::SM)
+        .justify_content(JustifyContent::FLEX_END))
+    .child((
+        OutlinedButton(
             Modifier::new(),
-            move || dismiss_button.dismiss(),
+            move || cancel.dismiss(),
             ButtonConfig::default(),
             || Text(l10n::text("cancel")),
-        )),
-        AlertDialogConfig {
-            modifier: Modifier::new().fill_max_width(),
+        ),
+        confirm,
+    ));
+    let content = Column(
+        Modifier::new()
+            .fill_max_width()
+            .padding_values(PaddingValues {
+                bottom: crate::theme::spacing::XL,
+                ..pad_hv(crate::theme::spacing::LG, Dp::ZERO)
+            }),
+    )
+    .with_children(children)
+    .child(buttons);
+    ModalBottomSheet(
+        sheet,
+        Modifier::new(),
+        content,
+        BottomSheetConfig {
             container_color: th.surface,
+            tonal_elevation: Dp::ZERO,
             ..Default::default()
         },
     )
@@ -3782,7 +3805,7 @@ fn info_row(key: &str, value: String, icon: Symbol) -> View {
         Some(Icon(icon).size(Sp(24.0))),
         Some(
             Text(value)
-                .size(theme().typography.body_medium)
+                .type_style(theme().typography.body_medium)
                 .color(theme().on_surface_variant),
         ),
         None,
@@ -3910,7 +3933,7 @@ fn member_row(
     let th = theme();
     let mut headline: Vec<View> = vec![
         Text(name)
-            .size(th.typography.body_large)
+            .type_style(th.typography.body_large)
             .font_weight(if is_me {
                 FontWeight::BOLD
             } else {
@@ -3934,7 +3957,7 @@ fn member_row(
                 }))
             .child(
                 Text(l10n::text("you"))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(th.on_primary_container),
             ),
         );
@@ -3955,7 +3978,7 @@ fn member_row(
             .child((
                 Icon(Symbols::call).size(Sp(14.0)).color(th.primary),
                 Text(l10n::text("in_call"))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(th.primary),
             )),
         );
@@ -3963,7 +3986,7 @@ fn member_row(
     if power_level >= 50 {
         trailing.push(
             Text(role_name(power_level))
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.on_surface_variant),
         );
     }
@@ -3985,14 +4008,18 @@ fn member_row(
                     top: Dp(4.0),
                     bottom: Dp(4.0),
                 }))
-            .child(Text(label).size(th.typography.label_small).color(color)),
+            .child(
+                Text(label)
+                    .type_style(th.typography.label_small)
+                    .color(color),
+            ),
         );
     }
     let mut supporting: Vec<View> = Vec::new();
     if !status.is_empty() {
         supporting.push(
             Text(status)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface)
                 .max_lines(1)
                 .overflow_ellipsize(),
@@ -4000,7 +4027,7 @@ fn member_row(
     }
     supporting.push(
         Text(user_id.clone())
-            .size(th.typography.body_small)
+            .type_style(th.typography.body_small)
             .color(th.on_surface_variant)
             .max_lines(1)
             .overflow_ellipsize(),

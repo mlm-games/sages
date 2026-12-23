@@ -158,7 +158,7 @@ fn forward_tray(store: &Rc<Store>, list: &Rc<Signal<Vec<AttachmentUi>>>) -> View
             contents.push(
                 Box(Modifier::new().max_width(Dp(160.0))).child(
                     Text(label)
-                        .size(th.typography.label_large)
+                        .type_style(th.typography.label_large)
                         .color(th.on_surface_variant)
                         .max_lines(1)
                         .overflow_ellipsize(),
@@ -214,16 +214,14 @@ fn forward_attachment_sheet(
     list: Rc<Signal<Vec<AttachmentUi>>>,
 ) -> View {
     let th = theme();
-    let state = remember_with_key(format!("forward:attach-sheet:{key}"), || {
-        SheetState::new(Dp(180.0)).with_partial_expansion()
-    });
+    let state = remember_with_key(format!("forward:attach-sheet:{key}"), SheetState::modal);
     {
         let open = open.clone();
         sync_sheet_request(&state, open.get(), move || open.set(false));
     }
     let mut rows = vec![
         Text(l10n::text("picker_share"))
-            .size(th.typography.title_medium)
+            .type_style(th.typography.title_medium)
             .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
     ];
     if state.is_visible() && crate::platform::clipboard_has_image_png() {
@@ -365,7 +363,7 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
 
     let bar = TopAppBar(
         Text(l10n::text("forward"))
-            .size(th.typography.title_large)
+            .type_style(th.typography.title_large)
             .font_weight(repose_core::FontWeight::SEMI_BOLD)
             .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX),
         Some(
@@ -373,7 +371,7 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
                 "forward_item_count",
                 event_ids.len() as u64,
             ))
-            .size(th.typography.body_small)
+            .type_style(th.typography.body_small)
             .color(th.on_surface_variant),
         ),
         Some(IconButton(
@@ -444,7 +442,7 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
             )
             .child((
                 Text(l10n::text("selected_rooms"))
-                    .size(th.typography.label_large)
+                    .type_style(th.typography.label_large)
                     .modifier(Modifier::new().padding_values(PaddingValues {
                         left: theme::spacing::MD,
                         right: theme::spacing::MD,
@@ -617,12 +615,12 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
                         Space(Modifier::new().width(theme::spacing::MD)),
                         Column(Modifier::new().weight(1.0)).child((
                             Text(name.clone())
-                                .size(th.typography.body_large)
+                                .type_style(th.typography.body_large)
                                 .font_weight(repose_core::FontWeight::MEDIUM)
                                 .max_lines(1)
                                 .overflow_ellipsize(),
                             Text(supporting.clone())
-                                .size(th.typography.body_small)
+                                .type_style(th.typography.body_small)
                                 .color(supporting_color),
                         )),
                         trailing_icon,
@@ -811,7 +809,7 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
                                 &progress.total_rooms.to_string(),
                             ],
                         ))
-                        .size(th.typography.body_medium),
+                        .type_style(th.typography.body_medium),
                         Box(Modifier::new().fill_max_width()).child(WavyProgressIndicator(
                             Some(current_work as f32 / total_work as f32),
                             WavyProgressIndicatorConfig {

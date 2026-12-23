@@ -124,10 +124,18 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor, session
             },
         ),
         Text(l10n::text("options_minimum_2"))
-            .size(th.typography.title_small)
+            .type_style(th.typography.title_small)
             .font_weight(FontWeight::MEDIUM),
     ];
     let snapshot = answers.get();
+    let focus: Vec<_> = (0..snapshot.len())
+        .map(|index| {
+            remember_with_key(
+                format!("poll:{session}:answer-focus:{index}"),
+                FocusRequester::new,
+            )
+        })
+        .collect();
     for (index, answer) in snapshot.iter().enumerate() {
         let change = answers.clone();
         let remove = answers.clone();
@@ -137,7 +145,9 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor, session
                 .align_items(AlignItems::CENTER))
             .child((
                 OutlinedTextField(
-                    Modifier::new().weight(1.0),
+                    Modifier::new()
+                        .weight(1.0)
+                        .focus_requester(focus[index].as_ref().clone()),
                     answer.clone(),
                     move |value| {
                         let mut items = change.get();
@@ -152,6 +162,20 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor, session
                             &[&(index + 1).to_string()],
                         )),
                         single_line: true,
+                        keyboard_options: repose_core::KeyboardOptions {
+                            ime_action: if index + 1 == snapshot.len() {
+                                repose_core::ImeAction::Done
+                            } else {
+                                repose_core::ImeAction::Next
+                            },
+                            ..repose_core::KeyboardOptions::DEFAULT
+                        },
+                        keyboard_actions: Some(
+                            focus
+                                .get(index + 1)
+                                .cloned()
+                                .map_or_else(super::core::finish_editing, super::core::next_field),
+                        ),
                         ..Default::default()
                     },
                 ),
@@ -201,7 +225,7 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor, session
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::SPACE_BETWEEN))
         .child((
-            Text(l10n::text("allow_multiple_answers")).size(th.typography.body_medium),
+            Text(l10n::text("allow_multiple_answers")).type_style(th.typography.body_medium),
             Switch(
                 multiple.get(),
                 {
@@ -258,9 +282,8 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor, session
             });
         }
     };
-    let schedule_state = remember_with_key(format!("poll:{draft_id}:schedule-sheet"), || {
-        SheetState::new(Dp(460.0)).with_partial_expansion()
-    });
+    let schedule_state =
+        remember_with_key(format!("poll:{draft_id}:schedule-sheet"), SheetState::modal);
     let schedule_open = remember_with_key("poll:editor:schedule-open", || signal(false));
     if !schedule_state.is_visible() && schedule_open.get() {
         schedule_open.set(false);
@@ -299,7 +322,7 @@ fn poll_editor_body(store: Rc<Store>, room_id: &str, editor: PollEditor, session
             .justify_content(JustifyContent::SPACE_BETWEEN))
         .child((
             Text(l10n::text(title))
-                .size(th.typography.title_large)
+                .type_style(th.typography.title_large)
                 .font_weight(FontWeight::BOLD),
             crate::components::core::icon_button(Symbols::close, move || {
                 close.poll_editor.set(None)
@@ -363,7 +386,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     }
     header.push(
         Text(poll.question.clone())
-            .size(th.typography.title_small)
+            .type_style(th.typography.title_small)
             .font_weight(FontWeight(600))
             .color(content)
             .modifier(Modifier::new().weight(1.0)),
@@ -375,7 +398,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     if poll.is_ended {
         children.push(
             Text(l10n::text("poll_ended"))
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(winner)
                 .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                     top: Dp(2.0),
@@ -385,7 +408,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     } else if poll.kind == PollKind::Undisclosed {
         children.push(
             Text(l10n::text("results_hidden_until_ended"))
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(faint)
                 .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                     top: Dp(2.0),
@@ -400,7 +423,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
                 "select_up_to",
                 &[poll.max_selections.to_string().as_str()],
             ))
-            .size(th.typography.label_small)
+            .type_style(th.typography.label_small)
             .color(faint)
             .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                 top: Dp(2.0),
@@ -434,7 +457,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     let votes_text = l10n::text_count("poll_vote_count", poll.total_votes as u64);
     let mut footer: Vec<View> = vec![
         Text(votes_text)
-            .size(th.typography.label_small)
+            .type_style(th.typography.label_small)
             .color(content.with_alpha_f32(0.7)),
     ];
     if is_mine && !poll.is_ended {
@@ -442,7 +465,7 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
         let end_event_id = event.event_id.clone();
         footer.push(
             Text(l10n::text("end_poll"))
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .font_weight(FontWeight(500))
                 .color(th.error)
                 .modifier(
@@ -567,7 +590,7 @@ fn poll_option(
     let mut row: Vec<View> = vec![
         Icon(icon).size(Sp(18.0)).color(icon_color),
         Text(option.text.clone())
-            .size(theme().typography.body_small)
+            .type_style(theme().typography.body_small)
             .font_weight(if option.is_selected || option.is_winner {
                 FontWeight(500)
             } else {
@@ -581,7 +604,7 @@ fn poll_option(
     if show_results {
         row.push(
             Text(format!("{rounded}%"))
-                .size(theme().typography.label_small)
+                .type_style(theme().typography.label_small)
                 .font_weight(FontWeight(600))
                 .color(if option.is_winner { winner } else { accent }),
         );

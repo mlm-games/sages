@@ -42,7 +42,7 @@ fn wallpaper_preview(store: &Store, config: Option<&WallpaperConfig>, uploading:
             .justify_content(JustifyContent::CENTER))
         .child(
             Text(l10n::text("wallpaper_none_title"))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.on_surface_variant),
         ),
     };
@@ -108,7 +108,7 @@ fn slider_row(
                 .justify_content(JustifyContent::CENTER),
         )
         .child((
-            Text(label).size(theme().typography.body_large),
+            Text(label).type_style(theme().typography.body_large),
             Slider(
                 shown,
                 range,
@@ -140,7 +140,7 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
 
     let bar = TopAppBar(
         Text(l10n::text("setting_chat_wallpaper"))
-            .size(th.typography.title_large)
+            .type_style(th.typography.title_large)
             .font_weight(FontWeight::SEMI_BOLD),
         None,
         Some(IconButton(
@@ -163,14 +163,14 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
     if config.is_none() {
         children.push(
             Text(l10n::text("wallpaper_none_subtitle"))
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface_variant),
         );
     }
     if inherits_global && config.is_some() {
         children.push(
             Text(l10n::text("wallpaper_using_global"))
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.on_surface_variant),
         );
     }

@@ -53,9 +53,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
     let pending_schedule: Rc<Signal<Option<String>>> =
         remember_with_key("location-picker:pending", || signal(None::<String>));
     let schedule_state: Rc<SheetState> =
-        remember_with_key("location-picker:schedule-sheet", || {
-            SheetState::new(Dp(460.0)).with_partial_expansion()
-        });
+        remember_with_key("location-picker:schedule-sheet", SheetState::modal);
     let capability: Rc<Request<bool>> =
         remember_with_key("location-picker:capability", Request::<bool>::new);
     if scheduled::capability_sheet_result(&capability, &schedule_state, true) == Some(false) {
@@ -173,7 +171,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
     let map_content = if host_error_text.is_some() {
         Center(Modifier::new().fill_max_size()).child(
             Text(l10n::text("could_not_get_location"))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.error)
                 .text_align(repose_core::TextAlign::Center),
         )
@@ -295,7 +293,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
                 },
             ),
             Text(l10n::text("sending"))
-                .size(th.typography.body_large)
+                .type_style(th.typography.body_large)
                 .color(th.on_primary),
         ))
     } else {
@@ -306,7 +304,7 @@ pub fn location_picker(store: Rc<Store>, room_id: &str) -> View {
         .child((
             Icon(Symbols::place).size(Sp(24.0)).color(th.on_primary),
             Text(l10n::text("map_send_location"))
-                .size(th.typography.body_large)
+                .type_style(th.typography.body_large)
                 .color(th.on_primary),
         ))
     };

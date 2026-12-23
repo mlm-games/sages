@@ -36,7 +36,7 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     }
 
     let title = Text(l10n::text("accounts"))
-        .size(th.typography.title_large)
+        .type_style(th.typography.title_large)
         .modifier(
             Modifier::new().padding_values(crate::components::core::pad_hv(
                 theme::spacing::XL,

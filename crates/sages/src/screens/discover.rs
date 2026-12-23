@@ -366,11 +366,11 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                         Icon(Symbols::meeting_room).color(th.primary),
                         Box(Modifier::new().width(theme::spacing::LG)),
                         Column(Modifier::new().weight(1.0)).child((
-                            Text(title.clone()).size(th.typography.title_medium),
-                            Text(subtitle.clone()).size(th.typography.body_large),
+                            Text(title.clone()).type_style(th.typography.title_medium),
+                            Text(subtitle.clone()).type_style(th.typography.body_large),
                             if show_target {
                                 Text(target_text.clone())
-                                    .size(th.typography.body_small)
+                                    .type_style(th.typography.body_small)
                                     .color(th.on_surface_variant)
                             } else {
                                 Box(Modifier::new())
@@ -385,7 +385,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
         if !found.users.is_empty() {
             items.push(
                 Text(l10n::text("users"))
-                    .size(theme().typography.title_small)
+                    .type_style(theme().typography.title_small)
                     .modifier(Modifier::new().padding_values(PaddingValues {
                         top: Dp(8.0),
                         ..PaddingValues::default()
@@ -454,9 +454,9 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                     Text(l10n::text(
                         ["rooms_and_spaces", "public_rooms", "spaces"][kind],
                     ))
-                    .size(theme().typography.title_small),
+                    .type_style(theme().typography.title_small),
                     Text(l10n::text_with("found", &[&found.rooms.len().to_string()]))
-                        .size(theme().typography.body_small)
+                        .type_style(theme().typography.body_small)
                         .color(theme().on_surface_variant),
                 )),
             );
@@ -498,14 +498,14 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 };
                 let mut lines: Vec<View> = vec![
                     Text(name.clone())
-                        .size(th.typography.body_large)
+                        .type_style(th.typography.body_large)
                         .max_lines(1)
                         .overflow_ellipsize(),
                 ];
                 if room.is_space {
                     lines.push(
                         Text(l10n::text("spaces"))
-                            .size(th.typography.label_medium)
+                            .type_style(th.typography.label_medium)
                             .color(th.primary),
                     );
                 }
@@ -514,7 +514,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 {
                     lines.push(
                         Text(alias.clone())
-                            .size(th.typography.body_small)
+                            .type_style(th.typography.body_small)
                             .color(th.primary)
                             .max_lines(1)
                             .overflow_ellipsize(),
@@ -523,7 +523,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 if let Some(topic) = room.topic.clone().filter(|topic| !topic.trim().is_empty()) {
                     lines.push(
                         Text(topic)
-                            .size(th.typography.body_small)
+                            .type_style(th.typography.body_small)
                             .color(th.on_surface_variant)
                             .max_lines(2)
                             .overflow_ellipsize(),
@@ -623,11 +623,11 @@ pub fn discover_screen(store: Rc<Store>) -> View {
         if !blank {
             items.push(empty_card(
                 Text(l10n::text_with("no_results_for", &[term.trim()]))
-                    .size(theme().typography.title_medium)
+                    .type_style(theme().typography.title_medium)
                     .text_align(TextAlign::Center),
                 Some(
                     Text(l10n::text("try_different_search_term"))
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .color(theme().on_surface_variant)
                         .text_align(TextAlign::Center),
                 ),
@@ -639,7 +639,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 } else {
                     "no_rooms_found"
                 }))
-                .size(theme().typography.title_medium)
+                .type_style(theme().typography.title_medium)
                 .text_align(TextAlign::Center),
                 None,
             ));
@@ -725,10 +725,10 @@ fn search_hint_card() -> View {
             Icon(icon).size(Sp(20.0)).color(theme().primary),
             Column(Modifier::new().weight(1.0)).child((
                 Text(example.to_owned())
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().primary),
                 Text(description)
-                    .size(theme().typography.body_small)
+                    .type_style(theme().typography.body_small)
                     .color(theme().on_surface_variant),
             )),
         ))
@@ -747,7 +747,7 @@ fn search_hint_card() -> View {
                     .gap(Dp(12.0)),
             )
             .child((
-                Text(l10n::text("search_tips")).size(theme().typography.title_medium),
+                Text(l10n::text("search_tips")).type_style(theme().typography.title_medium),
                 hint(
                     Symbols::tag,
                     "#linux:matrix.org",

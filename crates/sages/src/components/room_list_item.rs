@@ -345,7 +345,7 @@ fn hero_stack(store: &Store, heroes: &[sages_core::RoomHeroInfo]) -> View {
                         .justify_content(JustifyContent::CENTER))
                     .child(
                         Text(format!("+{}", heroes.len() - shown.len()))
-                            .size(th.typography.label_small)
+                            .type_style(th.typography.label_small)
                             .color(th.on_surface_variant),
                     ),
                 ),
@@ -472,7 +472,7 @@ pub fn room_list_item(
     };
 
     let name = Text(entry.name.clone())
-        .size(th.typography.body_large)
+        .type_style(th.typography.body_large)
         .font_weight(if has_unread {
             FontWeight::BOLD
         } else {
@@ -529,7 +529,7 @@ pub fn room_list_item(
                 },
                 move || {
                     Text(status_line)
-                        .size(th.typography.label_small)
+                        .type_style(th.typography.label_small)
                         .color(th.on_surface_variant)
                         .max_lines(1)
                         .overflow_ellipsize()
@@ -567,7 +567,7 @@ pub fn room_list_item(
                 name_row.push(Box(Modifier::new().width(Dp(2.0))));
                 name_row.push(
                     Text(format!("+{}", parent_spaces.len() - 1))
-                        .size(th.typography.label_small)
+                        .type_style(th.typography.label_small)
                         .color(th.on_surface_variant),
                 );
             }
@@ -584,11 +584,11 @@ pub fn room_list_item(
             .min_width(Dp(0.0)))
         .child((
             Text(l10n::text("draft_prefix"))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.tertiary)
                 .font_weight(FontWeight::MEDIUM),
             Text(draft)
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.tertiary)
                 .max_lines(1)
                 .overflow_ellipsize()
@@ -612,7 +612,7 @@ pub fn room_list_item(
         }
         children.push(
             Text(preview.text)
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(if has_unread {
                     th.on_surface
                 } else {
@@ -645,7 +645,7 @@ pub fn room_list_item(
     if !time_str.is_empty() {
         trailing.push(
             Text(time_str)
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(if has_unread {
                     th.primary
                 } else {
@@ -755,19 +755,19 @@ pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn
                 Column(Modifier::new().flex_grow(1.0).min_width(Dp(0.0))).with_children({
                     let mut col = vec![
                         Text(entry.name.clone())
-                            .size(th.typography.body_large)
+                            .type_style(th.typography.body_large)
                             .font_weight(FontWeight::SEMI_BOLD)
                             .max_lines(1)
                             .overflow_ellipsize(),
                         Box(Modifier::new().height(Dp(2.0))),
                         Text(l10n::text("invited_you_to_join"))
-                            .size(th.typography.body_medium)
+                            .type_style(th.typography.body_medium)
                             .color(th.on_surface_variant),
                     ];
                     if let Some(topic) = entry.topic.clone().filter(|t| !t.trim().is_empty()) {
                         col.push(
                             Text(topic)
-                                .size(th.typography.body_small)
+                                .type_style(th.typography.body_small)
                                 .color(th.on_surface_variant)
                                 .max_lines(1)
                                 .overflow_ellipsize(),

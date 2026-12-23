@@ -312,10 +312,10 @@ fn system_row(store: &Store, m: &MessageEvent) -> View {
         .child((
             Icon(icon).size(Sp(16.0)).color(tint),
             Text(text)
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.on_surface_variant),
             Text(time)
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.on_surface_variant),
         ))
     } else {
@@ -325,7 +325,7 @@ fn system_row(store: &Store, m: &MessageEvent) -> View {
             m.body.trim().to_owned()
         };
         Text(text)
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .color(th.colors.on_surface_variant)
             .text_align(TextAlign::Center)
     };
@@ -845,13 +845,7 @@ fn room_date_picker(store: &Rc<Store>, room_id: &str, opened: Rc<Signal<Option<u
         }
     }
     let Some(epoch) = opened.get() else {
-        dialog.dismiss();
-        return Dialog(
-            dialog,
-            Modifier::new(),
-            Default::default(),
-            Box(Modifier::new()),
-        );
+        return crate::components::core::dismiss_dialog(dialog);
     };
     dialog.show();
     let day = crate::components::format::local_from_epoch_ms(epoch as i64)
@@ -1064,17 +1058,19 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let back = store.clone();
 
     let actions_state = remember_with_key("message_actions_sheet", || {
-        repose_material::material3::SheetState::new(Dp(320.0)).with_partial_expansion()
-    });
-    let receipts_state = remember_with_key("read_receipts_sheet", || {
         repose_material::material3::SheetState::new(Dp(320.0))
     });
+    let receipts_state = remember_with_key(
+        "read_receipts_sheet",
+        repose_material::material3::SheetState::modal,
+    );
     let report_state = remember_with_key("report_content_dialog", {
         repose_material::material3::DialogState::new
     });
-    let sticker_state = remember_with_key("sticker_picker_sheet", || {
-        repose_material::material3::SheetState::new(Dp(360.0)).with_partial_expansion()
-    });
+    let sticker_state = remember_with_key(
+        "sticker_picker_sheet",
+        repose_material::material3::SheetState::modal,
+    );
 
     sync_sheet_request(&sticker_state, store.sticker_picker_open.get(), || {
         store.sticker_picker_open.set(false);
@@ -1489,7 +1485,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let info_title = store.clone();
     let title_id = room_id.clone();
     let title_text = Text(title.clone())
-        .size(theme().typography.title_medium)
+        .type_style(theme().typography.title_medium)
         .single_line()
         .overflow_ellipsize();
     let mut labels = vec![if verified.get() {
@@ -1504,11 +1500,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         title_text
     }];
     let typing = store.typing_users.get();
-    labels.push(repose_ui::anim_ext::AnimatedVisibility(
+    labels.push(repose_ui::anim_ext::AnimatedVisibilityLazy(
         !typing.is_empty(),
-        Text(format::format_typing_text(&typing))
-            .size(theme().typography.body_small)
-            .color(theme().primary),
+        || {
+            Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER)).child((
+                crate::components::core::typing_dots(),
+                Text(format::format_typing_text(&typing))
+                    .type_style(theme().typography.body_small)
+                    .color(theme().primary),
+            ))
+        },
         AnimatedVisibilityConfig {
             key: "timeline:typing".to_owned(),
             enter: EnterTransition::fade_in(),
@@ -1541,7 +1542,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         }))
                     .child(
                         Text(l10n::text("beginning_of_conversation"))
-                            .size(theme().typography.label_large)
+                            .type_style(theme().typography.label_large)
                             .color(theme().on_surface_variant.with_alpha_f32(0.38)),
                     ),
                 ),
@@ -1762,7 +1763,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     .padding_values(crate::components::core::pad_hv(Dp(10.0), Dp(4.0))))
                 .child(
                     Text(status)
-                        .size(th.typography.label_small)
+                        .type_style(th.typography.label_small)
                         .color(th.on_primary_container.with_alpha_f32(0.85)),
                 ),
             );
@@ -1937,8 +1938,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .with_children(fab_children),
         AnimatedVisibilityConfig {
             key: "timeline:scroll-fab".into(),
-            enter: EnterTransition::scale_in(0.6).and(EnterTransition::fade_in()),
-            exit: ExitTransition::scale_out(0.6).and(ExitTransition::fade_out()),
+            enter: EnterTransition::scale_in(0.0).and(EnterTransition::fade_in()),
+            exit: ExitTransition::scale_out(0.0).and(ExitTransition::fade_out()),
             ..Default::default()
         },
     );
@@ -2004,7 +2005,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                                 ..Default::default()
                             },
                         ),
-                        Text(l10n::text("loading_unread")).size(th.typography.body_small),
+                        Text(l10n::text("loading_unread")).type_style(th.typography.body_small),
                     )),
                 ),
             ),
@@ -2034,8 +2035,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 &l10n::text("today"),
                 &l10n::text("yesterday"),
             ))
-            .size(theme().typography.body_small)
+            .type_style(theme().typography.body_small)
             .color(theme().colors.on_surface_variant),
+        );
+        let enter = AnimationSpec::tween(
+            Duration::from_millis(120),
+            repose_core::animation::Easing::FastOutSlowIn,
+        );
+        let exit = AnimationSpec::tween(
+            Duration::from_millis(220),
+            repose_core::animation::Easing::FastOutSlowIn,
         );
         layers.push(AnimatedVisibility(
             show_scroll_date.get(),
@@ -2047,8 +2056,18 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .child(chip),
             AnimatedVisibilityConfig {
                 key: "timeline:floating-date".to_owned(),
-                enter: EnterTransition::fade_in().and(EnterTransition::scale_in(0.92)),
-                exit: ExitTransition::fade_out().and(ExitTransition::scale_out(0.92)),
+                enter: repose_ui::anim_ext::fadeIn(enter).and(EnterTransition::ScaleIn {
+                    initial: 0.92,
+                    origin_x: 0.5,
+                    origin_y: 0.5,
+                    spec: Some(enter),
+                }),
+                exit: repose_ui::anim_ext::fadeOut(exit).and(ExitTransition::ScaleOut {
+                    target: 0.96,
+                    origin_x: 0.5,
+                    origin_y: 0.5,
+                    spec: Some(exit),
+                }),
                 ..Default::default()
             },
         ));
@@ -2227,7 +2246,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 Column(Modifier::new().weight(1.0)).child({
                     let mut lines = vec![
                         Text(label)
-                            .size(th.typography.body_small)
+                            .type_style(th.typography.body_small)
                             .color(th.colors.on_secondary_container)
                             .max_lines(2)
                             .overflow_ellipsize(),
@@ -2235,7 +2254,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     if show_foreground_warning {
                         lines.push(
                             Text(l10n::text("live_location_web_foreground_desc"))
-                                .size(th.typography.label_small)
+                                .type_style(th.typography.label_small)
                                 .color(th.error),
                         );
                     }
@@ -2348,7 +2367,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     (pins.len() > 1)
                         .then(|| {
                             Text(format!("{}/{}", active_pin + 1, pins.len()))
-                                .size(th.typography.label_small)
+                                .type_style(th.typography.label_small)
                                 .color(th.primary)
                         })
                         .unwrap_or_else(|| Box(Modifier::new())),
@@ -2357,7 +2376,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                             .map(sender_label)
                             .unwrap_or_else(|| l10n::text("pinned_message")),
                     )
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(th.primary)
                     .single_line()
                     .overflow_ellipsize(),
@@ -2366,7 +2385,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                             .map(format::display_preview_compact)
                             .unwrap_or_default(),
                     )
-                    .size(th.typography.body_small)
+                    .type_style(th.typography.body_small)
                     .single_line()
                     .overflow_ellipsize(),
                 )),
@@ -2387,11 +2406,11 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .child((
             Icon(Symbols::push_pin_filled).color(th.primary),
             Text(l10n::text("pinned_messages"))
-                .size(th.typography.title_medium)
+                .type_style(th.typography.title_medium)
                 .font_weight(FontWeight::BOLD)
                 .modifier(Modifier::new().weight(1.0)),
             Text(pins.len().to_string())
-                .size(th.typography.label_medium)
+                .type_style(th.typography.label_medium)
                 .color(th.on_surface_variant),
         )),
     ];
@@ -2444,7 +2463,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                                             .map(sender_label)
                                             .unwrap_or_else(|| l10n::text("pinned_message")),
                                     )
-                                    .size(th.typography.label_medium)
+                                    .type_style(th.typography.label_medium)
                                     .color(th.primary)
                                     .single_line()
                                     .overflow_ellipsize()
@@ -2455,7 +2474,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                                                 ev.timestamp_ms,
                                                 false,
                                             ))
-                                            .size(th.typography.label_small)
+                                            .type_style(th.typography.label_small)
                                             .color(th.on_surface_variant)
                                         })
                                         .unwrap_or_else(|| Box(Modifier::new())),
@@ -2469,7 +2488,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                                         l10n::text("tap_to_jump_to_the_message_in_the_timeline")
                                     }),
                             )
-                            .size(th.typography.body_medium)
+                            .type_style(th.typography.body_medium)
                             .max_lines(2)
                             .overflow_ellipsize(),
                         );
@@ -2504,7 +2523,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         pin_rows.push(
             Box(Modifier::new().fill_max_width().padding(Dp(24.0))).child(
                 Text(l10n::text("no_pinned_messages"))
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant),
             ),
         );
@@ -2526,9 +2545,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         Default::default(),
     );
 
-    let live_location_state = remember_with_key("room:live-location", || {
-        repose_material::material3::SheetState::new(Dp(280.0)).with_partial_expansion()
-    });
+    let live_location_state = remember_with_key(
+        "room:live-location",
+        repose_material::material3::SheetState::modal,
+    );
     sync_sheet_request(
         &live_location_state,
         store.live_location_sheet_open.get(),
@@ -2579,13 +2599,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         });
         let mut lines = vec![
             Text(title)
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.on_primary_container),
         ];
         if let Some(reason) = reason {
             lines.push(
                 Text(reason)
-                    .size(th.typography.body_small)
+                    .type_style(th.typography.body_small)
                     .color(th.on_primary_container.with_alpha_f32(0.7)),
             );
         }
@@ -2719,7 +2739,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             store.clone(),
             &store.active_room.get().unwrap_or_default(),
         ),
-        crate::components::message_bubble::full_message_overlay(store.clone()),
         crate::components::avatar::avatar_viewer_overlay(store.clone()),
     ])
 }

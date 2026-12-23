@@ -161,14 +161,14 @@ fn reaction_row(
             .unwrap_or_else(|| l10n::text("image"));
         let mut column = Column(Modifier::new().weight(1.0)).child(
             Text(title)
-                .size(th.typography.body_large)
+                .type_style(th.typography.body_large)
                 .single_line()
                 .overflow_ellipsize(),
         );
         if let Some(name) = pack_name {
             column = column.child(
                 Text(name)
-                    .size(th.typography.body_small)
+                    .type_style(th.typography.body_small)
                     .color(th.on_surface_variant)
                     .single_line()
                     .overflow_ellipsize(),
@@ -235,16 +235,12 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
     let back = store.clone();
     let reset_store = store.clone();
     let count = reactions.len();
-    let emoji_sheet = remember_with_key("quick:emoji-sheet", || {
-        SheetState::new(Dp(480.0)).with_partial_expansion()
-    });
-    let pack_sheet = remember_with_key("quick:pack-sheet", || {
-        SheetState::new(Dp(520.0)).with_partial_expansion()
-    });
+    let emoji_sheet = remember_with_key("quick:emoji-sheet", SheetState::modal);
+    let pack_sheet = remember_with_key("quick:pack-sheet", SheetState::modal);
 
     let bar = TopAppBar(
         Text(l10n::text("setting_quick_reactions"))
-            .size(th.typography.title_large)
+            .type_style(th.typography.title_large)
             .font_weight(FontWeight::SEMI_BOLD),
         None,
         Some(IconButton(
@@ -270,7 +266,7 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
 
     let current_body: View = if reactions.is_empty() {
         Text(l10n::text("no_quick_reactions"))
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .color(th.on_surface_variant)
     } else {
         let chips: Vec<View> = reactions
@@ -315,7 +311,7 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
             )
             .child((
                 Text(l10n::text("quick_reactions"))
-                    .size(th.typography.label_large)
+                    .type_style(th.typography.label_large)
                     .font_weight(FontWeight::MEDIUM)
                     .color(th.on_surface_variant),
                 current_body,
@@ -324,7 +320,7 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
     );
 
     let description = Text(l10n::text("setting_quick_reactions_description"))
-        .size(th.typography.body_medium)
+        .type_style(th.typography.body_medium)
         .color(th.on_surface_variant)
         .modifier(Modifier::new().padding_values(PaddingValues {
             bottom: theme::spacing::XS,
@@ -573,7 +569,7 @@ fn pack_picker_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         for (heading, images) in &visible {
             sections.push(
                 Text(heading.clone())
-                    .size(th.typography.label_medium)
+                    .type_style(th.typography.label_medium)
                     .max_lines(1)
                     .overflow_ellipsize()
                     .modifier(Modifier::new().padding_values(PaddingValues {

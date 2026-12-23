@@ -73,9 +73,7 @@ fn preference(
     editor: &Rc<Editor>,
 ) -> View {
     let id = row.id;
-    let emoji_sheet = remember_with_key(format!("settings:dt-sheet:{id}"), || {
-        SheetState::new(Dp(480.0)).with_partial_expansion()
-    });
+    let emoji_sheet = remember_with_key(format!("settings:dt-sheet:{id}"), SheetState::modal);
     let enabled = preferences::enabled(prefs, row);
     let title = l10n::text(row.title_key);
     let subtitle = row.description_key.map(l10n::text);
@@ -244,14 +242,14 @@ fn preference(
     let alpha = if enabled { 1.0 } else { 0.5 };
     let mut lines = vec![
         Text(title)
-            .size(th.typography.body_large)
+            .type_style(th.typography.body_large)
             .line_height(Sp(24.0))
             .color(th.on_surface.with_alpha_f32(alpha)),
     ];
     if let Some(value) = value.filter(|value| !value.is_empty()) {
         lines.push(
             Text(value)
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .line_height(Sp(20.0))
                 .color(th.on_surface_variant.with_alpha_f32(alpha)),
         );
@@ -260,7 +258,7 @@ fn preference(
         lines.push(Box(Modifier::new().height(Dp(2.0))));
         lines.push(
             Text(description)
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .line_height(Sp(16.0))
                 .color(th.on_surface_variant.with_alpha_f32(alpha)),
         );
@@ -382,7 +380,7 @@ pub(super) fn settings_content(store: Rc<Store>, query: String) -> View {
         if !group.is_empty() {
             groups.push(
                 Text(l10n::text(id))
-                    .size(theme().typography.title_small)
+                    .type_style(theme().typography.title_small)
                     .color(theme().primary)
                     .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                         left: Dp(16.0),
@@ -459,7 +457,10 @@ fn option_row(
         .indication(ripple(RippleConfig::default()))
         .clickable()
         .on_click(click))
-    .child((control, Text(label).size(theme().typography.body_large)))
+    .child((
+        control,
+        Text(label).type_style(theme().typography.body_large),
+    ))
 }
 
 fn checkbox_row(label: String, checked: bool, click: impl Fn() + 'static) -> View {
@@ -495,7 +496,7 @@ fn time_editor(store: Rc<Store>, row: &'static SettingRow, editor: &Editor) -> V
     TimePicker24HourDialog(
         state,
         time.clone(),
-        Text(l10n::text(row.title_key)).size(theme().typography.body_large),
+        Text(l10n::text(row.title_key)).type_style(theme().typography.body_large),
         TextButton(
             Modifier::new(),
             move || cancel.dismiss(),
@@ -522,7 +523,7 @@ fn distributor_dialog(editor: &Editor) -> View {
     let distributors = editor.distributors.get();
     let body: View = if distributors.is_empty() {
         Text(l10n::text("unified_push_no_distributor"))
-            .size(th.typography.body_medium)
+            .type_style(th.typography.body_medium)
             .color(th.on_surface)
     } else {
         let mut rows: Vec<View> = Vec::new();
@@ -548,7 +549,7 @@ fn distributor_dialog(editor: &Editor) -> View {
     AlertDialog(
         editor.distributor_state.clone(),
         Text(l10n::text("setting_select_unified_push_distributor"))
-            .size(th.typography.headline_small),
+            .type_style(th.typography.headline_small),
         body,
         TextButton(
             Modifier::new(),
@@ -637,7 +638,7 @@ fn settings_editor(
             options.push(
                 Column(Modifier::new().fill_max_width()).child((
                     Text(format_slider(draft.get(), row.step))
-                        .size(theme().typography.headline_medium),
+                        .type_style(theme().typography.headline_medium),
                     Box(Modifier::new().height(Dp(16.0))),
                     Slider(
                         draft.get(),
@@ -650,8 +651,8 @@ fn settings_editor(
                         .fill_max_width()
                         .justify_content(JustifyContent::SPACE_BETWEEN))
                     .child((
-                        Text(format!("{:.1}", row.min)).size(theme().typography.label_small),
-                        Text(format!("{:.1}", row.max)).size(theme().typography.label_small),
+                        Text(format!("{:.1}", row.min)).type_style(theme().typography.label_small),
+                        Text(format!("{:.1}", row.max)).type_style(theme().typography.label_small),
                     )),
                 )),
             );
@@ -727,7 +728,7 @@ fn settings_editor(
     let cancel_row = editor.row.clone();
     AlertDialog(
         editor.state.clone(),
-        Text(l10n::text(row.title_key)).size(theme().typography.headline_small),
+        Text(l10n::text(row.title_key)).type_style(theme().typography.headline_small),
         body,
         ok,
         Some(TextButton(

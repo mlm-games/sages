@@ -837,9 +837,7 @@ pub fn composer_controls(
     room: &str,
     available: bool,
 ) -> (Rc<dyn Fn()>, Option<View>, View) {
-    let sheet = remember_with_key(format!("schedule:composer:{room}"), || {
-        SheetState::new(Dp(460.0)).with_partial_expansion()
-    });
+    let sheet = remember_with_key(format!("schedule:composer:{room}"), SheetState::modal);
     let capability = remember_with_key(format!("schedule:capability:{room}"), Request::<bool>::new);
     let _ = capability_sheet_result(&capability, &sheet, available);
     let open: Rc<dyn Fn()> = Rc::new({
@@ -976,9 +974,7 @@ pub fn timeline_section(store: &Rc<Store>, room: &str) -> (Option<View>, View) {
     let selected = remember_with_key(format!("schedule:selected:{room}"), || {
         signal(None::<Entry>)
     });
-    let reschedule = remember_with_key(format!("schedule:reschedule:{room}"), || {
-        SheetState::new(Dp(460.0)).with_partial_expansion()
-    });
+    let reschedule = remember_with_key(format!("schedule:reschedule:{room}"), SheetState::modal);
     let overlay = if let Some(entry) = selected.get() {
         let (store, room) = (store.clone(), room.to_owned());
         let use_24_hour = store.settings.get().use_24_hour_time;
@@ -1122,7 +1118,7 @@ fn scheduled_card(
             .max_lines(4)
             .overflow_ellipsize(),
         Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER))
-            .child((Text(format!("{date} {clock}")).size(th.typography.body_small),)),
+            .child((Text(format!("{date} {clock}")).type_style(th.typography.body_small),)),
     ));
     let remove_row = |label: &'static str, icon: Symbol, mode: RemoveMode| {
         let (store, entry, actions) = (store.clone(), entry.clone(), actions.clone());
@@ -1301,7 +1297,7 @@ fn schedule_sheet(
             .padding_values(pad_hv(Dp(16.0), Dp::ZERO)),
     )
     .child((
-        Text(l10n::text("schedule_message")).size(theme().typography.title_medium),
+        Text(l10n::text("schedule_message")).type_style(theme().typography.title_medium),
         super::sheets::scroll_sheet_content(
             &state,
             Column(Modifier::new().fill_max_width()).with_children(rows),

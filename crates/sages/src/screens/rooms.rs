@@ -530,8 +530,8 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         fab,
         AnimatedVisibilityConfig {
             key: "scroll_to_top_fab".into(),
-            enter: EnterTransition::scale_in(0.6).and(EnterTransition::fade_in()),
-            exit: ExitTransition::scale_out(0.6).and(ExitTransition::fade_out()),
+            enter: EnterTransition::scale_in(0.0).and(EnterTransition::fade_in()),
+            exit: ExitTransition::scale_out(0.0).and(ExitTransition::fade_out()),
             ..Default::default()
         },
     );
@@ -700,18 +700,12 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
         },
     );
 
-    let room_actions_state = remember_with_key("room_actions_sheet", || {
-        SheetState::new(Dp(200.0)).with_partial_expansion()
-    });
+    let room_actions_state = remember_with_key("room_actions_sheet", SheetState::modal);
     let decline_state = remember_with_key("decline_invite_dialog", DialogState::new);
     let leave_dialog_state = remember_with_key("leave_rooms_confirm", DialogState::new);
     let start_chat_state = remember_with_key("start_chat_sheet", || SheetState::new(Dp(150.0)));
-    let create_room_state = remember_with_key("create_room_sheet", || {
-        SheetState::new(Dp(300.0)).with_partial_expansion()
-    });
-    let account_switcher_state = remember_with_key("account_switcher_sheet", || {
-        SheetState::new(Dp(250.0)).with_partial_expansion()
-    });
+    let create_room_state = remember_with_key("create_room_sheet", SheetState::modal);
+    let account_switcher_state = remember_with_key("account_switcher_sheet", SheetState::modal);
 
     sync_sheet_request(
         &room_actions_state,
@@ -943,7 +937,7 @@ fn selection_top_bar(store: Rc<Store>, selected_count: usize, selectable_ids: Ve
         "selected_count",
         &[&selected_count.to_string()],
     ))
-    .size(th.typography.title_large)
+    .type_style(th.typography.title_large)
     .font_weight(FontWeight::SEMI_BOLD)
     .max_lines(1)
     .overflow_ellipsize();
@@ -1082,7 +1076,7 @@ fn rooms_top_bar(
 ) -> View {
     let th = theme();
     let mut title = Text(l10n::text("rooms"))
-        .size(th.typography.title_large)
+        .type_style(th.typography.title_large)
         .font_weight(FontWeight::SEMI_BOLD)
         .max_lines(1)
         .overflow_ellipsize();
