@@ -463,12 +463,15 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
     if is_mine && !poll.is_ended {
         let room_id = event.room_id.clone();
         let end_event_id = event.event_id.clone();
+        let schedule_store = store.clone();
+        let schedule_room = room_id.clone();
+        let schedule_id = end_event_id.clone();
         footer.push(
             Text(l10n::text("end_poll"))
                 .type_style(th.typography.label_small)
                 .font_weight(FontWeight(500))
                 .color(th.error)
-                .modifier(
+                .modifier(scheduled::send_later_click(
                     ripple_clickable(th.on_primary_container)
                         .clip_rounded(Dp(4.0))
                         .padding_values(repose_core::PaddingValues {
@@ -476,14 +479,22 @@ pub fn poll_bubble(store: Rc<Store>, event: &MessageEvent, poll: &PollData, is_m
                             right: Dp(6.0),
                             top: Dp(2.0),
                             bottom: Dp(2.0),
-                        })
-                        .on_click(move || {
-                            let _ = store.commands.send(Command::EndPoll {
-                                room_id: room_id.clone(),
-                                event_id: end_event_id.clone(),
-                            });
                         }),
-                ),
+                    move || {
+                        let _ = store.commands.send(Command::EndPoll {
+                            room_id: room_id.clone(),
+                            event_id: end_event_id.clone(),
+                        });
+                    },
+                    move || {
+                        scheduled::schedule_action(
+                            &schedule_store,
+                            &schedule_room,
+                            &schedule_id,
+                            scheduled::MessageAction::EndPoll,
+                        )
+                    },
+                )),
         );
     }
     children.push(
@@ -627,25 +638,38 @@ fn poll_option(
         Modifier::new()
     } else {
         let th = theme();
-        ripple_clickable(if is_mine {
-            th.on_primary_container
-        } else {
-            th.on_surface
-        })
-        .on_click(move || {
-            if at_max {
-                crate::app::show_snackbar(l10n::text_with(
-                    "max_selections_options",
-                    &[&max_selections.to_string()],
-                ));
-                return;
-            }
-            let _ = store.commands.send(Command::VotePoll {
-                room_id: room_id.clone(),
-                event_id: poll_event_id.clone(),
-                answers: selections.clone(),
-            });
-        })
+        let schedule_store = store.clone();
+        let schedule_room = room_id.clone();
+        let schedule_id = poll_event_id.clone();
+        scheduled::send_later_click(
+            ripple_clickable(if is_mine {
+                th.on_primary_container
+            } else {
+                th.on_surface
+            }),
+            move || {
+                if at_max {
+                    crate::app::show_snackbar(l10n::text_with(
+                        "max_selections_options",
+                        &[&max_selections.to_string()],
+                    ));
+                    return;
+                }
+                let _ = store.commands.send(Command::VotePoll {
+                    room_id: room_id.clone(),
+                    event_id: poll_event_id.clone(),
+                    answers: selections.clone(),
+                });
+            },
+            move || {
+                scheduled::schedule_action(
+                    &schedule_store,
+                    &schedule_room,
+                    &schedule_id,
+                    scheduled::MessageAction::Vote(option_id.clone()),
+                )
+            },
+        )
     };
     ZStack(
         modifier

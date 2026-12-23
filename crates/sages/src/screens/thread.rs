@@ -16,7 +16,7 @@ use repose_ui::*;
 use sages_core::MessageEvent;
 use std::{cell::RefCell, rc::Rc};
 
-use super::timeline::message_row;
+use super::timeline::{MessageTimeline, message_row};
 use crate::components::avatar::avatar;
 use crate::components::core::icon_button;
 use crate::components::sheets::sync_sheet_request;
@@ -462,29 +462,15 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                 ));
             };
             let mine = me.as_deref() == Some(m.sender.as_str());
-            let same_day = |a: u64, b: u64| {
-                crate::components::format::local_from_epoch_ms(a as i64).map(|d| d.date_naive())
-                    == crate::components::format::local_from_epoch_ms(b as i64)
-                        .map(|d| d.date_naive())
-            };
+            use crate::components::format::is_same_message_group;
             let prev = grouped_items.get(index + 1).and_then(|o| o.as_ref());
-            let grouped_prev = prev.is_some_and(|p| {
-                p.sender == m.sender
-                    && m.timestamp_ms >= p.timestamp_ms
-                    && m.timestamp_ms - p.timestamp_ms < 300_000
-                    && same_day(p.timestamp_ms, m.timestamp_ms)
-            });
+            let grouped_prev = prev.is_some_and(|p| is_same_message_group(p, &m));
             let next = if index > 0 {
                 grouped_items.get(index - 1).and_then(|o| o.as_ref())
             } else {
                 None
             };
-            let grouped_next = next.is_some_and(|n| {
-                n.sender == m.sender
-                    && n.timestamp_ms >= m.timestamp_ms
-                    && n.timestamp_ms - m.timestamp_ms < 300_000
-                    && same_day(m.timestamp_ms, n.timestamp_ms)
-            });
+            let grouped_next = next.is_some_and(|n| is_same_message_group(&m, n));
             let bubble = message_row(
                 render.clone(),
                 &m,
@@ -492,8 +478,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                 grouped_prev,
                 grouped_next,
                 thread_is_dm,
-                None,
-                None,
+                MessageTimeline::Thread,
             );
             if root_for_rows.as_ref() == Some(&m.event_id) {
                 thread_root_card(render.clone(), &m, bubble)
@@ -557,11 +542,6 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     sync_sheet_request(&stickers, store.sticker_picker_open.get(), || {
         store.sticker_picker_open.set(false)
     });
-    if store.report_target.get().is_some() {
-        report.show()
-    } else {
-        report.dismiss()
-    }
     let room = room_id.clone().unwrap_or_default();
     let (bar, composer, selection_dialog) = if store.message_selection.get() {
         super::timeline::selected_message_bars(&store, &room, &messages, false)

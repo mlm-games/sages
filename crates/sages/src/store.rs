@@ -203,6 +203,12 @@ pub enum QrPhase {
 /// Media events fetched per gallery page.
 pub const MEDIA_GALLERY_PAGE: usize = 200;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum CredentialPurpose {
+    Unlock,
+    DisableLock,
+}
+
 pub enum Command {
     #[cfg(feature = "calls")]
     StartCall {
@@ -346,6 +352,7 @@ pub enum Command {
         room_ids: Vec<String>,
     },
     RefreshSync,
+    ResumeSending(SessionGuard),
     SwitchAccount {
         account_id: String,
     },
@@ -437,10 +444,7 @@ pub enum Command {
         room_id: String,
         action: crate::components::slash_commands::SlashAction,
     },
-    AppBackgrounded(crate::platform::LifecycleInstant),
-    AppForegrounded(crate::platform::LifecycleInstant),
-    AppUnlockResult(bool),
-    RequestDisableAppLock,
+    SetAppBackgrounded(bool),
     SetPresence {
         state: crate::settings::PresenceMode,
         status_msg: Option<String>,
@@ -765,6 +769,7 @@ pub enum Event {
     QrSyncingSecrets,
     QrFailed(String),
     SyncStateChanged(ConnectionState),
+    SendingPaused(SessionGuard),
     TotalUnread(u64),
     InvitesBlocked(bool),
     MediaPreviews(sages_core::MediaPreviewMode),
@@ -833,8 +838,10 @@ pub enum Event {
     },
     AppWentToBackground(crate::platform::LifecycleInstant),
     AppWentToForeground(crate::platform::LifecycleInstant),
-    AppUnlockResult(bool),
-    AppLockDisableVerified(bool),
+    AppCredentialResult {
+        request: u64,
+        success: bool,
+    },
     ThemeChanged,
     NotificationPermissionReady(bool),
     RecordAudioPermissionReady(bool),
@@ -1758,6 +1765,7 @@ pub struct Store {
     call_attempt: std::cell::Cell<u64>,
     pub call_connecting: Signal<Option<String>>,
     pub commands: Sender<Command>,
+    pub(crate) ui_events: EventSender,
     pub events: Receiver<Event>,
     pub nav: Signal<Vec<Route>>,
     /// True while a saved session is being restored at cold start; the root
@@ -1824,6 +1832,7 @@ pub struct Store {
     room_drafts_saved_at: std::cell::Cell<Option<web_time::Instant>>,
     composer_backup: RefCell<String>,
     pub scheduled_edit: Signal<Option<crate::components::scheduled::Entry>>,
+    pub schedule_action: Signal<Option<crate::components::scheduled::PendingAction>>,
     pub scheduled_pending: Signal<std::collections::HashSet<String>>,
     pub scheduled_server: Signal<Vec<crate::components::scheduled::Entry>>,
     pub total_unread: Signal<u64>,
@@ -1842,10 +1851,12 @@ pub struct Store {
     pub app_locked: Signal<bool>,
     pub app_in_background: Signal<bool>,
     pub app_lock_episode: Signal<u64>,
-    pub app_unlock_inflight: Signal<bool>,
+    credential_id: std::cell::Cell<u64>,
+    pub credential_request: Signal<Option<CredentialPurpose>>,
+    unlock_on_resume: std::cell::Cell<bool>,
     pub record_audio_permission_seq: Signal<u64>,
     pub incoming_calls: Signal<Vec<IncomingCall>>,
-    pub app_backgrounded_at: std::cell::RefCell<Option<crate::platform::LifecycleInstant>>,
+    app_backgrounded_at: std::cell::Cell<Option<crate::platform::LifecycleInstant>>,
     pub location_picker_sending: Signal<bool>,
     pub picker_initial: Signal<Option<(f64, f64)>>,
     pub picker_centering: Signal<bool>,
@@ -2231,7 +2242,7 @@ impl Store {
         let probe_generation = Arc::new(AtomicU64::new(0));
         spawn_background(
             cmd_rx,
-            EventSender(evt_tx),
+            EventSender(evt_tx.clone()),
             probe_generation.clone(),
             cmd_tx.clone(),
         );
@@ -2265,6 +2276,7 @@ impl Store {
         ));
         let accounts_file = accounts::load_accounts(&data_dir);
         let booting = saved_session_present(&data_dir, &accounts_file);
+        let locked = cfg!(target_os = "android") && settings.app_lock_enabled;
         let seeded_search_history: Vec<String> =
             serde_json::from_str(&settings.search_history_json).unwrap_or_default();
         Rc::new(Self {
@@ -2276,6 +2288,7 @@ impl Store {
             call_attempt: std::cell::Cell::new(0),
             call_connecting: signal(None),
             commands: cmd_tx,
+            ui_events: EventSender(evt_tx),
             events: evt_rx,
             nav: signal(Vec::new()),
             booting: signal(booting),
@@ -2344,6 +2357,7 @@ impl Store {
             room_drafts_saved_at: std::cell::Cell::new(None),
             composer_backup: RefCell::new(String::new()),
             scheduled_edit: signal(None),
+            schedule_action: signal(None),
             scheduled_pending: signal(std::collections::HashSet::new()),
             scheduled_server: signal(Vec::new()),
             total_unread: signal(0),
@@ -2359,13 +2373,15 @@ impl Store {
             link_preview_inflight: signal(std::collections::HashSet::new()),
             expanded_message_id: signal(None),
             avatar_viewer: signal(None),
-            app_locked: signal(false),
+            app_locked: signal(locked),
             app_in_background: signal(false),
-            app_lock_episode: signal(0),
-            app_unlock_inflight: signal(false),
+            app_lock_episode: signal(u64::from(locked)),
+            credential_id: std::cell::Cell::new(0),
+            credential_request: signal(None),
+            unlock_on_resume: std::cell::Cell::new(false),
             record_audio_permission_seq: signal(0),
             incoming_calls: signal(Vec::new()),
-            app_backgrounded_at: std::cell::RefCell::new(None),
+            app_backgrounded_at: std::cell::Cell::new(None),
             location_picker_sending: signal(false),
             picker_initial: signal(None),
             picker_centering: signal(false),
@@ -2989,10 +3005,101 @@ impl Store {
         }
     }
 
+    fn lock_app(&self) {
+        if !self.app_locked.get() {
+            self.app_lock_episode
+                .set(self.app_lock_episode.get().wrapping_add(1));
+            self.app_locked.set(true);
+        }
+    }
+
+    pub fn request_credential(&self, purpose: CredentialPurpose) {
+        if !cfg!(target_os = "android")
+            || !self.settings.get().app_lock_enabled
+            || self.credential_request.get().is_some()
+            || self.app_in_background.get()
+            || self.app_locked.get() != (purpose == CredentialPurpose::Unlock)
+        {
+            return;
+        }
+        let request = self.credential_id.get().wrapping_add(1);
+        self.credential_id.set(request);
+        self.credential_request.set(Some(purpose));
+        #[cfg(target_os = "android")]
+        {
+            let tx = self.ui_events.clone();
+            let title = crate::l10n::text("sages_is_locked");
+            let subtitle = crate::l10n::text("unlock_with_biometrics_or_device_pin");
+            std::thread::spawn(move || {
+                let success = crate::platform::request_app_unlock(&title, &subtitle);
+                let _ = tx.send(Event::AppCredentialResult { request, success });
+            });
+        }
+    }
+
+    pub fn finish_credential(&self, request: u64, success: bool) {
+        if self.credential_id.get() != request {
+            return;
+        }
+        let Some(purpose) = self.credential_request.get() else {
+            return;
+        };
+        self.credential_request.set(None);
+        match purpose {
+            CredentialPurpose::DisableLock if success => {
+                self.update_settings(|settings| settings.app_lock_enabled = false);
+            }
+            CredentialPurpose::DisableLock => crate::app::show_error(crate::l10n::text(
+                "authentication_required_to_disable_app_lock",
+            )),
+            CredentialPurpose::Unlock if success && self.app_in_background.get() => {
+                self.unlock_on_resume.set(true);
+            }
+            CredentialPurpose::Unlock if success => self.app_locked.set(false),
+            CredentialPurpose::Unlock => {}
+        }
+    }
+
+    pub fn set_backgrounded(&self, background: bool, at: crate::platform::LifecycleInstant) {
+        if self.app_in_background.get() == background {
+            return;
+        }
+        self.app_in_background.set(background);
+        let settings = self.settings.get();
+        if !cfg!(target_os = "android") || !settings.app_lock_enabled {
+            return;
+        }
+        let timeout = settings.app_lock_timeout.seconds();
+        if background {
+            self.app_backgrounded_at.set(Some(at));
+            if timeout == 0 {
+                self.lock_app();
+            }
+        } else if self.unlock_on_resume.take() {
+            self.app_backgrounded_at.set(None);
+            self.app_locked.set(false);
+        } else if let Some(since) = self.app_backgrounded_at.take()
+            && timeout >= 0
+            && at.duration_since(since).as_secs() >= timeout as u64
+        {
+            self.lock_app();
+        }
+    }
+
     pub fn update_settings(&self, f: impl FnOnce(&mut Settings)) {
         let mut next = self.settings.get();
         let before = next.clone();
         f(&mut next);
+        if cfg!(target_os = "android") && next.app_lock_enabled != before.app_lock_enabled {
+            self.app_backgrounded_at.set(None);
+            self.unlock_on_resume.set(false);
+            self.credential_request.set(None);
+            if next.app_lock_enabled {
+                self.lock_app();
+            } else {
+                self.app_locked.set(false);
+            }
+        }
         crate::settings_file::save_settings(&next);
         let font_changed = before.app_font != next.app_font;
         self.settings.set(next);
@@ -3934,6 +4041,7 @@ impl Store {
                 .unwrap_or_default(),
         );
         self.scheduled_edit.set(None);
+        self.schedule_action.set(None);
         self.reply_to.set(None);
         self.editing.set(None);
         let _ = self.commands.send(Command::OpenThread {
@@ -4113,6 +4221,7 @@ impl Store {
         self.reply_to.set(None);
         self.editing.set(None);
         self.message_actions.set(None);
+        self.schedule_action.set(None);
         self.room_search_open.set(false);
         self.message_info.set(None);
         self.clear_room_member();
@@ -4468,6 +4577,7 @@ fn start_sync_state(core: &Arc<CoreClient>, tx: &EventSender, guard: SessionGuar
     spawn_detached(async move { client.start_verification_inbox(&inbox).await });
     let core = core.clone();
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<SyncStateUpdate>();
+    sages_core::driver::observe_send_queue(&core, upd_tx.clone(), guard.clone());
     let spawn_guard = guard.clone();
     let account_updates = upd_tx.clone();
     spawn_detached(async move {
@@ -4480,6 +4590,7 @@ fn start_sync_state(core: &Arc<CoreClient>, tx: &EventSender, guard: SessionGuar
         upd_rx,
         |upd| match upd {
             SyncStateUpdate::State(state) => Event::SyncStateChanged(state),
+            SyncStateUpdate::SendingPaused(guard) => Event::SendingPaused(guard),
             SyncStateUpdate::TotalUnread(count) => Event::TotalUnread(count),
             SyncStateUpdate::InvitesBlocked(blocked) => Event::InvitesBlocked(blocked),
             SyncStateUpdate::MediaPreviews(mode) => Event::MediaPreviews(mode),
@@ -4683,14 +4794,14 @@ fn finish_login_account(
         store_dir.to_path_buf(),
         generation.clone(),
     );
-    let c = core.clone();
-    spawn_detached(async move { c.ensure_sync_active().await });
     let _ = tx.send(Event::Connected {
         user_id: user_id.clone(),
         restored: false,
     });
     start_sync_state(core, tx, guard.clone());
     start_room_list(core, store_dir.to_path_buf(), tx, guard.clone());
+    let c = core.clone();
+    spawn_detached(async move { c.ensure_sync_active().await });
     (core.clone(), guard)
 }
 
@@ -5408,6 +5519,7 @@ async fn background(
     let mut thread_task: Option<DetachedHandle> = None;
     let mut room_observers_task: Option<DetachedHandle> = None;
     let mut timeline_tasks: Option<(DetachedHandle, DetachedHandle)> = None;
+    let mut typing_timeouts = std::collections::HashMap::<String, DetachedHandle>::new();
     let mut qr_session: Option<(
         String,
         QrLoginSession,
@@ -6817,28 +6929,19 @@ async fn background(
                     coordinator.set_min_distance(min_distance_m);
                 }
             }
-            Command::AppBackgrounded(at) => {
-                app_backgrounded = true;
-                let _ = tx.send(Event::AppWentToBackground(at));
-            }
-            Command::AppForegrounded(at) => {
-                app_backgrounded = false;
-                let _ = tx.send(Event::AppWentToForeground(at));
-            }
-            Command::AppUnlockResult(ok) => {
-                let _ = tx.send(Event::AppUnlockResult(ok));
-            }
-            Command::RequestDisableAppLock => {
-                let tx2 = tx.clone();
-                let title = crate::l10n::text("sages_is_locked");
-                let subtitle = crate::l10n::text("unlock_with_biometrics_or_device_pin");
-                #[cfg(not(target_family = "wasm"))]
-                std::thread::spawn(move || {
-                    let ok = crate::platform::request_app_unlock(&title, &subtitle);
-                    let _ = tx2.send(Event::AppLockDisableVerified(ok));
-                });
-                #[cfg(target_family = "wasm")]
-                let _ = tx2.send(Event::AppLockDisableVerified(true));
+            Command::SetAppBackgrounded(background) => app_backgrounded = background,
+            Command::ResumeSending(guard) => {
+                if guard.is_current()
+                    && session_guard.as_ref().is_some_and(SessionGuard::is_current)
+                    && let Some((_, core)) = &session
+                {
+                    let core = core.clone();
+                    spawn_detached(async move {
+                        if guard.is_current() {
+                            let _ = core.send_queue_set_enabled(true).await;
+                        }
+                    });
+                }
             }
             Command::SetPresence { state, status_msg } => {
                 if let Some((_, core)) = &session {
@@ -7031,10 +7134,28 @@ async fn background(
                 }
             }
             Command::SetTyping { room_id, typing } => {
-                if let Some((_, core)) = &session {
-                    let core = core.clone();
+                typing_timeouts.retain(|_, task| !task.is_finished());
+                if let Some(task) = typing_timeouts.remove(&room_id) {
+                    task.abort();
+                }
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    if typing {
+                        let (core, guard, room) = (core.clone(), guard.clone(), room_id.clone());
+                        typing_timeouts.insert(
+                            room_id.clone(),
+                            spawn_detached(async move {
+                                matrix_sdk::sleep::sleep(std::time::Duration::from_secs(4)).await;
+                                if guard.is_current() {
+                                    let _ = core.set_typing(room, false).await;
+                                }
+                            }),
+                        );
+                    }
+                    let (core, guard) = (core.clone(), guard.clone());
                     spawn_detached(async move {
-                        let _ = core.set_typing(room_id, typing).await;
+                        if guard.is_current() {
+                            let _ = core.set_typing(room_id, typing).await;
+                        }
                     });
                 }
             }

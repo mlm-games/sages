@@ -401,19 +401,17 @@ pub fn is_editable_by(event: &MessageEvent, my_user_id: Option<&str>) -> bool {
     if event.sender != me
         || event.is_redacted
         || event.send_state == Some(sages_core::SendState::Failed)
-        || event.event_id.is_empty()
-        || event.sticker.is_some()
-        || matches!(
-            event.event_type,
-            sages_core::EventType::Location | sages_core::EventType::LiveLocation
-        )
+        || event.event_id.trim().is_empty()
     {
         return false;
     }
     if event.event_type == sages_core::EventType::Poll {
         return event.poll_data.as_ref().is_some_and(|p| !p.is_ended);
     }
-    true
+    matches!(
+        event.event_type,
+        sages_core::EventType::Message | sages_core::EventType::Emote
+    )
 }
 
 pub fn display_preview(event: &MessageEvent) -> String {

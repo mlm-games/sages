@@ -808,13 +808,13 @@ fn devices_tab(
         Some(SecuritySheet::EnterKey) => {
             sheet_children.push(
                 Text(l10n::text("recovery_key_prompt_title"))
-                    .size(sheet_th.typography.title_large)
+                    .type_style(sheet_th.typography.title_large)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .text_align(TextAlign::Center),
             );
             sheet_children.push(
                 Text(l10n::text("recovery_key_prompt_body"))
-                    .size(sheet_th.typography.body_medium)
+                    .type_style(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
             );
@@ -911,14 +911,14 @@ fn devices_tab(
             };
             sheet_children.push(
                 Text(l10n::text(title_key))
-                    .size(sheet_th.typography.title_large)
+                    .type_style(sheet_th.typography.title_large)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .text_align(TextAlign::Center),
             );
             if !generated_key.is_empty() {
                 sheet_children.push(
                     Text(l10n::text("save_recovery_key_warning"))
-                        .size(sheet_th.typography.body_medium)
+                        .type_style(sheet_th.typography.body_medium)
                         .color(sheet_th.on_surface_variant)
                         .text_align(TextAlign::Center),
                 );
@@ -1009,7 +1009,7 @@ fn devices_tab(
                     } else {
                         "recovery_key_instructions"
                     }))
-                    .size(sheet_th.typography.body_medium)
+                    .type_style(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
                 );
@@ -1029,7 +1029,7 @@ fn devices_tab(
                     } else {
                         "recovery_key_instructions"
                     }))
-                    .size(sheet_th.typography.body_medium)
+                    .type_style(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
                 );
@@ -2666,8 +2666,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
             },
         ),
     );
-    let account_switcher =
-        remember_with_key("security:account-switcher", || SheetState::new(Dp(320.0)));
+    let account_switcher = remember_with_key("security:account-switcher", SheetState::modal);
     crate::components::sheets::sync_sheet_request(
         &account_switcher,
         store.account_switcher_open.get(),
@@ -3079,10 +3078,10 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
         VerifyPhase::Requested if incoming => centered(
             Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(l10n::text("verification_request_received"))
-                    .size(th.typography.body_large)
+                    .type_style(th.typography.body_large)
                     .text_align(TextAlign::Center),
                 Text(l10n::text("accept_to_continue_with_emoji_verification"))
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
@@ -3119,7 +3118,7 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                         },
                         move || {
                             Text(emoji.clone())
-                                .size(th.typography.headline_medium)
+                                .type_style(th.typography.headline_medium)
                                 .modifier(Modifier::new().padding(Dp(16.0)))
                         },
                     ));
@@ -3140,11 +3139,11 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                 )
                 .child((
                     Text(l10n::text("compare_these_emojis"))
-                        .size(th.typography.body_large)
+                        .type_style(th.typography.body_large)
                         .font_weight(FontWeight::MEDIUM),
                     Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(rows),
                     Text(l10n::text("do_these_match_on_the_other_device"))
-                        .size(th.typography.body_medium)
+                        .type_style(th.typography.body_medium)
                         .color(th.on_surface_variant),
                 )),
             )
@@ -3174,7 +3173,7 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                     },
                 ),
                 Text(l10n::text("verification_complete"))
-                    .size(th.typography.title_large)
+                    .type_style(th.typography.title_large)
                     .font_weight(FontWeight::BOLD)
                     .color(th.primary),
             )),
@@ -3182,17 +3181,17 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
         VerifyPhase::Failed => centered(
             Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(l10n::text("verification_failed"))
-                    .size(th.typography.body_large)
+                    .type_style(th.typography.body_large)
                     .text_align(TextAlign::Center),
                 Text(l10n::text("you_can_cancel_and_try_again"))
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
         ),
         VerifyPhase::Cancelled => centered(
             Text(l10n::text("verification_cancelled"))
-                .size(th.typography.body_large)
+                .type_style(th.typography.body_large)
                 .text_align(TextAlign::Center),
         ),
     }

@@ -68,7 +68,7 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static Emoji> {
 }
 
 pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) -> View {
-    emoji_browser_with_text_reaction(store, key, choose, None)
+    emoji_browser_with_text_reaction(store, key, choose, None, None)
 }
 
 pub fn emoji_browser_with_text_reaction(
@@ -76,6 +76,7 @@ pub fn emoji_browser_with_text_reaction(
     key: &str,
     choose: Rc<dyn Fn(String)>,
     text_reaction: Option<Rc<dyn Fn(String)>>,
+    schedule: Option<Rc<dyn Fn(String)>>,
 ) -> View {
     let group = remember_with_key(format!("{key}:category"), || signal("smileys".to_string()));
     let touched = remember_with_key(format!("{key}:category-touched"), || Cell::new(false));
@@ -196,7 +197,7 @@ pub fn emoji_browser_with_text_reaction(
     if glyphs.is_empty() {
         rows.push(
             Text(l10n::text("search_no_results_found"))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.on_surface_variant)
                 .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                     top: theme::spacing::MD,
@@ -209,12 +210,18 @@ pub fn emoji_browser_with_text_reaction(
             .map(|glyph| {
                 let choose = choose.clone();
                 let glyph_click = glyph.clone();
-                Box(Modifier::new()
+                let tile = Modifier::new()
                     .size(Dp(48.0), Dp(48.0))
                     .align_items(AlignItems::CENTER)
-                    .justify_content(JustifyContent::CENTER)
-                    .on_click(move || choose(glyph_click.clone())))
-                .child(Text(glyph).size(Sp(24.0)).text_align(TextAlign::Center))
+                    .justify_content(JustifyContent::CENTER);
+                let click = move || choose(glyph_click.clone());
+                let tile = if let Some(schedule) = schedule.clone() {
+                    let key = glyph.clone();
+                    super::scheduled::send_later_click(tile, click, move || schedule(key.clone()))
+                } else {
+                    tile.clickable().on_click(click)
+                };
+                Box(tile).child(Text(glyph).size(Sp(24.0)).text_align(TextAlign::Center))
             })
             .collect();
         let grid =
@@ -223,9 +230,10 @@ pub fn emoji_browser_with_text_reaction(
             Modifier::new().fill_max_width().max_height(Dp(360.0)),
             remember_scroll_state(format!("{key}:results:{}:{}", group.get(), value.trim())),
             Box(Modifier::new().padding_values(repose_core::PaddingValues {
+                left: theme::spacing::MD,
+                right: theme::spacing::MD,
                 top: theme::spacing::SM,
                 bottom: theme::spacing::XL,
-                ..Default::default()
             }))
             .child(grid),
         ));

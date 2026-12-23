@@ -475,16 +475,6 @@ fn paste_clipboard_image(store: &Store) -> bool {
     }
 }
 
-fn first_suggestion_cell(
-    room: &str,
-    in_thread: bool,
-) -> Rc<RefCell<Option<(usize, usize, String)>>> {
-    remember_with_key(
-        format!("composer:first-suggestion:{room}:{}", in_thread as u8),
-        || RefCell::new(None),
-    )
-}
-
 fn emote_rank(shortcode: &str, body: Option<&str>, query: &str) -> Option<(u32, usize)> {
     if shortcode == query {
         return Some((0, 0));
@@ -657,24 +647,6 @@ fn find_emote_query(text: &str, cursor: usize) -> Option<(usize, usize, String)>
     Some((start, end, text[start + 1..cursor].to_owned()))
 }
 
-fn finish_suggestion_insert(
-    store: &Store,
-    focus: &repose_core::runtime::FocusRequester,
-    room: &str,
-    draft_root: &Option<String>,
-    text: String,
-) {
-    store.message_text.set(text.clone());
-    if store.editing.get().is_none() && store.scheduled_edit.get().is_none() {
-        if let Some(root) = draft_root {
-            store.save_room_draft(&crate::store::thread_draft_key(room, root), &text);
-        } else {
-            store.save_room_draft(room, &text);
-        }
-    }
-    focus.request_focus();
-}
-
 fn mention_replacement(link: &str, next: Option<char>) -> String {
     let add_space = next.is_none()
         || next.is_some_and(|c| !c.is_whitespace() && !is_mention_closer(c) && c != '.');
@@ -691,35 +663,36 @@ fn composer_suggestions(
     input: &Rc<RefCell<TextFieldState>>,
     focus: &repose_core::runtime::FocusRequester,
     thread_root: Option<&str>,
-) -> View {
+    update: Rc<dyn Fn(String)>,
+) -> (View, Option<Rc<dyn Fn()>>) {
     let in_thread = thread_root.is_some();
-    let first_cell = first_suggestion_cell(room, in_thread);
-    *first_cell.borrow_mut() = None;
+    let selection_state =
+        remember_with_key(format!("composer:selection:{room}:{thread_root:?}"), || {
+            RefCell::new(super::markdown::ComposerSelection::default())
+        });
+    selection_state.borrow_mut().sync(&mut input.borrow_mut());
     let value = input.borrow();
-    let selection = value.selection_range();
-    if !selection.is_empty() {
-        return Box(Modifier::new());
-    }
+    let selection = value.selection.clone();
     let cursor = selection.start;
     if cursor > value.text.len() || !value.text.is_char_boundary(cursor) {
-        return Box(Modifier::new());
+        return (Box(Modifier::new()), None);
     }
-    let (marker, query_owned, range_start, range_end) =
-        if let Some((start, end, query)) = find_slash_query(&value.text, cursor) {
-            ('/', query, start, end)
-        } else if let Some((start, end, query)) = find_mention_query(&value.text, cursor) {
-            if crate::components::markdown::mention_link_ranges(&value.text)
-                .iter()
-                .any(|&(link_start, link_end)| start < link_end && end > link_start)
-            {
-                return Box(Modifier::new());
-            }
-            ('@', query, start, end)
-        } else if let Some((start, end, query)) = find_emote_query(&value.text, cursor) {
-            (':', query, start, end)
-        } else {
-            return Box(Modifier::new());
-        };
+    let (marker, query_owned, range_start, range_end) = if selection.start == selection.end
+        && let Some((start, end, query)) = find_mention_query(&value.text, cursor)
+        && !selection_state.borrow().overlaps(start, end)
+    {
+        ('@', query, start, end)
+    } else if selection.start == selection.end
+        && let Some((start, end, query)) = find_emote_query(&value.text, cursor)
+    {
+        (':', query, start, end)
+    } else if store.settings.get().enable_slash_commands
+        && let Some((start, end, query)) = find_slash_query(&value.text, cursor)
+    {
+        ('/', query, start, end)
+    } else {
+        return (Box(Modifier::new()), None);
+    };
     let next_char = value.text[range_end..].chars().next();
     let normalized = query_owned.to_lowercase();
     let needle = query_owned
@@ -728,59 +701,41 @@ fn composer_suggestions(
         .unwrap_or_else(|| query_owned.trim())
         .trim()
         .to_lowercase();
-    let mut first_insert: Option<String> = None;
+    let mut first_insert: Option<Rc<dyn Fn()>> = None;
+    let snapshot = value.text.clone();
+    let composition = value.composition.clone();
     drop(value);
-    let insert_raw: Rc<dyn Fn(String)> = Rc::new({
+    let insert: Rc<dyn Fn(&str)> = Rc::new({
         let store = store.clone();
         let input = input.clone();
         let focus = focus.clone();
-        let room = room.to_owned();
-        let draft_root = thread_root.map(str::to_owned);
         let range = range_start..range_end;
         move |replacement| {
             let mut state = input.borrow_mut();
-            if range.end > state.text.len()
-                || !state.text.is_char_boundary(range.start)
-                || !state.text.is_char_boundary(range.end)
+            if store.attachment_busy.get().is_some()
+                || state.text != snapshot
+                || state.selection != selection
+                || state.composition != composition
             {
                 return;
             }
+            state.finish_composition();
             state.selection = range.clone();
-            state.insert_text_atomic(&replacement);
-            let text = state.text.clone();
-            drop(state);
-            finish_suggestion_insert(&store, &focus, &room, &draft_root, text);
-        }
-    });
-    let insert_mention: Rc<dyn Fn(String)> = Rc::new({
-        let store = store.clone();
-        let input = input.clone();
-        let focus = focus.clone();
-        let room = room.to_owned();
-        let draft_root = thread_root.map(str::to_owned);
-        let range = range_start..range_end;
-        move |link| {
-            let mut state = input.borrow_mut();
-            if range.end > state.text.len()
-                || !state.text.is_char_boundary(range.start)
-                || !state.text.is_char_boundary(range.end)
-            {
-                return;
-            }
-            let next = state.text[range.end..].chars().next();
-            let reuse_space = matches!(next, Some(' ' | '\t'));
-            let replacement = mention_replacement(&link, next);
-            state.selection = range.clone();
-            state.insert_text_atomic(&replacement);
-            if reuse_space {
+            state.insert_text_atomic(replacement);
+            if marker == '@' && matches!(next_char, Some(' ' | '\t')) {
                 let pos = state.selection.end + 1;
                 state.selection = pos..pos;
             }
             let text = state.text.clone();
             drop(state);
-            finish_suggestion_insert(&store, &focus, &room, &draft_root, text);
+            update(text);
+            focus.request_focus();
         }
     });
+    let accept = |replacement: String| -> Rc<dyn Fn()> {
+        let insert = insert.clone();
+        Rc::new(move || insert(&replacement))
+    };
     let mut rows = Vec::new();
     let th = theme();
     if marker == '/' {
@@ -788,11 +743,8 @@ fn composer_suggestions(
         for suggestion in
             super::slash_commands::suggestions_for(&normalized, in_thread, developer_mode)
         {
-            let insert = insert_raw.clone();
-            let command = suggestion.command.to_string();
-            if first_insert.is_none() {
-                first_insert = Some(format!("{command} "));
-            }
+            let command = accept(format!("{} ", suggestion.command));
+            first_insert.get_or_insert_with(|| command.clone());
             rows.push(repose_material::material3::ListItem(
                 suggestion.usage.to_string(),
                 Some(suggestion.description.to_string()),
@@ -803,7 +755,7 @@ fn composer_suggestions(
                         .color(th.primary),
                 ),
                 None,
-                Some(Rc::new(move || insert(format!("{command} ")))),
+                Some(command),
                 None,
                 Default::default(),
             ));
@@ -821,12 +773,12 @@ fn composer_suggestions(
                 .iter()
                 .find(|entry| entry.room_id == room)
                 .and_then(|entry| entry.avatar_url.clone());
-            let insert = insert_mention.clone();
-            if first_insert.is_none() {
-                first_insert = Some(mention_replacement(
-                    sages_core::ROOM_MENTION_LINK,
-                    next_char,
-                ));
+            let room_mention = accept(mention_replacement(
+                sages_core::ROOM_MENTION_LINK,
+                next_char,
+            ));
+            if normalized == "room" {
+                first_insert = Some(room_mention.clone());
             }
             rows.push(repose_material::material3::ListItem(
                 l10n::text("everyone"),
@@ -840,9 +792,7 @@ fn composer_suggestions(
                     "@room",
                 )),
                 None,
-                Some(Rc::new(move || {
-                    insert(sages_core::ROOM_MENTION_LINK.into())
-                })),
+                Some(room_mention),
                 None,
                 Default::default(),
             ));
@@ -973,15 +923,10 @@ fn composer_suggestions(
                             local.to_owned()
                         }
                     });
-                let insert = insert_mention.clone();
-                let label = format!("@{}", name.trim_start_matches('@'))
-                    .replace('\\', "\\\\")
-                    .replace(']', "\\]");
                 let user = member.user_id.clone();
-                let markdown = format!("[{label}](https://matrix.to/#/{user})");
-                if first_insert.is_none() {
-                    first_insert = Some(mention_replacement(&markdown, next_char));
-                }
+                let markdown = super::markdown::mention_markdown(&name, &user);
+                let mention = accept(mention_replacement(&markdown, next_char));
+                first_insert.get_or_insert_with(|| mention.clone());
                 rows.push(repose_material::material3::ListItem(
                     name.clone(),
                     Some(user),
@@ -1009,7 +954,7 @@ fn composer_suggestions(
                                 .color(th.on_primary_container),
                         )
                     }),
-                    Some(Rc::new(move || insert(markdown.clone()))),
+                    Some(mention),
                     None,
                     Default::default(),
                 ));
@@ -1032,16 +977,19 @@ fn composer_suggestions(
             let emote_query = normalized.trim_matches(':');
             let mut ranked: Vec<(u32, usize, usize, usize, &sages_core::ImagePackImageEntry)> =
                 Vec::new();
-            let mut order = 0;
-            for image in packs
+            let mut images: Vec<_> = packs
                 .iter()
                 .filter(|pack| {
                     pack.usage.is_empty() || pack.usage.iter().any(|usage| usage == "emoticon")
                 })
                 .flat_map(|pack| &pack.images)
-            {
-                let index = order;
-                order += 1;
+                .collect();
+            images.sort_by(|a, b| a.shortcode.cmp(&b.shortcode));
+            let mut seen = std::collections::HashSet::new();
+            for (index, image) in images.into_iter().enumerate() {
+                if !seen.insert((&image.shortcode, &image.mxc_url)) {
+                    continue;
+                }
                 if emote_query.is_empty() {
                     ranked.push((1, 0, 0, index, image));
                     continue;
@@ -1063,37 +1011,34 @@ fn composer_suggestions(
                     Image(Modifier::new().size(Dp(32.0), Dp(32.0)), handle)
                         .image_fit(repose_core::ImageFit::Contain)
                 });
-                let insert = insert_raw.clone();
                 let label = format!(":{}:", image.shortcode);
-                let markdown = format!("![{label}]({})", image.mxc_url);
+                let markdown = super::markdown::emote_markdown(image);
                 rows.push(repose_material::material3::ListItem(
                     label,
                     None,
                     None,
                     preview,
                     None,
-                    Some(Rc::new(move || insert(format!("{markdown} ")))),
+                    Some(accept(format!("{markdown} "))),
                     None,
                     Default::default(),
                 ));
             }
         }
         for emoji in super::emoji_picker::search(&normalized, 12) {
-            let insert = insert_raw.clone();
             rows.push(repose_material::material3::ListItem(
                 emoji.name.to_owned(),
                 None,
                 None,
                 Some(Text(emoji.glyph).size(Sp(22.0))),
                 None,
-                Some(Rc::new(move || insert(format!("{} ", emoji.glyph)))),
+                Some(accept(format!("{} ", emoji.glyph))),
                 None,
                 Default::default(),
             ));
         }
     }
-    *first_cell.borrow_mut() = first_insert.map(|text| (range_start, range_end, text));
-    let key = format!("composer:suggestions:{room}:{marker}");
+    let key = format!("composer:suggestions:{room}:{thread_root:?}:{marker}");
     let shown = remember_with_key(format!("composer:suggestions-shown:{key}"), || {
         RefCell::new(None::<View>)
     });
@@ -1134,14 +1079,15 @@ fn composer_suggestions(
         *shown.borrow_mut() = Some(surface.clone());
     }
     let last = shown.borrow().clone();
-    match last {
+    let popup = match last {
         Some(view) => AnimatedVisibility(
             surface.is_some(),
             view,
             AnimatedVisibilityConfig::with_key(key),
         ),
         None => Box(Modifier::new()),
-    }
+    };
+    (popup, first_insert)
 }
 
 pub fn attachment_sheet_state(room_id: &str, thread_root: Option<&str>) -> Rc<SheetState> {
@@ -1390,14 +1336,9 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         RefCell::new(TextFieldState::new())
     });
     if input.borrow().text != text {
-        let mut state = input.borrow_mut();
-        if state.composition.is_some() {
-            // Do not fight the IME: the value applies when the composition ends.
-            state.apply_controlled_value(&text);
-        } else {
-            state.text = text.clone();
-            state.selection = text.len()..text.len();
-        }
+        input
+            .borrow_mut()
+            .apply_controlled_value_and_selection(&text, Some(text.len()..text.len()));
     }
     let focus = remember_with_key(
         format!("composer:focus:{room_id}:{thread_root:?}"),
@@ -1407,9 +1348,6 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         format!("composer:focused:{room_id}:{thread_root:?}"),
         || Cell::new(false),
     );
-    let suggestions =
-        composer_suggestions(&store, &room_id, &input, &focus, thread_root.as_deref());
-
     let text_store = store.clone();
     let attachments = store.attachments.get();
     let editing_caption = store
@@ -1431,91 +1369,15 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         && store.reply_to.get().is_none();
     let edit_store = store.clone();
     let edit_in_thread = thread_root.is_some();
-    let last_typing = remember_with_key(format!("composer:typing:{room_id}"), || {
-        Cell::new(None::<web_time::Instant>)
-    });
-    let typing_seen = remember_with_key(format!("composer:typing-seen:{room_id}"), || {
-        std::sync::Arc::new(std::sync::Mutex::new(None::<web_time::Instant>))
-    });
-    let typing_watchdog = remember_with_key(format!("composer:typing-watchdog:{room_id}"), || {
-        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false))
-    });
     let send_typing = {
         let (store, room) = (store.clone(), room_id.clone());
         move |typing: bool| {
-            if typing {
-                *typing_seen.lock().unwrap() = Some(web_time::Instant::now());
-                let prior = last_typing.get();
-                if !store.send_typing_setting(&room)
-                    || prior.is_some_and(|last| last.elapsed() < Duration::from_secs(3))
-                {
-                    return;
-                }
-                last_typing.set(Some(web_time::Instant::now()));
+            if !typing || store.send_typing_setting(&room) {
                 let _ = store.commands.send(crate::store::Command::SetTyping {
                     room_id: room.clone(),
-                    typing: true,
+                    typing,
                 });
-                if !typing_watchdog.load(std::sync::atomic::Ordering::SeqCst) {
-                    typing_watchdog.store(true, std::sync::atomic::Ordering::SeqCst);
-                    let seen = (*typing_seen).clone();
-                    let watchdog = (*typing_watchdog).clone();
-                    let last_room = room.clone();
-                    let sender = store.commands.clone();
-                    #[cfg(not(target_family = "wasm"))]
-                    std::thread::spawn(move || {
-                        loop {
-                            std::thread::sleep(Duration::from_millis(250));
-                            let seen_at = *seen.lock().unwrap();
-                            match seen_at {
-                                Some(at) if at.elapsed() < Duration::from_secs(4) => continue,
-                                Some(_) => {
-                                    *seen.lock().unwrap() = None;
-                                    let _ = sender.send(crate::store::Command::SetTyping {
-                                        room_id: last_room,
-                                        typing: false,
-                                    });
-                                    break;
-                                }
-                                None => break,
-                            }
-                        }
-                        watchdog.store(false, std::sync::atomic::Ordering::SeqCst);
-                    });
-                    #[cfg(target_family = "wasm")]
-                    {
-                        let _ = crate::store::spawn_detached(async move {
-                            loop {
-                                matrix_sdk::sleep::sleep(Duration::from_millis(250)).await;
-                                let seen_at = *seen.lock().unwrap();
-                                match seen_at {
-                                    Some(at) if at.elapsed() < Duration::from_secs(4) => continue,
-                                    Some(_) => {
-                                        *seen.lock().unwrap() = None;
-                                        let _ = sender.send(crate::store::Command::SetTyping {
-                                            room_id: last_room,
-                                            typing: false,
-                                        });
-                                        break;
-                                    }
-                                    None => break,
-                                }
-                            }
-                            watchdog.store(false, std::sync::atomic::Ordering::SeqCst);
-                        });
-                    }
-                }
-                return;
             }
-            if last_typing.get().is_none() {
-                return;
-            }
-            last_typing.set(None);
-            *typing_seen.lock().unwrap() = None;
-            let _ = store.commands.send(crate::store::Command::SetTyping {
-                room_id: room.clone(),
-                typing: false,
-            });
         }
     };
     let attach_state = attachment_sheet_state(&room_id, thread_root.as_deref());
@@ -1590,11 +1452,27 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             },
         )
     };
+    let draft_room = match &thread_root {
+        Some(root) => crate::store::thread_draft_key(&room_id, root),
+        None => room_id.clone(),
+    };
+    let update: Rc<dyn Fn(String)> = Rc::new(move |value| {
+        send_typing(!value.trim().is_empty());
+        if text_store.editing.get().is_none() && text_store.scheduled_edit.get().is_none() {
+            text_store.save_room_draft(&draft_room, &value);
+        }
+        text_store.message_text.set(value);
+    });
+    let (suggestions, shortcut_first) = composer_suggestions(
+        &store,
+        &room_id,
+        &input,
+        &focus,
+        thread_root.as_deref(),
+        update.clone(),
+    );
     let shortcut_input = input.clone();
-    let shortcut_focus = focus.clone();
-    let shortcut_first = first_suggestion_cell(&room_id, thread_root.is_some());
-    let shortcut_room = room_id.clone();
-    let shortcut_thread_root = thread_root.clone();
+    let shortcut_update = update.clone();
     let submit_ime = submit.clone();
     let shortcut = move |event: repose_core::input::KeyEvent| {
         if event.event_type != KeyEventType::Down {
@@ -1606,10 +1484,10 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         {
             return true;
         }
-        if shortcut_input.borrow().composition.is_some() {
-            return false;
-        }
-        if edit_latest && event.key == Key::ArrowUp {
+        let modified =
+            event.is_shift_pressed() || event.is_ctrl_pressed() || event.is_meta_pressed();
+        let alt = event.is_alt_pressed();
+        if edit_latest && event.key == Key::ArrowUp && !modified && !alt {
             let messages = if edit_in_thread {
                 edit_store.thread_snapshot()
             } else {
@@ -1620,60 +1498,47 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
                 .iter()
                 .rev()
                 .find(|message| {
-                    me.as_deref() == Some(message.sender.as_str())
-                        && !message.is_redacted
-                        && !message.event_id.is_empty()
-                        && message.utd.is_none()
-                        && message.poll_data.is_none()
-                        && message.sticker.is_none()
-                        && message.event_type == sages_core::EventType::Message
+                    format::is_editable_by(message, me.as_deref())
+                        && (!edit_in_thread
+                            || (message.attachment.is_none() && message.poll_data.is_none()))
                 })
                 .cloned()
             {
-                edit_store.begin_message_edit(candidate);
+                if candidate.poll_data.is_some() {
+                    edit_store
+                        .poll_editor
+                        .set(Some(super::poll::PollEditor::Edit(candidate)));
+                } else {
+                    edit_store.begin_message_edit(candidate);
+                }
                 return true;
             }
         }
         let enter = matches!(event.key, Key::Enter | Key::NumpadEnter);
-        if !enter {
+        if !enter
+            || edit_store.attachment_busy.get().is_some()
+            || shortcut_input.borrow().composition.is_some()
+        {
             return false;
         }
-        let modified =
-            event.is_shift_pressed() || event.is_ctrl_pressed() || event.is_meta_pressed();
-        if event.is_alt_pressed() {
-            submit();
+        if !modified
+            && !alt
+            && let Some(accept) = &shortcut_first
+        {
+            accept();
             return true;
         }
-        if !modified && let Some((start, end, suggestion)) = shortcut_first.borrow_mut().take() {
+        if enter_sends && modified {
             let mut state = shortcut_input.borrow_mut();
-            if end <= state.text.len()
-                && state.text.is_char_boundary(start)
-                && state.text.is_char_boundary(end)
-            {
-                state.selection = start..end;
-                state.insert_text_atomic(&suggestion);
-                let text = state.text.clone();
-                drop(state);
-                edit_store.message_text.set(text.clone());
-                if edit_store.editing.get().is_none() && edit_store.scheduled_edit.get().is_none() {
-                    let draft_key = match &shortcut_thread_root {
-                        Some(root) => crate::store::thread_draft_key(&shortcut_room, root),
-                        None => shortcut_room.clone(),
-                    };
-                    edit_store.save_room_draft(&draft_key, &text);
-                }
-                shortcut_focus.request_focus();
-            }
-            return true;
-        }
-        if enter_sends {
-            if modified {
-                return false;
-            }
-        } else if !modified {
+            state.insert_text_atomic("\n");
+            let text = state.text.clone();
+            drop(state);
+            shortcut_update(text);
+        } else if enter_sends || modified || alt {
+            submit();
+        } else {
             return false;
         }
-        submit();
         true
     };
     let placeholder = if upload_busy.is_some() {
@@ -1703,10 +1568,6 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     } else {
         settings.composer_max_lines_unfocused
     };
-    let draft_room = match &thread_root {
-        Some(root) => crate::store::thread_draft_key(&room_id, root),
-        None => room_id.clone(),
-    };
     let field = OutlinedTextFieldState(
         Modifier::new()
             .focus_requester(focus.as_ref().clone())
@@ -1714,13 +1575,7 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             .min_width(Dp::ZERO)
             .on_preview_key_event(shortcut),
         input,
-        move |value| {
-            send_typing(!value.trim().is_empty());
-            if text_store.editing.get().is_none() && text_store.scheduled_edit.get().is_none() {
-                text_store.save_room_draft(&draft_room, &value);
-            }
-            text_store.message_text.set(value);
-        },
+        move |value| update(value),
         OutlinedTextFieldConfig {
             placeholder: Some(l10n::text(placeholder)),
             keyboard_options: repose_core::KeyboardOptions {
@@ -1742,7 +1597,9 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             shape_radius: Some(Dp(24.0)),
             focus_tracker: Some(focused),
             colors: Some(colors),
-            visual_transformation: Some(Rc::new(super::markdown::RoomMentionDisplay)),
+            visual_transformation: Some(remember_with_key("composer:display", || {
+                super::markdown::ComposerDisplay
+            })),
             ..Default::default()
         },
     );

@@ -41,8 +41,6 @@ use crate::{
 };
 use repose_material::Icon;
 
-const GROUP_WINDOW_MS: u64 = 5 * 60 * 1000;
-
 #[derive(Clone, PartialEq)]
 struct TimelineCacheKey {
     source_ptr: usize,
@@ -105,21 +103,6 @@ struct TimelineDerived {
     sender_profiles: Rc<std::collections::HashMap<String, (Option<String>, Option<String>)>>,
     item_ids: Rc<Vec<String>>,
     next_retention_expiry: Option<u64>,
-}
-
-fn grouped_with(prev: Option<&MessageEvent>, current: &MessageEvent) -> bool {
-    let Some(prev) = prev else {
-        return false;
-    };
-    if prev.sender != current.sender
-        || current.timestamp_ms < prev.timestamp_ms
-        || current.timestamp_ms - prev.timestamp_ms >= GROUP_WINDOW_MS
-    {
-        return false;
-    }
-    crate::components::format::local_from_epoch_ms(prev.timestamp_ms as i64).map(|d| d.date_naive())
-        == crate::components::format::local_from_epoch_ms(current.timestamp_ms as i64)
-            .map(|d| d.date_naive())
 }
 
 fn stable_u64(s: &str) -> u64 {
@@ -354,6 +337,14 @@ fn system_row(store: &Store, m: &MessageEvent) -> View {
     )
 }
 
+pub(super) enum MessageTimeline {
+    Room {
+        jump: Rc<dyn Fn(String)>,
+        highlighted: Option<String>,
+    },
+    Thread,
+}
+
 pub(super) fn message_row(
     store: Rc<Store>,
     m: &MessageEvent,
@@ -361,14 +352,17 @@ pub(super) fn message_row(
     grouped_prev: bool,
     grouped_next: bool,
     is_dm: bool,
-    on_reply_jump: Option<Rc<dyn Fn(String)>>,
-    highlighted: Option<String>,
+    timeline: MessageTimeline,
 ) -> View {
     if is_system_like(m) {
         return system_row(&store, m);
     }
     let event_id = m.event_id.clone();
     let room_id = m.room_id.clone();
+    let (on_reply_jump, highlighted, in_thread) = match timeline {
+        MessageTimeline::Room { jump, highlighted } => (Some(jump), highlighted, false),
+        MessageTimeline::Thread => (None, None, true),
+    };
 
     let open_store = store.clone();
     let attachment = m.attachment.clone();
@@ -626,6 +620,13 @@ pub(super) fn message_row(
     }
     use crate::settings::MessageSwipeAction;
     let settings = store.settings.get();
+    let allowed = |action| {
+        if in_thread && action != MessageSwipeAction::Reply {
+            MessageSwipeAction::Nothing
+        } else {
+            action
+        }
+    };
     let (right, left) = if is_mine {
         (
             settings.message_swipe_left_action,
@@ -637,6 +638,7 @@ pub(super) fn message_row(
             settings.message_swipe_left_action,
         )
     };
+    let (right, left) = (allowed(right), allowed(left));
     let visual = crate::components::core::message_swipe_visual;
     let swipe_reply = reply.clone();
     let swipe_pin = pin.clone();
@@ -1086,13 +1088,6 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     sync_sheet_request(&receipts_state, store.read_receipts.get().is_some(), || {
         store.read_receipts.set(None);
     });
-    if store.report_target.get().is_some() != report_state.is_visible() {
-        if store.report_target.get().is_some() {
-            report_state.show();
-        } else {
-            report_state.dismiss();
-        }
-    }
 
     let me = store.active_user_id();
     let last_read = store.last_read_ts.get();
@@ -1208,10 +1203,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     let grouped_prev = index
                         .checked_sub(1)
                         .and_then(|prev| plain.get(prev))
-                        .is_some_and(|prev| grouped_with(Some(prev), m));
+                        .is_some_and(|prev| format::is_same_message_group(prev, m));
                     let grouped_next = plain
                         .get(index + 1)
-                        .is_some_and(|next| grouped_with(Some(m), next));
+                        .is_some_and(|next| format::is_same_message_group(m, next));
                     let prev = index.checked_sub(1).map(|i| &plain[i]);
                     let date = format::format_date(m.timestamp_ms);
                     let day = prev.is_none_or(|p| format::format_date(p.timestamp_ms) != date);
@@ -1668,8 +1663,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             prev,
             next,
             is_dm,
-            Some(reply_jump.clone()),
-            highlight.get(),
+            MessageTimeline::Room {
+                jump: reply_jump.clone(),
+                highlighted: highlight.get(),
+            },
         ));
         let receipt_entries: Vec<sages_core::SeenByEntry> = if is_dm || !bubble_like {
             Vec::new()
@@ -2701,6 +2698,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         selection_dialog,
         schedule_overlay,
         message_action_sheet(store.clone(), actions_state),
+        crate::components::scheduled::message_schedule_overlay(&store),
         message_info_sheet(store.clone()),
         room_member_sheet(store.clone()),
         pins_sheet,

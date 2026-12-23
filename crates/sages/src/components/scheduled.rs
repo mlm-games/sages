@@ -117,6 +117,127 @@ struct Schedule {
     cancel_on_reply: bool,
 }
 
+#[derive(Clone)]
+pub enum MessageAction {
+    Reaction(String),
+    Vote(String),
+    EndPoll,
+}
+
+#[derive(Clone)]
+pub struct PendingAction {
+    room: String,
+    event_id: String,
+    action: MessageAction,
+}
+
+impl PendingAction {
+    fn payload(&self) -> (String, Payload) {
+        let reference = serde_json::json!({"rel_type": "m.reference", "event_id": self.event_id});
+        let (body, event_type, content) = match &self.action {
+            MessageAction::Reaction(key) => (
+                key.as_str(),
+                "m.reaction",
+                serde_json::json!({
+                    "m.relates_to": {"rel_type": "m.annotation", "event_id": self.event_id, "key": key}
+                }),
+            ),
+            MessageAction::Vote(option) => (
+                option.as_str(),
+                "org.matrix.msc3381.poll.response",
+                serde_json::json!({
+                    "org.matrix.msc3381.poll.response": {"answers": [option]},
+                    "m.relates_to": reference
+                }),
+            ),
+            MessageAction::EndPoll => (
+                "Poll ended",
+                "org.matrix.msc3381.poll.end",
+                serde_json::json!({
+                    "org.matrix.msc1767.text": "Poll ended",
+                    "org.matrix.msc3381.poll.end": {},
+                    "m.relates_to": reference
+                }),
+            ),
+        };
+        (
+            body.to_owned(),
+            Payload::Raw {
+                event_type: event_type.to_owned(),
+                content_json: content.to_string(),
+            },
+        )
+    }
+}
+
+pub fn schedule_action(store: &Store, room: &str, event_id: &str, action: MessageAction) {
+    if store.thread_root_id.get().is_none()
+        && store.active_room.get().as_deref() == Some(room)
+        && !event_id.trim().is_empty()
+    {
+        store.schedule_action.set(Some(PendingAction {
+            room: room.to_owned(),
+            event_id: event_id.to_owned(),
+            action,
+        }));
+    }
+}
+
+pub fn send_later_click(
+    modifier: Modifier,
+    click: impl Fn() + 'static,
+    schedule: impl Fn() + 'static,
+) -> Modifier {
+    modifier.combined_clickable(
+        true,
+        None,
+        None,
+        Some(l10n::text("send_later")),
+        click,
+        Some(schedule),
+        None::<fn()>,
+    )
+}
+
+pub fn message_schedule_overlay(store: &Rc<Store>) -> View {
+    let state = remember_with_key("room:schedule-action", SheetState::modal);
+    let pending = store.schedule_action.get();
+    super::sheets::sync_sheet_request(&state, pending.is_some(), || {
+        store.schedule_action.set(None)
+    });
+    let Some(pending) = pending.filter(|_| state.is_visible()) else {
+        return ModalBottomSheet(
+            state,
+            Modifier::new(),
+            Space(Modifier::new()),
+            Default::default(),
+        );
+    };
+    let store = store.clone();
+    schedule_sheet(
+        state,
+        store.settings.get().use_24_hour_time,
+        move |schedule| {
+            store.schedule_action.set(None);
+            if store.active_room.get().as_ref() != Some(&pending.room) {
+                return;
+            }
+            let (body, payload) = pending.payload();
+            start(
+                &store,
+                &pending.room,
+                Action::Create {
+                    draft: body,
+                    body: None,
+                    payload,
+                    attachment_path: None,
+                    schedule,
+                },
+            );
+        },
+    )
+}
+
 enum Action {
     Create {
         draft: String,
@@ -646,6 +767,7 @@ pub fn complete(store: &Store, operation: Operation, outcome: Outcome) {
         Action::Create {
             draft,
             attachment_path,
+            payload: Payload::Text { .. } | Payload::RawText { .. } | Payload::Attachment { .. },
             ..
         } if store.message_text.get() == draft => {
             store.clear_scheduled_edit();

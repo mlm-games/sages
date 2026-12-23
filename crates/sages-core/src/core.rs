@@ -735,6 +735,8 @@ impl TimelineManager {
 
 pub struct CoreClient {
     pub sdk: SdkClient,
+    pub(crate) queue_errors:
+        Mutex<Option<tokio::sync::broadcast::Receiver<matrix_sdk::send_queue::SendQueueRoomError>>>,
     pub timeline_mgr: TimelineManager,
     pub sync_service: Arc<Mutex<Option<Arc<SyncService>>>>,
     pub space_service: Arc<SpaceService>,
@@ -793,6 +795,7 @@ impl CoreClient {
         let space_service = Arc::new(SpaceService::new(sdk.clone()).await);
         let auto_download = crate::auto_download::spawn(sdk.clone());
         Self {
+            queue_errors: Mutex::new(Some(sdk.send_queue().subscribe_errors())),
             sdk,
             timeline_mgr,
             sync_service: Arc::new(Mutex::new(None)),
@@ -4340,6 +4343,53 @@ impl CoreClient {
             });
         }
         Ok(out)
+    }
+
+    pub async fn reaction_profiles(
+        &self,
+        room_id: String,
+        users: Vec<String>,
+    ) -> Result<HashMap<String, DirectoryUser>, FfiError> {
+        let room = self.require_room(&room_id)?;
+        let mut profiles = HashMap::new();
+        let mut unknown = Vec::new();
+        for user_id in &users {
+            let Ok(uid) = Self::parse_uid(user_id) else {
+                continue;
+            };
+            if let Ok(Some(member)) = room.get_member_no_sync(&uid).await {
+                profiles.insert(
+                    user_id.clone(),
+                    DirectoryUser {
+                        user_id: user_id.clone(),
+                        display_name: member.display_name().map(str::to_owned),
+                        avatar_url: member.avatar_url().map(ToString::to_string),
+                    },
+                );
+            } else if unknown.len() < 50 {
+                unknown.push(user_id.clone());
+            }
+        }
+        let fetched = futures_util::stream::iter(unknown)
+            .map(|id| self.get_user_profile(id))
+            .buffer_unordered(8)
+            .collect::<Vec<_>>()
+            .await;
+        for profile in fetched.into_iter().flatten() {
+            profiles.insert(profile.user_id.clone(), profile);
+        }
+        let mut avatars = 0;
+        for user in users {
+            if let Some(profile) = profiles.get_mut(&user)
+                && profile.avatar_url.is_some()
+            {
+                avatars += 1;
+                if avatars > 100 {
+                    profile.avatar_url = None;
+                }
+            }
+        }
+        Ok(profiles)
     }
 
     pub async fn reactions_batch(

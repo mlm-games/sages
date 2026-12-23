@@ -140,10 +140,40 @@ pub enum TimelineUpdate {
 
 pub enum SyncStateUpdate {
     State(crate::types::ConnectionState),
+    SendingPaused(SessionGuard),
     TotalUnread(u64),
     InvitesBlocked(bool),
     MediaPreviews(crate::types::MediaPreviewMode),
     ImagePacksChanged,
+}
+
+pub fn observe_send_queue(core: &CoreClient, tx: Sender<SyncStateUpdate>, guard: SessionGuard) {
+    let Some(mut errors) = core
+        .queue_errors
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take()
+    else {
+        return;
+    };
+    let _ = crate::task_spawn::spawn_detached(async move {
+        use tokio::sync::broadcast::error::RecvError;
+        while guard.is_current() {
+            match errors.recv().await {
+                Ok(error) if error.is_recoverable => {
+                    if !guard.is_current()
+                        || tx
+                            .send(SyncStateUpdate::SendingPaused(guard.clone()))
+                            .is_err()
+                    {
+                        return;
+                    }
+                }
+                Ok(_) | Err(RecvError::Lagged(_)) => continue,
+                Err(RecvError::Closed) => break,
+            }
+        }
+    });
 }
 
 pub async fn run_account_data(

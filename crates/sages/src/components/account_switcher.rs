@@ -26,14 +26,6 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let remove_dialog = remember_with_key("account_remove_dialog", DialogState::new);
 
     let target = remove_target.get();
-    let dialog_visible = target.is_some();
-    if dialog_visible != remove_dialog.is_visible() {
-        if dialog_visible {
-            remove_dialog.show();
-        } else {
-            remove_dialog.dismiss();
-        }
-    }
 
     let title = Text(l10n::text("accounts"))
         .type_style(th.typography.title_large)
@@ -173,6 +165,7 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     });
 
     let confirm_remove = target.as_ref().map(|(account_id, user_id)| {
+        remove_dialog.show();
         let remove_store = store.clone();
         let target_clear = remove_target.clone();
         let dismiss_clear = remove_target.clone();
@@ -204,6 +197,6 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
 
     ZStack(Modifier::new()).child((
         sheet,
-        confirm_remove.unwrap_or_else(|| Box(Modifier::new())),
+        confirm_remove.unwrap_or_else(|| super::core::dismiss_dialog(remove_dialog)),
     ))
 }

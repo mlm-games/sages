@@ -152,13 +152,6 @@ pub fn join_room_screen(store: Rc<Store>, link: crate::matrix_links::RoomLink) -
         signal(None::<String>)
     });
     let decline = remember_with_key("preview:decline", DialogState::new);
-    if store.decline_invite.get().is_some() != decline.is_visible() {
-        if store.decline_invite.get().is_some() {
-            decline.show();
-        } else {
-            decline.dismiss();
-        }
-    }
     let result = data.value();
     if result.is_none() && !data.pending() {
         reload();

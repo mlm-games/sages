@@ -18,7 +18,7 @@ use repose_navigation::{
     TransitionDir,
     scene::{SceneMotion, SceneTransitionHostWithMotion},
 };
-use repose_ui::overlay::SnackbarController;
+use repose_ui::overlay::{SnackbarAction, SnackbarController, SnackbarRequest};
 use repose_ui::{Box as UiBox, Center, Column, Row, Text, TextStyle as _, ViewExt, ZStack};
 
 use crate::accounts::StoredAccount;
@@ -28,7 +28,7 @@ use crate::screens::{
     room_info, rooms, search, security, settings, space_detail, space_settings, spaces, thread,
     timeline, wallpaper,
 };
-use crate::store::{Command, Event, QrPhase, Route, Store};
+use crate::store::{Command, CredentialPurpose, Event, QrPhase, Route, Store};
 
 fn mutate_timeline_items(items: &mut Vec<MessageEvent>, diff: TimelineDiffKind) {
     match diff {
@@ -120,6 +120,50 @@ pub fn show_error(message: String) {
     post_snackbar(message, true);
 }
 
+fn show_sending_paused(store: &Store, guard: Rc<sages_core::driver::SessionGuard>) {
+    use repose_material::material3::{Snackbar, SnackbarConfig};
+    let Some(controller) = SNACKBARS.with_borrow(std::rc::Weak::upgrade) else {
+        return;
+    };
+    let commands = store.commands.clone();
+    let resume_guard = guard.clone();
+    let message = crate::l10n::text("sending_paused");
+    let owner = controller.downgrade();
+    controller.show(SnackbarRequest {
+        message: message.clone(),
+        duration_ms: SnackbarDuration::Indefinite.to_millis(),
+        action: Some(SnackbarAction {
+            label: crate::l10n::text("resume"),
+            on_click: Rc::new(move || {
+                if resume_guard.is_current() {
+                    let _ = commands.send(Command::ResumeSending((*resume_guard).clone()));
+                }
+            }),
+        }),
+        on_finished: None,
+        builder: Rc::new(move |dismissing| {
+            let on_dismiss = owner.dismiss_callback();
+            if !guard.is_current() {
+                if !dismissing && let Some(dismiss) = on_dismiss {
+                    dismiss();
+                }
+                return UiBox(Modifier::new());
+            }
+            let insets = repose_core::locals::window_insets();
+            Snackbar(
+                message.clone(),
+                owner.current_action(),
+                Modifier::new().offset_bottom(Px(insets.bottom.max(insets.ime_bottom)).to_dp()),
+                SnackbarConfig {
+                    on_dismiss,
+                    ..Default::default()
+                },
+                dismissing,
+            )
+        }),
+    });
+}
+
 fn clear_login_flow(store: &Store) {
     store.cancel_browser_login();
     store.qr_phase.set(QrPhase::Idle);
@@ -165,6 +209,9 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
 
 fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     store.set_render_cx(render_cx.clone());
+    let paused = remember_with_key("app:paused", || {
+        std::cell::RefCell::new(std::rc::Weak::<sages_core::driver::SessionGuard>::new())
+    });
     #[cfg(target_os = "android")]
     crate::platform::complete_picker();
     while let Ok(evt) = store.events.try_recv() {
@@ -752,6 +799,14 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     msg
                 }));
             }
+            Event::SendingPaused(guard) => {
+                if guard.is_current() && !paused.borrow().upgrade().is_some_and(|g| g.is_current())
+                {
+                    let guard = Rc::new(guard);
+                    *paused.borrow_mut() = Rc::downgrade(&guard);
+                    show_sending_paused(&store, guard);
+                }
+            }
             Event::SyncStateChanged(state) => {
                 let banner = connection_banner(&state);
                 if banner.is_some() && store.rooms.get().is_empty() {
@@ -980,7 +1035,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 }
             }
             Event::AppWentToBackground(at) => {
-                store.app_in_background.set(true);
+                store.set_backgrounded(true, at);
                 #[cfg(feature = "calls")]
                 if let Some(session) = store.call.get() {
                     session
@@ -994,21 +1049,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         });
                 }
                 store.persist_room_drafts();
-                let settings = store.settings.get();
-                log::info!(
-                    "app backgrounded (lock enabled={}, available={})",
-                    settings.app_lock_enabled,
-                    crate::platform::app_lock_available()
-                );
-                if settings.app_lock_enabled && crate::platform::app_lock_available() {
-                    *store.app_backgrounded_at.borrow_mut() = Some(at);
-                    if settings.app_lock_timeout.seconds() == 0 {
-                        lock_app(&store);
-                    }
-                }
             }
             Event::AppWentToForeground(at) => {
-                store.app_in_background.set(false);
+                store.set_backgrounded(false, at);
                 #[cfg(feature = "calls")]
                 if let Some(session) = store.call.get() {
                     session
@@ -1026,32 +1069,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 let _ = store
                     .commands
                     .send(Command::SetAutoDownloadNetwork { metered, roaming });
-                let settings = store.settings.get();
-                if !settings.app_lock_enabled {
-                    store.app_locked.set(false);
-                    *store.app_backgrounded_at.borrow_mut() = None;
-                } else if let Some(bg_at) = store.app_backgrounded_at.borrow_mut().take() {
-                    let timeout = settings.app_lock_timeout.seconds();
-                    let elapsed = at.duration_since(bg_at).as_secs() as i64;
-                    if timeout >= 0 && elapsed >= timeout {
-                        lock_app(&store);
-                    }
-                }
             }
-            Event::AppUnlockResult(ok) => {
-                store.app_unlock_inflight.set(false);
-                if ok {
-                    store.app_locked.set(false);
-                }
-            }
-            Event::AppLockDisableVerified(ok) => {
-                if ok {
-                    store.update_settings(|settings| settings.app_lock_enabled = false);
-                } else {
-                    show_snackbar(crate::l10n::text(
-                        "authentication_required_to_disable_app_lock",
-                    ));
-                }
+            Event::AppCredentialResult { request, success } => {
+                store.finish_credential(request, success)
             }
             Event::ThemeChanged => {
                 crate::theme::apply(&store.settings.get());
@@ -1780,14 +1800,19 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         *lifecycle_registered.borrow_mut() = true;
         #[cfg(not(target_family = "wasm"))]
         {
-            let tx = store.commands.clone();
+            let tx = store.ui_events.clone();
+            let commands = store.commands.clone();
             repose_platform::add_lifecycle_listener(Box::new(move |state| {
                 let at = repose_platform::lifecycle_transition()
                     .map(|(_, instant)| instant)
                     .unwrap_or_else(std::time::Instant::now);
+                let _ = commands.send(Command::SetAppBackgrounded(matches!(
+                    state,
+                    repose_platform::AppLifecycle::Background
+                )));
                 let _ = tx.send(match state {
-                    repose_platform::AppLifecycle::Foreground => Command::AppForegrounded(at),
-                    repose_platform::AppLifecycle::Background => Command::AppBackgrounded(at),
+                    repose_platform::AppLifecycle::Foreground => Event::AppWentToForeground(at),
+                    repose_platform::AppLifecycle::Background => Event::AppWentToBackground(at),
                 });
             }));
         }
@@ -1795,6 +1820,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     let notif_permission_asked = remember_state_with_key("notif-permission-request", || false);
     if !*notif_permission_asked.borrow()
         && cfg!(target_os = "android")
+        && !store.app_locked.get()
+        && !store.app_in_background.get()
+        && store.credential_request.get().is_none()
         && !crate::platform::notifications_granted()
     {
         *notif_permission_asked.borrow_mut() = true;
@@ -2111,14 +2139,8 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     }
     let expired_id = store.expired_account.get();
     let expired_state = remember_with_key("session-expired-dialog", DialogState::new);
-    if expired_id.is_some() != expired_state.is_visible() {
-        if expired_id.is_some() {
-            expired_state.show();
-        } else {
-            expired_state.dismiss();
-        }
-    }
     if let Some(expired_id) = expired_id {
+        expired_state.show();
         layers.push(session_expired_dialog(&store, &expired_id, expired_state));
     } else {
         crate::components::core::dismiss_dialog(expired_state);
@@ -2377,40 +2399,13 @@ fn dispatch_register_pusher(store: &Store, endpoint: &str) {
     });
 }
 
-fn lock_app(store: &Store) {
-    log::info!("app locked");
-    if !store.app_locked.get() {
-        store.app_lock_episode.set(store.app_lock_episode.get() + 1);
-    }
-    store.app_locked.set(true);
-}
-
-fn request_unlock(store: &Store) {
-    if store.app_unlock_inflight.get() {
-        return;
-    }
-    store.app_unlock_inflight.set(true);
-    let tx = store.commands.clone();
-    let title = crate::l10n::text("sages_is_locked");
-    let subtitle = crate::l10n::text("unlock_with_biometrics_or_device_pin");
-    #[cfg(not(target_family = "wasm"))]
-    std::thread::spawn(move || {
-        let ok = crate::platform::request_app_unlock(&title, &subtitle);
-        let _ = tx.send(Command::AppUnlockResult(ok));
-    });
-    #[cfg(target_family = "wasm")]
-    {
-        let _ = tx.send(Command::AppUnlockResult(true));
-    }
-}
-
 fn session_expired_dialog(
     store: &Rc<Store>,
     account_id: &str,
     state: Rc<repose_material::material3::DialogState>,
 ) -> View {
     use repose_core::prelude::*;
-    use repose_material::material3::{AlertDialog, AlertDialogConfig, ButtonConfig, TextButton};
+    use repose_material::material3::{AlertDialog, ButtonConfig, TextButton};
 
     let user_id = store
         .accounts
@@ -2425,6 +2420,9 @@ fn session_expired_dialog(
     let sign_in_id = account_id.to_owned();
     let remove_store = store.clone();
     let remove_id = account_id.to_owned();
+    let dismiss = store.clone();
+    let close: Rc<dyn Fn()> = Rc::new(move || dismiss.expired_account.set(None));
+    let config = crate::components::core::alert_config(close.clone());
     AlertDialog(
         state,
         Text(crate::l10n::text("session_expired_title"))
@@ -2453,10 +2451,7 @@ fn session_expired_dialog(
         Some(Row(Modifier::new().align_items(AlignItems::CENTER)).child((
             TextButton(
                 Modifier::new(),
-                {
-                    let store = store.clone();
-                    move || store.expired_account.set(None)
-                },
+                move || close(),
                 ButtonConfig::default(),
                 || Text(crate::l10n::text("cancel")),
             ),
@@ -2472,20 +2467,20 @@ fn session_expired_dialog(
                 || Text(crate::l10n::text("remove_account")),
             ),
         ))),
-        AlertDialogConfig::default(),
+        config,
     )
 }
 
 fn app_lock_screen(store: &Rc<Store>) -> View {
     let th = theme();
     let episode = store.app_lock_episode.get();
-    let inflight = store.app_unlock_inflight.get();
+    let inflight = store.credential_request.get().is_some();
     let prompted: Rc<std::cell::Cell<bool>> =
         remember_with_key(format!("app-lock:prompted:{episode}"), || {
             std::cell::Cell::new(false)
         });
-    if !prompted.replace(true) && !inflight {
-        request_unlock(store);
+    if !store.app_in_background.get() && !inflight && !prompted.replace(true) {
+        store.request_credential(CredentialPurpose::Unlock);
     }
     let button_store = store.clone();
     UiBox(Modifier::new().fill_max_size().background(th.background)).child(
@@ -2509,7 +2504,7 @@ fn app_lock_screen(store: &Rc<Store>) -> View {
                 UiBox(Modifier::new().height(Dp(24.0))),
                 repose_material::material3::Button(
                     Modifier::new(),
-                    move || request_unlock(&button_store),
+                    move || button_store.request_credential(CredentialPurpose::Unlock),
                     repose_material::material3::ButtonConfig {
                         enabled: !inflight,
                         ..Default::default()

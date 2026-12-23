@@ -10,9 +10,10 @@ use repose_material::Icon;
 use repose_material::material3::{
     AlertDialog, AlertDialogConfig, BottomSheetConfig, Button, ButtonColors, ButtonConfig,
     CircularProgressIndicator, CircularProgressIndicatorConfig, CircularWavyProgressIndicator,
-    CircularWavyProgressIndicatorConfig, DialogProperties, DialogState, HorizontalDivider,
-    ListItem, ListItemColors, ListItemConfig, ModalBottomSheet, OutlinedTextField,
-    OutlinedTextFieldConfig, SheetAnchor, SheetState, Surface, SurfaceConfig, TextButton,
+    CircularWavyProgressIndicatorConfig, ClickableSurface, DialogProperties, DialogState,
+    HorizontalDivider, ListItem, ListItemColors, ListItemConfig, ModalBottomSheet,
+    OutlinedTextField, OutlinedTextFieldConfig, SheetAnchor, SheetState, Surface, SurfaceConfig,
+    TextButton,
 };
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::scroll::HorizontalScrollArea;
@@ -24,6 +25,7 @@ use crate::components::avatar::avatar;
 use crate::components::core::{pad_hv, pad_v};
 use crate::components::format;
 use crate::components::message_menu::{parse_message_menu_order, parse_quick_reactions};
+use crate::components::scheduled;
 use crate::l10n;
 use crate::store::{Command, Route, Store};
 use crate::symbols::Symbols;
@@ -388,7 +390,7 @@ pub(crate) fn room_member_body(
             )),
             Column(Modifier::new().weight(1.0)).child((
                 Text(name)
-                    .size(th.typography.title_medium)
+                    .type_style(th.typography.title_medium)
                     .font_weight(FontWeight::BOLD)
                     .max_lines(1)
                     .overflow_ellipsize(),
@@ -396,13 +398,13 @@ pub(crate) fn room_member_body(
                     "pronouns",
                     details_ready && pronouns.is_some(),
                     Text(pronouns.clone().unwrap_or_default())
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_surface_variant)
                         .max_lines(1)
                         .overflow_ellipsize(),
                 ),
                 Text(member.user_id.clone())
-                    .size(th.typography.body_small)
+                    .type_style(th.typography.body_small)
                     .color(th.on_surface_variant)
                     .max_lines(1)
                     .overflow_ellipsize()
@@ -415,7 +417,7 @@ pub(crate) fn room_member_body(
                     "status",
                     details_ready && !status_line.is_empty(),
                     Text(status_line.clone())
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.primary)
                         .max_lines(2)
                         .overflow_ellipsize(),
@@ -424,7 +426,7 @@ pub(crate) fn room_member_body(
                     Row(Modifier::new().gap(Dp(4.0)).align_items(AlignItems::CENTER)).child((
                         Icon(Symbols::call).size(Sp(14.0)).color(th.primary),
                         Text(l10n::text("in_call_chip"))
-                            .size(th.typography.label_small)
+                            .type_style(th.typography.label_small)
                             .color(th.primary),
                     ))
                 } else {
@@ -434,7 +436,7 @@ pub(crate) fn room_member_body(
                     "shared",
                     details_ready && shared_count > 0,
                     Text(l10n::text_count("shared_rooms_count", shared_count))
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .color(th.on_surface_variant),
                 ),
             )),
@@ -463,7 +465,7 @@ pub(crate) fn room_member_body(
                     None => Text(bio.clone().unwrap_or_default()),
                 }
                 .color(th.on_surface)
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .max_lines(6)
                 .overflow_ellipsize(),
             ),
@@ -718,7 +720,7 @@ pub(crate) fn room_member_body(
             rows.push(Box(Modifier::new().height(Dp(8.0))));
             rows.push(
                 Text(l10n::text("moderation"))
-                    .size(th.typography.label_medium)
+                    .type_style(th.typography.label_medium)
                     .color(th.on_surface_variant)
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0)))),
             );
@@ -843,14 +845,14 @@ pub(crate) fn room_member_body(
                 .color(th.on_surface_variant),
             Box(Modifier::new().width(theme::spacing::MD)),
             Text(l10n::text("devices"))
-                .size(th.typography.title_small)
+                .type_style(th.typography.title_small)
                 .font_weight(FontWeight::MEDIUM)
                 .modifier(Modifier::new().weight(1.0)),
         ];
         if let Some(list) = &devices_list {
             toggle_children.push(
                 Text(list.len().to_string())
-                    .size(th.typography.body_small)
+                    .type_style(th.typography.body_small)
                     .color(th.on_surface_variant),
             );
             toggle_children.push(Box(Modifier::new().width(theme::spacing::SM)));
@@ -889,13 +891,13 @@ pub(crate) fn room_member_body(
         show_devices.get() && (devices_list.is_some() || devices_failed),
         if devices_failed {
             Text(l10n::text("device_list_failed"))
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.error)
                 .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
         } else if let Some(list) = &devices_list {
             if list.is_empty() {
                 Text(l10n::text("no_devices_found"))
-                    .size(th.typography.body_small)
+                    .type_style(th.typography.body_small)
                     .color(th.on_surface_variant)
                     .modifier(Modifier::new().padding_values(pad_hv(Dp(16.0), Dp(8.0))))
             } else {
@@ -937,12 +939,12 @@ fn member_device_row(device: &sages_core::DeviceSummary) -> View {
     };
     let mut label_children = vec![
         Text(label)
-            .size(th.typography.title_small)
+            .type_style(th.typography.title_small)
             .font_weight(FontWeight::MEDIUM)
             .max_lines(1)
             .overflow_ellipsize(),
         Text(device.device_id.clone())
-            .size(th.typography.body_small)
+            .type_style(th.typography.body_small)
             .color(th.on_surface_variant)
             .max_lines(1)
             .overflow_ellipsize(),
@@ -950,7 +952,7 @@ fn member_device_row(device: &sages_core::DeviceSummary) -> View {
     if device.signing_key_changed {
         label_children.push(
             Text(l10n::text("signing_key_changed"))
-                .size(th.typography.body_small)
+                .type_style(th.typography.body_small)
                 .color(th.error),
         );
     }
@@ -981,7 +983,7 @@ fn member_device_row(device: &sages_core::DeviceSummary) -> View {
                 },
                 || {
                     Text(l10n::text("this_device"))
-                        .size(th.typography.label_small)
+                        .type_style(th.typography.label_small)
                         .color(th.on_primary_container)
                         .modifier(Modifier::new().padding_values(pad_hv(Dp(6.0), Dp(2.0))))
                 },
@@ -1051,8 +1053,6 @@ fn message_preview(store: &Store, event: &MessageEvent) -> View {
         },
         {
             let preview = format::display_preview(event);
-            let preview = preview.replace(['\n', '\r'], " ").trim().to_string();
-            let preview = preview.chars().take(150).collect::<String>();
             move || {
                 Column(Modifier::new().padding(theme::spacing::MD)).child((
                     Row(Modifier::new()
@@ -1060,17 +1060,19 @@ fn message_preview(store: &Store, event: &MessageEvent) -> View {
                         .gap(theme::spacing::SM))
                     .child((
                         Text(event.sender.clone())
-                            .size(th.typography.label_medium)
+                            .type_style(th.typography.label_medium)
                             .font_weight(FontWeight::MEDIUM)
                             .color(th.primary)
+                            .max_lines(1)
+                            .overflow_ellipsize()
                             .modifier(Modifier::new().weight_with_fill(1.0, false)),
                         Text(time)
-                            .size(th.typography.label_small)
+                            .type_style(th.typography.label_small)
                             .color(th.on_surface_variant),
                     )),
                     Box(Modifier::new().height(theme::spacing::XS)),
                     Text(preview)
-                        .size(th.typography.body_medium)
+                        .type_style(th.typography.body_medium)
                         .max_lines(2)
                         .overflow_ellipsize(),
                 ))
@@ -1085,18 +1087,20 @@ enum ReactionPicker {
     Pack,
 }
 
-fn reaction_icon(store: &Store, key: &str) -> View {
+fn reaction_icon(store: &Store, key: &str, size: Dp) -> View {
     if key.starts_with("mxc://") {
-        // The original keeps GIF/WebP animations (and TGS frames) alive.
         let handle = store.image_handle(&Store::file_image_key(key, 64));
-        store.request_image_file(key, 64);
         if let Some(image) = handle {
-            return Image(Modifier::new().size(Dp(24.0), Dp(24.0)), image)
+            return Image(Modifier::new().size(size, size), image)
                 .image_fit(repose_core::ImageFit::Contain);
         }
-        return Icon(Symbols::image).size(Sp(20.0));
+        store.request_image_file(key, 64);
+        return Box(Modifier::new()
+            .size(size, size)
+            .clip_rounded(size * 0.2)
+            .background(theme().surface_container_highest));
     }
-    Text(key).size(Sp(18.0))
+    Center(Modifier::new().size(size, size)).child(Text(key).size(Sp(size.0 * 0.5)).max_lines(1))
 }
 
 fn send_sheet_reaction(store: &Store, event: &MessageEvent, key: String) {
@@ -1119,29 +1123,51 @@ fn quick_reactions_row(
     let th = theme();
     let reactions = parse_quick_reactions(&store.settings.get().quick_reactions);
     let mut children = Vec::new();
+    let button = || SurfaceConfig {
+        modifier: Modifier::new().size(Dp(48.0), Dp(48.0)),
+        shape_radius: Dp(24.0),
+        color: th.surface_container_low,
+        ..Default::default()
+    };
     for key in reactions {
         let click_store = store.clone();
+        let schedule_store = store.clone();
+        let room = event.room_id.clone();
+        let id = event.event_id.clone();
+        let schedule_key = key.clone();
         let event = event.clone();
-        let icon = reaction_icon(&store, &key);
-        children.push(
-            Box(Modifier::new()
-                .size(Dp(48.0), Dp(48.0))
-                .clip_rounded(Dp(24.0))
-                .background(th.surface_container_low)
-                .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::CENTER)
-                .on_click(move || send_sheet_reaction(&click_store, &event, key.clone())))
-            .child(icon),
+        let icon = reaction_icon(&store, &key, Dp(26.0));
+        let mut config = button();
+        config.modifier = scheduled::send_later_click(
+            config.modifier,
+            move || send_sheet_reaction(&click_store, &event, key.clone()),
+            move || {
+                scheduled::schedule_action(
+                    &schedule_store,
+                    &room,
+                    &id,
+                    scheduled::MessageAction::Reaction(schedule_key.clone()),
+                )
+            },
         );
+        children.push(Surface(config, || {
+            Center(Modifier::new().fill_max_size()).child(icon)
+        }));
     }
-    for (symbol, mode) in [
-        (Symbols::add, ReactionPicker::Emoji),
-        (Symbols::image, ReactionPicker::Pack),
+    for (symbol, mode, label) in [
+        (Symbols::add, ReactionPicker::Emoji, "more_emoji"),
+        (Symbols::image, ReactionPicker::Pack, "react_with_an_image"),
     ] {
         let picker = picker.clone();
-        children.push(crate::components::core::icon_button(symbol, move || {
-            picker.set(Some(mode))
-        }));
+        let mut config = button();
+        config.modifier = config.modifier.semantics(
+            repose_core::Semantics::new(repose_core::Role::Button).with_label(l10n::text(label)),
+        );
+        children.push(ClickableSurface(
+            move || picker.set(Some(mode)),
+            config,
+            || Center(Modifier::new().fill_max_size()).child(Icon(symbol).size(Sp(20.0))),
+        ));
     }
     HorizontalScrollArea(
         Modifier::new()
@@ -1178,13 +1204,16 @@ fn reaction_picker(
             } else {
                 "quick_reactions_from_packs"
             }))
-            .size(th.typography.title_medium),
+            .type_style(th.typography.title_medium),
         )),
     );
     if mode == ReactionPicker::Emoji {
         let event = event.clone();
         let text_event = event.clone();
         let text_store = store.clone();
+        let schedule_store = store.clone();
+        let room = event.room_id.clone();
+        let id = event.event_id.clone();
         rows.push(super::emoji_picker::emoji_browser_with_text_reaction(
             store.clone(),
             "room:reaction-emoji",
@@ -1193,6 +1222,15 @@ fn reaction_picker(
             }),
             Some(Rc::new(move |text| {
                 send_sheet_reaction(&text_store, &text_event, text);
+            })),
+            Some(Rc::new(move |key| {
+                picker.set(None);
+                scheduled::schedule_action(
+                    &schedule_store,
+                    &room,
+                    &id,
+                    scheduled::MessageAction::Reaction(key),
+                );
             })),
         ));
         return Column(
@@ -1269,7 +1307,7 @@ fn reaction_picker(
                     .map(|key| {
                         let store = store.clone();
                         let event = event.clone();
-                        let icon = reaction_icon(&store, &key);
+                        let icon = reaction_icon(&store, &key, Dp(24.0));
                         Box(Modifier::new()
                             .size(Dp(48.0), Dp(48.0))
                             .align_items(AlignItems::CENTER)
@@ -1311,6 +1349,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             return ModalBottomSheet(state, Modifier::new(), content, Default::default());
         }
         let is_mine = store.active_user_id().as_deref() == Some(event.sender.as_str());
+        let in_thread = store.thread_root_id.get().is_some();
         let room_id = event.room_id.clone();
         let event_id = event.event_id.clone();
         let is_redacted = event.is_redacted;
@@ -1353,7 +1392,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             children.push(Box(Modifier::new().height(theme::spacing::SM)));
             children.push(
                 Text(l10n::text("quick_reactions"))
-                    .size(th.typography.label_large)
+                    .type_style(th.typography.label_large)
                     .font_weight(FontWeight::MEDIUM)
                     .modifier(Modifier::new().padding_values(pad_hv(theme::spacing::LG, Dp::ZERO))),
             );
@@ -1439,7 +1478,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         );
                     }
                 }
-                "ReplyInThread" => {
+                "ReplyInThread" if !in_thread => {
                     if !is_redacted && !event_id.is_empty() {
                         let rid = room_id.clone();
                         let thread_root = event
@@ -1465,7 +1504,12 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     }
                 }
                 "Edit" => {
-                    if format::is_editable_by(&event, store.active_user_id().as_deref()) {
+                    if is_mine
+                        && !is_redacted
+                        && event.send_state != Some(SendState::Failed)
+                        && !event_id.trim().is_empty()
+                        && (!in_thread || (event.attachment.is_none() && event.poll_data.is_none()))
+                    {
                         if event.poll_data.as_ref().is_some_and(|poll| !poll.is_ended) {
                             let event = event.clone();
                             let store = store.clone();
@@ -1479,7 +1523,15 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                         .set(Some(super::poll::PollEditor::Edit(event.clone())));
                                 }),
                             );
-                        } else if event.sticker.is_none() && event.poll_data.is_none() {
+                        } else if event.poll_data.is_none()
+                            && (event.attachment.is_some()
+                                || (event.sticker.is_none()
+                                    && !matches!(
+                                        event.event_type,
+                                        sages_core::EventType::Location
+                                            | sages_core::EventType::LiveLocation
+                                    )))
+                        {
                             let ev = event.clone();
                             let e_store = edit_store.clone();
                             add_action(
@@ -1545,7 +1597,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         );
                     }
                 }
-                "Share" => {
+                "Share" if !in_thread => {
                     let body = format::display_preview(&event);
                     let sticker =
                         event
@@ -1592,7 +1644,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         }),
                     );
                 }
-                "Pin" => {
+                "Pin" if !in_thread => {
                     if pin_enabled {
                         let rid = room_id.clone();
                         let eid = event_id.clone();
@@ -1626,7 +1678,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         }
                     }
                 }
-                "Bookmark" => {
+                "Bookmark" if !in_thread => {
                     if !is_redacted && !event_id.is_empty() {
                         let already = bookmarked_store.is_bookmarked(&room_id, &event_id);
                         let label = if already {
@@ -1695,7 +1747,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         }),
                     );
                 }
-                "Info" => {
+                "Info" if !in_thread => {
                     let store = store.clone();
                     let event = event.clone();
                     add_action(
@@ -1714,17 +1766,8 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         let can_delete_others = permissions.as_ref().is_some_and(|permissions| {
             permissions.redact_others.presentation == sages_core::ActionPresentation::Enabled
         });
-        let can_delete = !event_id.is_empty() && (is_mine || can_delete_others);
-        if can_delete || !event_id.is_empty() {
-            children.push(HorizontalDivider(
-                repose_material::material3::DividerConfig {
-                    color: th.outline_variant,
-                    thickness: Dp(1.0),
-                    modifier: Modifier::new()
-                        .padding_values(pad_hv(theme::spacing::LG, theme::spacing::XS)),
-                },
-            ));
-        }
+        let can_delete = !event_id.is_empty() && (is_mine || (!in_thread && can_delete_others));
+        let can_report = !in_thread && !event_id.is_empty();
         if can_delete {
             let rid = room_id.clone();
             let eid = event_id.clone();
@@ -1741,7 +1784,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 }),
             );
         }
-        if !event_id.is_empty() {
+        if can_report {
             let ev = event.clone();
             let r_store = report_store.clone();
             add_action(
@@ -1750,6 +1793,18 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 th.error,
                 Rc::new(move || {
                     r_store.report_target.set(Some(ev.clone()));
+                }),
+            );
+        }
+        let destructive = usize::from(can_delete) + usize::from(can_report);
+        if destructive > 0 {
+            actions.insert(
+                actions.len() - destructive,
+                HorizontalDivider(repose_material::material3::DividerConfig {
+                    color: th.outline_variant,
+                    thickness: Dp(1.0),
+                    modifier: Modifier::new()
+                        .padding_values(pad_hv(theme::spacing::LG, theme::spacing::XS)),
                 }),
             );
         }
@@ -1796,63 +1851,189 @@ fn readable_enum_name(raw: &str) -> String {
     }
 }
 
+const MESSAGE_INFO_READERS_LIMIT: u32 = 100;
+const MAX_REACTORS_SHOWN: usize = 100;
+type ReactionProfiles = std::collections::HashMap<String, sages_core::DirectoryUser>;
+
+#[derive(Default)]
+struct MessageInfoRequests {
+    event: RefCell<Option<(String, String)>>,
+    readers: crate::request::Request<Vec<sages_core::SeenByEntry>>,
+    reactions: crate::request::Request<Vec<sages_core::ReactionSummary>>,
+    profiles: crate::request::Request<ReactionProfiles>,
+}
+
+impl MessageInfoRequests {
+    fn load(&self, store: &Store, event: Option<(String, String)>) {
+        if self.event.borrow().as_ref() == event.as_ref() {
+            return;
+        }
+        *self.event.borrow_mut() = event.clone();
+        self.profiles.clear();
+        let Some((room, id)) = event else {
+            self.readers.clear();
+            self.reactions.clear();
+            return;
+        };
+        let (reader_room, reader_id) = (room.clone(), id.clone());
+        self.readers.start(store, move |client| async move {
+            let mut entries = client
+                .seen_by_for_event(reader_room, reader_id, MESSAGE_INFO_READERS_LIMIT)
+                .await?;
+            entries.sort_by_key(|entry| std::cmp::Reverse(entry.ts_ms.unwrap_or(0)));
+            Ok(entries)
+        });
+        self.reactions.start(store, move |client| async move {
+            client.reactions_for_event_result(room, id).await
+        });
+    }
+
+    fn retry(&self, store: &Store) {
+        let current = self.event.borrow_mut().take();
+        self.load(store, current);
+    }
+
+    fn profiles(
+        &self,
+        store: &Store,
+        reactions: &[sages_core::ReactionSummary],
+    ) -> Option<Rc<ReactionProfiles>> {
+        if let Some(result) = self.profiles.value() {
+            return result.ok();
+        }
+        if !self.profiles.pending()
+            && let Some((room, _)) = self.event.borrow().clone()
+        {
+            let mut seen = std::collections::HashSet::new();
+            let users: Vec<_> = reactions
+                .iter()
+                .flat_map(|group| group.user_ids.iter().take(MAX_REACTORS_SHOWN))
+                .filter(|user| seen.insert(user.as_str()))
+                .cloned()
+                .collect();
+            if !users.is_empty() {
+                self.profiles.start(store, move |client| async move {
+                    client.reaction_profiles(room, users).await
+                });
+            }
+        }
+        None
+    }
+}
+
+fn message_info_user(
+    store: &Store,
+    id: &str,
+    name: &str,
+    avatar: Option<&str>,
+    size: Dp,
+    secondary: Option<String>,
+) -> View {
+    let th = theme();
+    let mut labels = vec![
+        Text(name)
+            .type_style(th.typography.body_medium)
+            .max_lines(1)
+            .overflow_ellipsize(),
+    ];
+    if let Some(secondary) = secondary {
+        labels.push(
+            Text(secondary)
+                .type_style(th.typography.label_small)
+                .color(th.on_surface_variant)
+                .max_lines(1)
+                .overflow_ellipsize(),
+        );
+    }
+    Row(Modifier::new()
+        .fill_max_width()
+        .gap(theme::spacing::MD)
+        .align_items(AlignItems::CENTER))
+    .child((
+        super::avatar::palette_avatar(store, name, avatar, size, id),
+        Column(Modifier::new().weight(1.0)).with_children(labels),
+    ))
+}
+
+fn reaction_group(
+    store: &Rc<Store>,
+    reaction: &sages_core::ReactionSummary,
+    profiles: Option<&ReactionProfiles>,
+) -> View {
+    let th = theme();
+    let label = Surface(
+        SurfaceConfig {
+            shape_radius: Dp(50.0),
+            color: th.surface_container,
+            border: Some((Dp(1.0), th.surface_container_lowest)),
+            ..Default::default()
+        },
+        || {
+            Row(Modifier::new()
+                .padding_values(pad_hv(Dp(10.0), Dp(4.0)))
+                .align_items(AlignItems::CENTER)
+                .gap(Dp(6.0)))
+            .child((
+                super::reactions::reaction_key_view(store.clone(), &reaction.key),
+                Text(reaction.count.to_string())
+                    .type_style(th.typography.label_large)
+                    .color(th.on_surface_variant),
+            ))
+        },
+    );
+    let mut rows = vec![
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .gap(theme::spacing::SM))
+        .child((
+            label,
+            HorizontalDivider(repose_material::material3::DividerConfig {
+                modifier: Modifier::new().weight(1.0),
+                ..Default::default()
+            }),
+        )),
+    ];
+    let shown = reaction.user_ids.len().min(MAX_REACTORS_SHOWN);
+    for user_id in reaction.user_ids.iter().take(shown) {
+        let profile = profiles.and_then(|profiles| profiles.get(user_id));
+        let name = profile
+            .and_then(|p| p.display_name.as_deref())
+            .unwrap_or(user_id);
+        rows.push(message_info_user(
+            store,
+            user_id,
+            name,
+            profile.and_then(|p| p.avatar_url.as_deref()),
+            Dp(32.0),
+            (name != user_id && !user_id.trim().is_empty()).then(|| user_id.clone()),
+        ));
+    }
+    let hidden = reaction.count.saturating_sub(shown as u32);
+    if hidden > 0 && shown > 0 {
+        rows.push(
+            Text(l10n::text_with("more_reactions", &[&hidden.to_string()]))
+                .type_style(th.typography.label_small)
+                .color(th.on_surface_variant),
+        );
+    }
+    Column(Modifier::new().fill_max_width().gap(theme::spacing::SM)).with_children(rows)
+}
+
 pub fn message_info_sheet(store: Rc<Store>) -> View {
-    let state = remember_with_key("room:message_info", || SheetState::new(Dp(320.0)));
+    let state = remember_with_key("room:message_info", SheetState::modal);
     let snapshot = store.message_info.get();
     sync_sheet_request(&state, snapshot.is_some(), || store.message_info.set(None));
-    let readers = remember_with_key(
-        "room:message_info:readers",
-        crate::request::Request::<Vec<sages_core::SeenByEntry>>::new,
+    let requests = remember_with_key(state.key("requests"), MessageInfoRequests::default);
+    requests.load(
+        &store,
+        snapshot
+            .as_ref()
+            .filter(|event| !event.event_id.trim().is_empty())
+            .map(|event| (event.room_id.clone(), event.event_id.clone())),
     );
-    let readers_key = remember_with_key("room:message_info:readers-key", || {
-        std::cell::RefCell::new(None::<(String, String)>)
-    });
-    if let Some(event) = snapshot.as_ref() {
-        if !event.event_id.is_empty() {
-            let key = (event.room_id.clone(), event.event_id.clone());
-            if readers_key.borrow().as_ref() != Some(&key) && !readers.pending() {
-                *readers_key.borrow_mut() = Some(key.clone());
-                let (room, id) = key;
-                readers.start(&store, move |client| async move {
-                    client.seen_by_for_event(room, id, 20).await
-                });
-            }
-        }
-    }
-    let reactions_req = remember_with_key(
-        "room:message_info:reactions",
-        crate::request::Request::<Vec<sages_core::ReactionSummary>>::new,
-    );
-    let reactions_key = remember_with_key("room:message_info:reactions-key", || {
-        std::cell::RefCell::new(None::<(String, String)>)
-    });
-    let reactions_loaded = remember_with_key("room:message_info:reactions-loaded", || {
-        signal(None::<Vec<sages_core::ReactionSummary>>)
-    });
-    let reactions_error = remember_with_key("room:message_info:reactions-error", || {
-        signal(None::<String>)
-    });
-    if let Some(event) = snapshot.as_ref() {
-        if !event.event_id.is_empty() {
-            let key = (event.room_id.clone(), event.event_id.clone());
-            if reactions_key.borrow().as_ref() != Some(&key) && !reactions_req.pending() {
-                *reactions_key.borrow_mut() = Some(key.clone());
-                reactions_loaded.set(None);
-                reactions_error.set(None);
-                let (room, id) = key;
-                reactions_req.start(&store, move |client| async move {
-                    client.reactions_for_event_result(room, id).await
-                });
-            }
-        }
-    }
-    if let Some(result) = reactions_req.take() {
-        match result {
-            Ok(list) => reactions_loaded.set(Some((*list).clone())),
-            Err(_) => reactions_error.set(Some(l10n::text("failed_to_load_reactions"))),
-        }
-    }
-    let readers_state = readers.value();
+    let readers_state = requests.readers.value();
+    let reactions_state = requests.reactions.value();
     let th = theme();
     let section = |title, children| {
         Column(
@@ -1870,7 +2051,7 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                     top: theme::spacing::MD,
                     bottom: theme::spacing::MD,
                 }))
-            .child(Text(l10n::text(title)).size(th.typography.title_small)),
+            .child(Text(l10n::text(title)).type_style(th.typography.title_small)),
             Box(Modifier::new()
                 .fill_max_width()
                 .height(Dp(1.0))
@@ -1887,9 +2068,9 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
     let row = |label, value: String| {
         Column(Modifier::new().fill_max_width().gap(theme::spacing::XS)).child((
             Text(l10n::text(label))
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.on_surface_variant),
-            Text(value).size(th.typography.body_medium),
+            Text(value).type_style(th.typography.body_medium),
         ))
     };
     let copy_row = |label, value: String| {
@@ -1900,9 +2081,9 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
         .child((
             Column(Modifier::new().weight(1.0).gap(theme::spacing::XS)).child((
                 Text(l10n::text(label))
-                    .size(th.typography.label_small)
+                    .type_style(th.typography.label_small)
                     .color(th.on_surface_variant),
-                Text(value).size(th.typography.body_medium),
+                Text(value).type_style(th.typography.body_medium),
             )),
             crate::components::core::icon_button(Symbols::content_copy, move || {
                 let _ = crate::platform::clipboard_write(&copied);
@@ -1918,7 +2099,7 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                 .gap(theme::spacing::SM))
             .child((
                 Icon(Symbols::info),
-                Text(l10n::text("message_info")).size(th.typography.title_medium),
+                Text(l10n::text("message_info")).type_style(th.typography.title_medium),
             )),
         );
         children.push(message_preview(&store, &event));
@@ -1994,11 +2175,12 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
             ));
             children.push(section("attachment_details", attachment));
         }
-        let reactions_list = reactions_loaded
-            .get()
+        let reactions_list = reactions_state
+            .as_ref()
+            .and_then(|result| result.as_ref().ok())
             .filter(|list| !list.is_empty())
-            .unwrap_or_else(|| event.reactions.clone());
-        let reactions = if reactions_req.pending() && reactions_loaded.get().is_none() {
+            .map_or(event.reactions.as_slice(), |list| list.as_slice());
+        let reactions = if requests.reactions.pending() {
             vec![
                 Row(Modifier::new()
                     .align_items(AlignItems::CENTER)
@@ -2012,111 +2194,69 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                         },
                     ),
                     Text(l10n::text("loading_reactions"))
-                        .size(th.typography.body_medium)
+                        .type_style(th.typography.body_medium)
                         .color(th.on_surface_variant),
                 )),
             ]
-        } else if let Some(error_text) = reactions_error.get() {
-            let retry_req = reactions_req.clone();
+        } else if matches!(reactions_state, Some(Err(_))) {
+            let retry = requests.clone();
             let retry_store = store.clone();
-            let (retry_room, retry_id) = (event.room_id.clone(), event.event_id.clone());
             vec![
-                Text(error_text)
-                    .size(th.typography.body_medium)
+                Text(l10n::text("failed_to_load_reactions"))
+                    .type_style(th.typography.body_medium)
                     .color(th.error),
                 TextButton(
                     Modifier::new(),
-                    move || {
-                        let (room, id) = (retry_room.clone(), retry_id.clone());
-                        retry_req.start(&retry_store, move |client| async move {
-                            client.reactions_for_event_result(room, id).await
-                        });
-                    },
+                    move || retry.retry(&retry_store),
                     ButtonConfig::default(),
                     || Text(l10n::text("retry")),
                 ),
             ]
         } else if reactions_list.is_empty() {
-            vec![Text(l10n::text("no_reactions_yet")).size(th.typography.body_medium)]
+            vec![Text(l10n::text("no_reactions_yet")).type_style(th.typography.body_medium)]
         } else {
-            let show_reaction_avatars = store.settings.get().show_reaction_avatars;
+            let profiles = requests.profiles(&store, reactions_list);
             reactions_list
-                .into_iter()
-                .map(|reaction| {
-                    let mut names: Vec<String> = reaction
-                        .user_ids
-                        .iter()
-                        .take(3)
-                        .map(|id| format::format_display_name(id))
-                        .collect();
-                    let hidden = reaction.count.saturating_sub(3);
-                    if hidden > 0 {
-                        names.push(l10n::text_with("more_reactions", &[&hidden.to_string()]));
-                    }
-                    let mut people: Vec<View> = Vec::new();
-                    if show_reaction_avatars {
-                        for user_id in reaction.user_ids.iter().take(3) {
-                            let avatar_url =
-                                crate::components::reactions::avatar_url_for_user(&store, user_id);
-                            people.push(crate::components::avatar::palette_avatar(
-                                &store,
-                                user_id,
-                                avatar_url.as_deref(),
-                                Dp(20.0),
-                                user_id,
-                            ));
-                        }
-                    }
-                    Row(Modifier::new()
-                        .fill_max_width()
-                        .gap(theme::spacing::SM)
-                        .align_items(AlignItems::CENTER))
-                    .child((
-                        crate::components::reactions::reaction_key_view(
-                            store.clone(),
-                            &reaction.key,
-                        ),
-                        Text(format!("{}", reaction.count)).size(th.typography.body_medium),
-                        Row(Modifier::new().gap(Dp(2.0))).with_children(people),
-                        Text(names.join(", "))
-                            .size(th.typography.label_small)
-                            .color(th.on_surface_variant)
-                            .modifier(Modifier::new().weight(1.0)),
-                    ))
-                })
+                .iter()
+                .map(|reaction| reaction_group(&store, reaction, profiles.as_deref()))
                 .collect()
         };
         children.push(section("reactions", reactions));
 
-        let reader_rows: Vec<View> = if readers.pending() && readers_state.is_none() {
+        let reader_rows: Vec<View> = if requests.readers.pending() {
             vec![
                 Row(Modifier::new()
                     .align_items(AlignItems::CENTER)
                     .gap(theme::spacing::MD))
                 .child((
-                    CircularProgressIndicator(None, Default::default()),
+                    CircularWavyProgressIndicator(
+                        None,
+                        CircularWavyProgressIndicatorConfig {
+                            size: Dp(18.0),
+                            ..Default::default()
+                        },
+                    ),
                     Text(l10n::text("loading_read_receipts"))
-                        .size(th.typography.body_medium)
+                        .type_style(th.typography.body_medium)
                         .color(th.on_surface_variant),
                 )),
             ]
         } else {
             match readers_state.as_ref() {
                 Some(Err(error)) => {
-                    let retry_key = readers_key.clone();
+                    let retry = requests.clone();
+                    let retry_store = store.clone();
                     vec![
                         Text(if error.is_empty() {
                             l10n::text("failed_to_load_read_receipts")
                         } else {
                             error.clone()
                         })
-                        .size(th.typography.body_medium)
+                        .type_style(th.typography.body_medium)
                         .color(th.error),
                         TextButton(
                             Modifier::new(),
-                            move || {
-                                *retry_key.borrow_mut() = None;
-                            },
+                            move || retry.retry(&retry_store),
                             Default::default(),
                             || Text(l10n::text("retry")),
                         ),
@@ -2125,33 +2265,52 @@ pub fn message_info_sheet(store: Rc<Store>) -> View {
                 Some(Ok(entries)) if entries.is_empty() => {
                     vec![
                         Text(l10n::text("no_read_receipts_yet"))
-                            .size(th.typography.body_medium)
+                            .type_style(th.typography.body_medium)
                             .color(th.on_surface_variant),
                     ]
                 }
-                Some(Ok(entries)) => entries
-                    .iter()
-                    .map(|entry| {
-                        let name = entry
-                            .display_name
-                            .clone()
-                            .unwrap_or_else(|| entry.user_id.clone());
-                        Text(name).size(th.typography.body_medium)
-                    })
-                    .collect(),
+                Some(Ok(entries)) => {
+                    let mut rows = vec![
+                        Text(l10n::text("read_by"))
+                            .type_style(th.typography.label_large)
+                            .font_weight(FontWeight::MEDIUM),
+                        Box(Modifier::new().height(theme::spacing::XS)),
+                    ];
+                    for entry in entries.iter() {
+                        rows.push(message_info_user(
+                            &store,
+                            &entry.user_id,
+                            entry.display_name.as_deref().unwrap_or(&entry.user_id),
+                            entry.avatar_url.as_deref(),
+                            Dp(28.0),
+                            entry.ts_ms.map(format::format_absolute_datetime),
+                        ));
+                    }
+                    if entries.len() >= MESSAGE_INFO_READERS_LIMIT as usize {
+                        rows.push(
+                            Text(l10n::text_with(
+                                "showing_first_read_receipts",
+                                &[&entries.len().to_string()],
+                            ))
+                            .type_style(th.typography.label_small)
+                            .color(th.on_surface_variant),
+                        );
+                    }
+                    rows
+                }
                 None => vec![
                     Text(l10n::text("no_read_receipts_yet"))
-                        .size(th.typography.body_medium)
+                        .type_style(th.typography.body_medium)
                         .color(th.on_surface_variant),
                 ],
             }
         };
-        if let Some(json) = event.raw_json {
+        if let Some(json) = event.raw_json.filter(|json| !json.trim().is_empty()) {
             children.push(section(
                 "raw_json",
                 vec![
                     Text(json.clone())
-                        .size(th.typography.body_small)
+                        .type_style(th.typography.body_small)
                         .font_family("monospace")
                         .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                             top: theme::spacing::SM,
@@ -2196,12 +2355,12 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let mut children: Vec<View> = Vec::new();
 
     if let Some(ui) = snapshot {
-        children.push(Text(l10n::text("read_by")).size(th.typography.title_large));
+        children.push(Text(l10n::text("read_by")).type_style(th.typography.title_large));
 
         if ui.entries.is_empty() {
             children.push(
                 Text(l10n::text("no_read_receipts_yet"))
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant),
             );
         } else {
@@ -2222,7 +2381,7 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 );
                 let mut text_children: Vec<View> = vec![
                     Text(name.clone())
-                        .size(th.typography.body_large)
+                        .type_style(th.typography.body_large)
                         .font_weight(FontWeight::MEDIUM)
                         .color(th.on_surface)
                         .max_lines(1)
@@ -2231,7 +2390,7 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 if let Some(ts) = entry.ts_ms {
                     text_children.push(
                         Text(format::format_absolute_datetime(ts))
-                            .size(th.typography.body_medium)
+                            .type_style(th.typography.body_medium)
                             .color(th.on_surface_variant),
                     );
                 }
@@ -2323,7 +2482,7 @@ pub fn seen_by_chip(
     if overflow > 0 {
         text_children.push(
             Text(format!("+{overflow}"))
-                .size(th.typography.label_small)
+                .type_style(th.typography.label_small)
                 .color(th.on_surface_variant.with_alpha_f32(0.8)),
         );
     }
@@ -2339,19 +2498,20 @@ pub fn seen_by_chip(
 pub fn report_content_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     let th = theme();
     let Some(target) = store.report_target.get() else {
-        state.dismiss();
-        return Box(Modifier::new());
+        return super::core::dismiss_dialog(state);
     };
     if target.event_id.is_empty() {
-        state.dismiss();
         store.report_target.set(None);
-        return Box(Modifier::new());
+        return super::core::dismiss_dialog(state);
     }
-    let reason = remember_with_key("report_reason", || repose_core::signal(String::new()));
-    let block_user = remember_with_key("report_block_user", || repose_core::signal(false));
+    state.show();
+    let reason = remember_with_key(state.key(&format!("reason:{}", target.event_id)), || {
+        repose_core::signal(String::new())
+    });
+    let block_user = remember_with_key(state.key(&format!("block:{}", target.event_id)), || {
+        repose_core::signal(false)
+    });
     let preview = format::display_preview(&target)
-        .replace(['\n', '\r'], " ")
-        .trim()
         .chars()
         .take(200)
         .collect::<String>();
@@ -2370,18 +2530,21 @@ pub fn report_content_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                 move || {
                     Column(Modifier::new().padding(theme::spacing::MD)).child((
                         Text(sender)
-                            .size(th.typography.label_medium)
+                            .type_style(th.typography.label_medium)
                             .font_weight(FontWeight::MEDIUM)
-                            .color(th.primary),
+                            .color(th.primary)
+                            .max_lines(1)
+                            .overflow_ellipsize(),
                         Box(Modifier::new().height(theme::spacing::XS)),
                         Text(preview)
-                            .size(th.typography.body_medium)
+                            .type_style(th.typography.body_medium)
                             .max_lines(3)
                             .overflow_ellipsize(),
                     ))
                 }
             },
         ),
+        Box(Modifier::new().height(theme::spacing::SM)),
         OutlinedTextField(
             Modifier::new().fill_max_width(),
             reason.get(),
@@ -2392,12 +2555,15 @@ pub fn report_content_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             OutlinedTextFieldConfig {
                 label: Some(l10n::text("reason_optional")),
                 placeholder: Some(l10n::text("why_are_you_reporting_this")),
+                single_line: false,
+                min_lines: 2,
+                max_lines: 4,
                 ..Default::default()
             },
         ),
         Row(Modifier::new()
-            .align_items(AlignItems::CENTER)
-            .gap(theme::spacing::SM))
+            .fill_max_width()
+            .align_items(AlignItems::CENTER))
         .child((
             repose_material::material3::Checkbox(
                 block_user.get(),
@@ -2407,10 +2573,12 @@ pub fn report_content_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                 },
                 repose_material::material3::CheckboxConfig::default(),
             ),
+            Box(Modifier::new().width(theme::spacing::SM)),
             Icon(Symbols::block)
                 .size(Sp(20.0))
                 .color(th.on_surface_variant),
-            Text(l10n::text("block_this_user")).size(th.typography.body_medium),
+            Box(Modifier::new().width(theme::spacing::XS)),
+            Text(l10n::text("block_this_user")).type_style(th.typography.body_medium),
         )),
     ));
     let confirm_store = store.clone();
@@ -2435,39 +2603,29 @@ pub fn report_content_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             confirm_store.report_target.set(None);
         },
         ButtonConfig {
+            enabled: !reason.get().trim().is_empty() || !block_user.get(),
             container_color: Some(th.error),
             content_color: Some(th.on_error),
             ..Default::default()
         },
         || Text(l10n::text("report")),
     );
-    let dismiss_store = store.clone();
+    let close: Rc<dyn Fn()> = Rc::new(move || store.report_target.set(None));
+    let mut config = super::core::alert_config(close.clone());
+    config.icon = Some(Icon(Symbols::flag).size(Sp(24.0)).color(th.secondary));
     let cancel = TextButton(
         Modifier::new(),
-        move || dismiss_store.report_target.set(None),
+        move || close(),
         ButtonConfig::default(),
         || Text(l10n::text("cancel")),
     );
-    let buttons = Row(Modifier::new()
-        .fill_max_width()
-        .gap(Dp(8.0))
-        .justify_content(JustifyContent::FLEX_END))
-    .child((cancel, confirm));
-    let title = Row(Modifier::new()
-        .fill_max_width()
-        .gap(Dp(8.0))
-        .align_items(AlignItems::CENTER))
-    .child((
-        Icon(Symbols::flag).size(Sp(24.0)).color(th.error),
-        Text(l10n::text("report_message")).font_weight(FontWeight::SEMI_BOLD),
-    ));
     AlertDialog(
         state,
-        title,
+        Text(l10n::text("report_message")),
         body,
-        buttons,
-        None,
-        AlertDialogConfig::default(),
+        confirm,
+        Some(cancel),
+        config,
     )
 }
 

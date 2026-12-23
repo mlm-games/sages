@@ -9,8 +9,8 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::{
-    BadgeConfig, Dialog, DialogState, DividerConfig, HorizontalDivider, Surface, SurfaceConfig,
-    TextBadge,
+    AlertDialogConfig, BadgeConfig, Dialog, DialogProperties, DialogState, DividerConfig,
+    HorizontalDivider, Surface, SurfaceConfig, TextBadge,
 };
 use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::anim::animate_f32_from;
@@ -25,6 +25,16 @@ use repose_core::PaddingValues;
 pub fn dismiss_dialog(state: Rc<DialogState>) -> View {
     state.dismiss();
     Dialog(state, Modifier::new(), Default::default(), Spacer())
+}
+
+pub fn alert_config(on_dismiss: Rc<dyn Fn()>) -> AlertDialogConfig {
+    AlertDialogConfig {
+        properties: DialogProperties {
+            on_dismiss_request: Some(on_dismiss),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
 }
 
 pub fn next_field(target: Rc<FocusRequester>) -> repose_core::KeyboardActions {

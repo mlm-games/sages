@@ -4,15 +4,15 @@ use repose_core::FontWeight;
 use repose_core::prelude::*;
 use repose_material::Icon;
 use repose_material::material3::{
-    AlertDialog, AlertDialogConfig, Button, ButtonConfig, Checkbox, CheckboxConfig,
-    CircularProgressIndicator, CircularProgressIndicatorConfig, DialogState, HorizontalDivider,
-    ListItem, ListItemConfig, ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig,
-    SheetState, Surface, SurfaceConfig, TextButton,
+    AlertDialog, Button, ButtonConfig, Checkbox, CheckboxConfig, CircularWavyProgressIndicator,
+    CircularWavyProgressIndicatorConfig, DialogState, HorizontalDivider, ListItem, ListItemConfig,
+    ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig, SheetState, Surface,
+    SurfaceConfig, TextButton,
 };
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
-use crate::components::core::pad_hv;
+use crate::components::core::{alert_config, dismiss_dialog, pad_hv, pad_v, row_clickable};
 use crate::l10n;
 use crate::store::{Command, DeclineInviteUi, Store};
 use crate::symbols::Symbols;
@@ -50,7 +50,7 @@ pub fn confirmation_dialog(
     on_dismiss: Rc<dyn Fn()>,
 ) -> View {
     let confirm = move || (*on_confirm)();
-    let dismiss = move || (*on_dismiss)();
+    let config = alert_config(on_dismiss.clone());
     AlertDialog(
         state,
         Text(title).font_weight(FontWeight::SEMI_BOLD),
@@ -75,11 +75,11 @@ pub fn confirmation_dialog(
         ),
         Some(TextButton(
             Modifier::new(),
-            dismiss,
+            move || on_dismiss(),
             ButtonConfig::default(),
             || Text(l10n::text("cancel")),
         )),
-        AlertDialogConfig::default(),
+        config,
     )
 }
 
@@ -115,12 +115,14 @@ pub fn submit_decline_invite(store: &Store, block_user: bool, report_room: bool,
 pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     let th = theme();
     let Some(ui) = store.decline_invite.get() else {
-        return Box(Modifier::new());
+        return dismiss_dialog(state);
     };
+    state.show();
 
-    let block_user = remember_with_key(&format!("decline_block_{}", ui.room_id), || {
-        signal(ui.inviter_name.is_some())
-    });
+    let block_user = remember_with_key(
+        state.key(&format!("block:{}:{:?}", ui.room_id, ui.inviter_name)),
+        || signal(ui.inviter_name.is_some()),
+    );
     let report_room =
         remember_with_key(&format!("decline_report_{}", ui.room_id), || signal(false));
     let reason = remember_with_key(&format!("decline_reason_{}", ui.room_id), || {
@@ -132,12 +134,14 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     let reason_text = reason.get();
 
     let block_row: Option<View> = ui.inviter_name.clone().map(|inviter| {
-        let dialog = store.clone();
-        let _ = dialog;
+        let toggle = block_user.clone();
         let icon = Icon(Symbols::block)
             .size(Sp(20.0))
             .color(th.on_surface_variant);
-        Row(Modifier::new()
+        Row(row_clickable(th.on_surface)
+            .enabled(!ui.is_loading)
+            .on_click(move || toggle.set(!block_checked))
+            .padding_values(pad_v(Dp(2.0)))
             .fill_max_width()
             .gap(theme::spacing::SM)
             .align_items(AlignItems::CENTER))
@@ -161,10 +165,14 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     });
 
     let report_row = {
+        let toggle = report_room.clone();
         let icon = Icon(Symbols::flag)
             .size(Sp(20.0))
             .color(th.on_surface_variant);
-        Row(Modifier::new()
+        Row(row_clickable(th.on_surface)
+            .enabled(!ui.is_loading)
+            .on_click(move || toggle.set(!report_checked))
+            .padding_values(pad_v(Dp(2.0)))
             .fill_max_width()
             .gap(theme::spacing::SM)
             .align_items(AlignItems::CENTER))
@@ -195,6 +203,8 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                 OutlinedTextFieldConfig {
                     label: Some(l10n::text("reason_optional")),
                     single_line: false,
+                    min_lines: 2,
+                    max_lines: 4,
                     enabled: !ui.is_loading,
                     ..Default::default()
                 },
@@ -224,7 +234,6 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
     let text = Column(Modifier::new().fill_max_width().gap(theme::spacing::MD))
         .with_children(text_children);
 
-    let confirm_store = store.clone();
     let dialog_store = store.clone();
     let confirm = Button(
         Modifier::new(),
@@ -240,6 +249,7 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
             submit_decline_invite(&dialog_store, block_checked, report_checked, reason.get());
         },
         ButtonConfig {
+            enabled: !ui.is_loading,
             container_color: Some(th.error),
             content_color: Some(th.on_error),
             ..Default::default()
@@ -252,12 +262,12 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
                         .gap(theme::spacing::SM)
                         .align_items(AlignItems::CENTER))
                     .child((
-                        CircularProgressIndicator(
+                        CircularWavyProgressIndicator(
                             None,
-                            CircularProgressIndicatorConfig {
+                            CircularWavyProgressIndicatorConfig {
+                                size: Dp(16.0),
                                 modifier: Modifier::new().size(Dp(16.0), Dp(16.0)),
                                 color: th.on_error,
-                                stroke_width: Dp(2.0),
                                 ..Default::default()
                             },
                         ),
@@ -270,11 +280,23 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         },
     );
 
-    let dismiss_store = store.clone();
+    let close: Rc<dyn Fn()> = Rc::new(move || {
+        if store
+            .decline_invite
+            .get()
+            .is_some_and(|invite| !invite.is_loading)
+        {
+            store.decline_invite.set(None);
+        }
+    });
+    let config = alert_config(close.clone());
     let dismiss = TextButton(
         Modifier::new(),
-        move || dismiss_store.decline_invite.set(None),
-        ButtonConfig::default(),
+        move || close(),
+        ButtonConfig {
+            enabled: !ui.is_loading,
+            ..Default::default()
+        },
         || Text(l10n::text("cancel")),
     );
 
@@ -284,7 +306,7 @@ pub fn decline_invite_dialog(store: Rc<Store>, state: Rc<DialogState>) -> View {
         text,
         confirm,
         Some(dismiss),
-        AlertDialogConfig::default(),
+        config,
     )
 }
 

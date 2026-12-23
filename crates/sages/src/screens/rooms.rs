@@ -714,13 +714,6 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
             store.room_actions_sheet.set(None);
         },
     );
-    if store.decline_invite.get().is_some() != decline_state.is_visible() {
-        if store.decline_invite.get().is_some() {
-            decline_state.show();
-        } else {
-            decline_state.dismiss();
-        }
-    }
     if store.show_leave_confirm.get() != leave_dialog_state.is_visible() {
         if store.show_leave_confirm.get() {
             leave_dialog_state.show();

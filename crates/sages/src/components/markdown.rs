@@ -1,12 +1,16 @@
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 use regex::Regex;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 const SPOILER_OPEN: char = '\u{1}';
 const SPOILER_MID: char = '\u{2}';
 
-static MENTION_MD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[((?:\\.|[^\]])+)]\(https://matrix\.to/#/(@[^)]+)\)").unwrap());
+static MENTION_MD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[((?:\\.|[^\]\\])+)]\(https://matrix\.to/#/((?:@|%40)[^)]+)\)").unwrap()
+});
+static EMOTE_WITH_SHORTCODE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"!\[(?:\\.|[^\]\\])*]\(mxc://[^ )]+\s+"([^"]*)"\)"#).unwrap());
 static EMOTE_MD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"!\[((?:\\.|[^\]\\])*)]\([^)]*\)").unwrap());
 static SPOILER_RE: LazyLock<Regex> =
@@ -309,15 +313,97 @@ pub fn plain_body_to_html(text: &str) -> String {
     restore_spoilers(&render_html(&tokenized), &spoilers)
 }
 
-pub(crate) fn mention_link_ranges(text: &str) -> Vec<(usize, usize)> {
-    let mut ranges: Vec<(usize, usize)> = MENTION_MD
-        .find_iter(text)
-        .map(|found| (found.start(), found.end()))
-        .collect();
-    for (start, _) in text.match_indices(sages_core::ROOM_MENTION_LINK) {
-        ranges.push((start, start + sages_core::ROOM_MENTION_LINK.len()));
+fn escape_label(label: &str, special: &str) -> String {
+    let mut escaped = String::new();
+    for ch in label.chars() {
+        if special.contains(ch) {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
     }
-    ranges
+    escaped
+}
+
+fn mention_label(label: &str) -> String {
+    if label.starts_with('@') {
+        label.to_owned()
+    } else {
+        format!("@{label}")
+    }
+}
+
+pub(super) fn mention_markdown(label: &str, user: &str) -> String {
+    let label = escape_label(&mention_label(label), r"\`*_[]|");
+    let Ok(id) = ruma_common::UserId::parse(user) else {
+        return label;
+    };
+    format!("[{label}]({})", id.matrix_to_uri())
+}
+
+pub(super) fn emote_markdown(image: &sages_core::ImagePackImageEntry) -> String {
+    let alt = image
+        .body
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or(&image.shortcode);
+    let label = escape_label(alt, r"\[]()");
+    let title = image.shortcode.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("![{label}]({} \"{title}\")", image.mxc_url)
+}
+
+fn mentions(text: &str) -> impl Iterator<Item = (Range<usize>, String)> + '_ {
+    let users = MENTION_MD.captures_iter(text).filter_map(|caps| {
+        let url = format!("https://matrix.to/#/{}", &caps[2]);
+        let crate::matrix_links::MatrixLink::User(_) = crate::matrix_links::parse(&url)? else {
+            return None;
+        };
+        Some((
+            caps.get(0)?.range(),
+            mention_label(&MARKDOWN_ESCAPE.replace_all(&caps[1], "$1")),
+        ))
+    });
+    let rooms = text
+        .match_indices(sages_core::ROOM_MENTION_LINK)
+        .map(|(start, link)| (start..start + link.len(), "@room".to_owned()));
+    users.chain(rooms)
+}
+
+#[derive(Default)]
+pub(super) struct ComposerSelection {
+    text: String,
+    end: usize,
+    links: Vec<Range<usize>>,
+}
+
+impl ComposerSelection {
+    pub fn sync(&mut self, state: &mut repose_ui::TextFieldState) {
+        if state.text != self.text {
+            self.text.clone_from(&state.text);
+            self.links = mentions(&self.text).map(|(range, _)| range).collect();
+        } else if state.composition.is_none() {
+            let edge = |offset, forward| {
+                self.links
+                    .iter()
+                    .find(|span| span.start < offset && offset < span.end)
+                    .map_or(offset, |span| if forward { span.end } else { span.start })
+            };
+            let selection = &mut state.selection;
+            let end = edge(selection.end, self.end < selection.end);
+            let start = if selection.start == selection.end {
+                end
+            } else {
+                edge(selection.start, selection.start > selection.end)
+            };
+            *selection = start..end;
+        }
+        self.end = state.selection.end;
+    }
+
+    pub fn overlaps(&self, start: usize, end: usize) -> bool {
+        self.links
+            .iter()
+            .any(|link| start < link.end && end > link.start)
+    }
 }
 
 pub fn edit_draft(event: &sages_core::MessageEvent) -> String {
@@ -348,25 +434,42 @@ pub fn edit_draft(event: &sages_core::MessageEvent) -> String {
 }
 
 #[derive(Debug)]
-pub struct RoomMentionDisplay;
+pub struct ComposerDisplay;
 
 #[derive(Clone, Debug)]
-struct RoomMentionOffsets(Vec<(usize, usize)>);
+struct ComposerOffsets {
+    source: String,
+    spans: Vec<(Range<usize>, Range<usize>)>,
+}
 
-impl repose_core::text::VisualTransformation for RoomMentionDisplay {
+impl repose_core::text::VisualTransformation for ComposerDisplay {
     fn filter(
         &self,
         source: &repose_core::text::AnnotatedString,
     ) -> repose_core::text::TransformedText {
-        use sages_core::ROOM_MENTION_LINK;
+        let emotes = EMOTE_WITH_SHORTCODE
+            .captures_iter(&source.text)
+            .filter_map(|caps| {
+                let shortcode = &caps[1];
+                if shortcode.trim().is_empty() {
+                    return None;
+                }
+                Some((caps.get(0)?.range(), format!(":{shortcode}:")))
+            });
+        let mut replacements: Vec<_> = mentions(&source.text).chain(emotes).collect();
+        replacements.sort_by_key(|(range, _)| range.start);
         let mut display = String::new();
         let mut offsets = Vec::new();
         let mut cursor = 0;
-        for (start, _) in source.text.match_indices(ROOM_MENTION_LINK) {
-            display.push_str(&source.text[cursor..start]);
-            offsets.push((start, display.len()));
-            display.push_str("@room");
-            cursor = start + ROOM_MENTION_LINK.len();
+        for (range, label) in replacements {
+            if range.start < cursor {
+                continue;
+            }
+            display.push_str(&source.text[cursor..range.start]);
+            let start = display.len();
+            display.push_str(&label);
+            cursor = range.end;
+            offsets.push((range, start..display.len()));
         }
         if offsets.is_empty() {
             return repose_core::text::TransformedText::new(
@@ -377,40 +480,47 @@ impl repose_core::text::VisualTransformation for RoomMentionDisplay {
         display.push_str(&source.text[cursor..]);
         repose_core::text::TransformedText::new(
             display.into(),
-            std::boxed::Box::new(RoomMentionOffsets(offsets)),
+            Box::new(ComposerOffsets {
+                source: source.text.clone(),
+                spans: offsets,
+            }),
         )
     }
 }
 
-impl repose_core::text::OffsetMapping for RoomMentionOffsets {
+impl repose_core::text::OffsetMapping for ComposerOffsets {
     fn original_to_transformed(&self, offset: usize) -> usize {
-        let hidden = sages_core::ROOM_MENTION_LINK.len() - "@room".len();
-        let mut shift = 0;
-        for &(original, display) in &self.0 {
-            if offset < original {
-                break;
-            }
-            if offset < original + sages_core::ROOM_MENTION_LINK.len() {
-                return display + offset.saturating_sub(original + 1).min("@room".len());
-            }
-            shift += hidden;
+        let Some((original, display)) = self
+            .spans
+            .iter()
+            .rev()
+            .find(|(range, _)| range.start < offset)
+        else {
+            return offset;
+        };
+        if offset < original.end {
+            display.start
+        } else {
+            display.end + (offset - original.end)
         }
-        offset - shift
     }
 
     fn transformed_to_original(&self, offset: usize) -> usize {
-        let hidden = sages_core::ROOM_MENTION_LINK.len() - "@room".len();
-        let mut shift = 0;
-        for &(original, display) in &self.0 {
-            if offset <= display {
-                break;
-            }
-            if offset < display + "@room".len() {
-                return original + 1 + offset - display;
-            }
-            shift += hidden;
+        let Some((original, display)) = self
+            .spans
+            .iter()
+            .rev()
+            .find(|(_, range)| range.start < offset)
+        else {
+            return offset;
+        };
+        if offset < display.end {
+            self.source.floor_char_boundary(
+                (original.start + (offset - display.start)).min(original.end - 1),
+            )
+        } else {
+            original.end + (offset - display.end)
         }
-        offset + shift
     }
 
     fn clone_box(&self) -> std::boxed::Box<dyn repose_core::text::OffsetMapping> {
