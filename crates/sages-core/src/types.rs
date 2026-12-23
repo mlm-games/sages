@@ -860,6 +860,14 @@ pub struct ProfileCard {
     pub status_emoji: Option<String>,
     pub status_text: Option<String>,
     pub banner_url: Option<String>,
+    pub color_scheme: Option<ProfileColorScheme>,
+}
+
+/// Commet's profile theme: a seed colour and the brightness it was picked in.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProfileColorScheme {
+    pub color: String,
+    pub brightness: Option<String>,
 }
 
 #[derive(Clone, Default)]

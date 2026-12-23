@@ -2,12 +2,14 @@ use std::{cell::Cell, rc::Rc, sync::LazyLock};
 
 use repose_core::TextAlign;
 use repose_core::prelude::*;
-use repose_material::material3::{SecondaryTabRow, TextField, TextFieldConfig};
+use repose_material::material3::{
+    ButtonConfig, ScrollableTabRowConfig, SecondaryScrollableTabRow, Tab, TextButton, TextField,
+    TextFieldConfig,
+};
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
 use crate::l10n;
-use crate::screens::layout::surface_tabs;
 use crate::store::Store;
 use crate::theme;
 
@@ -66,6 +68,15 @@ pub fn search(query: &str, limit: usize) -> Vec<&'static Emoji> {
 }
 
 pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) -> View {
+    emoji_browser_with_text_reaction(store, key, choose, None)
+}
+
+pub fn emoji_browser_with_text_reaction(
+    store: Rc<Store>,
+    key: &str,
+    choose: Rc<dyn Fn(String)>,
+    text_reaction: Option<Rc<dyn Fn(String)>>,
+) -> View {
     let group = remember_with_key(format!("{key}:category"), || signal("smileys".to_string()));
     let touched = remember_with_key(format!("{key}:category-touched"), || Cell::new(false));
     let query = remember_with_key(format!("{key}:query"), || signal(String::new()));
@@ -108,6 +119,19 @@ pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) ->
     );
     let mut rows = vec![field];
     let searching = !value.trim().is_empty();
+    if let Some(text_reaction) = text_reaction.clone() {
+        let trimmed = value.trim().to_owned();
+        if !trimmed.is_empty() {
+            let label = l10n::text_with("react_with_text", &[&trimmed]);
+            let choose_text = text_reaction.clone();
+            rows.push(Box(Modifier::new().fill_max_width()).child(TextButton(
+                Modifier::new().fill_max_width(),
+                move || choose_text(trimmed.clone()),
+                ButtonConfig::default(),
+                move || Text(label.clone()).max_lines(1).overflow_ellipsize(),
+            )));
+        }
+    }
     if !searching {
         let mut categories: Vec<_> = Vec::new();
         for entry in ENTRIES.iter() {
@@ -115,40 +139,44 @@ pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) ->
                 categories.push(entry.category);
             }
         }
-        let mut labels: Vec<String> = Vec::new();
         if !recent_glyphs.is_empty() {
-            labels.push(l10n::text("recent"));
+            categories.insert(0, "recent");
         }
-        labels.extend(categories.iter().map(|category| l10n::text(category)));
         let selected_label = if !touched.get() && !recent_glyphs.is_empty() {
             "recent".to_string()
         } else {
             group.get().to_string()
         };
-        let selected_index = labels
+        let selected_index = categories
             .iter()
-            .position(|label| label == &selected_label || label == &l10n::text(&selected_label))
+            .position(|&category| category == selected_label)
             .unwrap_or(0);
-        let tab_group = group.clone();
-        let tab_touched = touched.clone();
-        let tab_categories: Vec<String> = {
-            let mut cats: Vec<String> = Vec::new();
-            if !recent_glyphs.is_empty() {
-                cats.push("recent".to_string());
-            }
-            cats.extend(categories.iter().map(|category| category.to_string()));
-            cats
-        };
-        rows.push(surface_tabs(
-            selected_index,
-            labels.into_iter().map(|label| (label, None)).collect(),
-            move |index| {
-                if let Some(category) = tab_categories.get(index) {
-                    tab_touched.set(true);
-                    tab_group.set(category.clone());
+        let tabs = categories
+            .into_iter()
+            .map(|category| {
+                let group = group.clone();
+                let touched = touched.clone();
+                Tab {
+                    label: l10n::text(category),
+                    label_view: None,
+                    icon: None,
+                    enabled: true,
+                    interaction_source: None,
+                    on_click: Rc::new(move || {
+                        touched.set(true);
+                        group.set(category.to_owned());
+                    }),
                 }
+            })
+            .collect();
+        rows.push(SecondaryScrollableTabRow(
+            selected_index,
+            tabs,
+            ScrollableTabRowConfig {
+                edge_padding: theme::spacing::MD,
+                divider: Some(Box(Modifier::new().gone())),
+                ..Default::default()
             },
-            SecondaryTabRow,
         ));
     }
     let glyphs: Vec<String> = if searching {
@@ -168,7 +196,7 @@ pub fn emoji_browser(store: Rc<Store>, key: &str, choose: Rc<dyn Fn(String)>) ->
     if glyphs.is_empty() {
         rows.push(
             Text(l10n::text("search_no_results_found"))
-                .size(th.typography.body_medium)
+                .type_style(th.typography.body_medium)
                 .color(th.on_surface_variant)
                 .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
                     top: theme::spacing::MD,

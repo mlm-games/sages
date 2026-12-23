@@ -1067,6 +1067,7 @@
         "search": "Search",
         "search_all_messages": "Search all messages",
         "search_emoji": "Search emoji",
+        "react_with_text": "React with \"%1$s\"",
         "search_error": "Search failed",
         "search_for_someone": "Search for someone… e.g. @user:server",
         "search_in_room": "Search in {0}",

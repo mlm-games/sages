@@ -72,7 +72,8 @@ use crate::{
     FfiStoreSizes, ForwardResult, ImagePackSummary, KnockRequestSummary, LinkPreview,
     MediaPreviewMode, MemberActionState, MemberSummary, MessageActionState, MessageEvent,
     MessageSendType, MutualRooms, OwnProfile, OwnReceipt, PasswordLoginKind, PollDefinition,
-    PollKind, PredecessorRoomInfo, Presence, PresenceInfo, ProfileCard, ProfileDetails,
+    PollKind, PredecessorRoomInfo, Presence, PresenceInfo, ProfileCard, ProfileColorScheme,
+    ProfileDetails,
     ProfileField, ProgressObserver, PublicRoom, PublicRoomsPage, ReactionSummary, RecentEmojiEntry,
     RecoveryState, RoomActionState, RoomCallState, RoomDirectoryVisibility, RoomHeroInfo,
     RoomHistoryVisibility, RoomInfoSnapshot, RoomJoinRule, RoomListEntry, RoomListMembership,
@@ -97,6 +98,9 @@ const MSC4027_SHORTCODE_FIELD: &str = "com.beeper.reaction.shortcode";
 
 /// Client convention (Commet) for an MSC4133 profile banner image.
 const PROFILE_BANNER_FIELD: &str = "chat.commet.profile_banner";
+/// Client convention (Commet) for the seed colour a member profile is themed
+/// with: an object of `color` (hex) and `brightness` (`dark` or `light`).
+const PROFILE_COLOR_SCHEME_FIELD: &str = "chat.commet.profile_color_scheme";
 
 const SEARCH_HIT_LOAD_CONCURRENCY: usize = 8;
 
@@ -4949,6 +4953,33 @@ impl CoreClient {
             .filter(|text| !text.is_empty())
     }
 
+    fn normalize_hex_color(raw: &str) -> Option<String> {
+        let hex = raw.trim().trim_start_matches('#');
+        let expanded = match hex.len() {
+            3 => hex.chars().flat_map(|c| [c, c]).collect::<String>(),
+            6 => hex.to_owned(),
+            _ => return None,
+        };
+        expanded
+            .chars()
+            .all(|c| c.is_ascii_hexdigit())
+            .then(|| format!("#{expanded}"))
+    }
+
+    fn profile_color_scheme(
+        profile: &matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
+    ) -> Option<ProfileColorScheme> {
+        let value = Self::profile_field(profile, PROFILE_COLOR_SCHEME_FIELD)?;
+        let color = value.get("color").and_then(Self::profile_text)?;
+        Some(ProfileColorScheme {
+            color: Self::normalize_hex_color(color)?,
+            brightness: value
+                .get("brightness")
+                .and_then(Self::profile_text)
+                .map(str::to_owned),
+        })
+    }
+
     fn profile_pronouns(
         profile: &matrix_sdk::ruma::api::client::profile::get_profile::v3::Response,
     ) -> Vec<String> {
@@ -5045,6 +5076,7 @@ impl CoreClient {
             banner_url: Self::profile_field(&profile, PROFILE_BANNER_FIELD)
                 .and_then(Self::profile_text)
                 .map(str::to_owned),
+            color_scheme: Self::profile_color_scheme(&profile),
         })
     }
 

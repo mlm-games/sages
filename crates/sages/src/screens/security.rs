@@ -61,12 +61,12 @@ fn action_card(
                     }),
                     Box(Modifier::new().height(Dp(8.0))),
                     Text(title)
-                        .size(theme().typography.title_small)
+                        .type_style(theme().typography.title_small)
                         .font_weight(FontWeight::SEMI_BOLD)
                         .text_align(TextAlign::Center)
                         .modifier(Modifier::new().fill_max_width()),
                     Text(subtitle)
-                        .size(theme().typography.body_small)
+                        .type_style(theme().typography.body_small)
                         .color(theme().on_surface_variant)
                         .text_align(TextAlign::Center)
                         .max_lines(2),
@@ -85,7 +85,7 @@ fn action_card(
                             }))
                         .child(
                             Text(badge)
-                                .size(theme().typography.label_small)
+                                .type_style(theme().typography.label_small)
                                 .color(theme().on_error_container),
                         ),
                     );
@@ -135,14 +135,14 @@ fn device_card(
             } else {
                 d.display_name.clone()
             })
-            .size(theme().typography.title_small)
+            .type_style(theme().typography.title_small)
             .font_weight(FontWeight::MEDIUM),
             Text(detail)
-                .size(theme().typography.body_small)
+                .type_style(theme().typography.body_small)
                 .color(theme().on_surface_variant),
             if d.signing_key_changed {
                 Text(l10n::text("device_key_changed_warning"))
-                    .size(theme().typography.body_small)
+                    .type_style(theme().typography.body_small)
                     .color(theme().error)
             } else {
                 Box(Modifier::new())
@@ -159,7 +159,7 @@ fn device_card(
                     }))
                 .child(
                     Text(l10n::text("this_device"))
-                        .size(theme().typography.label_small)
+                        .type_style(theme().typography.label_small)
                         .color(theme().on_primary_container),
                 )
             } else {
@@ -441,7 +441,7 @@ fn devices_tab(
 
     let mut items = vec![
         Text(l10n::text("encryption"))
-            .size(theme().typography.title_small)
+            .type_style(theme().typography.title_small)
             .font_weight(FontWeight::SEMI_BOLD)
             .color(theme().primary)
             .modifier(Modifier::new().padding_values(PaddingValues {
@@ -593,7 +593,7 @@ fn devices_tab(
     if key_storage == Some(false) {
         items.push(
             Text(l10n::text("key_storage_disabled_error"))
-                .size(theme().typography.body_small)
+                .type_style(theme().typography.body_small)
                 .color(theme().error)
                 .modifier(Modifier::new().padding_values(PaddingValues {
                     left: Dp(16.0),
@@ -660,7 +660,7 @@ fn devices_tab(
             .justify_content(JustifyContent::SPACE_BETWEEN))
         .child((
             Text(l10n::text("your_devices"))
-                .size(theme().typography.title_small)
+                .type_style(theme().typography.title_small)
                 .font_weight(FontWeight::SEMI_BOLD)
                 .color(theme().primary),
             if load.pending() {
@@ -753,11 +753,11 @@ fn devices_tab(
                     .color(theme().on_surface_variant.with_alpha_f32(0.6)),
                 Box(Modifier::new().height(Dp(16.0))),
                 Text(l10n::text("no_devices_found"))
-                    .size(theme().typography.title_medium)
+                    .type_style(theme().typography.title_medium)
                     .text_align(TextAlign::Center),
                 Box(Modifier::new().height(Dp(8.0))),
                 Text(l10n::text("try_refreshing"))
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
@@ -808,17 +808,29 @@ fn devices_tab(
         Some(SecuritySheet::EnterKey) => {
             sheet_children.push(
                 Text(l10n::text("recovery_key_prompt_title"))
-                    .size(sheet_th.typography.title_large)
+                    .type_style(sheet_th.typography.title_large)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .text_align(TextAlign::Center),
             );
             sheet_children.push(
                 Text(l10n::text("recovery_key_prompt_body"))
-                    .size(sheet_th.typography.body_medium)
+                    .type_style(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
             );
             let enter_value = enter_key.get();
+            let recover = {
+                let st = s.clone();
+                let req = enter_req.clone();
+                move |value: String| {
+                    let key = value.trim().to_owned();
+                    if !key.is_empty() && !req.pending() {
+                        req.start(&st, move |core| async move {
+                            Ok(core.recover_with_key(key).await)
+                        });
+                    }
+                }
+            };
             sheet_children.push(OutlinedTextField(
                 Modifier::new()
                     .fill_max_width()
@@ -835,6 +847,11 @@ fn devices_tab(
                 OutlinedTextFieldConfig {
                     label: Some(l10n::text("recovery_key")),
                     placeholder: Some(l10n::text("recovery_key_hint")),
+                    keyboard_options: repose_core::KeyboardOptions {
+                        ime_action: repose_core::ImeAction::Done,
+                        ..repose_core::KeyboardOptions::DEFAULT
+                    },
+                    on_submit: Some(Rc::new(recover.clone())),
                     shape_radius: Some(sheet_th.shapes.medium),
                     single_line: false,
                     min_lines: 2,
@@ -848,16 +865,7 @@ fn devices_tab(
             let enter_pending = enter_req.pending();
             sheet_children.push(Button(
                 Modifier::new().fill_max_width(),
-                {
-                    let st = s.clone();
-                    let req = enter_req.clone();
-                    move || {
-                        let key = enter_key.get().trim().to_owned();
-                        req.start(&st, move |core| async move {
-                            Ok(core.recover_with_key(key).await)
-                        });
-                    }
-                },
+                move || recover(enter_key.get()),
                 ButtonConfig {
                     enabled: !enter_value.trim().is_empty() && !enter_pending,
                     ..Default::default()
@@ -903,14 +911,14 @@ fn devices_tab(
             };
             sheet_children.push(
                 Text(l10n::text(title_key))
-                    .size(sheet_th.typography.title_large)
+                    .type_style(sheet_th.typography.title_large)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .text_align(TextAlign::Center),
             );
             if !generated_key.is_empty() {
                 sheet_children.push(
                     Text(l10n::text("save_recovery_key_warning"))
-                        .size(sheet_th.typography.body_medium)
+                        .type_style(sheet_th.typography.body_medium)
                         .color(sheet_th.on_surface_variant)
                         .text_align(TextAlign::Center),
                 );
@@ -932,7 +940,7 @@ fn devices_tab(
                                     .collect::<Vec<_>>()
                                     .join(" "),
                             )
-                            .size(theme().typography.body_large)
+                            .type_style(theme().typography.body_large)
                             .font_family("monospace")
                             .text_align(TextAlign::Center)
                             .modifier(Modifier::new().padding(Dp(16.0)))
@@ -1001,7 +1009,7 @@ fn devices_tab(
                     } else {
                         "recovery_key_instructions"
                     }))
-                    .size(sheet_th.typography.body_medium)
+                    .type_style(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
                 );
@@ -1021,7 +1029,7 @@ fn devices_tab(
                     } else {
                         "recovery_key_instructions"
                     }))
-                    .size(sheet_th.typography.body_medium)
+                    .type_style(sheet_th.typography.body_medium)
                     .color(sheet_th.on_surface_variant)
                     .text_align(TextAlign::Center),
                 );
@@ -1126,7 +1134,7 @@ fn devices_tab(
     };
     let rename_dialog = AlertDialog(
         rename_state.clone(),
-        Text(l10n::text("rename_device")).size(theme().typography.headline_small),
+        Text(l10n::text("rename_device")).type_style(theme().typography.headline_small),
         OutlinedTextField(
             Modifier::new().fill_max_width(),
             rename_value.clone(),
@@ -1469,7 +1477,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 }
             },
             Text(user.clone())
-                .size(theme().typography.body_small)
+                .type_style(theme().typography.body_small)
                 .color(theme().on_surface_variant)
                 .max_lines(1)
                 .overflow_ellipsize(),
@@ -1519,9 +1527,58 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             Default::default(),
         ));
     }
+    let open_field_dialog = field_dialog.clone();
+    let biography = remember_with_key("security:biography", || signal(String::new()));
+    let biography_value = fields.value().and_then(Result::ok).and_then(|list| {
+        list.iter()
+            .find(|field| field.name == BIOGRAPHY_FIELD)
+            .map(|field| field.value.clone())
+    });
+    let biography_seen = remember_with_key("security:biography-seen", || {
+        RefCell::new(None::<Option<String>>)
+    });
+    if biography_seen.borrow().as_ref() != Some(&biography_value) {
+        *biography_seen.borrow_mut() = Some(biography_value.clone());
+        biography.set(biography_body(biography_value.as_deref()));
+    }
+    let biography_dirty =
+        biography.get().trim() != biography_body(biography_value.as_deref()).trim();
+    if can_fields.get() {
+        let has_biography = biography_value.is_some();
+        let text_now = biography.get();
+        items.push(
+            Column(
+                Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        left: Dp(16.0),
+                        right: Dp(16.0),
+                        ..PaddingValues::default()
+                    })
+                    .gap(Dp(8.0)),
+            )
+            .child((
+                OutlinedTextField(
+                    Modifier::new().fill_max_width(),
+                    text_now,
+                    {
+                        let biography = biography.clone();
+                        move |value| biography.set(value)
+                    },
+                    OutlinedTextFieldConfig {
+                        label: Some(l10n::text("profile_biography")),
+                        min_lines: 2,
+                        max_lines: 6,
+                        ..Default::default()
+                    },
+                ),
+            )),
+        );
+    }
     let save_enabled = name_text.trim() != profile.display_name.clone().unwrap_or_default().trim()
         || avatar_replace.get().is_some()
-        || avatar_remove.get();
+        || avatar_remove.get()
+        || biography_dirty;
     items.push(
         Box(Modifier::new()
             .fill_max_width()
@@ -1540,6 +1597,10 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 let remove = avatar_remove.clone();
                 let save_req = profile_save_req.clone();
                 let current_name = profile.display_name.clone().unwrap_or_default();
+                let bio_text = biography.clone();
+                let bio_has = biography_value.is_some();
+                let bio_dirty = biography_dirty;
+                let bio_current = biography_body(biography_value.as_deref());
                 move || {
                     if save_req.pending() {
                         return;
@@ -1554,6 +1615,8 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                         .is_some_and(|value| value.trim() != current_name.trim());
                     let replace_value = replace.get().map(|value| (*value).clone());
                     let remove_flag = remove.get();
+                    let bio_value = bio_text.get().trim().to_owned();
+                    let bio_changed = bio_dirty && bio_value != bio_current.trim();
                     save_req.start(&st, move |c| async move {
                         let fallback = |error: &sages_core::FfiError, key: &str| {
                             let message = error.to_string();
@@ -1577,6 +1640,29 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                         } else if let Some((bytes, mime, _path)) = replace_value {
                             if let Err(error) = c.set_avatar(bytes, mime).await {
                                 failures.push(fallback(&error, "profile_picture_was_rejected"));
+                            }
+                        }
+                        if bio_changed {
+                            if bio_value.is_empty() {
+                                if bio_has {
+                                    if let Err(error) = c
+                                        .delete_profile_field(BIOGRAPHY_FIELD.to_owned())
+                                        .await
+                                    {
+                                        failures.push(fallback(
+                                            &error,
+                                            "profile_field_could_not_be_removed",
+                                        ));
+                                    }
+                                }
+                            } else if let Err(error) = c
+                                .set_profile_field(
+                                    BIOGRAPHY_FIELD.to_owned(),
+                                    biography_json(&bio_value),
+                                )
+                                .await
+                            {
+                                failures.push(fallback(&error, "profile_field_was_rejected"));
                             }
                         }
                         match failures.into_iter().next() {
@@ -1640,7 +1726,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         let open_status = open_status.clone();
         let mut headline_children = vec![
             Text(status_line.clone())
-                .size(theme().typography.body_large)
+                .type_style(theme().typography.body_large)
                 .color(if status_set {
                     theme().on_surface
                 } else {
@@ -1662,7 +1748,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     }))
                 .child(
                     Text(l10n::text("in_call_chip"))
-                        .size(theme().typography.label_small)
+                        .type_style(theme().typography.label_small)
                         .color(theme().primary),
                 ),
             );
@@ -1701,7 +1787,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(8.0)))
                         .with_children(headline_children),
                     Text(l10n::text("profile_status"))
-                        .size(theme().typography.body_medium)
+                        .type_style(theme().typography.body_medium)
                         .color(theme().on_surface_variant),
                 )),
                 Box(Modifier::new().padding_values(PaddingValues {
@@ -1711,85 +1797,6 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 .child(
                     Row(Modifier::new().align_items(AlignItems::CENTER))
                         .with_children(trailing_row),
-                ),
-            )),
-        );
-    }
-    let open_field_dialog = field_dialog.clone();
-    let biography = remember_with_key("security:biography", || signal(String::new()));
-    let biography_value = fields.value().and_then(Result::ok).and_then(|list| {
-        list.iter()
-            .find(|field| field.name == BIOGRAPHY_FIELD)
-            .map(|field| field.value.clone())
-    });
-    let biography_seen = remember_with_key("security:biography-seen", || {
-        RefCell::new(None::<Option<String>>)
-    });
-    if biography_seen.borrow().as_ref() != Some(&biography_value) {
-        *biography_seen.borrow_mut() = Some(biography_value.clone());
-        biography.set(biography_body(biography_value.as_deref()));
-    }
-    if can_fields.get() {
-        let has_biography = biography_value.is_some();
-        let text_now = biography.get();
-        let dirty = text_now.trim() != biography_body(biography_value.as_deref()).trim();
-        let save_biography = {
-            let (st, text, save_req, delete_req) = (
-                s.clone(),
-                biography.clone(),
-                field_save_req.clone(),
-                field_delete_req.clone(),
-            );
-            move || {
-                let value = text.get().trim().to_owned();
-                if value.is_empty() {
-                    if has_biography && !delete_req.pending() {
-                        delete_req.start(&st, move |c| async move {
-                            c.delete_profile_field(BIOGRAPHY_FIELD.to_owned()).await
-                        });
-                    }
-                } else if !save_req.pending() {
-                    save_req.start(&st, move |c| async move {
-                        c.set_profile_field(BIOGRAPHY_FIELD.to_owned(), biography_json(&value))
-                            .await
-                    });
-                }
-            }
-        };
-        items.push(
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .padding_values(PaddingValues {
-                        left: Dp(16.0),
-                        right: Dp(16.0),
-                        ..PaddingValues::default()
-                    })
-                    .gap(Dp(8.0)),
-            )
-            .child((
-                OutlinedTextField(
-                    Modifier::new().fill_max_width(),
-                    text_now,
-                    {
-                        let biography = biography.clone();
-                        move |value| biography.set(value)
-                    },
-                    OutlinedTextFieldConfig {
-                        label: Some(l10n::text("profile_biography")),
-                        min_lines: 2,
-                        max_lines: 6,
-                        ..Default::default()
-                    },
-                ),
-                Button(
-                    Modifier::new().fill_max_width(),
-                    save_biography,
-                    ButtonConfig {
-                        enabled: dirty,
-                        ..Default::default()
-                    },
-                    || Text(l10n::text("save")),
                 ),
             )),
         );
@@ -1840,8 +1847,8 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             Image(
                 Modifier::new()
                     .fill_max_width()
-                    .height(Dp(96.0))
-                    .clip_rounded(theme().shapes.medium),
+                    .height(Dp(180.0))
+                    .clip_rounded(Dp(12.0)),
                 preview.handle,
             )
             .image_fit(repose_core::ImageFit::Cover)
@@ -1857,8 +1864,8 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 Image(
                     Modifier::new()
                         .fill_max_width()
-                        .height(Dp(96.0))
-                        .clip_rounded(theme().shapes.medium),
+                        .height(Dp(180.0))
+                        .clip_rounded(Dp(12.0)),
                     handle,
                 )
                 .image_fit(repose_core::ImageFit::Cover),
@@ -1944,13 +1951,14 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     .gap(Dp(8.0)),
             )
             .child((
-                banner_image.unwrap_or_else(|| Box(Modifier::new())),
+                banner_image.unwrap_or_else(|| Box(Modifier::new().gone())),
                 Row(Modifier::new()
                     .fill_max_width()
+                    .min_height(Dp(48.0))
                     .align_items(AlignItems::CENTER)
                     .justify_content(JustifyContent::SPACE_BETWEEN))
                 .child((
-                    Text(l10n::text("profile_banner")).size(theme().typography.body_medium),
+                    Text(l10n::text("profile_banner")).type_style(theme().typography.body_medium),
                     Row(Modifier::new().gap(Dp(8.0))).child((
                         TextButton(
                             Modifier::new(),
@@ -1999,7 +2007,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 .justify_content(JustifyContent::SPACE_BETWEEN))
             .child((
                 Text(l10n::text("profile_fields"))
-                    .size(theme().typography.title_small)
+                    .type_style(theme().typography.title_small)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .color(theme().primary),
                 TextButton(
@@ -2117,7 +2125,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     }
     items.push(
         Text(l10n::text("ignored_users"))
-            .size(theme().typography.title_small)
+            .type_style(theme().typography.title_small)
             .font_weight(FontWeight::SEMI_BOLD)
             .color(theme().primary)
             .modifier(Modifier::new().padding_values(PaddingValues {
@@ -2141,9 +2149,9 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                         .gap(Dp(4.0)),
                 )
                 .child((
-                    Text(l10n::text("no_ignored_users")).size(theme().typography.body_medium),
+                    Text(l10n::text("no_ignored_users")).type_style(theme().typography.body_medium),
                     Text(l10n::text("ignored_users_subtitle"))
-                        .size(theme().typography.body_small)
+                        .type_style(theme().typography.body_small)
                         .color(theme().on_surface_variant),
                 )),
             );
@@ -2222,7 +2230,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     } else {
                         "add_profile_field"
                     }))
-                    .size(theme().typography.headline_small)
+                    .type_style(theme().typography.headline_small)
                     .font_weight(FontWeight::SEMI_BOLD),
                     OutlinedTextField(
                         Modifier::new().fill_max_width(),
@@ -2332,7 +2340,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                 let cancel_state = status_dialog.clone();
                 Column(Modifier::new().fill_max_width().gap(Dp(12.0))).child((
                     Text(l10n::text("edit_status"))
-                        .size(theme().typography.headline_small)
+                        .type_style(theme().typography.headline_small)
                         .font_weight(FontWeight::SEMI_BOLD),
                     OutlinedTextField(
                         Modifier::new().fill_max_width(),
@@ -2471,7 +2479,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
                 settings_search_field(title_search.clone())
             } else {
                 Text(l10n::text("security_settings"))
-                    .size(theme().typography.title_large)
+                    .type_style(theme().typography.title_large)
                     .font_weight(FontWeight::SEMI_BOLD)
                     .max_lines(1)
                     .overflow_ellipsize()
@@ -2578,7 +2586,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
     if !matches.is_empty() {
         body_children.push(
             Text(l10n::text("people_on_your_server"))
-                .size(theme().typography.label_medium)
+                .type_style(theme().typography.label_medium)
                 .color(theme().primary)
                 .modifier(Modifier::new().padding(Dp(4.0))),
         );
@@ -2640,7 +2648,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
                             .size(Sp(24.0))
                             .color(theme().on_surface_variant),
                         Text(l10n::text("verify_user"))
-                            .size(theme().typography.headline_small)
+                            .type_style(theme().typography.headline_small)
                             .font_weight(FontWeight::BOLD),
                     )),
                     body.clone(),
@@ -2661,9 +2669,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
             },
         ),
     );
-    let account_switcher = remember_with_key("security:account-switcher", || {
-        SheetState::new(Dp(250.0)).with_partial_expansion()
-    });
+    let account_switcher = remember_with_key("security:account-switcher", SheetState::modal);
     crate::components::sheets::sync_sheet_request(
         &account_switcher,
         store.account_switcher_open.get(),
@@ -2738,10 +2744,11 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
                         ime_action: repose_core::ImeAction::Search,
                         ..repose_core::KeyboardOptions::DEFAULT
                     },
+                    on_submit: Some(Rc::new(|_| repose_core::hide_software_keyboard())),
                     ..Default::default()
                 },
             )
-            .size(theme().typography.title_medium)
+            .type_style(theme().typography.title_medium)
             .color(if value.is_empty() {
                 theme().on_surface_variant
             } else {
@@ -2959,7 +2966,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
             },
             move || {
                 Text(format!("{} • {}", identity_user, identity_device))
-                    .size(theme().typography.label_medium)
+                    .type_style(theme().typography.label_medium)
                     .modifier(Modifier::new().padding_values(PaddingValues {
                         left: Dp(16.0),
                         right: Dp(16.0),
@@ -2978,7 +2985,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
             },
             move || {
                 Text(v.user.clone())
-                    .size(theme().typography.label_medium)
+                    .type_style(theme().typography.label_medium)
                     .modifier(Modifier::new().padding_values(PaddingValues {
                         left: Dp(16.0),
                         right: Dp(16.0),
@@ -2999,7 +3006,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
             },
             move || {
                 Text(message.clone())
-                    .size(theme().typography.body_medium)
+                    .type_style(theme().typography.body_medium)
                     .color(theme().on_error_container)
                     .text_align(TextAlign::Center)
                     .modifier(Modifier::new().padding(Dp(16.0)))
@@ -3031,7 +3038,7 @@ fn verification_sheet(s: &Rc<Store>, v: &crate::store::Verification) -> View {
                         .size(Sp(48.0))
                         .color(theme().primary),
                     Text(l10n::text("verify_device"))
-                        .size(theme().typography.headline_small)
+                        .type_style(theme().typography.headline_small)
                         .font_weight(FontWeight::BOLD)
                         .font_family(crate::theme::FONT_GOOGLE_SANS_FLEX),
                     identity.clone(),
@@ -3075,10 +3082,10 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
         VerifyPhase::Requested if incoming => centered(
             Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(l10n::text("verification_request_received"))
-                    .size(th.typography.body_large)
+                    .type_style(th.typography.body_large)
                     .text_align(TextAlign::Center),
                 Text(l10n::text("accept_to_continue_with_emoji_verification"))
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
@@ -3115,7 +3122,7 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                         },
                         move || {
                             Text(emoji.clone())
-                                .size(th.typography.headline_medium)
+                                .type_style(th.typography.headline_medium)
                                 .modifier(Modifier::new().padding(Dp(16.0)))
                         },
                     ));
@@ -3136,11 +3143,11 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                 )
                 .child((
                     Text(l10n::text("compare_these_emojis"))
-                        .size(th.typography.body_large)
+                        .type_style(th.typography.body_large)
                         .font_weight(FontWeight::MEDIUM),
                     Column(Modifier::new().fill_max_width().gap(Dp(8.0))).with_children(rows),
                     Text(l10n::text("do_these_match_on_the_other_device"))
-                        .size(th.typography.body_medium)
+                        .type_style(th.typography.body_medium)
                         .color(th.on_surface_variant),
                 )),
             )
@@ -3170,7 +3177,7 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
                     },
                 ),
                 Text(l10n::text("verification_complete"))
-                    .size(th.typography.title_large)
+                    .type_style(th.typography.title_large)
                     .font_weight(FontWeight::BOLD)
                     .color(th.primary),
             )),
@@ -3178,17 +3185,17 @@ fn verification_phase_content(phase: &VerifyPhase, emojis: &[String], incoming: 
         VerifyPhase::Failed => centered(
             Column(Modifier::new().align_items(AlignItems::CENTER)).child((
                 Text(l10n::text("verification_failed"))
-                    .size(th.typography.body_large)
+                    .type_style(th.typography.body_large)
                     .text_align(TextAlign::Center),
                 Text(l10n::text("you_can_cancel_and_try_again"))
-                    .size(th.typography.body_medium)
+                    .type_style(th.typography.body_medium)
                     .color(th.on_surface_variant)
                     .text_align(TextAlign::Center),
             )),
         ),
         VerifyPhase::Cancelled => centered(
             Text(l10n::text("verification_cancelled"))
-                .size(th.typography.body_large)
+                .type_style(th.typography.body_large)
                 .text_align(TextAlign::Center),
         ),
     }
