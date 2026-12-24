@@ -285,13 +285,21 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         match result {
             Ok(more) => {
                 store.thread_has_more.set(more);
-                if !store.thread_messages.get().is_empty() {
+                if !store.thread_snapshot().is_empty() {
                     store.thread_error.set_neq(None);
                 }
             }
             Err(error) => {
                 store.thread_error.set(Some(error));
-                crate::app::show_snackbar(l10n::text("failed_to_load_more_messages"));
+                let revision = store.thread_revision.get();
+                let owner = Rc::downgrade(&store);
+                crate::app::show_retry(l10n::text("failed_to_load_more_messages"), move || {
+                    if let Some(store) = owner.upgrade()
+                        && store.thread_revision.get() == revision
+                    {
+                        store.load_thread_page(50);
+                    }
+                });
             }
         }
     }
@@ -540,8 +548,11 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         if let Some(index) = focus_index {
             list.scroll_to_item(index, 0.0);
             clear();
-        } else if !loading && !store.thread_root_details.pending() {
-            if has_more && attempts.get() < 20 && store.thread_error.get().is_none() {
+        } else if !loading
+            && !store.thread_root_details.pending()
+            && store.thread_error.get().is_none()
+        {
+            if has_more && attempts.get() < 20 {
                 attempts.set(attempts.get() + 1);
                 store.load_thread_page(50);
             } else {

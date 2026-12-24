@@ -592,23 +592,6 @@ pub fn rainbow_html(text: &str) -> String {
         .collect()
 }
 
-fn clear_composer(store: &Store, room: &str, thread_root: Option<&str>) {
-    if thread_root.is_none()
-        && store.settings.get().auto_mark_read_trigger
-            == crate::settings::AutoMarkReadTrigger::OnSend
-    {
-        store.mark_room_read(room);
-    }
-    store.reply_to.set(None);
-    store.message_text.set(String::new());
-    let draft_key = match thread_root {
-        Some(root) => crate::store::thread_draft_key(room, root),
-        None => room.to_string(),
-    };
-    store.save_room_draft(&draft_key, "");
-    store.persist_room_drafts();
-}
-
 fn send_typed(
     store: &Store,
     room: &str,
@@ -723,7 +706,7 @@ pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>)
                     });
                 }
             }
-            clear_composer(store, room, thread_root);
+            store.clear_sent_composer(room, thread_root);
             true
         }
     }

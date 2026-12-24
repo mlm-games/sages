@@ -86,15 +86,58 @@ pub(super) struct Recorder {
     capture: RefCell<Option<Capture>>,
     finished: RefCell<Option<Rc<Recording>>>,
     playback: RefCell<Option<(rodio::Player, rodio::MixerDeviceSink)>>,
-    upload: Request<(Option<u64>, Option<String>)>,
     commands: RefCell<Option<crossbeam_channel::Sender<Command>>>,
     permission_retry_seq: Cell<u64>,
     pending_start: Cell<bool>,
 }
 
-pub(super) fn remember_recorder(room: &str, thread: Option<&str>) -> Rc<Recorder> {
+pub(crate) struct Upload {
+    request: Request<()>,
+    room: String,
+    revision: Option<u64>,
+    reply: Option<sages_core::MessageEvent>,
+}
+
+pub(crate) fn finish_uploads(store: &Store) {
+    store.voice_uploads.borrow_mut().retain_mut(|upload| {
+        let Some(result) = upload.request.take() else {
+            return true;
+        };
+        match result {
+            Ok(_) => {
+                if let Some(revision) = upload.revision {
+                    store.thread_sent(revision);
+                }
+            }
+            Err(error) => {
+                let same_composer = match upload.revision {
+                    Some(revision) => store.thread_revision.get() == revision,
+                    None => {
+                        store.thread_root_id.get().is_none()
+                            && store.active_room.get().as_ref() == Some(&upload.room)
+                    }
+                };
+                if same_composer && store.reply_to.get().is_none() && store.editing.get().is_none()
+                {
+                    store.reply_to.set(upload.reply.take());
+                }
+                show_snackbar(error);
+            }
+        }
+        false
+    });
+}
+
+pub(super) fn remember_recorder(
+    account: Option<String>,
+    room: &str,
+    thread: Option<&str>,
+) -> Rc<Recorder> {
     remember_with_key(
-        format!("voice-recorder:{room}:{}", thread.unwrap_or_default()),
+        format!(
+            "voice-recorder:{account:?}:{room}:{}",
+            thread.unwrap_or_default()
+        ),
         Recorder::default,
     )
 }
@@ -182,33 +225,12 @@ impl Recorder {
             Symbols::mic,
             "record_voice",
             theme().on_surface_variant,
-            !self.upload.pending(),
+            true,
             move || state.start(),
         )
     }
 
-    pub(super) fn bar(self: &Rc<Self>, store: &Store) -> Option<View> {
-        if let Some(result) = self.upload.take() {
-            match result {
-                Ok(result) => {
-                    let (revision, reply) = result.as_ref();
-                    self.finished.borrow_mut().take();
-                    if reply.as_deref()
-                        == store
-                            .reply_to
-                            .get()
-                            .as_ref()
-                            .map(|event| event.event_id.as_str())
-                    {
-                        store.reply_to.set(None);
-                    }
-                    if let Some(revision) = *revision {
-                        store.thread_sent(revision);
-                    }
-                }
-                Err(error) => show_snackbar(error),
-            }
-        }
+    pub(super) fn bar(self: &Rc<Self>) -> Option<View> {
         let (duration, amplitude, max, error) = {
             let active = self.capture.borrow();
             let capture = active.as_ref()?;
@@ -316,7 +338,6 @@ impl Recorder {
             return None;
         };
         state.show();
-        let busy = self.upload.pending();
         let playing = self
             .playback
             .borrow()
@@ -361,10 +382,7 @@ impl Recorder {
                 }
                 repose_core::request_frame();
             },
-            IconButtonConfig {
-                enabled: !busy,
-                ..Default::default()
-            },
+            IconButtonConfig::default(),
         )
         .semantics(
             Semantics::new(Role::Button).with_label(l10n::text(if playing {
@@ -374,22 +392,30 @@ impl Recorder {
             })),
         );
         let send = {
-            let (recorder, store, recording) = (self.clone(), store.clone(), recording.clone());
+            let (recorder, store) = (self.clone(), store.clone());
             let (room, thread) = (room.to_owned(), thread.map(str::to_owned));
             move || {
+                let Some(recording) = recorder.finished.take() else {
+                    return;
+                };
                 recorder.playback.borrow_mut().take();
                 let (room, thread) = (room.clone(), thread.clone());
-                let reply = store.reply_to.get().map(|event| event.event_id);
+                let upload = Upload {
+                    request: Request::new(),
+                    room: room.clone(),
+                    revision: thread.as_ref().map(|_| store.thread_revision.get()),
+                    reply: store.reply_to.get(),
+                };
+                store.reply_to.set(None);
+                let reply = upload.reply.as_ref().map(|event| event.event_id.clone());
                 let wav = recording.wav();
                 let duration = recording.duration_ms();
                 let waveform = recording.waveform.clone();
-                let revision = thread.as_ref().map(|_| store.thread_revision.get());
-                let sent_reply = reply.clone();
-                recorder.upload.start(&store, move |core| async move {
+                upload.request.start(&store, move |core| async move {
                     core.send_voice_recording(room, wav, duration, waveform, reply, thread)
                         .await
-                        .map(|_| (revision, sent_reply))
                 });
+                store.voice_uploads.borrow_mut().push(upload);
             }
         };
         let playback_for_seek = self.clone();
@@ -457,11 +483,9 @@ impl Recorder {
         let retry = self.clone();
         let cancel = self.clone();
         let dismiss = Rc::new(move || {
-            if !cancel.upload.pending() {
-                cancel.playback.borrow_mut().take();
-                cancel.finished.borrow_mut().take();
-                repose_core::request_frame();
-            }
+            cancel.playback.borrow_mut().take();
+            cancel.finished.borrow_mut().take();
+            repose_core::request_frame();
         });
         let send_button = {
             let send = send.clone();
@@ -470,10 +494,7 @@ impl Recorder {
                     .size(Sp(16.0))
                     .color(theme().on_surface),
                 move || send(),
-                IconButtonConfig {
-                    enabled: !busy,
-                    ..Default::default()
-                },
+                IconButtonConfig::default(),
             )
             .semantics(Semantics::new(Role::Button).with_label(l10n::text("send")))
         };
@@ -484,10 +505,7 @@ impl Recorder {
                     .size(Sp(16.0))
                     .color(theme().on_surface),
                 move || dismiss(),
-                IconButtonConfig {
-                    enabled: !busy,
-                    ..Default::default()
-                },
+                IconButtonConfig::default(),
             )
             .semantics(Semantics::new(Role::Button).with_label(l10n::text("delete")))
         };
@@ -508,7 +526,6 @@ impl Recorder {
                 Modifier::new().weight(1.0),
                 move || retry.start(),
                 ButtonConfig {
-                    enabled: !busy,
                     content_padding: Some(ButtonDefaults::ICON_CONTENT_PADDING),
                     ..Default::default()
                 },

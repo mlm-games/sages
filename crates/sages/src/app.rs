@@ -1440,7 +1440,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         }
                     }
                     show_error(error);
-                } else if revision == store.thread_revision.get() {
+                } else {
                     store.thread_sent(revision);
                 }
             }
@@ -1858,6 +1858,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
 
     let nav = store.nav.get();
     store.finish_read_markers();
+    crate::components::voice_recorder::finish_uploads(&store);
     store.pack_updates.finish();
     let back_store = store.clone();
     let back_check_store = store.clone();

@@ -1890,6 +1890,7 @@ pub struct Store {
     pub credential_request: Signal<Option<CredentialPurpose>>,
     unlock_on_resume: std::cell::Cell<bool>,
     pub record_audio_permission_seq: Signal<u64>,
+    pub voice_uploads: RefCell<Vec<crate::components::voice_recorder::Upload>>,
     pub incoming_calls: Signal<Vec<IncomingCall>>,
     app_backgrounded_at: std::cell::Cell<Option<Instant>>,
     pub location_picker_sending: Signal<bool>,
@@ -2035,6 +2036,7 @@ struct CachedImage {
     image: repose_core::ImageHandleGuard,
     last_used: u64,
     source: Option<ImageSource>,
+    animation_bytes: u64,
 }
 
 struct AnimatedFrame {
@@ -2460,6 +2462,7 @@ impl Store {
             credential_request: signal(None),
             unlock_on_resume: std::cell::Cell::new(false),
             record_audio_permission_seq: signal(0),
+            voice_uploads: Default::default(),
             incoming_calls: signal(Vec::new()),
             app_backgrounded_at: std::cell::Cell::new(None),
             location_picker_sending: signal(false),
@@ -2819,7 +2822,8 @@ impl Store {
     pub fn animated_image_handle(&self, key: &str) -> Option<ImageHandle> {
         let handle = self.image_handle(key)?;
         let images = self.images.borrow();
-        let Some(source) = images.get(key).and_then(|image| image.source.as_ref()) else {
+        let cached = images.get(key)?;
+        let Some(source) = cached.source.as_ref() else {
             return Some(handle);
         };
         if self.settings.get().reduce_motion
@@ -2841,6 +2845,20 @@ impl Store {
                 animation.tick(render, playing);
             }
             return Some(animation.image.handle);
+        }
+        let animations = self.animations.borrow();
+        let mut active_bytes = 0;
+        let mut active_count = 0;
+        for animation in animations.values() {
+            if animation.playing.borrow().strong_count() > 0 {
+                active_bytes += animation.bytes;
+                active_count += 1;
+            }
+        }
+        if active_count >= MAX_ANIMATED_IMAGES
+            || active_bytes + cached.animation_bytes > MAX_ANIMATION_BYTES
+        {
+            return Some(handle);
         }
         let source = source.clone();
         if self.image_failed_until(key).is_none() && !self.image_pending.borrow().contains(key) {
@@ -3006,6 +3024,7 @@ impl Store {
     }
 
     pub fn reset_account_state(&self) {
+        self.voice_uploads.borrow_mut().clear();
         self.close_thread();
         self.reset_read_markers();
         self.reset_scheduling();
@@ -3082,6 +3101,7 @@ impl Store {
                     image,
                     last_used: tick,
                     source,
+                    animation_bytes: 0,
                 },
             );
             while map.len() > 1024 {
@@ -3112,19 +3132,21 @@ impl Store {
             }
             return;
         };
-        if !self.images.borrow().contains_key(key) {
-            return;
-        }
         let bytes: u64 = decoded
             .frames
             .iter()
             .map(|(rgba, _)| rgba.len() as u64)
             .sum();
-        if bytes > MAX_ANIMATION_BYTES {
-            if let Some(cached) = self.images.borrow_mut().get_mut(key) {
+        {
+            let mut images = self.images.borrow_mut();
+            let Some(cached) = images.get_mut(key) else {
+                return;
+            };
+            if bytes > MAX_ANIMATION_BYTES {
                 cached.source = None;
+                return;
             }
-            return;
+            cached.animation_bytes = bytes;
         }
         {
             let mut animations = self.animations.borrow_mut();
@@ -3139,9 +3161,6 @@ impl Store {
                     .min_by_key(|(_, animation)| animation.started.get())
                     .map(|(key, _)| key.clone())
                 else {
-                    if let Some(cached) = self.images.borrow_mut().get_mut(key) {
-                        cached.source = None;
-                    }
                     return;
                 };
                 animations.remove(&oldest);
@@ -3827,6 +3846,11 @@ impl Store {
                 formatted_body,
             });
         }
+        self.attachments.set(Vec::new());
+        self.clear_sent_composer(room_id, thread_root);
+    }
+
+    pub(crate) fn clear_sent_composer(&self, room_id: &str, thread_root: Option<&str>) {
         if thread_root.is_none()
             && self.settings.get().auto_mark_read_trigger
                 == crate::settings::AutoMarkReadTrigger::OnSend
@@ -3834,7 +3858,6 @@ impl Store {
             self.mark_room_read(room_id);
         }
         self.reply_to.set(None);
-        self.attachments.set(Vec::new());
         self.message_text.set(String::new());
         let draft_key = match thread_root {
             Some(root) => thread_draft_key(room_id, root),

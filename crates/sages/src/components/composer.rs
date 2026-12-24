@@ -1336,10 +1336,14 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let editing_scheduled = thread_root.is_none() && scheduled::editing(&store, &room_id);
     let scheduling = thread_root.is_none() && scheduled::pending(&store, &room_id);
     let upload_busy = store.attachment_busy.get();
-    let recorder = super::voice_recorder::remember_recorder(&room_id, thread_root.as_deref());
+    let recorder = super::voice_recorder::remember_recorder(
+        store.active_account.get(),
+        &room_id,
+        thread_root.as_deref(),
+    );
     recorder.set_commands(store.commands.clone());
     recorder.maybe_retry_after_permission(store.record_audio_permission_seq.get());
-    let recording_bar = recorder.bar(&store);
+    let recording_bar = recorder.bar();
     let preview = recorder.preview(&store, &room_id, thread_root.as_deref());
     if let Some(view) = recording_bar {
         return view;
