@@ -1,3 +1,8 @@
+## v0.3.5
+
+- No user-facing changes were mentioned since previous release
+
+
 ## v0.3.4
 
 - feat: add system tray support
