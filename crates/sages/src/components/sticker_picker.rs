@@ -1,4 +1,8 @@
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::Cell,
+    hash::{Hash, Hasher},
+    rc::Rc,
+};
 use web_time::Duration;
 
 use repose_core::{PaddingValues, prelude::*};
@@ -72,7 +76,11 @@ pub fn sticker_picker(
     };
     let visible_ids = room_packs.as_ref().and_then(|packs| packs.as_ref().ok());
     let has_any_image = visible_ids.is_some_and(|packs| packs.iter().any(sticker_pack));
-    let needle = query.get().trim().to_lowercase();
+    let needle = if in_discovery {
+        String::new()
+    } else {
+        query.get().trim().to_lowercase()
+    };
     let th = theme();
 
     let toggle = {
@@ -161,33 +169,19 @@ pub fn sticker_picker(
         ),
         Some(Err(message)) => pack_views.push(Text(message).color(th.error)),
         Some(Ok(packs)) => {
-            if store
+            let encrypted = store
                 .rooms
                 .get()
                 .iter()
-                .any(|room| room.room_id == room_id && room.is_encrypted)
-            {
-                pack_views.push(
-                    Text(l10n::text("sticker_pack_unencrypted_notice"))
-                        .type_style(th.typography.body_small)
-                        .color(th.on_surface_variant),
-                );
-            }
-            let mut found = false;
+                .any(|room| room.room_id == room_id && room.is_encrypted);
+            let mut sections = Vec::new();
             let any_sticker_pack = packs.iter().any(sticker_pack);
-            for pack in packs.iter().filter(|pack| sticker_pack(pack)) {
-                let filtered_images: Vec<&ImagePackImageEntry> = pack
-                    .images
-                    .iter()
-                    .filter(|image| {
-                        needle.is_empty()
-                            || image.shortcode.to_lowercase().contains(&needle)
-                            || image
-                                .body
-                                .as_deref()
-                                .is_some_and(|body| body.to_lowercase().contains(&needle))
-                    })
-                    .collect();
+            for (index, pack) in packs
+                .iter()
+                .enumerate()
+                .filter(|(_, pack)| sticker_pack(pack))
+            {
+                let filtered_images = matching_images(pack, &needle);
                 if filtered_images.is_empty() {
                     continue;
                 }
@@ -198,7 +192,6 @@ pub fn sticker_picker(
                 {
                     continue;
                 }
-                found = true;
                 let (source, state_key, enabled) = (
                     pack.source_room.clone(),
                     pack.state_key.clone(),
@@ -220,118 +213,114 @@ pub fn sticker_picker(
                     .display_name
                     .clone()
                     .or_else(|| pack.source_room_name.clone())
-                    .unwrap_or_else(|| l10n::text("picker_sticker_pack"));
+                    .unwrap_or_else(|| pack.source_room.clone());
                 let updating_pack = updating.pending();
-                pack_views.push(
-                    Row(Modifier::new()
-                        .fill_max_width()
-                        .padding_values(PaddingValues {
-                            top: theme::spacing::SM,
-                            ..Default::default()
-                        })
-                        .gap(theme::spacing::SM)
-                        .align_items(AlignItems::CENTER))
-                    .child((
-                        Column(Modifier::new().weight(1.0)).child({
-                            let mut lines = vec![
-                                Text(title.clone())
-                                    .type_style(th.typography.label_medium)
-                                    .max_lines(1)
-                                    .overflow_ellipsize(),
-                            ];
-                            if in_discovery && pack.display_name.is_some() {
-                                lines.push(
-                                    Text(
-                                        pack.source_room_name
-                                            .clone()
-                                            .unwrap_or_else(|| pack.source_room.clone()),
-                                    )
-                                    .type_style(th.typography.label_small)
-                                    .color(th.on_surface_variant)
-                                    .max_lines(1)
-                                    .overflow_ellipsize(),
-                                );
-                            }
-                            lines
-                        }),
-                        if let Some(attribution) = &pack.attribution {
-                            Text(attribution.clone())
+                let heading = Row(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(PaddingValues {
+                        top: theme::spacing::SM,
+                        ..Default::default()
+                    })
+                    .gap(theme::spacing::SM)
+                    .align_items(AlignItems::CENTER))
+                .child((
+                    Column(Modifier::new().weight(1.0)).child({
+                        let mut lines = vec![
+                            Text(title.clone())
+                                .type_style(th.typography.label_medium)
+                                .max_lines(1)
+                                .overflow_ellipsize(),
+                        ];
+                        if in_discovery && pack.display_name.is_some() {
+                            lines.push(
+                                Text(
+                                    pack.source_room_name
+                                        .clone()
+                                        .unwrap_or_else(|| pack.source_room.clone()),
+                                )
                                 .type_style(th.typography.label_small)
                                 .color(th.on_surface_variant)
                                 .max_lines(1)
-                                .overflow_ellipsize()
-                                .modifier(Modifier::new().weight_with_fill(1.0, false))
+                                .overflow_ellipsize(),
+                            );
+                        }
+                        lines
+                    }),
+                    if let Some(attribution) = &pack.attribution {
+                        Text(attribution.clone())
+                            .type_style(th.typography.label_small)
+                            .color(th.on_surface_variant)
+                            .max_lines(1)
+                            .overflow_ellipsize()
+                            .modifier(Modifier::new().weight_with_fill(1.0, false))
+                    } else {
+                        Box(Modifier::new())
+                    },
+                    IconButton(
+                        if updating_pack {
+                            CircularProgressIndicator(
+                                None,
+                                repose_material::material3::CircularProgressIndicatorConfig {
+                                    size: Dp(16.0),
+                                    stroke_width: Dp(2.0),
+                                    ..Default::default()
+                                },
+                            )
                         } else {
-                            Box(Modifier::new())
+                            Icon(Symbols::public).size(Sp(18.0)).color(if enabled {
+                                th.primary
+                            } else {
+                                th.on_surface_variant
+                            })
                         },
-                        IconButton(
-                            if updating_pack {
-                                CircularProgressIndicator(
-                                    None,
-                                    repose_material::material3::CircularProgressIndicatorConfig {
-                                        size: Dp(16.0),
-                                        stroke_width: Dp(2.0),
-                                        ..Default::default()
-                                    },
-                                )
-                            } else {
-                                Icon(Symbols::public).size(Sp(18.0)).color(if enabled {
-                                    th.primary
-                                } else {
-                                    th.on_surface_variant
-                                })
-                            },
-                            enable,
-                            repose_material::material3::IconButtonConfig {
-                                enabled: !updating_pack,
-                                container_size: Some(repose_core::DpSize::new(
-                                    crate::theme::sizes::TOUCH_TARGET,
-                                    crate::theme::sizes::TOUCH_TARGET,
-                                )),
-                                ..Default::default()
-                            },
-                        )
-                        .semantics(
-                            Semantics::new(Role::Button).with_label(l10n::text(if enabled {
-                                "sticker_pack_disable_globally"
-                            } else {
-                                "sticker_pack_enable_globally"
-                            })),
-                        ),
+                        enable,
+                        repose_material::material3::IconButtonConfig {
+                            enabled: !updating_pack,
+                            container_size: Some(repose_core::DpSize::new(
+                                crate::theme::sizes::TOUCH_TARGET,
+                                crate::theme::sizes::TOUCH_TARGET,
+                            )),
+                            ..Default::default()
+                        },
+                    )
+                    .semantics(Semantics::new(Role::Button).with_label(
+                        l10n::text(if enabled {
+                            "sticker_pack_disable_globally"
+                        } else {
+                            "sticker_pack_enable_globally"
+                        }),
                     )),
-                );
-                let grid = pack_grid(&format!("{key}:{}", pack.pack_id));
-                let tiles = filtered_images
-                    .iter()
-                    .map(|&image| {
-                        let sender = store.clone();
-                        let room_id = room_id.clone();
-                        let thread = thread_root_event_id.clone();
-                        let chosen = image.clone();
-                        pack_image_tile(
-                            &store,
-                            &format!("{key}:{}:{}", pack.pack_id, image.shortcode),
-                            image,
-                            Dp(56.0),
-                            move || {
-                                let _ = sender.commands.send(Command::SendSticker {
-                                    room_id: room_id.clone(),
-                                    mxc_url: chosen.mxc_url.clone(),
-                                    body: chosen
-                                        .body
-                                        .clone()
-                                        .unwrap_or_else(|| chosen.shortcode.clone()),
-                                    info_json: chosen.info_json.clone(),
-                                    thread_root_event_id: thread.clone(),
-                                });
-                                sender.sticker_picker_open.set(false);
-                            },
-                        )
-                    })
-                    .collect();
-                pack_views.push(Column(grid).with_children(tiles));
+                ));
+                sections.push(PackSection {
+                    index,
+                    heading,
+                    images: filtered_images,
+                });
             }
-            if !found {
+            if !sections.is_empty() {
+                let sender = store.clone();
+                pack_views.push(pack_grid(
+                    store.clone(),
+                    format!("{key}:grid:{in_discovery}:{needle}"),
+                    packs,
+                    sections,
+                    encrypted,
+                    Dp(56.0),
+                    Rc::new(move |image| {
+                        let _ = sender.commands.send(Command::SendSticker {
+                            room_id: room_id.clone(),
+                            mxc_url: image.mxc_url.clone(),
+                            body: image
+                                .body
+                                .clone()
+                                .unwrap_or_else(|| image.shortcode.clone()),
+                            info_json: image.info_json.clone(),
+                            thread_root_event_id: thread_root_event_id.clone(),
+                        });
+                        sender.sticker_picker_open.set(false);
+                    }),
+                ));
+            } else {
                 if any_sticker_pack && !needle.is_empty() {
                     pack_views.push(
                         Box(Modifier::new()
@@ -379,25 +368,10 @@ pub fn sticker_picker(
         pack_views.push(Text(error).color(th.error));
     }
 
-    let packs = repose_ui::scroll::ScrollArea(
-        Modifier::new().fill_max_width().max_height(Dp(400.0)),
-        repose_ui::scroll::remember_scroll_state(format!("{}:packs:{needle}", state.key("packs"))),
-        Column(
-            Modifier::new()
-                .fill_max_width()
-                .padding_values(PaddingValues {
-                    left: theme::spacing::LG,
-                    right: theme::spacing::LG,
-                    top: theme::spacing::SM,
-                    bottom: theme::spacing::XL,
-                })
-                .gap(Dp(8.0)),
-        )
-        .with_children(pack_views),
-    );
     let mut content_children = vec![
         Row(Modifier::new()
             .fill_max_width()
+            .padding_values(super::core::pad_hv(theme::spacing::SM, Dp::ZERO))
             .align_items(AlignItems::CENTER)
             .justify_content(JustifyContent::SPACE_BETWEEN))
         .with_children(actions),
@@ -421,21 +395,155 @@ pub fn sticker_picker(
             },
         ));
     }
-    content_children.push(packs);
+    content_children.extend(pack_views);
     let content = Column(Modifier::new().fill_max_width()).with_children(content_children);
     ModalBottomSheet(state, Modifier::new(), content, Default::default())
 }
 
-pub fn pack_grid(key: &str) -> Modifier {
+pub(super) fn matching_images(pack: &ImagePackSummary, needle: &str) -> Vec<usize> {
+    pack.images
+        .iter()
+        .enumerate()
+        .filter_map(|(i, image)| {
+            (needle.is_empty()
+                || image.shortcode.to_lowercase().contains(needle)
+                || image
+                    .body
+                    .as_ref()
+                    .is_some_and(|body| body.to_lowercase().contains(needle)))
+            .then_some(i)
+        })
+        .collect()
+}
+
+pub(super) struct PackSection {
+    pub index: usize,
+    pub heading: View,
+    pub images: Vec<usize>,
+}
+
+#[derive(Clone)]
+enum PackRow {
+    Heading(View),
+    Images(usize, Vec<usize>),
+}
+
+pub(super) fn pack_grid(
+    store: Rc<Store>,
+    key: String,
+    packs: Rc<Vec<ImagePackSummary>>,
+    sections: Vec<PackSection>,
+    encrypted: bool,
+    cell: Dp,
+    choose: Rc<dyn Fn(&ImagePackImageEntry)>,
+) -> View {
     let columns = remember_with_key(format!("{key}:columns"), || signal(1usize));
     let count = columns.get();
-    Modifier::new()
-        .fill_max_width()
-        .grid(count, Dp(8.0), Dp(8.0))
-        .on_size_changed(move |size| {
-            let width = Px(size.x).to_dp().0;
-            columns.set_neq((((width + 8.0) / 72.0) as usize).max(1));
-        })
+    let state = remember_with_key(format!("{key}:rows"), LazyColumnState::new);
+    let mut rows = Vec::new();
+    let spacing = theme::spacing::SM;
+    let padding = PaddingValues {
+        left: theme::spacing::LG,
+        right: theme::spacing::LG,
+        top: spacing,
+        bottom: theme::spacing::XL,
+    };
+    let mut height = padding.top.0 + padding.bottom.0;
+    if encrypted {
+        height += theme().typography.body_small.line_height.to_px().to_dp().0 + spacing.0;
+        rows.push((
+            String::from("notice"),
+            PackRow::Heading(
+                Text(l10n::text("sticker_pack_unencrypted_notice"))
+                    .type_style(theme().typography.body_small)
+                    .color(theme().on_surface_variant)
+                    .modifier(Modifier::new().padding_values(PaddingValues {
+                        bottom: spacing,
+                        ..Default::default()
+                    })),
+            ),
+        ));
+    }
+    for section in sections {
+        let pack = &packs[section.index];
+        height += if cell == Dp(56.0) {
+            theme::sizes::TOUCH_TARGET.0
+        } else {
+            theme()
+                .typography
+                .label_medium
+                .line_height
+                .to_px()
+                .to_dp()
+                .0
+        } + spacing.0;
+        rows.push((
+            format!("header:{}", pack.pack_id),
+            PackRow::Heading(section.heading),
+        ));
+        for chunk in section.images.chunks(count) {
+            height += cell.0;
+            rows.push((
+                format!(
+                    "images:{}:{}",
+                    pack.pack_id, pack.images[chunk[0]].shortcode
+                ),
+                PackRow::Images(section.index, chunk.to_vec()),
+            ));
+        }
+    }
+    height += rows.len().saturating_sub(1) as f32 * spacing.0;
+    let margin = padding.left.to_px().0.round() + padding.right.to_px().0.round();
+    let minimum = Dp(64.0).to_px().0.round().max(1.0);
+    let gap = spacing.to_px().0.round();
+    LazyColumn(
+        rows,
+        |(id, _)| {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            id.hash(&mut h);
+            h.finish()
+        },
+        move |(_, row), _| match row {
+            PackRow::Heading(view) => view,
+            PackRow::Images(index, images) => {
+                let pack = &packs[index];
+                let tiles = images
+                    .into_iter()
+                    .map(|i| {
+                        let image = &pack.images[i];
+                        let chosen = image.clone();
+                        let choose = choose.clone();
+                        pack_image_tile(
+                            &store,
+                            &format!("{key}:{}:{}", pack.pack_id, image.shortcode),
+                            image,
+                            cell,
+                            move || choose(&chosen),
+                        )
+                    })
+                    .collect();
+                Column(
+                    Modifier::new()
+                        .fill_max_width()
+                        .grid(count, spacing, spacing),
+                )
+                .with_children(tiles)
+            }
+        },
+        LazyColumnConfig {
+            state,
+            content_padding: padding,
+            spacing,
+            modifier: Modifier::new()
+                .fill_max_width()
+                .height(Dp(height.min(400.0)))
+                .flex_shrink(1.0)
+                .on_size_changed(move |size| {
+                    columns.set_neq((((size.x - margin + gap) / (minimum + gap)) as usize).max(1));
+                }),
+            ..Default::default()
+        },
+    )
 }
 
 pub fn pack_image_tile(
@@ -458,16 +566,17 @@ pub fn pack_image_tile(
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
-    let animated = image.is_animated == Some(true)
-        || matches!(
-            mime.as_str(),
-            "image/gif"
-                | "image/webp"
-                | "image/apng"
-                | "application/x-tgsticker"
-                | "application/tgs"
-                | "image/tgs"
-        );
+    let tgs = matches!(
+        mime.as_str(),
+        "application/x-tgsticker" | "application/tgs" | "image/tgs"
+    ) || image
+        .mxc_url
+        .split(['?', '#'])
+        .next()
+        .is_some_and(|s| s.to_ascii_lowercase().ends_with(".tgs"));
+    let animated = tgs
+        || image.is_animated == Some(true)
+        || matches!(mime.as_str(), "image/gif" | "image/webp" | "image/apng");
     let mut handle = None;
     if animated {
         let source = interactions.source();
@@ -488,18 +597,32 @@ pub fn pack_image_tile(
                 play.set_neq(false);
             }
         }
-        if play.get() {
-            handle = store.image_handle(&Store::file_image_key(&image.mxc_url, 128));
+        if play.get() && !store.settings.get().reduce_motion {
+            handle = store.animated_image_handle(&Store::file_image_key(&image.mxc_url, 128));
             if handle.is_none() {
                 store.request_image_file(&image.mxc_url, 128);
             }
         }
     }
     if handle.is_none() {
-        let source = image.thumbnail_mxc_uri.as_deref().unwrap_or(&image.mxc_url);
-        handle = store.image_handle(&format!("{source}@128"));
+        let file = if tgs {
+            Some(image.mxc_url.as_str())
+        } else {
+            image.thumbnail_mxc_uri.as_deref()
+        };
+        let source = file.unwrap_or(&image.mxc_url);
+        let key = if file.is_some() {
+            Store::file_image_key(source, 128)
+        } else {
+            format!("{source}@128")
+        };
+        handle = store.image_handle(&key);
         if handle.is_none() {
-            store.request_image(source, 128);
+            if file.is_some() {
+                store.request_image_file(source, 128);
+            } else {
+                store.request_image(source, 128);
+            }
         }
     }
     Center(Modifier::new().fill_max_width().height(cell)).child(

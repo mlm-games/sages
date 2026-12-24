@@ -28,6 +28,31 @@ use crate::theme;
 
 fn action_banner(store: Rc<Store>) -> View {
     let th = theme();
+    if let Some(entry) = store.scheduled_edit.get() {
+        let cancel = store.clone();
+        return Row(Modifier::new()
+            .fill_max_width()
+            .background(th.tertiary_container)
+            .align_items(AlignItems::CENTER)
+            .gap(theme::spacing::SM)
+            .padding_values(super::core::pad_hv(theme::spacing::LG, Dp::ZERO)))
+        .child((
+            Icon(Symbols::schedule)
+                .size(Sp(18.0))
+                .color(th.on_tertiary_container),
+            Box(Modifier::new().weight(1.0)).child(
+                Text(l10n::text("editing"))
+                    .type_style(th.typography.label_medium)
+                    .color(th.on_tertiary_container),
+            ),
+            IconButton(
+                Icon(Symbols::close),
+                move || super::scheduled::discard(&cancel, &entry),
+                Default::default(),
+            )
+            .semantics(Semantics::new(Role::Button).with_label(l10n::text("cancel_edit"))),
+        ));
+    }
     let editing = store.editing.get();
     let replying = store.reply_to.get();
     let event = match editing.clone().or(replying.clone()) {
@@ -62,7 +87,7 @@ fn action_banner(store: Rc<Store>) -> View {
     let cancel_store = store.clone();
     let preview_chip = event.reply_preview.as_ref().and_then(|preview| {
         let visual = if preview.kind != sages_core::ReplyPreviewKind::Text {
-            crate::components::message_bubble::reply_preview_visual(&store, preview)
+            crate::components::message_bubble::reply_preview_visual(&store, &event.room_id, preview)
         } else {
             None
         };

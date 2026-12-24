@@ -80,14 +80,14 @@ pub fn desktop_main() {
     };
     let store2 = store.clone();
     repose_platform::run_desktop_app_with_config(
-        move |_sched, _rc| {
+        move |sched, rc| {
             let link_can_open = matches!(store2.nav.get().first(), Some(store::Route::Rooms))
                 && !store2.adding_account.get();
             if link_can_open && let Some(link) = pending_link2.borrow_mut().take() {
                 log::info!("received desktop Matrix link");
                 let _ = store2.commands.send(store::Command::OpenMatrixLink(link));
             }
-            app::root_view(store.clone(), _rc)
+            app::root_view(store.clone(), rc, sched.window_focused)
         },
         repose_platform::AppConfig {
             window_title: "Sages".into(),
@@ -107,7 +107,7 @@ pub fn wasm_start() -> Result<(), wasm_bindgen::JsValue> {
     platform::install_unload_flush();
     let store = initialize();
     repose_platform::web::run_web_app(
-        move |_sched, rc| app::root_view(store.clone(), rc),
+        move |sched, rc| app::root_view(store.clone(), rc, sched.window_focused),
         repose_platform::web::WebOptions::new(None),
     )
 }
@@ -145,7 +145,7 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
     let mut pending_link = None;
     if let Err(error) = repose_platform::android::run_android_app_with_options(
         app,
-        move |_, context| {
+        move |sched, context| {
             let link_can_open = || {
                 matches!(store.nav.get().first(), Some(store::Route::Rooms))
                     && !store.adding_account.get()
@@ -163,7 +163,7 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
             {
                 let _ = store.commands.send(store::Command::OpenMatrixLink(link));
             }
-            let content = app::root_view(store.clone(), context);
+            let content = app::root_view(store.clone(), context, sched.window_focused);
             if pending_link.is_some() {
                 repose_core::request_frame();
             }

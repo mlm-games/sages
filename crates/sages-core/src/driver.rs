@@ -244,6 +244,40 @@ async fn run_account_data_once(
 pub enum RoomPolicyUpdate {
     Permissions(crate::types::RoomActionState),
     Retention(Option<u64>),
+    ReadMarkers(crate::types::OwnReceipt, Option<String>),
+}
+
+pub async fn run_room_receipts(
+    core: Arc<CoreClient>,
+    room_id: &str,
+    tx: Sender<RoomPolicyUpdate>,
+    guard: SessionGuard,
+) {
+    let Ok(rid) = OwnedRoomId::try_from(room_id) else {
+        return;
+    };
+    let mut attempt = 0;
+    while guard.is_current() {
+        let changes = core.receipts_changed_stream(&rid).await;
+        let mut changes = changes.map(Box::pin);
+        loop {
+            let (receipt, fallback) = core.room_read_markers(room_id).await;
+            if !guard.is_current()
+                || tx
+                    .send(RoomPolicyUpdate::ReadMarkers(receipt, fallback))
+                    .is_err()
+            {
+                return;
+            }
+            let Some(stream) = &mut changes else { break };
+            if stream.next().await.is_none() {
+                break;
+            }
+            attempt = 0;
+        }
+        matrix_sdk::sleep::sleep(restart_backoff(attempt)).await;
+        attempt = attempt.saturating_add(1);
+    }
 }
 
 pub async fn run_room_policy(
@@ -431,6 +465,7 @@ pub async fn run_timeline(
             &room_id,
             &me,
             Arc::new(ChannelObserver(tx.clone(), rid.clone(), guard.clone())),
+            true,
         )
         .await;
         if !guard.is_current() {
@@ -448,27 +483,17 @@ pub async fn run_thread_timeline(
     tx: Sender<TimelineUpdate>,
     guard: SessionGuard,
 ) {
-    use matrix_sdk::ruma::{OwnedEventId, OwnedRoomId};
-    use matrix_sdk_ui::timeline::{RoomExt as _, TimelineFocus};
-
     let Ok(room_id) = OwnedRoomId::try_from(room_id) else {
+        let _ = tx.send(TimelineUpdate::Error("invalid room id".into()));
         return;
     };
-    let Ok(root_event_id) = OwnedEventId::try_from(root_event_id) else {
+    let Ok(root) = matrix_sdk::ruma::OwnedEventId::try_from(root_event_id) else {
+        let _ = tx.send(TimelineUpdate::Error("invalid thread root".into()));
         return;
     };
-    let Some(room) = core.sdk.get_room(&room_id) else {
-        return;
-    };
-    let Ok(timeline) = room
-        .timeline_builder()
-        .event_filter(crate::timeline_event_filter)
-        .with_focus(TimelineFocus::Thread {
-            thread_id: root_event_id,
-        })
-        .build()
-        .await
-    else {
+    let _subscription = core.timeline_mgr.subscribe_thread(&room_id, &root);
+    let Some(timeline) = core.timeline_mgr.thread_timeline_for(&room_id, &root).await else {
+        let _ = tx.send(TimelineUpdate::Error("thread timeline unavailable".into()));
         return;
     };
     let me = core
@@ -477,7 +502,6 @@ pub async fn run_thread_timeline(
         .map(ToString::to_string)
         .unwrap_or_default();
     let key = room_id.to_string();
-    let timeline = Arc::new(timeline);
     let mut attempt = 0u32;
     loop {
         drive_timeline(
@@ -485,6 +509,7 @@ pub async fn run_thread_timeline(
             &room_id,
             &me,
             Arc::new(ChannelObserver(tx.clone(), key.clone(), guard.clone())),
+            false,
         )
         .await;
         if !guard.is_current() {

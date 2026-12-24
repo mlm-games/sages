@@ -681,7 +681,7 @@ pub struct ThreadSummary {
     pub latest_ts_ms: Option<u64>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq, Eq)]
 pub struct OwnReceipt {
     pub event_id: Option<String>,
     pub ts_ms: Option<u64>,

@@ -94,53 +94,6 @@ pub fn bubble_colors(th: &repose_core::Theme, is_mine: bool, redacted: bool) -> 
     }
 }
 
-fn mxc_handle(
-    store: &Store,
-    mxc: &str,
-    encrypted: bool,
-    px: u32,
-) -> Option<repose_core::ImageHandle> {
-    if encrypted {
-        return None;
-    }
-    if let Some(handle) = store.image_handle(&format!("{mxc}@{px}")) {
-        return Some(handle);
-    }
-    store.request_image(mxc, px);
-    None
-}
-
-fn attachment_preview_mxc(att: &AttachmentInfo) -> (String, bool) {
-    match (&att.thumbnail_mxc_uri, att.thumbnail_encrypted.is_some()) {
-        (Some(mxc), thumbnail_encrypted) => (mxc.clone(), thumbnail_encrypted),
-        (None, _) => (att.mxc_uri.clone(), att.encrypted.is_some()),
-    }
-}
-
-fn reply_preview_mxc(preview: &ReplyPreview) -> Option<(String, bool)> {
-    if let Some(att) = &preview.attachment {
-        return Some(if att.thumbnail_mxc_uri.is_some() {
-            (
-                att.thumbnail_mxc_uri.clone().unwrap_or_default(),
-                att.thumbnail_encrypted.is_some(),
-            )
-        } else {
-            (att.mxc_uri.clone(), att.encrypted.is_some())
-        });
-    }
-    if let Some(sticker) = &preview.sticker {
-        return Some(if sticker.thumbnail_mxc_uri.is_some() {
-            (
-                sticker.thumbnail_mxc_uri.clone().unwrap_or_default(),
-                sticker.thumbnail_encrypted.is_some(),
-            )
-        } else {
-            (sticker.mxc_uri.clone(), sticker.encrypted.is_some())
-        });
-    }
-    None
-}
-
 fn reply_preview_icon(kind: &ReplyPreviewKind) -> Option<repose_material::Symbol> {
     Some(match kind {
         ReplyPreviewKind::Image => Symbols::image,
@@ -160,10 +113,27 @@ fn reply_preview_icon(kind: &ReplyPreviewKind) -> Option<repose_material::Symbol
     })
 }
 
-pub(crate) fn reply_preview_visual(store: &Store, preview: &ReplyPreview) -> Option<View> {
+pub(crate) fn reply_preview_visual(
+    store: &Store,
+    room: &str,
+    preview: &ReplyPreview,
+) -> Option<View> {
     let th = theme();
-    let image = reply_preview_mxc(preview)
-        .and_then(|(mxc, encrypted)| mxc_handle(store, &mxc, encrypted, PREVIEW_PX));
+    let image = if !store.media_previews_allowed(room) {
+        None
+    } else {
+        match preview.kind {
+            ReplyPreviewKind::Image | ReplyPreviewKind::Video => preview
+                .attachment
+                .as_ref()
+                .and_then(|att| store.attachment_image(att, PREVIEW_PX, true)),
+            ReplyPreviewKind::Sticker => preview
+                .sticker
+                .as_ref()
+                .and_then(|sticker| store.sticker_image(sticker, PREVIEW_PX)),
+            _ => None,
+        }
+    };
     let kind = &preview.kind;
     let inner = if let Some(handle) = image {
         let fit = if *kind == ReplyPreviewKind::Sticker {
@@ -225,7 +195,7 @@ fn reply_preview(
         .clip_rounded(Dp(2.0))));
     row_children.push(Space(Modifier::new().width(theme::spacing::SM)));
     if preview.kind != ReplyPreviewKind::Text {
-        if let Some(visual) = reply_preview_visual(store, preview) {
+        if let Some(visual) = reply_preview_visual(store, &event.room_id, preview) {
             row_children.push(visual);
             row_children.push(Space(Modifier::new().width(theme::spacing::SM)));
         }
@@ -1399,7 +1369,7 @@ pub fn full_message_overlay(store: Rc<Store>) -> View {
         .messages
         .get()
         .iter()
-        .chain(store.thread_messages.get().iter())
+        .chain(store.thread_snapshot().iter())
         .find(|event| event.event_id == event_id)
         .cloned();
     let Some(event) = event else {
@@ -1875,21 +1845,12 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
         tile_h = window_h;
         tile_w = tile_h * aspect;
     }
-    let sticker_handle = mxc_handle(
-        &store,
-        sticker
-            .thumbnail_mxc_uri
-            .as_deref()
-            .unwrap_or(&sticker.mxc_uri),
-        if sticker.thumbnail_mxc_uri.is_some() {
-            sticker.thumbnail_encrypted.is_some()
-        } else {
-            sticker.encrypted.is_some()
-        },
-        STICKER_PX,
-    );
-
-    let preview_blocked = args.preview_blocked && sticker_handle.is_none();
+    let preview_blocked = args.preview_blocked;
+    let sticker_handle = if preview_blocked {
+        None
+    } else {
+        store.sticker_image(&sticker, STICKER_PX)
+    };
     let open = if preview_blocked {
         args.on_show_preview
             .clone()

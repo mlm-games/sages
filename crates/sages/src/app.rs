@@ -193,7 +193,8 @@ fn connection_banner(state: &ConnectionState) -> Option<ConnectionState> {
     }
 }
 
-pub fn root_view(store: Rc<Store>, render_cx: &RenderContext) -> View {
+pub fn root_view(store: Rc<Store>, render_cx: &RenderContext, focused: bool) -> View {
+    store.window_focused.set_neq(focused);
     let snackbars = remember_with_key("app:snackbars", || {
         let controller = SnackbarController::ambient();
         controller.set_queue_limit(32);
@@ -294,6 +295,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::Connected { user_id, restored } => {
                 store.reset_scheduling();
+                store.reset_read_markers();
                 store.booting.set(false);
                 clear_splash_gate();
                 store.end_call();
@@ -581,7 +583,16 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                             message.event_type == sages_core::EventType::RoomPowerLevels
                         })
                         .map(|message| message.event_id.clone());
-                    store.timeline_loading.set(false);
+                    let initial = matches!(&diff, TimelineDiffKind::Reset { .. })
+                        && store.timeline_loading.get();
+                    if matches!(
+                        &diff,
+                        TimelineDiffKind::Reset { .. } | TimelineDiffKind::Clear
+                    ) {
+                        store
+                            .timeline_loading
+                            .set_neq(matches!(&diff, TimelineDiffKind::Clear));
+                    }
                     if store.app_in_background.get() {
                         let me = store.active_user_id();
                         let room_mode = store
@@ -604,6 +615,17 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                             }
                             if let Some(root_id) = &visible_thread
                                 && event.thread_root_event_id.as_deref() == Some(root_id.as_str())
+                            {
+                                continue;
+                            }
+                            if let (Some(root), Some(account)) =
+                                (&event.thread_root_event_id, store.active_account.get())
+                                && store
+                                    .settings
+                                    .get()
+                                    .thread_read_marks
+                                    .get(&crate::store::thread_read_key(&account, &room_id, root))
+                                    .is_some_and(|read| *read >= event.timestamp_ms)
                             {
                                 continue;
                             }
@@ -635,6 +657,18 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         }
                     }
                     apply_timeline_diff(&store.messages, diff);
+                    store.resolve_read_markers();
+                    if initial && store.last_read.get().is_none() {
+                        let _ = store.commands.send(Command::FetchLastRead {
+                            room_id: room_id.clone(),
+                        });
+                    }
+                    if store.thread_room_id.get().as_ref() == Some(&room_id)
+                        && let Some(id) = store.thread_root_id.get()
+                        && let Some(root) = store.messages.get().iter().find(|m| m.event_id == id)
+                    {
+                        store.thread_messages.set(Rc::new(vec![root.clone()]));
+                    }
                     let current = store
                         .messages
                         .get()
@@ -656,8 +690,14 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     }
                 }
             }
-            Event::ThreadUnread(counts) => {
-                store.thread_unread.set(counts);
+            Event::ThreadUnread {
+                room_id,
+                guard,
+                counts,
+            } => {
+                if guard.is_current() && store.active_room.get().as_ref() == Some(&room_id) {
+                    store.thread_unread.set(counts);
+                }
             }
             Event::ChatPermissionsReady(permissions) => {
                 if store.active_room.get().as_deref() == Some(permissions.room_id.as_str()) {
@@ -706,7 +746,6 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .set(crate::store::AttachmentStage::Preparing);
                 store.message_selection.set(false);
                 store.selected_messages.set(Vec::new());
-                store.last_read_ts.set(None);
             }
             Event::SessionExpired { account_id } => {
                 store.reload_accounts();
@@ -730,16 +769,20 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.qr_phase.set(QrPhase::SyncingSecrets);
             }
             Event::ImageLoaded {
+                guard,
                 key,
                 bytes,
                 animation,
                 raster,
             } => {
+                if guard.is_some_and(|guard| !guard.is_current()) {
+                    continue;
+                }
                 const MAX_AVATAR_MEDIA_BYTES: usize = 4 * 1024 * 1024;
                 let viewer_image = store
                     .avatar_viewer
                     .get()
-                    .is_some_and(|(url, _)| format!("{url}@512") == key);
+                    .is_some_and(|(url, _)| Store::file_image_key(&url, 512) == key);
                 let animate = !store.settings.get().reduce_motion
                     && !(viewer_image && bytes.len() > MAX_AVATAR_MEDIA_BYTES);
                 // The TGS rasterisation runs in the image loader; a first
@@ -752,8 +795,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 let decoded = animate
                     .then(|| animation.or_else(|| crate::store::decode_animation(&bytes)))
                     .flatten();
+                let image = repose_core::ImageHandleGuard::new(render_cx);
+                let handle = image.handle;
                 if let Some(animation) = decoded {
-                    let handle = render_cx.alloc_image_handle();
                     render_cx.set_image_rgba8(
                         handle,
                         animation.width,
@@ -766,21 +810,26 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                         animation.width,
                         animation.height,
                     );
-                    store.image_loaded(key.clone(), handle);
+                    store.image_loaded(key.clone(), image);
                     store.install_animation(&key, handle, true, animation);
                 } else {
-                    let handle = match static_frame {
+                    match static_frame {
                         Some((width, height, rgba)) => {
-                            let handle = render_cx.alloc_image_handle();
                             render_cx.set_image_rgba8(handle, width, height, rgba, true);
-                            handle
                         }
-                        None => render_cx.image_from_encoded(bytes, true),
-                    };
-                    store.image_loaded(key, handle);
+                        None => render_cx.set_image_encoded(handle, bytes, true),
+                    }
+                    store.image_loaded(key, image);
                 }
             }
-            Event::ImageFailed { key, not_found } => {
+            Event::ImageFailed {
+                guard,
+                key,
+                not_found,
+            } => {
+                if guard.is_some_and(|guard| !guard.is_current()) {
+                    continue;
+                }
                 if not_found {
                     store.finish_image(key);
                 } else {
@@ -904,18 +953,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::ScheduledRoomOpened { room_id, name } => {
                 store.open_room_named(&room_id, &name, None);
             }
-            Event::ImagePacksChanged => {
-                if let Some(room) = store
-                    .thread_room_id
-                    .get()
-                    .or_else(|| store.active_room.get())
-                {
-                    store.reload_image_packs(&room);
-                }
-                let _ = store
-                    .commands
-                    .send(Command::ListImagePacks { refresh: false });
-            }
+            Event::ImagePacksChanged => store.invalidate_image_packs(),
             Event::ParentSpacesReady(map) => {
                 store.parent_spaces.set(Rc::new(map));
             }
@@ -1069,6 +1107,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 }
             }
             Event::AppWentToBackground(at) => {
+                if !store.app_in_background.get() {
+                    store.mark_on_close();
+                }
                 store.set_backgrounded(true, at);
                 #[cfg(feature = "calls")]
                 if let Some(session) = store.call.get() {
@@ -1086,6 +1127,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::AppWentToForeground(at) => {
                 store.set_backgrounded(false, at);
+                if let Some(Route::Room { room_id, .. }) = store.current_route() {
+                    let _ = store.commands.send(Command::FetchLastRead { room_id });
+                }
                 #[cfg(feature = "calls")]
                 if let Some(session) = store.call.get() {
                     session
@@ -1283,14 +1327,6 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.reset_account_state();
                 show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]))
             }
-            Event::ImagePacksReady(packs) => {
-                store.image_packs_loading.set(false);
-                store.image_packs.set(packs);
-            }
-            Event::ImagePacksFailed(msg) => {
-                store.image_packs_loading.set(false);
-                show_error(msg);
-            }
             Event::BookmarksReady(list) => {
                 store.bookmarks_loading.set(false);
                 store.bookmarks.set(list);
@@ -1335,41 +1371,39 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 }
             }
             Event::ThreadLiveDiff {
+                revision,
                 room_id,
                 root_event_id,
                 diff,
             } => {
-                if store.thread_room_id.get().as_deref() == Some(room_id.as_str())
+                if store.thread_revision.get() == revision
+                    && store.thread_room_id.get().as_deref() == Some(room_id.as_str())
                     && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str())
                 {
+                    let initial = matches!(&diff, TimelineDiffKind::Reset { .. })
+                        && store.thread_loading.get();
+                    if matches!(&diff, TimelineDiffKind::Clear) {
+                        store.thread_page.clear();
+                        store.thread_loading.set(true);
+                        store.thread_has_more.set(true);
+                        store.thread_error.set(None);
+                    }
                     apply_timeline_diff(&store.thread_live_messages, diff);
+                    if initial {
+                        store.thread_loading.set(false);
+                        store.load_thread_page(20);
+                    }
                 }
             }
-            Event::ThreadLoaded {
-                room_id,
-                root_event_id,
-                messages,
-                next_batch,
+            Event::ThreadReadResult {
+                guard,
+                revision,
+                event_id,
+                timestamp_ms,
+                success,
             } => {
-                let same_thread = store.thread_room_id.get().as_deref() == Some(room_id.as_str())
-                    && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str());
-                if same_thread {
-                    store.thread_loading.set(false);
-                    store.thread_error.set(None);
-                    let mut current = (*store.thread_messages.get()).clone();
-                    for message in messages {
-                        if let Some(existing) = current
-                            .iter_mut()
-                            .find(|item| item.event_id == message.event_id)
-                        {
-                            *existing = message;
-                        } else {
-                            current.push(message);
-                        }
-                    }
-                    current.sort_by_key(|message| message.timestamp_ms);
-                    store.thread_messages.set(Rc::new(current));
-                    store.thread_next_batch.set(next_batch);
+                if guard.is_current() && store.thread_revision.get() == revision {
+                    store.finish_thread_read(event_id, timestamp_ms, success);
                 }
             }
             Event::NotificationRulesReady {
@@ -1704,20 +1738,39 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 show_snackbar(message);
             }
             Event::ThreadFailed {
+                revision,
                 room_id,
                 root_event_id,
                 message,
             } => {
-                if store.thread_room_id.get().as_deref() == Some(room_id.as_str())
+                if store.thread_revision.get() == revision
+                    && store.thread_room_id.get().as_deref() == Some(room_id.as_str())
                     && store.thread_root_id.get().as_deref() == Some(root_event_id.as_str())
                 {
                     store.thread_loading.set(false);
+                    store.thread_page.clear();
+                    store.thread_has_more.set(false);
                     store.thread_error.set(Some(message));
                 }
             }
-            Event::LastReadLoaded { room_id, ts_ms } => {
-                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
-                    store.last_read_ts.set(ts_ms);
+            Event::LastReadLoaded {
+                room_id,
+                guard,
+                receipt,
+                fallback,
+            } => {
+                if guard.is_current() && store.active_room.get().as_ref() == Some(&room_id) {
+                    store.receive_read_markers(receipt, fallback);
+                }
+            }
+            Event::MarkedReadAt {
+                room_id,
+                guard,
+                event_id,
+                timestamp_ms,
+            } => {
+                if guard.is_current() {
+                    store.record_read_marker(&room_id, event_id, timestamp_ms);
                 }
             }
             Event::AttachmentUploadProgress {
@@ -1916,15 +1969,6 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     });
     if last_navigation_hidden.replace(hide_navigation_bar) != hide_navigation_bar {
         crate::platform::set_navigation_bar_hidden(hide_navigation_bar);
-    }
-    let animate_list_avatars = store.settings.get().animate_list_avatars;
-    let last_animate_list = remember_with_key("system:animate-list-avatars", || {
-        std::cell::Cell::new(animate_list_avatars)
-    });
-    if last_animate_list.replace(animate_list_avatars) != animate_list_avatars
-        && animate_list_avatars
-    {
-        store.resume_animations();
     }
     let active_room_now = store.active_room.get().unwrap_or_default();
     let last_clear_room = remember_state_with_key("notif-clear-room", String::new);

@@ -26,7 +26,7 @@ use crate::{
         message_action_sheet, message_info_sheet, read_receipts_sheet, report_content_dialog,
     },
     l10n,
-    store::{Command, Route, Store},
+    store::{Route, Store},
 };
 
 fn load_more_key() -> u64 {
@@ -39,12 +39,7 @@ fn load_more_key() -> u64 {
 fn key(m: &MessageEvent) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
-    if m.event_id.is_empty() {
-        &m.item_id
-    } else {
-        &m.event_id
-    }
-    .hash(&mut h);
+    m.item_id.hash(&mut h);
     h.finish()
 }
 
@@ -270,10 +265,40 @@ fn empty_thread_view(store: Rc<Store>) -> View {
 
 pub fn thread_screen(store: Rc<Store>) -> View {
     crate::components::location_map::pump_timeline_location_maps();
+    if let Some(result) = store.thread_root_details.take()
+        && store.thread_messages.get().is_empty()
+    {
+        if let Some(message) = result.ok().and_then(|m| m.as_ref().clone()) {
+            store.thread_messages.set(Rc::new(vec![message]));
+        } else if !store
+            .thread_live_messages
+            .get()
+            .iter()
+            .any(|m| Some(&m.event_id) == store.thread_root_id.get().as_ref())
+        {
+            store
+                .thread_error
+                .set(Some(l10n::text("failed_to_load_thread")));
+        }
+    }
+    if let Some(result) = store.thread_page.take() {
+        match result {
+            Ok(more) => {
+                store.thread_has_more.set(*more);
+                if !store.thread_messages.get().is_empty() {
+                    store.thread_error.set_neq(None);
+                }
+            }
+            Err(error) => {
+                store.thread_error.set(Some(error));
+                crate::app::show_snackbar(l10n::text("failed_to_load_more_messages"));
+            }
+        }
+    }
     let messages = store.thread_snapshot();
     let root_id = store.thread_root_id.get();
     let room_id = store.thread_room_id.get();
-    let has_more = store.thread_next_batch.get().is_some();
+    let has_more = store.thread_has_more.get();
     let preview_mode = store.settings.get().link_previews;
     let thread_profile = store.room_profile_for(room_id.as_deref().unwrap_or_default());
     let room_encrypted = thread_profile
@@ -326,13 +351,13 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                 .cloned()
                 .map(|message| Some(Rc::new(message)))
                 .collect();
-            next.sort_by_key(|message| match message {
-                Some(m) => (Some(&m.event_id) != root_id.as_ref(), m.timestamp_ms),
-                None => (true, u64::MAX),
-            });
             next.reverse();
             if has_more {
-                next.push(None);
+                let has_root = next
+                    .last()
+                    .and_then(Option::as_ref)
+                    .is_some_and(|m| Some(&m.event_id) == root_id.as_ref());
+                next.insert(next.len() - usize::from(has_root), None);
             }
             *slot = Some((
                 messages.clone(),
@@ -345,60 +370,39 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         slot.as_ref().unwrap().4.clone()
     };
     let list = remember_with_key(format!("thread:list:{root_id:?}"), LazyColumnState::new);
-    let first_item = list.first_visible_item();
-    let near_bottom = first_item.is_none_or(|(index, offset)| {
-        if index == 0 {
-            offset >= -Dp(8.0).to_px().0.round()
-        } else {
-            index <= 3
-        }
-    });
+    let layout = list.layout_info();
+    let near_bottom = super::timeline::near_bottom(&layout, 0);
     let focus_index = focused.as_ref().and_then(|id| {
         items
             .iter()
             .position(|m| m.as_ref().is_some_and(|e| &e.event_id == id))
     });
-    let applied = remember_with_key(format!("thread:focus:{root_id:?}"), || RefCell::new(None));
-    let loading = store.thread_loading.get();
-    let (_first_visible, last_visible) = list.visible_range_signal().get();
-    if !loading
-        && has_more
-        && focused.is_some()
-        && focus_index.is_none()
-        && let (Some(room), Some(root)) = (room_id.clone(), root_id.clone())
-    {
-        let from = store.thread_next_batch.get();
-        let requested = remember_with_key(format!("thread:page:{root}"), || RefCell::new(None));
-        if *requested.borrow() != from {
-            *requested.borrow_mut() = from.clone();
-            store.thread_loading.set(true);
-            let _ = store.commands.send(Command::LoadMoreThread {
-                room_id: room,
-                root_event_id: root,
-                from,
-            });
-        }
-    }
-    let read = remember_with_key(format!("thread:read:{root_id:?}"), || {
-        RefCell::new(String::new())
+    let attempts = remember_with_key(format!("thread:focus:{root_id:?}:{focused:?}"), || {
+        std::cell::Cell::new(0)
     });
-    if let (Some(room), Some(root), Some(Some(latest))) =
-        (room_id.as_ref(), root_id.as_ref(), items.first())
+    let loading = store.thread_loading.get() || store.thread_page.pending();
+    let read = remember_with_key(
+        format!("thread:read:{}", store.thread_revision.get()),
+        || RefCell::new(None),
+    );
+    let can_read = !store.thread_loading.get()
+        && !store.app_in_background.get()
+        && !store.app_locked.get()
+        && matches!(store.current_route(), Some(Route::Thread { .. }))
         && store.settings.get().auto_mark_read_trigger
             == crate::settings::AutoMarkReadTrigger::WhileOpen
+        && !layout.visible_items.is_empty()
         && near_bottom
-        && focused.is_none()
-        && &latest.event_id != root
-        && !latest.event_id.is_empty()
-        && *read.borrow() != latest.event_id
-    {
-        let _ = store.commands.send(Command::MarkThreadReadAt {
-            room_id: room.clone(),
-            root_event_id: root.clone(),
-            event_id: latest.event_id.clone(),
-            send_public_receipt: store.send_receipt_setting(room),
-        });
-        *read.borrow_mut() = latest.event_id.clone();
+        && focused.is_none();
+    let newest = items
+        .first()
+        .and_then(Option::as_ref)
+        .filter(|m| Some(&m.event_id) != root_id.as_ref());
+    let candidate = newest
+        .filter(|_| can_read)
+        .map(|m| (m.item_id.clone(), m.event_id.clone()));
+    if read.replace(candidate.clone()) != candidate && candidate.is_some() {
+        store.mark_thread_seen();
     }
     let grouped_items = items.clone();
     let root_for_rows = root_id.clone();
@@ -412,7 +416,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         move |item: Option<Rc<MessageEvent>>, index: usize| {
             let Some(m) = item else {
                 let load_store = render.clone();
-                let is_loading = load_store.thread_loading.get();
+                let is_loading = loading;
                 return Box(Modifier::new()
                     .fill_max_width()
                     .padding(Dp(16.0))
@@ -420,23 +424,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                     .justify_content(JustifyContent::CENTER))
                 .child(OutlinedButton(
                     Modifier::new(),
-                    move || {
-                        if load_store.thread_loading.get() {
-                            return;
-                        }
-                        let (Some(room), Some(root)) = (
-                            load_store.thread_room_id.get(),
-                            load_store.thread_root_id.get(),
-                        ) else {
-                            return;
-                        };
-                        load_store.thread_loading.set(true);
-                        let _ = load_store.commands.send(Command::LoadMoreThread {
-                            room_id: room,
-                            root_event_id: root,
-                            from: load_store.thread_next_batch.get(),
-                        });
-                    },
+                    move || load_store.load_thread_page(50),
                     ButtonConfig {
                         enabled: !is_loading,
                         ..Default::default()
@@ -502,12 +490,42 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
-    if let Some(index) = focus_index
-        && last_visible > 0
-        && *applied.borrow() != focused
-    {
-        list.scroll_to_item(index, 0.0);
-        *applied.borrow_mut() = focused;
+    let last_content =
+        remember_with_key(format!("thread:follow:{root_id:?}"), || RefCell::new(None));
+    let reply_count = messages.len()
+        - usize::from(
+            messages
+                .first()
+                .is_some_and(|m| Some(&m.event_id) == root_id.as_ref()),
+        );
+    let content = (reply_count, newest.map(|m| m.item_id.clone()));
+    let changed = last_content.replace(Some(content.clone())).as_ref() != Some(&content);
+    if focused.is_some() && !store.thread_loading.get() {
+        let clear = || {
+            if let Some(mut route @ Route::Thread { .. }) = store.current_route() {
+                if let Route::Thread {
+                    focused_event_id, ..
+                } = &mut route
+                {
+                    *focused_event_id = None;
+                }
+                store.replace_top_route(route);
+            }
+        };
+        if let Some(index) = focus_index {
+            list.scroll_to_item(index, 0.0);
+            clear();
+        } else if !loading && !store.thread_root_details.pending() {
+            if has_more && attempts.get() < 20 && store.thread_error.get().is_none() {
+                attempts.set(attempts.get() + 1);
+                store.load_thread_page(50);
+            } else {
+                crate::app::show_snackbar(l10n::text("message_not_found"));
+                clear();
+            }
+        }
+    } else if focused.is_none() && near_bottom && changed && !messages.is_empty() {
+        list.scroll_to_item(0, 0.0);
     }
     let thread_error = store.thread_error.get();
     let thread = if messages.is_empty() && thread_error.is_some() {
@@ -584,13 +602,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         },
     );
     let fab = AnimatedVisibility(
-        !near_bottom
-            && items
-                .iter()
-                .filter_map(|event| event.as_ref())
-                .filter(|event| Some(&event.event_id) != root_id.as_ref())
-                .count()
-                > 5,
+        super::timeline::show_jump_button(&layout, 0) && reply_count > 5,
         fab,
         AnimatedVisibilityConfig {
             key: "thread:scroll-fab".into(),

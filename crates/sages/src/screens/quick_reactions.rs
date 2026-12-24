@@ -81,7 +81,7 @@ fn row_height(_key: &String) -> f32 {
 fn reaction_preview(store: &Store, key: &str, size: f32) -> View {
     // The original keeps GIF/WebP animations (and TGS frames) alive.
     let cache_key = Store::file_image_key(key, 64);
-    if let Some(handle) = store.image_handle(&cache_key) {
+    if let Some(handle) = store.animated_image_handle(&cache_key) {
         return Image(Modifier::new().size(Dp(size), Dp(size)), handle)
             .image_fit(repose_core::ImageFit::Contain);
     }
@@ -228,6 +228,21 @@ fn reaction_row(
 }
 
 pub fn quick_reactions_screen(store: Rc<Store>) -> View {
+    let request = remember_with_key(
+        format!(
+            "quick:packs:{:?}:{}",
+            store.active_account.get(),
+            store.pack_revision.get()
+        ),
+        || {
+            let request = crate::request::Request::new();
+            request.start(&store, |core| async move {
+                core.list_all_image_packs(false).await
+            });
+            request
+        },
+    );
+    let packs = request.value().and_then(Result::ok).unwrap_or_default();
     let th = theme();
     let reactions = parse_quick_reactions(&store.settings.get().quick_reactions);
     let back = store.clone();
@@ -326,11 +341,12 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
         }));
 
     let mut image_info: HashMap<String, (String, String)> = HashMap::new();
-    for pack in store.image_packs.get() {
+    for pack in packs.iter() {
         let pack_name = pack
             .display_name
-            .or(pack.source_room_name)
-            .unwrap_or(pack.source_room);
+            .as_ref()
+            .or(pack.source_room_name.as_ref())
+            .unwrap_or(&pack.source_room);
         for image in &pack.images {
             image_info.insert(
                 image.mxc_url.clone(),
@@ -356,7 +372,7 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
 
     let open_emoji = emoji_sheet.clone();
     let open_pack = pack_sheet.clone();
-    let packs_loading = store.image_packs_loading.get();
+    let packs_loading = request.pending();
     let pack_button = |icon, label: String, enabled: bool, click: Rc<dyn Fn()>| {
         FilledTonalButton(
             Modifier::new().weight(1.0),
@@ -404,7 +420,7 @@ pub fn quick_reactions_screen(store: Rc<Store>) -> View {
 
     let emoji_sheet_view =
         emoji_picker_sheet(store.clone(), emoji_sheet.clone(), pack_sheet.clone());
-    let pack_sheet_view = pack_picker_sheet(store.clone(), pack_sheet.clone());
+    let pack_sheet_view = pack_picker_sheet(store.clone(), pack_sheet.clone(), packs);
 
     super::layout::stacked(
         super::layout::page(bar, super::layout::scrolling("quick:reactions", body), None),
@@ -463,7 +479,11 @@ fn emoji_picker_sheet(store: Rc<Store>, state: Rc<SheetState>, pack_state: Rc<Sh
     ModalBottomSheet(state, Modifier::new(), content, Default::default())
 }
 
-fn pack_picker_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
+fn pack_picker_sheet(
+    store: Rc<Store>,
+    state: Rc<SheetState>,
+    packs: Rc<Vec<sages_core::ImagePackSummary>>,
+) -> View {
     if !state.is_visible() {
         return ModalBottomSheet(
             state,
@@ -475,9 +495,9 @@ fn pack_picker_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let choose = store.clone();
     let dismiss = state.clone();
     let content = crate::components::reactions::image_picker(
-        &store,
+        store,
         "quick:pack",
-        &store.image_packs.get(),
+        packs,
         false,
         Rc::new(move |url| {
             add_reaction(&choose, url);

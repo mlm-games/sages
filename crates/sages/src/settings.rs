@@ -388,6 +388,8 @@ pub struct Settings {
     pub quick_reactions: String,
     pub last_opened_room_id: Option<String>,
     pub room_drafts_json: String,
+    #[serde(default)]
+    pub thread_read_marks: std::collections::HashMap<String, u64>,
     pub scheduled_messages: Vec<crate::components::scheduled::Entry>,
     pub show_send_later_button: bool,
     pub search_history_json: String,
@@ -512,6 +514,7 @@ impl Default for Settings {
             quick_reactions: "".to_string(),
             last_opened_room_id: None,
             room_drafts_json: "".to_string(),
+            thread_read_marks: Default::default(),
             scheduled_messages: Vec::new(),
             show_send_later_button: false,
             search_history_json: "".to_string(),

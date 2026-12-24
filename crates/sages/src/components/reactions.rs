@@ -6,24 +6,22 @@ use repose_material::Icon;
 use repose_material::material3::{
     OutlinedTextField, OutlinedTextFieldConfig, Surface, SurfaceConfig,
 };
-use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
 
 use sages_core::{ImagePackSummary, MessageEvent, ReactionSummary};
 
 use crate::components::core::{empty_state, pad_hv, ripple_clickable, secondary_click};
-use crate::components::sticker_picker::{pack_grid, pack_image_tile};
+use crate::components::sticker_picker::{PackSection, matching_images, pack_grid};
 use crate::l10n;
-use crate::settings::MediaPreviewsMode;
 use crate::store::Store;
 use crate::symbols::Symbols;
 
 const REACTION_PX: u32 = 64;
 
 pub fn image_picker(
-    store: &Store,
+    store: Rc<Store>,
     key: &str,
-    packs: &[ImagePackSummary],
+    packs: Rc<Vec<ImagePackSummary>>,
     encrypted: bool,
     choose: Rc<dyn Fn(String)>,
 ) -> View {
@@ -52,50 +50,29 @@ pub fn image_picker(
         );
     }
     let mut sections = Vec::new();
-    for pack in packs {
-        let id = format!("{key}:{}", pack.pack_id);
-        let tiles: Vec<_> = pack
-            .images
-            .iter()
-            .filter(|image| {
-                needle.is_empty()
-                    || image.shortcode.to_lowercase().contains(&needle)
-                    || image
-                        .body
-                        .as_ref()
-                        .is_some_and(|body| body.to_lowercase().contains(&needle))
-            })
-            .map(|image| {
-                let url = image.mxc_url.clone();
-                let choose = choose.clone();
-                pack_image_tile(
-                    store,
-                    &format!("{id}:{}", image.shortcode),
-                    image,
-                    Dp(64.0),
-                    move || choose(url.clone()),
-                )
-            })
-            .collect();
-        if tiles.is_empty() {
+    for (index, pack) in packs.iter().enumerate() {
+        let images = matching_images(pack, &needle);
+        if images.is_empty() {
             continue;
         }
-        sections.push(
-            Text(
-                pack.display_name
-                    .as_ref()
-                    .unwrap_or(&pack.source_room)
-                    .clone(),
-            )
-            .type_style(th.typography.label_medium)
-            .single_line()
-            .overflow_ellipsize()
-            .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
-                top: Dp(8.0),
-                ..Default::default()
-            })),
-        );
-        sections.push(Column(pack_grid(&id)).with_children(tiles));
+        let heading = Text(
+            pack.display_name
+                .as_ref()
+                .unwrap_or(&pack.source_room)
+                .clone(),
+        )
+        .type_style(th.typography.label_medium)
+        .single_line()
+        .overflow_ellipsize()
+        .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
+            top: Dp(8.0),
+            ..Default::default()
+        }));
+        sections.push(PackSection {
+            index,
+            heading,
+            images,
+        });
     }
     if sections.is_empty() {
         let (icon, title, subtitle) = if has_images {
@@ -118,33 +95,14 @@ pub fn image_picker(
             )),
         );
     } else {
-        if encrypted {
-            sections.insert(
-                0,
-                Text(l10n::text("sticker_pack_unencrypted_notice"))
-                    .type_style(th.typography.body_small)
-                    .color(th.on_surface_variant)
-                    .modifier(Modifier::new().padding_values(repose_core::PaddingValues {
-                        bottom: Dp(8.0),
-                        ..Default::default()
-                    })),
-            );
-        }
-        content.push(ScrollArea(
-            Modifier::new().fill_max_width().max_height(Dp(400.0)),
-            remember_scroll_state(format!("{key}:grid")),
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .padding_values(repose_core::PaddingValues {
-                        left: Dp(16.0),
-                        right: Dp(16.0),
-                        top: Dp(8.0),
-                        bottom: Dp(24.0),
-                    })
-                    .gap(Dp(8.0)),
-            )
-            .with_children(sections),
+        content.push(pack_grid(
+            store,
+            format!("{key}:grid"),
+            packs,
+            sections,
+            encrypted,
+            Dp(64.0),
+            Rc::new(move |image| choose(image.mxc_url.clone())),
         ));
     }
     Column(Modifier::new().fill_max_width()).with_children(content)
@@ -155,20 +113,13 @@ pub(crate) fn reaction_key_view(store: &Store, room: &str, key: &str) -> View {
     let line_height = Sp(font_size * 1.25);
     let label_dp = line_height.to_px().to_dp().0;
     if key.starts_with("mxc://") {
-        let allowed = match store.settings.get().media_previews {
-            MediaPreviewsMode::On => true,
-            MediaPreviewsMode::Private => store
-                .room_profile_for(room)
-                .is_some_and(|profile| profile.is_dm),
-            MediaPreviewsMode::Off => false,
-        };
         let cache_key = Store::file_image_key(key, REACTION_PX);
         let mut tile = Modifier::new().size(Dp(label_dp), Dp(label_dp));
         if let Some(label) = store.reaction_shortcode(room, key) {
             tile = tile.semantics(Semantics::new(Role::Image).with_label(label));
         }
-        if allowed {
-            if let Some(handle) = store.image_handle(&cache_key) {
+        if store.media_previews_allowed(room) {
+            if let Some(handle) = store.animated_image_handle(&cache_key) {
                 return Image(tile, handle).image_fit(repose_core::ImageFit::Contain);
             }
             store.request_image_file(key, REACTION_PX);
@@ -191,7 +142,7 @@ pub(crate) fn avatar_url_for_user(store: &Store, user_id: &str) -> Option<String
         .messages
         .get()
         .iter()
-        .chain(store.thread_messages.get().iter())
+        .chain(store.thread_snapshot().iter())
         .find(|m| m.sender == user_id)
         .and_then(|m| m.sender_avatar_url.clone())
 }

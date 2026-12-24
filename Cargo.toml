@@ -21,14 +21,14 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/mlm-games/sages"
 
 [workspace.dependencies]
-repose-core = "0.39.73"
-repose-ui = "0.39.73"
-repose-material = "0.39.73"
-repose-navigation = "0.39.73"
-repose-platform = "0.39.73"
-repose-render-wgpu = "0.39.73"
-repose-text = { version = "0.39.73", features = ["emoji", "symbols-filled"] }
-repose-canvas = "0.39.73"
+repose-core = "0.39.74"
+repose-ui = "0.39.74"
+repose-material = "0.39.74"
+repose-navigation = "0.39.74"
+repose-platform = "0.39.74"
+repose-render-wgpu = "0.39.74"
+repose-text = { version = "0.39.74", features = ["emoji", "symbols-filled"] }
+repose-canvas = "0.39.74"
 repame-l10n = "0.3.50"
 image-webp = "0.2"
 sages-core = { path = "crates/sages-core" }

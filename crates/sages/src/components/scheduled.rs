@@ -29,6 +29,12 @@ fn default_kind() -> String {
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
+enum Recovery {
+    Edit(String),
+    Retry { event: DelayedContent, delay: u64 },
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     account: String,
     room: String,
@@ -53,11 +59,29 @@ pub struct Entry {
     event_type: Option<String>,
     #[serde(default)]
     content_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recovery: Option<Recovery>,
 }
 
 impl Entry {
     pub fn draft(&self) -> &str {
-        &self.body
+        match &self.recovery {
+            Some(Recovery::Edit(text)) => text,
+            _ => &self.body,
+        }
+    }
+
+    fn same_event(&self, other: &Self) -> bool {
+        self.account == other.account && self.room == other.room && self.id == other.id
+    }
+
+    fn status(&self) -> Option<String> {
+        self.recovery.as_ref().map(|state| {
+            l10n::text(match state {
+                Recovery::Edit(_) => "editing",
+                Recovery::Retry { .. } => "send_failed",
+            })
+        })
     }
 
     pub fn is_text(&self) -> bool {
@@ -116,6 +140,7 @@ impl Entry {
             poll_max_selections: 0,
             event_type: None,
             content_json: None,
+            recovery: None,
         };
         match payload {
             Payload::Text | Payload::Attachment { .. } => {
@@ -140,7 +165,7 @@ impl Entry {
                     );
                 }
             }
-            Payload::RawText => {}
+            Payload::RawText | Payload::Edit(_) => {}
             Payload::Poll {
                 question,
                 answers,
@@ -168,6 +193,7 @@ impl Entry {
 enum Payload {
     Text,
     RawText,
+    Edit(String),
     Attachment {
         path: String,
         mime: String,
@@ -283,13 +309,14 @@ pub fn message_schedule_overlay(store: &Rc<Store>) -> View {
         state,
         store.settings.get().use_24_hour_time,
         move |schedule| {
-            let Some(pending) = &pending else { return };
-            store.schedule_action.set(None);
+            let Some(pending) = &pending else {
+                return false;
+            };
             if store.active_room.get().as_ref() != Some(&pending.room) {
-                return;
+                return false;
             }
             let (body, payload) = pending.payload();
-            start(
+            let accepted = start(
                 &store,
                 &pending.room,
                 Action::Create {
@@ -300,6 +327,10 @@ pub fn message_schedule_overlay(store: &Rc<Store>) -> View {
                     schedule,
                 },
             );
+            if accepted {
+                store.schedule_action.set(None);
+            }
+            accepted
         },
     )
 }
@@ -350,6 +381,23 @@ pub enum Outcome {
 impl Operation {
     fn key(&self) -> String {
         let id = match &self.action {
+            Action::Create {
+                payload:
+                    Payload::Raw {
+                        event_type,
+                        content_json,
+                    },
+                ..
+            } => {
+                return format!(
+                    "{}:action:{}:{event_type}:{content_json}",
+                    self.account, self.room
+                );
+            }
+            Action::Create {
+                payload: Payload::Poll { .. },
+                ..
+            } => return format!("{}:poll:{}", self.account, self.room),
             Action::Create { .. } => return draft_key(&self.account, &self.room),
             Action::Remove { entry, .. } | Action::Reschedule { entry, .. } => entry.id.as_str(),
             Action::CancelId { id, .. } => id,
@@ -439,6 +487,7 @@ impl Operation {
         entry.created_at = crate::components::format::local_now().timestamp_millis();
         entry.send_at = entry.created_at.saturating_add(schedule.delay as i64);
         entry.cancel_on_reply = schedule.cancel_on_reply;
+        entry.recovery = None;
         Outcome::Saved(entry)
     }
 }
@@ -481,6 +530,7 @@ impl Entry {
             poll_max_selections: 0,
             event_type: Some(info.event_type.clone()),
             content_json: Some(info.content_json.clone()),
+            recovery: None,
         }
     }
 }
@@ -504,7 +554,10 @@ pub fn active_entries(store: &Store) -> Vec<Entry> {
         .get()
         .scheduled_messages
         .into_iter()
-        .filter(|entry| account.as_ref() == Some(&entry.account) && entry.send_at > now)
+        .filter(|entry| {
+            account.as_ref() == Some(&entry.account)
+                && (entry.recovery.is_some() || entry.send_at > now)
+        })
         .collect();
     let known: std::collections::HashSet<String> =
         entries.iter().map(|entry| entry.id.clone()).collect();
@@ -529,10 +582,12 @@ pub fn list_view(store: &Rc<Store>, entries: &[Entry]) -> View {
         ),
     )];
     for entry in entries {
-        let when = format::format_pinned_timestamp(
-            entry.send_at as u64,
-            store.settings.get().use_24_hour_time,
-        );
+        let when = entry.status().unwrap_or_else(|| {
+            format::format_pinned_timestamp(
+                entry.send_at as u64,
+                store.settings.get().use_24_hour_time,
+            )
+        });
         let detail = rooms
             .iter()
             .find(|room| room.room_id == entry.room)
@@ -540,7 +595,7 @@ pub fn list_view(store: &Rc<Store>, entries: &[Entry]) -> View {
         let (open_store, cancel_store, entry) = (store.clone(), store.clone(), entry.clone());
         let room = entry.room.clone();
         rows.push(ListItem(
-            display_body(&entry.body),
+            display_body(entry.draft()),
             Some(detail),
             None,
             None,
@@ -548,6 +603,10 @@ pub fn list_view(store: &Rc<Store>, entries: &[Entry]) -> View {
                 IconButton(
                     Icon(Symbols::close),
                     move || {
+                        if entry.recovery.is_some() {
+                            discard(&cancel_store, &entry);
+                            return;
+                        }
                         start(
                             &cancel_store,
                             &entry.room,
@@ -585,20 +644,26 @@ pub fn list_view(store: &Rc<Store>, entries: &[Entry]) -> View {
 }
 
 fn room_entries(store: &Store, room: &str) -> Vec<Entry> {
+    let editing = store.scheduled_edit.get();
     active_entries(store)
         .into_iter()
-        .filter(|entry| entry.room == room)
+        .filter(|entry| {
+            entry.room == room
+                && !editing
+                    .as_ref()
+                    .is_some_and(|active| entry.same_event(active))
+        })
         .collect()
 }
 
-fn start(store: &Store, room: &str, action: Action) {
+fn start(store: &Store, room: &str, action: Action) -> bool {
     let Some(account) = store.active_account.get() else {
-        return;
+        return false;
     };
     if let Action::Remove { entry, .. } | Action::Reschedule { entry, .. } = &action
         && (entry.account != account || entry.room != room)
     {
-        return;
+        return false;
     }
     let operation = Operation {
         account,
@@ -608,11 +673,93 @@ fn start(store: &Store, room: &str, action: Action) {
     let key = operation.key();
     let mut pending = store.scheduled_pending.get();
     if pending.contains(&key) {
-        return;
+        return false;
     }
     if store.commands.send(Command::Scheduled(operation)).is_ok() {
         pending.insert(key);
         store.scheduled_pending.set(pending);
+        true
+    } else {
+        crate::app::show_snackbar(l10n::text("no_connection"));
+        false
+    }
+}
+
+pub fn save_edit(store: &Store) {
+    let Some(edit) = store.scheduled_edit.get() else {
+        return;
+    };
+    let text = store.message_text.get();
+    if store
+        .settings
+        .get()
+        .scheduled_messages
+        .iter()
+        .any(|e| e.same_event(&edit) && e.draft() != text)
+    {
+        store.update_settings(|settings| {
+            if let Some(entry) = settings
+                .scheduled_messages
+                .iter_mut()
+                .find(|e| e.same_event(&edit))
+            {
+                entry.recovery = Some(Recovery::Edit(text));
+            }
+        });
+    }
+}
+
+pub fn resume_edit(store: &Store, room: &str) {
+    if store.scheduled_edit.get().is_none()
+        && let Some(edit) = room_entries(store, room)
+            .into_iter()
+            .find(|e| matches!(e.recovery, Some(Recovery::Edit(_))))
+    {
+        store.begin_scheduled_edit(edit);
+    }
+}
+
+pub fn discard(store: &Store, entry: &Entry) {
+    if store.active_account.get().as_ref() != Some(&entry.account)
+        || store
+            .scheduled_pending
+            .get()
+            .contains(&format!("{}:event:{}", entry.account, entry.id))
+        || pending(store, &entry.room)
+    {
+        return;
+    }
+    if store
+        .scheduled_edit
+        .get()
+        .is_some_and(|e| e.same_event(entry))
+    {
+        store.finish_scheduling(&entry.room);
+    }
+    store.update_settings(|settings| {
+        settings
+            .scheduled_messages
+            .retain(|e| !e.same_event(entry) || e.recovery.is_none());
+    });
+}
+
+fn retry(store: &Store, entry: &Entry) {
+    if !store.settings.get().scheduled_messages.contains(entry) {
+        return;
+    }
+    if let Some(Recovery::Retry { event, delay }) = &entry.recovery {
+        start(
+            store,
+            &entry.room,
+            Action::Reschedule {
+                entry: entry.clone(),
+                schedule: Schedule {
+                    delay: *delay,
+                    cancel_on_reply: entry.cancel_on_reply,
+                },
+                retry: Some(event.clone()),
+            },
+        );
     }
 }
 
@@ -640,6 +787,7 @@ pub fn complete(
     let active_room = active_account
         && store.active_room.get().as_ref() == Some(&operation.room)
         && store.thread_root_id.get().is_none();
+    let mut recovery = None;
     let saved = match outcome {
         Outcome::Failed(error) => {
             if active_account {
@@ -653,26 +801,36 @@ pub fn complete(
                     entry, schedule, ..
                 } = &operation.action
             {
-                let (store, entry, schedule) = (Rc::downgrade(store), entry.clone(), *schedule);
+                let mut failed = entry.clone();
+                failed.cancel_on_reply = schedule.cancel_on_reply;
+                failed.recovery = Some(Recovery::Retry {
+                    event,
+                    delay: schedule.delay,
+                });
+                recovery = Some(failed.clone());
+                let store = Rc::downgrade(store);
                 crate::app::show_retry(error, move || {
                     if let Some(store) = store.upgrade()
                         && guard.as_ref().is_some_and(|guard| guard.is_current())
                     {
-                        start(
-                            &store,
-                            &entry.room,
-                            Action::Reschedule {
-                                entry: entry.clone(),
-                                schedule,
-                                retry: Some(event.clone()),
-                            },
-                        );
+                        retry(&store, &failed);
                     }
                 });
             }
             None
         }
-        Outcome::Removed => None,
+        Outcome::Removed => {
+            if let Action::Remove {
+                entry,
+                mode: RemoveMode::Edit,
+            } = &operation.action
+            {
+                let mut edit = entry.clone();
+                edit.recovery = Some(Recovery::Edit(entry.body.clone()));
+                recovery = Some(edit);
+            }
+            None
+        }
         Outcome::Saved(entry) => Some(entry),
     };
     if active_room
@@ -684,6 +842,12 @@ pub fn complete(
     store.update_settings(|settings| {
         let entries = &mut settings.scheduled_messages;
         match &operation.action {
+            Action::Create {
+                payload: Payload::Edit(id),
+                ..
+            } => {
+                entries.retain(|e| e.account != operation.account || e.id != *id);
+            }
             Action::Create { .. } => {}
             Action::Remove { entry, .. } | Action::Reschedule { entry, .. } => {
                 entries.retain(|item| item.account != entry.account || item.id != entry.id);
@@ -693,6 +857,9 @@ pub fn complete(
             }
         }
         if let Some(entry) = saved {
+            entries.push(entry);
+        }
+        if let Some(entry) = recovery.clone() {
             entries.push(entry);
         }
     });
@@ -710,11 +877,26 @@ pub fn complete(
     }
     match operation.action {
         Action::Create {
+            payload: Payload::Edit(id),
+            draft,
+            ..
+        } if store.scheduled_edit.get().is_some_and(|e| e.id == id) => {
+            let current = store.message_text.get();
+            store.finish_scheduling(&operation.room);
+            if current != draft {
+                store.message_text.set(current.clone());
+                store.save_room_draft(&operation.room, &current);
+            }
+        }
+        Action::Create {
             draft,
             attachment_path,
             payload: Payload::Text | Payload::RawText | Payload::Attachment { .. },
             ..
-        } if store.message_text.get() == draft && store.editing.get().is_none() => {
+        } if store.message_text.get() == draft
+            && store.editing.get().is_none()
+            && store.scheduled_edit.get().is_none() =>
+        {
             store.finish_scheduling(&operation.room);
             if let Some(path) = attachment_path {
                 let mut attachments = store.attachments.get();
@@ -723,15 +905,22 @@ pub fn complete(
             }
         }
         Action::CancelId { draft, .. }
-            if store.message_text.get() == draft && store.editing.get().is_none() =>
+            if store.message_text.get() == draft
+                && store.editing.get().is_none()
+                && store.scheduled_edit.get().is_none() =>
         {
             store.finish_scheduling(&operation.room);
         }
         Action::Remove {
             entry,
             mode: RemoveMode::Edit,
-        } if entry.is_text() => {
-            store.begin_scheduled_edit(entry);
+        } if entry.is_text()
+            && store.editing.get().is_none()
+            && store.scheduled_edit.get().is_none() =>
+        {
+            if let Some(edit) = recovery {
+                store.begin_scheduled_edit(edit);
+            }
         }
         _ => {}
     }
@@ -750,7 +939,7 @@ pub fn cancel_on_new_message(store: &Store, room: &str, arrivals: &[sages_core::
         return;
     };
     for entry in room_entries(store, room) {
-        if entry.cancel_on_reply && latest >= entry.created_at as u64 {
+        if entry.recovery.is_none() && entry.cancel_on_reply && latest >= entry.created_at as u64 {
             start(
                 store,
                 room,
@@ -817,7 +1006,7 @@ pub fn confirm_edit(store: &Store, room: &str) {
             Action::Create {
                 draft,
                 body: None,
-                payload: Payload::RawText,
+                payload: Payload::Edit(entry.id.clone()),
                 attachment_path: None,
                 schedule: Schedule {
                     delay: (entry.send_at - entry.created_at).max(MINUTE_MS as i64) as u64,
@@ -938,7 +1127,7 @@ pub fn composer_controls(
             let attachments = store.attachments.get();
             if attachments.len() > 1 {
                 crate::app::show_snackbar(l10n::text("schedule_one_attachment"));
-                return;
+                return false;
             }
             let attachment = attachments.first().cloned();
             let payload = match attachment.as_ref() {
@@ -959,7 +1148,7 @@ pub fn composer_controls(
                     attachment_path: attachment.map(|att| att.path),
                     schedule,
                 },
-            );
+            )
         })
     } else {
         sheet.dismiss();
@@ -982,7 +1171,7 @@ pub fn poll_schedule_overlay(
         definition.max_selections,
     );
     schedule_sheet(state, use_24_hour, move |schedule| {
-        start(
+        let accepted = start(
             &store,
             &room,
             Action::Create {
@@ -997,7 +1186,10 @@ pub fn poll_schedule_overlay(
                 schedule,
             },
         );
-        store.poll_editor.set(None);
+        if accepted {
+            store.poll_editor.set(None);
+        }
+        accepted
     })
 }
 
@@ -1016,7 +1208,7 @@ pub fn location_schedule_overlay(
             "body": "Location",
             "geo_uri": geo_uri,
         });
-        start(
+        let accepted = start(
             &store,
             &room,
             Action::Create {
@@ -1030,7 +1222,10 @@ pub fn location_schedule_overlay(
                 schedule,
             },
         );
-        on_chosen();
+        if accepted {
+            on_chosen();
+        }
+        accepted
     })
 }
 
@@ -1054,7 +1249,7 @@ pub fn timeline_section(store: &Rc<Store>, room: &str) -> (Option<View>, View) {
                     schedule,
                     retry: None,
                 },
-            );
+            )
         })
     } else {
         reschedule.dismiss();
@@ -1141,6 +1336,36 @@ fn scheduled_card(
     selected: Rc<Signal<Option<Entry>>>,
     reschedule: Rc<SheetState>,
 ) -> View {
+    if let Some(recovery) = &entry.recovery {
+        let editing = matches!(recovery, Recovery::Edit(_));
+        let (resume, item) = (store.clone(), entry.clone());
+        let (remove, discarded) = (store.clone(), entry.clone());
+        return ListItem(
+            display_body(entry.draft()),
+            Some(l10n::text(if editing { "edit" } else { "retry" })),
+            None,
+            Some(Icon(Symbols::schedule)),
+            Some(
+                IconButton(
+                    Icon(Symbols::delete),
+                    move || discard(&remove, &discarded),
+                    Default::default(),
+                )
+                .semantics(
+                    Semantics::new(Role::Button).with_label(l10n::text("delete_without_sending")),
+                ),
+            ),
+            Some(Rc::new(move || {
+                if editing {
+                    resume.begin_scheduled_edit(item.clone());
+                } else {
+                    retry(&resume, &item);
+                }
+            })),
+            None,
+            ListItemConfig::default(),
+        );
+    }
     let actions = remember_with_key(
         format!("schedule:actions:{}:{}", entry.account, entry.id),
         || SheetState::new(Dp(260.0)),
@@ -1262,7 +1487,7 @@ fn hidden_schedule_sheet(state: Rc<SheetState>) -> View {
 fn schedule_sheet(
     state: Rc<SheetState>,
     use_24_hour: bool,
-    choose: impl Fn(Schedule) + 'static,
+    choose: impl Fn(Schedule) -> bool + 'static,
 ) -> View {
     if !state.is_visible() {
         return hidden_schedule_sheet(state);
@@ -1277,11 +1502,12 @@ fn schedule_sheet(
         let state = state.clone();
         let cancel_on_reply = cancel_on_reply.clone();
         move |delay| {
-            choose(Schedule {
+            if choose(Schedule {
                 delay,
                 cancel_on_reply: cancel_on_reply.get(),
-            });
-            state.dismiss();
+            }) {
+                state.dismiss();
+            }
         }
     });
     let next_day = |weekday: u32| {
@@ -1499,6 +1725,7 @@ mod tests {
             poll_max_selections: 1,
             event_type: None,
             content_json: None,
+            recovery: None,
         };
         let json = serde_json::to_string(&entry).unwrap();
         let decoded: Entry = serde_json::from_str(&json).unwrap();

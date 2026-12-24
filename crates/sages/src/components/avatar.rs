@@ -176,7 +176,12 @@ pub fn shaped_avatar(
             } else {
                 format!("{url}@{px}")
             };
-            if let Some(handle) = store.image_handle(&key) {
+            let handle = if animate_all {
+                store.animated_image_handle(&key)
+            } else {
+                store.image_handle(&key)
+            };
+            if let Some(handle) = handle {
                 return Image(Modifier::new().size(size, size).clip_rounded(clip), handle)
                     .image_fit(repose_core::ImageFit::Cover);
             }
@@ -248,15 +253,11 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     let Some((url, name)) = viewer else {
         if was_open.replace(false) {
             reset_viewer();
-            if !store.settings.get().animate_list_avatars {
-                store.pause_animations();
-            }
         }
         return Box(Modifier::new());
     };
     if !was_open.replace(true) {
         reset_viewer();
-        store.resume_animations();
     }
     let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
     let transforms = {
@@ -311,7 +312,7 @@ pub fn avatar_viewer_overlay(store: Rc<Store>) -> View {
     let anim_dismiss =
         animate_f32_snapping("avatar-viewer:dismiss", dismiss.get(), dragging.get(), spec);
     let viewer_key = Store::file_image_key(&url, 512);
-    let handle = store.image_handle(&viewer_key).or_else(|| {
+    let handle = store.animated_image_handle(&viewer_key).or_else(|| {
         store.request_image_file(&url, 512);
         None
     });

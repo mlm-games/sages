@@ -538,7 +538,31 @@ pub struct TimelineManager {
     members_fetched: Arc<Mutex<HashSet<OwnedRoomId>>>,
 }
 
+pub(crate) struct ThreadSubscription<'a> {
+    manager: &'a TimelineManager,
+    room: &'a OwnedRoomId,
+    root: &'a OwnedEventId,
+}
+
+impl Drop for ThreadSubscription<'_> {
+    fn drop(&mut self) {
+        self.manager.release_thread_timeline(self.room, self.root);
+    }
+}
+
 impl TimelineManager {
+    pub(crate) fn subscribe_thread<'a>(
+        &'a self,
+        room: &'a OwnedRoomId,
+        root: &'a OwnedEventId,
+    ) -> ThreadSubscription<'a> {
+        self.retain_thread_timeline(room, root);
+        ThreadSubscription {
+            manager: self,
+            room,
+            root,
+        }
+    }
     pub fn new(client: SdkClient) -> Self {
         Self {
             client,
@@ -734,7 +758,7 @@ impl TimelineManager {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DelayedContent {
     event_type: String,
     content: serde_json::Value,
@@ -1925,6 +1949,16 @@ impl CoreClient {
             .map(|event_id| event_id.to_string())
     }
 
+    pub async fn room_read_markers(&self, room_id: &str) -> (OwnReceipt, Option<String>) {
+        let receipt = self.own_last_read(room_id.to_owned()).await;
+        let fallback = if receipt.ts_ms.unwrap_or_default() == 0 {
+            self.fully_read_event_id(room_id.to_owned()).await
+        } else {
+            None
+        };
+        (receipt, fallback)
+    }
+
     pub async fn own_last_read(&self, room_id: String) -> OwnReceipt {
         let empty = OwnReceipt {
             event_id: None,
@@ -2019,7 +2053,7 @@ impl CoreClient {
             .await
             .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
         let me = self.user_id_str();
-        Ok(paginate_backwards_visible(&tl, &rid, &me, count as usize).await)
+        paginate_backwards_visible(&tl, &rid, &me, count as usize).await
     }
 
     pub async fn paginate_forwards(&self, room_id: String, count: u16) -> Result<bool, FfiError> {
@@ -7448,7 +7482,7 @@ impl CoreClient {
         }
 
         for (root, indices) in thread_roots {
-            self.timeline_mgr.retain_thread_timeline(&rid, &root);
+            let _subscription = self.timeline_mgr.subscribe_thread(&rid, &root);
             let tl = self.thread_timeline(rid.as_str(), root.as_str()).await;
             if let Some(tl) = tl {
                 let items = tl.items().await;
@@ -7463,7 +7497,6 @@ impl CoreClient {
                     }
                 }
             }
-            self.timeline_mgr.release_thread_timeline(&rid, &root);
         }
 
         for (index, raw) in event_ids.iter().enumerate() {

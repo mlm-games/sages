@@ -13,13 +13,7 @@ use sages_core::{
 };
 
 use super::layout::{error, loading, page, scrolling, stacked};
-use crate::{
-    app::show_snackbar,
-    l10n,
-    request::Request,
-    store::{Command, Store},
-    symbols::Symbols,
-};
+use crate::{app::show_snackbar, l10n, request::Request, store::Store, symbols::Symbols};
 
 #[derive(Clone)]
 struct PendingImage {
@@ -165,9 +159,7 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
                     show_snackbar(errors.join("\n"));
                 }
                 if !matches!(result.0, Mutation::Import(..)) {
-                    let _ = store
-                        .commands
-                        .send(Command::ListImagePacks { refresh: false });
+                    store.invalidate_image_packs();
                 }
             }
             Err(message) => {

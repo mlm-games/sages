@@ -1089,7 +1089,7 @@ enum ReactionPicker {
 
 fn reaction_icon(store: &Store, key: &str, size: Dp) -> View {
     if key.starts_with("mxc://") {
-        let handle = store.image_handle(&Store::file_image_key(key, 64));
+        let handle = store.animated_image_handle(&Store::file_image_key(key, 64));
         if let Some(image) = handle {
             return Image(Modifier::new().size(size, size), image)
                 .image_fit(repose_core::ImageFit::Contain);
@@ -1217,9 +1217,9 @@ fn reaction_picker(
     }
     match store.room_image_packs(&event.room_id) {
         Some(Ok(packs)) => super::reactions::image_picker(
-            &store,
+            store.clone(),
             "message:reaction-packs",
-            &packs,
+            packs,
             store
                 .room_profile_for(&event.room_id)
                 .is_some_and(|profile| profile.is_encrypted),
@@ -1636,17 +1636,23 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     let m_store = mark_read_store.clone();
                     let send_public = store.send_receipt_setting(&room_id);
                     let eid = event_id.clone();
+                    let timestamp_ms = event.timestamp_ms;
                     add_action(
                         Symbols::done,
                         l10n::text("mark_as_read_here"),
                         th.on_surface,
                         Rc::new(move || {
+                            if in_thread {
+                                m_store.mark_thread_read_at(&eid, timestamp_ms);
+                                return;
+                            }
                             m_store
                                 .unread_retention_epoch
                                 .set(m_store.unread_retention_epoch.get() + 1);
                             let _ = m_store.commands.send(Command::MarkReadAt {
                                 room_id: rid.clone(),
                                 event_id: eid.clone(),
+                                timestamp_ms,
                                 send_public_receipt: send_public,
                             });
                         }),

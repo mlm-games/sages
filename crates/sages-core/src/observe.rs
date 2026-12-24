@@ -291,8 +291,9 @@ pub(crate) async fn drive_timeline(
     room_id: &OwnedRoomId,
     me: &str,
     obs: Arc<dyn TimelineObserver>,
+    room_history: bool,
 ) {
-    {
+    if room_history {
         let before = count_visible_room_view(&tl, room_id, me).await;
         if before < 20 {
             let _ =

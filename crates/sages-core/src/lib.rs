@@ -3427,7 +3427,7 @@ async fn paginate_backwards_visible(
     rid: &OwnedRoomId,
     me: &str,
     want_more_visible: usize,
-) -> bool {
+) -> Result<bool, FfiError> {
     const CHUNK: u16 = 20;
     const MAX_ROUNDS: u8 = 8;
 
@@ -3437,14 +3437,11 @@ async fn paginate_backwards_visible(
     let mut hit_start = false;
 
     if want_more_visible == 0 {
-        return false;
+        return Ok(false);
     }
 
     for _ in 0..MAX_ROUNDS {
-        match tl.paginate_backwards(CHUNK).await {
-            Ok(start) => hit_start = start,
-            Err(_) => break,
-        }
+        hit_start = tl.paginate_backwards(CHUNK).await.ffi()?;
 
         let after = count_visible_room_view(tl, rid, me).await;
         if after >= target || hit_start {
@@ -3452,7 +3449,7 @@ async fn paginate_backwards_visible(
         }
     }
 
-    hit_start
+    Ok(hit_start)
 }
 
 fn classify_notification_kind_and_expiry(

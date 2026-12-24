@@ -37,7 +37,7 @@ where
 use sages_core::qr_login::{QrLoginEvent, QrLoginSession, QrMatrix};
 use sages_core::{AttachmentInfo, ImagePackSummary, SeenByEntry, ThreadUnreadCount};
 use sages_core::{ConnectionState, RoomHeroInfo, SpaceParentInfo};
-use sages_core::{CoreClient, TimelineDiffKind};
+use sages_core::{CoreClient, OwnReceipt, TimelineDiffKind};
 use sages_core::{HomeserverLoginDetails, MessageEvent, MessageSendType, RoomListEntry};
 
 use crate::accounts::{self, StoredAccount};
@@ -317,6 +317,7 @@ pub enum Command {
     MarkReadAt {
         room_id: String,
         event_id: String,
+        timestamp_ms: u64,
         send_public_receipt: bool,
     },
     LoadThreadUnread {
@@ -555,9 +556,6 @@ pub enum Command {
         room_id: String,
         event_id: String,
     },
-    ListImagePacks {
-        refresh: bool,
-    },
     IgnoreUser {
         user_id: String,
     },
@@ -587,13 +585,9 @@ pub enum Command {
     },
     CloseThread,
     OpenThread {
+        revision: u64,
         room_id: String,
         root_event_id: String,
-    },
-    LoadMoreThread {
-        room_id: String,
-        root_event_id: String,
-        from: Option<String>,
     },
     SendThreadReply {
         room_id: String,
@@ -601,6 +595,8 @@ pub enum Command {
         body: String,
     },
     MarkThreadReadAt {
+        revision: u64,
+        timestamp_ms: u64,
         room_id: String,
         root_event_id: String,
         event_id: String,
@@ -752,18 +748,24 @@ pub enum Event {
         room_id: String,
         max_lifetime_ms: Option<u64>,
     },
-    ThreadUnread(std::collections::HashMap<String, ThreadUnreadCount>),
+    ThreadUnread {
+        guard: SessionGuard,
+        room_id: String,
+        counts: HashMap<String, ThreadUnreadCount>,
+    },
     LoggedOut,
     SessionExpired {
         account_id: String,
     },
     ImageLoaded {
+        guard: Option<SessionGuard>,
         key: String,
         bytes: Vec<u8>,
         animation: Option<DecodedAnimation>,
         raster: Option<(u32, u32, Vec<u8>)>,
     },
     ImageFailed {
+        guard: Option<SessionGuard>,
         key: String,
         not_found: bool,
     },
@@ -923,8 +925,6 @@ pub enum Event {
     },
     VoiceEnded,
     MutationDone,
-    ImagePacksReady(Vec<ImagePackSummary>),
-    ImagePacksFailed(String),
     BookmarksReady(Vec<Bookmark>),
     BookmarksFailed(String),
     SearchResults {
@@ -938,21 +938,24 @@ pub enum Event {
         generation: u64,
         message: String,
     },
-    ThreadLoaded {
-        room_id: String,
-        root_event_id: String,
-        messages: Vec<MessageEvent>,
-        next_batch: Option<String>,
-    },
     ThreadFailed {
+        revision: u64,
         room_id: String,
         root_event_id: String,
         message: String,
     },
     ThreadLiveDiff {
+        revision: u64,
         room_id: String,
         root_event_id: String,
         diff: TimelineDiffKind,
+    },
+    ThreadReadResult {
+        guard: SessionGuard,
+        revision: u64,
+        event_id: String,
+        timestamp_ms: u64,
+        success: bool,
     },
     RoomInfoReady(sages_core::RoomInfoSnapshot),
     RoomProfileReady {
@@ -1041,7 +1044,15 @@ pub enum Event {
     PublicRoomsFailed(String),
     LastReadLoaded {
         room_id: String,
-        ts_ms: Option<u64>,
+        guard: SessionGuard,
+        receipt: OwnReceipt,
+        fallback: Option<String>,
+    },
+    MarkedReadAt {
+        room_id: String,
+        guard: SessionGuard,
+        event_id: String,
+        timestamp_ms: u64,
     },
     AttachmentUploadProgress {
         index: usize,
@@ -1863,6 +1874,7 @@ pub struct Store {
     pub avatar_viewer: Signal<Option<(String, String)>>,
     pub app_locked: Signal<bool>,
     pub app_in_background: Signal<bool>,
+    pub window_focused: Signal<bool>,
     pub app_lock_episode: Signal<u64>,
     credential_id: std::cell::Cell<u64>,
     pub credential_request: Signal<Option<CredentialPurpose>>,
@@ -1891,8 +1903,12 @@ pub struct Store {
     pub thread_live_messages: Signal<Rc<Vec<MessageEvent>>>,
     pub thread_loading: Signal<bool>,
     pub thread_error: Signal<Option<String>>,
-    pub thread_next_batch: Signal<Option<String>>,
-    pub thread_has_more_forward: Signal<bool>,
+    pub thread_has_more: Signal<bool>,
+    pub thread_page: crate::request::Request<bool>,
+    pub thread_root_details: crate::request::Request<Option<MessageEvent>>,
+    thread_read: RefCell<Option<(String, u64)>>,
+    thread_marking: RefCell<Option<String>>,
+    pub thread_revision: std::cell::Cell<u64>,
     pub room_info: Signal<Option<sages_core::RoomInfoSnapshot>>,
     pub room_info_loading: Signal<bool>,
     pub notification_rules: Signal<Vec<(String, String, bool)>>,
@@ -1926,7 +1942,9 @@ pub struct Store {
     pub read_receipts: Signal<Option<ReadReceiptsUi>>,
     pub pinned_ids: Signal<Vec<String>>,
     pub thread_unread: Signal<std::collections::HashMap<String, ThreadUnreadCount>>,
-    pub last_read_ts: Signal<Option<u64>>,
+    pub last_read: Signal<Option<OwnReceipt>>,
+    local_reads: RefCell<HashMap<String, OwnReceipt>>,
+    pending_receipt: RefCell<Option<(OwnReceipt, Option<String>)>>,
     pub message_selection: Signal<bool>,
     pub selected_messages: Signal<Vec<String>>,
     pub pinned_open: Signal<bool>,
@@ -1938,10 +1956,9 @@ pub struct Store {
     pub attachments: Signal<Vec<AttachmentUi>>,
     pub attachment_busy: Signal<Option<String>>,
     pub attachment_txn: Signal<Option<(String, String)>>,
-    pub image_packs: Signal<Vec<ImagePackSummary>>,
+    pub pack_revision: Signal<u64>,
     pack_room: RefCell<Option<String>>,
     room_packs: crate::request::Request<Vec<ImagePackSummary>>,
-    pub image_packs_loading: Signal<bool>,
     pub bookmarks: Signal<Vec<Bookmark>>,
     pub bookmarks_loading: Signal<bool>,
     pub search_query: Signal<String>,
@@ -1962,10 +1979,10 @@ pub struct Store {
     seen_by_fetched: std::cell::RefCell<std::collections::HashSet<String>>,
     pub data_dir: PathBuf,
     render_cx: std::cell::OnceCell<RenderContext>,
-    images: std::cell::RefCell<std::collections::HashMap<String, (ImageHandle, u64)>>,
+    images: RefCell<HashMap<String, (repose_core::ImageHandleGuard, u64)>>,
     image_access: std::cell::Cell<u64>,
     images_version: Signal<u64>,
-    animations: RefCell<HashMap<String, AnimatedImage>>,
+    animations: RefCell<HashMap<String, Rc<AnimatedImage>>>,
     image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
     image_failed: std::cell::RefCell<std::collections::HashMap<String, web_time::Instant>>,
     posted_notification_tags: RefCell<std::collections::HashSet<String>>,
@@ -1983,6 +2000,10 @@ pub fn thread_draft_key(room_id: &str, root_event_id: &str) -> String {
     format!("thread:{room_id}\u{1f}{root_event_id}")
 }
 
+pub fn thread_read_key(account: &str, room: &str, root: &str) -> String {
+    format!("{account}\u{1f}{room}\u{1f}{root}")
+}
+
 struct AnimatedFrame {
     rgba: Vec<u8>,
     delay_ms: u32,
@@ -1994,10 +2015,10 @@ struct AnimatedImage {
     height: u32,
     srgb: bool,
     frames: Vec<AnimatedFrame>,
-    started: web_time::Instant,
-    index: usize,
-    running: bool,
-    generation: u64,
+    started: std::cell::Cell<Instant>,
+    index: std::cell::Cell<usize>,
+    playing: RefCell<std::rc::Weak<()>>,
+    timer: RefCell<Option<repose_core::timer::TimerHandle>>,
     bytes: u64,
 }
 
@@ -2011,7 +2032,7 @@ pub struct DecodedAnimation {
     pub frames: Vec<(Vec<u8>, u32)>,
 }
 
-fn animation_bytes(animations: &HashMap<String, AnimatedImage>) -> u64 {
+fn animation_bytes(animations: &HashMap<String, Rc<AnimatedImage>>) -> u64 {
     animations.values().map(|animation| animation.bytes).sum()
 }
 
@@ -2020,13 +2041,10 @@ pub fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
     use std::io::Cursor;
 
     let format = image::guess_format(bytes).ok()?;
-    let mut decoded: Vec<image::Frame> = Vec::new();
-    match format {
+    let decoded = match format {
         image::ImageFormat::Gif => {
             let decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).ok()?;
-            for frame in decoder.into_frames().take(MAX_ANIMATION_FRAMES) {
-                decoded.push(frame.ok()?);
-            }
+            decoder.into_frames()
         }
         image::ImageFormat::Png => {
             let decoder = image::codecs::png::PngDecoder::new(Cursor::new(bytes)).ok()?;
@@ -2034,9 +2052,7 @@ pub fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
                 return None;
             }
             let decoder = decoder.apng().ok()?;
-            for frame in decoder.into_frames().take(MAX_ANIMATION_FRAMES) {
-                decoded.push(frame.ok()?);
-            }
+            decoder.into_frames()
         }
         image::ImageFormat::WebP => {
             let mut decoder = image_webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
@@ -2077,21 +2093,15 @@ pub fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
             });
         }
         _ => return None,
-    }
-    if decoded.len() < 2 {
-        return None;
-    }
-    let first = decoded[0].buffer();
-    let (width, height) = (first.width(), first.height());
-    if width == 0 || height == 0 {
-        return None;
-    }
-    let mut frames = Vec::with_capacity(decoded.len());
+    };
+    let mut size = None;
+    let mut frames = Vec::new();
     let mut total = 0u64;
-    for frame in decoded {
+    for frame in decoded.take(MAX_ANIMATION_FRAMES) {
+        let frame = frame.ok()?;
         let (numer, denom) = frame.delay().numer_denom_ms();
         let buffer = frame.into_buffer();
-        if buffer.width() != width || buffer.height() != height {
+        if *size.get_or_insert(buffer.dimensions()) != buffer.dimensions() {
             return None;
         }
         let delay_ms = if denom == 0 {
@@ -2105,6 +2115,10 @@ pub fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
             return None;
         }
         frames.push((rgba, delay_ms));
+    }
+    let (width, height) = size?;
+    if frames.len() < 2 || width == 0 || height == 0 {
+        return None;
     }
     Some(DecodedAnimation {
         width,
@@ -2166,63 +2180,52 @@ fn prune_image_cache(dir: &Path) {
     }
 }
 
-fn animate(store: Rc<Store>, key: String, generation: u64) {
-    let settings = store.settings.get();
-    let animate_all = settings.animate_list_avatars && !settings.reduce_motion;
-    let viewing = store
-        .avatar_viewer
-        .get()
-        .map(|(url, _)| Store::file_image_key(&url, 512));
-    if viewing.as_deref() != Some(key.as_str()) && !animate_all {
-        let mut animations = store.animations.borrow_mut();
-        if let Some(animation) = animations.get_mut(&key) {
-            animation.running = false;
-            animation.generation = animation.generation.wrapping_add(1);
-        }
-        return;
-    }
-    let delay_ms = {
-        let mut animations = store.animations.borrow_mut();
-        let Some(animation) = animations.get_mut(&key) else {
+impl AnimatedImage {
+    fn tick(self: &Rc<Self>, render: RenderContext, playing: std::rc::Weak<()>) {
+        if !self.playing.borrow().ptr_eq(&playing) {
             return;
+        }
+        let active = playing.strong_count() != 0;
+        let total: u64 = self
+            .frames
+            .iter()
+            .map(|frame| u64::from(frame.delay_ms))
+            .sum();
+        let mut elapsed = if active {
+            self.started.get().elapsed().as_millis() as u64 % total.max(1)
+        } else {
+            0
         };
-        if !animation.running || animation.generation != generation {
-            return;
-        }
-        let total: u32 = animation.frames.iter().map(|frame| frame.delay_ms).sum();
-        if total == 0 {
-            return;
-        }
-        let elapsed = animation.started.elapsed().as_millis() as u32 % total;
-        let mut accumulated = 0u32;
-        let mut index = 0usize;
-        for (candidate, frame) in animation.frames.iter().enumerate() {
-            if elapsed < accumulated + frame.delay_ms {
-                index = candidate;
-                break;
+        for (index, frame) in self.frames.iter().enumerate() {
+            let duration = u64::from(frame.delay_ms);
+            if elapsed >= duration {
+                elapsed -= duration;
+                continue;
             }
-            accumulated += frame.delay_ms;
-        }
-        if index != animation.index {
-            animation.index = index;
-            if let Some(cx) = store.render_context() {
-                let frame = &animation.frames[index];
-                cx.set_image_rgba8(
-                    animation.handle,
-                    animation.width,
-                    animation.height,
+            if self.index.replace(index) != index {
+                render.set_image_rgba8(
+                    self.handle,
+                    self.width,
+                    self.height,
                     frame.rgba.clone(),
-                    animation.srgb,
+                    self.srgb,
                 );
             }
+            if active {
+                let weak = Rc::downgrade(self);
+                let timer = repose_core::timer::delay(
+                    Duration::from_millis(duration - elapsed),
+                    move || {
+                        if let Some(animation) = weak.upgrade() {
+                            animation.tick(render, playing);
+                        }
+                    },
+                );
+                self.timer.replace(Some(timer));
+            }
+            break;
         }
-        animation.frames[(index + 1) % animation.frames.len()]
-            .delay_ms
-            .max(10)
-    };
-    repose_core::timer::delay(Duration::from_millis(delay_ms as u64), move || {
-        animate(store, key, generation);
-    });
+    }
 }
 
 pub fn base_store_dir() -> PathBuf {
@@ -2388,6 +2391,7 @@ impl Store {
             avatar_viewer: signal(None),
             app_locked: signal(locked),
             app_in_background: signal(false),
+            window_focused: signal(false),
             app_lock_episode: signal(u64::from(locked)),
             credential_id: std::cell::Cell::new(0),
             credential_request: signal(None),
@@ -2416,8 +2420,12 @@ impl Store {
             thread_live_messages: signal(Rc::new(Vec::new())),
             thread_loading: signal(false),
             thread_error: signal(None),
-            thread_next_batch: signal(None),
-            thread_has_more_forward: signal(false),
+            thread_has_more: signal(true),
+            thread_page: Default::default(),
+            thread_root_details: Default::default(),
+            thread_read: RefCell::new(None),
+            thread_marking: RefCell::new(None),
+            thread_revision: std::cell::Cell::new(0),
             room_info: signal(None),
             room_info_loading: signal(false),
             notification_rules: signal(Vec::new()),
@@ -2456,7 +2464,9 @@ impl Store {
             read_receipts: signal(None),
             pinned_ids: signal(Vec::new()),
             thread_unread: signal(std::collections::HashMap::new()),
-            last_read_ts: signal(None),
+            last_read: signal(None),
+            local_reads: RefCell::new(HashMap::new()),
+            pending_receipt: RefCell::new(None),
             message_selection: signal(false),
             selected_messages: signal(Vec::new()),
             pinned_open: signal(false),
@@ -2468,10 +2478,9 @@ impl Store {
             attachments: signal(Vec::new()),
             attachment_busy: signal(None),
             attachment_txn: signal(None),
-            image_packs: signal(Vec::new()),
+            pack_revision: signal(0),
             pack_room: RefCell::new(None),
             room_packs: Default::default(),
-            image_packs_loading: signal(false),
             bookmarks: signal(Vec::new()),
             bookmarks_loading: signal(false),
             search_query: signal(String::new()),
@@ -2731,12 +2740,31 @@ impl Store {
         let mut images = self.images.borrow_mut();
         images.get_mut(key).map(|(handle, last_used)| {
             *last_used = tick;
-            *handle
+            handle.handle
         })
     }
 
     pub fn image_loading(&self, key: &str) -> bool {
         self.image_pending.borrow().contains(key)
+    }
+
+    pub fn animated_image_handle(&self, key: &str) -> Option<ImageHandle> {
+        let handle = self.image_handle(key)?;
+        if let Some(animation) = self.animations.borrow().get(key)
+            && !self.settings.get().reduce_motion
+            && !self.app_in_background.get()
+            && !self.app_locked.get()
+            && let Some(render) = self.render_context()
+        {
+            let token = repose_core::remember_with_key(format!("media:playing:{key}"), || ());
+            let playing = Rc::downgrade(&token);
+            if !animation.playing.borrow().ptr_eq(&playing) {
+                animation.playing.replace(playing.clone());
+                animation.started.set(Instant::now());
+                animation.tick(render, playing);
+            }
+        }
+        Some(handle)
     }
 
     fn image_key(mxc: &str, max_px: u32) -> String {
@@ -2827,6 +2855,39 @@ impl Store {
                 false,
             )
         };
+        self.media_image(mxc, max_px, encrypted, as_file)
+    }
+
+    pub fn media_previews_allowed(&self, room: &str) -> bool {
+        use crate::settings::MediaPreviewsMode;
+        match self.settings.get().media_previews {
+            MediaPreviewsMode::On => true,
+            MediaPreviewsMode::Private => self.room_profile_for(room).is_some_and(|p| p.is_dm),
+            MediaPreviewsMode::Off => false,
+        }
+    }
+
+    pub fn sticker_image(
+        &self,
+        sticker: &sages_core::StickerInfo,
+        max_px: u32,
+    ) -> Option<ImageHandle> {
+        match sticker.thumbnail_mxc_uri.as_deref() {
+            Some(mxc) => self.media_image(mxc, max_px, sticker.thumbnail_encrypted.as_ref(), true),
+            None => self.media_image(&sticker.mxc_uri, max_px, sticker.encrypted.as_ref(), false),
+        }
+    }
+
+    fn media_image(
+        &self,
+        mxc: &str,
+        max_px: u32,
+        encrypted: Option<&sages_core::EncFile>,
+        as_file: bool,
+    ) -> Option<ImageHandle> {
+        if mxc.is_empty() {
+            return None;
+        }
         let key = if let Some(encrypted) = encrypted {
             Self::encrypted_image_key(mxc, encrypted)
         } else if as_file {
@@ -2834,7 +2895,7 @@ impl Store {
         } else {
             Self::image_key(mxc, max_px)
         };
-        let handle = self.image_handle(&key);
+        let handle = self.animated_image_handle(&key);
         if handle.is_none() {
             self.request_media_image(mxc, max_px, encrypted.cloned(), as_file);
         }
@@ -2842,6 +2903,7 @@ impl Store {
     }
 
     pub fn clear_images(&self) {
+        self.animations.borrow_mut().clear();
         self.images.borrow_mut().clear();
         self.image_pending.borrow_mut().clear();
         self.image_failed.borrow_mut().clear();
@@ -2850,12 +2912,14 @@ impl Store {
 
     pub fn reset_account_state(&self) {
         self.close_thread();
+        self.reset_read_markers();
         self.reset_scheduling();
         self.clear_images();
         self.pending_share.set(None);
         self.total_unread.set(0);
         self.bookmarks.set(Vec::new());
-        self.image_packs.set(Vec::new());
+        self.pack_revision
+            .set(self.pack_revision.get().wrapping_add(1));
         self.pack_room.borrow_mut().take();
         self.room_packs.clear();
         self.spaces.set(Vec::new());
@@ -2903,9 +2967,10 @@ impl Store {
         self.remember_failed_image(key, Duration::from_secs(30));
     }
 
-    pub fn image_loaded(&self, key: String, handle: ImageHandle) {
+    pub fn image_loaded(&self, key: String, handle: repose_core::ImageHandleGuard) {
         self.image_pending.borrow_mut().remove(&key);
         self.image_failed.borrow_mut().remove(&key);
+        self.animations.borrow_mut().remove(&key);
         let tick = self.image_access.get().wrapping_add(1);
         self.image_access.set(tick);
         {
@@ -2920,6 +2985,7 @@ impl Store {
                     break;
                 };
                 map.remove(&oldest);
+                self.animations.borrow_mut().remove(&oldest);
             }
         }
         self.images_version.set(self.images_version.get() + 1);
@@ -2946,7 +3012,12 @@ impl Store {
             {
                 let Some(oldest) = animations
                     .iter()
-                    .min_by_key(|(_, animation)| animation.started)
+                    .min_by_key(|(_, animation)| {
+                        (
+                            animation.playing.borrow().strong_count() > 0,
+                            animation.started.get(),
+                        )
+                    })
                     .map(|(key, _)| key.clone())
                 else {
                     break;
@@ -2957,7 +3028,7 @@ impl Store {
         if bytes > MAX_ANIMATION_BYTES {
             return;
         }
-        let mut animation = AnimatedImage {
+        let animation = AnimatedImage {
             handle,
             width: decoded.width,
             height: decoded.height,
@@ -2967,18 +3038,15 @@ impl Store {
                 .into_iter()
                 .map(|(rgba, delay_ms)| AnimatedFrame { rgba, delay_ms })
                 .collect(),
-            started: web_time::Instant::now(),
-            index: 0,
-            running: true,
-            generation: 0,
+            started: std::cell::Cell::new(Instant::now()),
+            index: std::cell::Cell::new(0),
+            playing: Default::default(),
+            timer: Default::default(),
             bytes,
         };
-        animation.generation = 1;
-        let generation = animation.generation;
         self.animations
             .borrow_mut()
-            .insert(key.to_owned(), animation);
-        animate(self.clone(), key.to_owned(), generation);
+            .insert(key.to_owned(), Rc::new(animation));
     }
 
     pub fn note_notification_tag(&self, tag: String) {
@@ -3000,28 +3068,6 @@ impl Store {
             posted.remove(tag);
         }
         matching
-    }
-
-    pub fn pause_animations(&self) {
-        for animation in self.animations.borrow_mut().values_mut() {
-            animation.running = false;
-            animation.generation = animation.generation.wrapping_add(1);
-        }
-    }
-
-    pub fn resume_animations(self: &Rc<Self>) {
-        let mut started = Vec::new();
-        for (key, animation) in self.animations.borrow_mut().iter_mut() {
-            if animation.running {
-                continue;
-            }
-            animation.running = true;
-            animation.generation = animation.generation.wrapping_add(1);
-            started.push((key.clone(), animation.generation));
-        }
-        for (key, generation) in started {
-            animate(self.clone(), key, generation);
-        }
     }
 
     fn lock_app(&self) {
@@ -3389,6 +3435,7 @@ impl Store {
     }
 
     pub fn begin_message_edit(&self, event: sages_core::MessageEvent) {
+        crate::components::scheduled::save_edit(self);
         if self.editing.get().is_none() && self.scheduled_edit.get().is_none() {
             *self.composer_backup.borrow_mut() = self.message_text.get();
         }
@@ -3400,7 +3447,11 @@ impl Store {
     }
 
     pub fn cancel_message_edit(&self) {
-        if self.editing.get().is_some() {
+        if self.scheduled_edit.get().is_some() {
+            crate::components::scheduled::save_edit(self);
+            self.scheduled_edit.set(None);
+            self.message_text.set(self.composer_backup.take());
+        } else if self.editing.get().is_some() {
             self.editing.set(None);
             let backup = std::mem::take(&mut *self.composer_backup.borrow_mut());
             self.message_text.set(backup);
@@ -3414,6 +3465,7 @@ impl Store {
     }
 
     pub fn begin_scheduled_edit(&self, entry: crate::components::scheduled::Entry) {
+        crate::components::scheduled::save_edit(self);
         if self.editing.get().is_none() && self.scheduled_edit.get().is_none() {
             *self.composer_backup.borrow_mut() = self.message_text.get();
         }
@@ -3424,6 +3476,7 @@ impl Store {
     }
 
     pub fn reset_scheduling(&self) {
+        crate::components::scheduled::save_edit(self);
         self.scheduled_pending.set(Default::default());
         self.scheduled_server.set(Vec::new());
         self.scheduled_revision.set(0);
@@ -3512,6 +3565,7 @@ impl Store {
     }
 
     pub(crate) fn persist_room_drafts(&self) {
+        crate::components::scheduled::save_edit(self);
         let encoded = crate::drafts::encode_room_drafts(&self.room_drafts.borrow());
         if self.settings.get().room_drafts_json != encoded {
             self.update_settings(|settings| settings.room_drafts_json = encoded);
@@ -3585,11 +3639,14 @@ impl Store {
                 formatted_body,
             });
         }
-        if thread_root.is_none()
-            && self.settings.get().auto_mark_read_trigger
-                == crate::settings::AutoMarkReadTrigger::OnSend
+        if self.settings.get().auto_mark_read_trigger
+            == crate::settings::AutoMarkReadTrigger::OnSend
         {
-            self.mark_room_read(room_id);
+            if thread_root.is_some() {
+                self.mark_thread_seen();
+            } else {
+                self.mark_room_read(room_id);
+            }
         }
         self.reply_to.set(None);
         self.attachments.set(Vec::new());
@@ -3844,6 +3901,7 @@ impl Store {
     }
 
     pub fn push_route(&self, route: Route) {
+        self.mark_on_close();
         if let Route::RoomInfo { room_id } | Route::SpaceSettings { space_id: room_id } = &route {
             self.room_info.set(None);
             self.room_info_loading.set(true);
@@ -3913,13 +3971,9 @@ impl Store {
         }
         let mut stack = self.nav.get();
         if stack.len() > 1 {
+            self.mark_on_close();
             match stack.pop() {
-                Some(Route::Room { room_id, .. })
-                    if self.settings.get().auto_mark_read_trigger
-                        == crate::settings::AutoMarkReadTrigger::OnRoomClose =>
-                {
-                    self.mark_room_read(&room_id);
-                }
+                Some(Route::Room { .. }) => self.persist_room_drafts(),
                 Some(Route::Thread { .. }) => self.close_thread(),
                 Some(Route::Connect) => {
                     if self.browser_login_cancel.borrow().is_some() {
@@ -3932,6 +3986,11 @@ impl Store {
             }
             if let Some(route) = stack.last() {
                 self.load_space_detail(route);
+                if let Route::Room { room_id, .. } = route {
+                    let _ = self.commands.send(Command::FetchLastRead {
+                        room_id: room_id.clone(),
+                    });
+                }
             }
             self.nav.set(stack);
         }
@@ -4031,6 +4090,14 @@ impl Store {
         });
     }
 
+    pub fn invalidate_image_packs(&self) {
+        self.pack_revision
+            .set(self.pack_revision.get().wrapping_add(1));
+        if let Some(room) = self.thread_room_id.get().or_else(|| self.active_room.get()) {
+            self.reload_image_packs(&room);
+        }
+    }
+
     pub fn reaction_shortcode(&self, room: &str, key: &str) -> Option<String> {
         if !key.starts_with("mxc://") {
             return None;
@@ -4075,18 +4142,164 @@ impl Store {
         {
             return result.clone();
         }
-        let live_ids: std::collections::HashSet<_> = live
-            .iter()
-            .filter(|event| !event.event_id.is_empty())
-            .map(|event| event.event_id.as_str())
-            .collect();
-        let mut merged = (*loaded).clone();
-        merged.retain(|event| !live_ids.contains(event.event_id.as_str()));
-        merged.extend(live.iter().cloned());
-        merged.sort_by_key(|event| event.timestamp_ms);
+        let root = self.thread_root_id.get();
+        let mut seen = std::collections::HashSet::new();
+        let mut merged = Vec::with_capacity(live.len() + 1);
+        if let Some(message) = loaded
+            .first()
+            .or_else(|| live.iter().find(|m| Some(&m.event_id) == root.as_ref()))
+        {
+            merged.push(message.clone());
+        }
+        let first_reply = merged.len();
+        for event in live.iter() {
+            if Some(&event.event_id) == root.as_ref() || !seen.insert(&event.item_id) {
+                continue;
+            }
+            let mut reply = event.clone();
+            if reply.thread_root_event_id.is_none() {
+                reply.thread_root_event_id = root.clone();
+            }
+            merged.push(reply);
+        }
+        merged[first_reply..].sort_by_key(|event| {
+            let pending = event
+                .txn_id
+                .as_ref()
+                .is_some_and(|id| !id.trim().is_empty());
+            (pending, if pending { 0 } else { event.timestamp_ms })
+        });
         let result = Rc::new(merged);
         *self.thread_snapshot_cache.borrow_mut() = Some((loaded, live, result.clone()));
         result
+    }
+
+    pub fn mark_on_close(&self) {
+        if self.settings.get().auto_mark_read_trigger
+            != crate::settings::AutoMarkReadTrigger::OnRoomClose
+        {
+            return;
+        }
+        match self.current_route() {
+            Some(Route::Room { room_id, .. }) => self.mark_room_read(&room_id),
+            Some(Route::Thread { .. }) => self.mark_thread_seen(),
+            _ => {}
+        }
+    }
+
+    pub fn mark_thread_seen(&self) {
+        let Some(root) = self.thread_root_id.get() else {
+            return;
+        };
+        let messages = self.thread_snapshot();
+        let Some(latest) = messages
+            .iter()
+            .filter(|m| {
+                !m.event_id.trim().is_empty() && m.thread_root_event_id.as_ref() == Some(&root)
+            })
+            .max_by_key(|m| m.timestamp_ms)
+        else {
+            return;
+        };
+        if self
+            .thread_read
+            .borrow()
+            .as_ref()
+            .is_some_and(|(id, ts)| id == &latest.event_id || *ts > latest.timestamp_ms)
+            || self.thread_marking.borrow().as_ref() == Some(&latest.event_id)
+        {
+            return;
+        }
+        self.mark_thread_read_at(&latest.event_id, latest.timestamp_ms);
+    }
+
+    pub fn mark_thread_read_at(&self, event_id: &str, timestamp_ms: u64) {
+        let (Some(room_id), Some(root_event_id)) =
+            (self.thread_room_id.get(), self.thread_root_id.get())
+        else {
+            return;
+        };
+        if let Some(account) = self.active_account.get() {
+            let key = thread_read_key(&account, &room_id, &root_event_id);
+            if self
+                .settings
+                .get()
+                .thread_read_marks
+                .get(&key)
+                .copied()
+                .unwrap_or_default()
+                < timestamp_ms
+            {
+                self.update_settings(|settings| {
+                    let marks = &mut settings.thread_read_marks;
+                    marks.insert(key, timestamp_ms);
+                    if marks.len() > 512
+                        && let Some(oldest) = marks
+                            .iter()
+                            .min_by_key(|(_, ts)| **ts)
+                            .map(|(k, _)| k.clone())
+                    {
+                        marks.remove(&oldest);
+                    }
+                });
+            }
+        }
+        if self
+            .commands
+            .send(Command::MarkThreadReadAt {
+                revision: self.thread_revision.get(),
+                timestamp_ms,
+                send_public_receipt: self.send_receipt_setting(&room_id),
+                room_id,
+                root_event_id,
+                event_id: event_id.to_owned(),
+            })
+            .is_ok()
+        {
+            self.thread_marking.replace(Some(event_id.to_owned()));
+        }
+    }
+
+    pub fn finish_thread_read(&self, event_id: String, timestamp_ms: u64, success: bool) {
+        if self.thread_marking.borrow().as_ref() != Some(&event_id) {
+            return;
+        }
+        self.thread_marking.take();
+        if success {
+            let previous = self.thread_read.borrow().as_ref().map_or(0, |(_, ts)| *ts);
+            self.thread_read
+                .replace(Some((event_id, previous.max(timestamp_ms))));
+            if let Some(room_id) = self.thread_room_id.get() {
+                let _ = self.commands.send(Command::LoadThreadUnread { room_id });
+            }
+        }
+    }
+
+    pub fn load_thread_page(&self, count: u16) {
+        let (Some(room), Some(root)) = (self.thread_room_id.get(), self.thread_root_id.get())
+        else {
+            return;
+        };
+        if !self.thread_has_more.get() || self.thread_page.pending() {
+            return;
+        }
+        self.thread_page.start(self, move |client| async move {
+            client.paginate_thread(room, root, count).await
+        });
+    }
+
+    fn clear_thread_messages(&self) {
+        self.thread_revision
+            .set(self.thread_revision.get().wrapping_add(1));
+        self.thread_messages.set(Rc::new(Vec::new()));
+        self.thread_live_messages.set(Rc::new(Vec::new()));
+        self.thread_snapshot_cache.take();
+        self.thread_read.take();
+        self.thread_marking.take();
+        self.thread_page.clear();
+        self.thread_root_details.clear();
+        self.thread_has_more.set(true);
+        self.thread_error.set(None);
     }
 
     fn close_thread(&self) {
@@ -4097,10 +4310,7 @@ impl Store {
         self.persist_room_drafts();
         self.thread_room_id.set(None);
         self.thread_root_id.set(None);
-        self.thread_messages.set(Rc::new(Vec::new()));
-        self.thread_live_messages.set(Rc::new(Vec::new()));
-        self.thread_next_batch.set(None);
-        self.thread_error.set(None);
+        self.clear_thread_messages();
         self.thread_loading.set(false);
         self.composer_backup.take();
         self.reply_to.set(None);
@@ -4113,6 +4323,9 @@ impl Store {
                 .map(|room| self.room_draft(&room))
                 .unwrap_or_default(),
         );
+        if let Some(room) = self.active_room.get() {
+            crate::components::scheduled::resume_edit(self, &room);
+        }
     }
 
     pub fn open_thread(
@@ -4125,11 +4338,6 @@ impl Store {
         self.thread_room_id.set(Some(room_id.clone()));
         self.reload_image_packs(&room_id);
         self.thread_root_id.set(Some(root_event_id.clone()));
-        self.thread_messages.set(Rc::new(Vec::new()));
-        self.thread_live_messages.set(Rc::new(Vec::new()));
-        self.thread_loading.set(true);
-        self.thread_error.set(None);
-        self.thread_next_batch.set(None);
         self.persist_room_drafts();
         let _ = std::mem::take(&mut *self.composer_backup.borrow_mut());
         self.message_text.set(
@@ -4143,10 +4351,7 @@ impl Store {
         self.schedule_action.set(None);
         self.reply_to.set(None);
         self.editing.set(None);
-        let _ = self.commands.send(Command::OpenThread {
-            room_id: room_id.clone(),
-            root_event_id: root_event_id.clone(),
-        });
+        self.retry_thread_load();
         let focused = focused_event_id;
         self.push_route(Route::Thread {
             room_id,
@@ -4162,12 +4367,24 @@ impl Store {
         else {
             return;
         };
-        self.thread_messages.set(Rc::new(Vec::new()));
-        self.thread_live_messages.set(Rc::new(Vec::new()));
+        self.clear_thread_messages();
         self.thread_loading.set(true);
-        self.thread_error.set(None);
-        self.thread_next_batch.set(None);
+        if let Some(root) = self
+            .messages
+            .get()
+            .iter()
+            .find(|m| m.event_id == root_event_id && m.room_id == room_id)
+        {
+            self.thread_messages.set(Rc::new(vec![root.clone()]));
+        }
+        let room = room_id.clone();
+        let root = root_event_id.clone();
+        self.thread_root_details
+            .start(self, move |client| async move {
+                client.event_details(room, root).await
+            });
         let _ = self.commands.send(Command::OpenThread {
+            revision: self.thread_revision.get(),
             room_id,
             root_event_id,
         });
@@ -4294,14 +4511,8 @@ impl Store {
     }
 
     pub fn open_room_named(&self, room_id: &str, name: &str, event_id: Option<String>) {
-        if let Some(previous) = self
-            .active_room
-            .get()
-            .filter(|previous| previous != room_id)
-            && self.settings.get().auto_mark_read_trigger
-                == crate::settings::AutoMarkReadTrigger::OnRoomClose
-        {
-            self.mark_room_read(&previous);
+        if self.active_room.get().as_deref() != Some(room_id) {
+            self.mark_on_close();
         }
         self.close_thread();
         self.active_room_name.set(name.to_owned());
@@ -4312,6 +4523,7 @@ impl Store {
         self.viewer_event_id.set(None);
         self.sticker_picker_open.set(false);
         self.messages.set(Rc::new(Vec::new()));
+        self.thread_unread.set(HashMap::new());
         self.active_room.set(Some(room_id.to_string()));
         self.reload_image_packs(room_id);
         self.active_room_profile.set(None);
@@ -4343,7 +4555,10 @@ impl Store {
         self.attachment_stage.set(AttachmentStage::Preparing);
         self.message_selection.set(false);
         self.selected_messages.set(Vec::new());
-        self.last_read_ts.set(None);
+        self.pending_receipt.take();
+        self.last_read
+            .set(self.local_reads.borrow().get(room_id).cloned());
+        crate::components::scheduled::resume_edit(self, room_id);
         if let Some(shared) = self.pending_share.get() {
             self.pending_share.set(None);
             self.apply_shared(shared);
@@ -4371,12 +4586,120 @@ impl Store {
         let _ = self.commands.send(Command::LoadPinned {
             room_id: room_id.to_string(),
         });
-        let _ = self.commands.send(Command::FetchLastRead {
-            room_id: room_id.to_string(),
-        });
+    }
+
+    pub fn reset_read_markers(&self) {
+        self.last_read.set(None);
+        self.local_reads.borrow_mut().clear();
+        self.pending_receipt.take();
+    }
+
+    pub fn receive_read_markers(&self, receipt: OwnReceipt, fallback: Option<String>) {
+        if self.timeline_loading.get() && receipt == OwnReceipt::default() && fallback.is_none() {
+            return;
+        }
+        self.pending_receipt.replace(Some((receipt, fallback)));
+        self.resolve_read_markers();
+    }
+
+    pub fn resolve_read_markers(&self) {
+        if self.timeline_loading.get() {
+            return;
+        }
+        let Some((receipt, fallback)) = self.pending_receipt.take() else {
+            return;
+        };
+        let Some(room) = self.active_room.get() else {
+            return;
+        };
+        let messages = self.messages.get();
+        let known = |id: &str| messages.iter().any(|m| m.event_id == id);
+        let resolved = receipt.event_id.as_deref().is_some_and(known);
+        let local = self.local_reads.borrow().contains_key(&room);
+        let absent = receipt.event_id.is_none() && fallback.is_none();
+        if resolved || (!local && (absent || receipt.ts_ms.is_some_and(|ts| ts > 0))) {
+            self.update_read_marker(receipt.clone());
+        }
+        if self
+            .last_read
+            .peek()
+            .is_none_or(|marker| marker == OwnReceipt::default())
+            && let Some(id) = fallback.as_deref().filter(|id| known(id))
+        {
+            self.update_read_marker(OwnReceipt {
+                event_id: Some(id.to_owned()),
+                ts_ms: None,
+            });
+        }
+        if !resolved
+            && (receipt.event_id.is_some() || fallback.as_deref().is_some_and(|id| !known(id)))
+        {
+            self.pending_receipt.replace(Some((receipt, fallback)));
+        }
+    }
+
+    fn update_read_marker(&self, mut next: OwnReceipt) -> bool {
+        let events = self.messages.get();
+        let locate = |marker: &OwnReceipt| {
+            marker
+                .event_id
+                .as_ref()
+                .and_then(|id| events.iter().rposition(|m| &m.event_id == id))
+        };
+        let mut previous = self.last_read.peek().unwrap_or_default();
+        let before = locate(&previous);
+        let after = locate(&next);
+        if let Some(index) = before {
+            previous.ts_ms = Some(events[index].timestamp_ms);
+        }
+        if let Some(index) = after {
+            next.ts_ms = Some(events[index].timestamp_ms);
+        }
+        let advances = match (before, after) {
+            (Some(a), Some(b)) => b >= a,
+            _ => {
+                (after.is_some() || next.ts_ms.is_some_and(|ts| ts > 0))
+                    && (previous.ts_ms.is_none()
+                        || next.ts_ms > previous.ts_ms
+                        || (next.ts_ms == previous.ts_ms && previous.event_id.is_none()))
+            }
+        };
+        self.last_read
+            .set_neq(Some(if advances { next } else { previous }));
+        advances
+    }
+
+    pub fn record_read_marker(&self, room: &str, event_id: String, timestamp_ms: u64) {
+        let marker = OwnReceipt {
+            event_id: Some(event_id),
+            ts_ms: Some(timestamp_ms),
+        };
+        if self.active_room.get().as_deref() == Some(room) {
+            if !self.update_read_marker(marker.clone()) {
+                return;
+            }
+        } else if self
+            .local_reads
+            .borrow()
+            .get(room)
+            .is_some_and(|m| m.ts_ms > marker.ts_ms)
+        {
+            return;
+        }
+        self.local_reads
+            .borrow_mut()
+            .insert(room.to_owned(), marker);
     }
 
     pub fn mark_room_read(&self, room_id: &str) {
+        if self.active_room.get().as_deref() == Some(room_id)
+            && let Some(message) = self.messages.get().iter().rev().find(|m| {
+                !m.event_id.trim().is_empty()
+                    && matches!(m.send_state, None | Some(sages_core::SendState::Sent))
+            })
+        {
+            self.record_read_marker(room_id, message.event_id.clone(), message.timestamp_ms);
+        }
         let _ = self.commands.send(Command::MarkRead {
             room_id: room_id.to_owned(),
             send_public_receipt: self.send_receipt_setting(room_id),
@@ -4738,11 +5061,18 @@ fn start_room_observers(
     let (policy_tx, policy_rx) = crossbeam_channel::unbounded();
     let core2 = core.clone();
     let forward_guard = guard.clone();
+    let receipt_guard = guard.clone();
     let policy_room = room_id.clone();
     let receive_room = room_id.clone();
     let task = spawn_detached(async move {
         tokio::join!(
             sages_core::driver::run_live_location(core2.clone(), room_id, upd_tx, guard.clone()),
+            sages_core::driver::run_room_receipts(
+                core2.clone(),
+                &policy_room,
+                policy_tx.clone(),
+                guard.clone()
+            ),
             sages_core::driver::run_room_policy(core2, &policy_room, policy_tx, guard),
         );
     });
@@ -4765,6 +5095,14 @@ fn start_room_observers(
                 Event::RoomRetention {
                     room_id: receive_room.clone(),
                     max_lifetime_ms,
+                }
+            }
+            sages_core::driver::RoomPolicyUpdate::ReadMarkers(receipt, fallback) => {
+                Event::LastReadLoaded {
+                    room_id: receive_room.clone(),
+                    guard: receipt_guard.clone(),
+                    receipt,
+                    fallback,
                 }
             }
         },
@@ -6244,17 +6582,31 @@ async fn background(
             Command::MarkReadAt {
                 room_id,
                 event_id,
+                timestamp_ms,
                 send_public_receipt,
             } => {
-                if let Some((_, core)) = &session {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let core = core.clone();
                     let tx = tx.clone();
+                    let guard = guard.clone();
                     spawn_detached(async move {
-                        if let Err(error) = core
-                            .mark_read_at(room_id, event_id, send_public_receipt)
-                            .await
-                        {
-                            let _ = tx.send(Event::RoomActionFailed(error.to_string()));
+                        let result = core
+                            .mark_fully_read_at(
+                                room_id.clone(),
+                                event_id.clone(),
+                                send_public_receipt,
+                            )
+                            .await;
+                        if guard.is_current() {
+                            let _ = tx.send(match result {
+                                Ok(()) => Event::MarkedReadAt {
+                                    room_id,
+                                    guard,
+                                    event_id,
+                                    timestamp_ms,
+                                },
+                                Err(error) => Event::RoomActionFailed(error.to_string()),
+                            });
                         }
                     });
                 }
@@ -6552,12 +6904,14 @@ async fn background(
             }
             Command::LocalThumbnail { key, path } => {
                 let tx = tx.clone();
+                let guard = session_guard.clone();
                 #[cfg(not(target_family = "wasm"))]
                 tokio::task::spawn_blocking(move || {
                     let event = match local_thumbnail(&path) {
                         Some(bytes) => {
                             let raster = crate::tgs::prepare(&bytes, 256, false).1;
                             Event::ImageLoaded {
+                                guard,
                                 key,
                                 bytes,
                                 animation: None,
@@ -6565,6 +6919,7 @@ async fn background(
                             }
                         }
                         None => Event::ImageFailed {
+                            guard,
                             key,
                             not_found: false,
                         },
@@ -6578,6 +6933,7 @@ async fn background(
                             Some(bytes) => {
                                 let raster = crate::tgs::prepare(&bytes, 256, false).1;
                                 Event::ImageLoaded {
+                                    guard,
                                     key,
                                     bytes,
                                     animation: None,
@@ -6585,6 +6941,7 @@ async fn background(
                                 }
                             }
                             None => Event::ImageFailed {
+                                guard,
                                 key,
                                 not_found: false,
                             },
@@ -6600,7 +6957,8 @@ async fn background(
                 encrypted,
                 as_file,
             } => {
-                if let Some((account_id, core)) = &session {
+                if let (Some((account_id, core)), Some(guard)) = (&session, &session_guard) {
+                    let guard = guard.clone();
                     let core = core.clone();
                     let tx2 = tx.clone();
                     let cache_dir =
@@ -6613,6 +6971,7 @@ async fn background(
                                 !crate::settings_file::load_settings().reduce_motion,
                             );
                             let _ = tx2.send(Event::ImageLoaded {
+                                guard: Some(guard),
                                 key,
                                 bytes,
                                 animation,
@@ -6622,6 +6981,9 @@ async fn background(
                         }
                         let mut last_error = None;
                         for attempt in 0..3u32 {
+                            if !guard.is_current() {
+                                return;
+                            }
                             if attempt > 0 {
                                 let delay = [500u64, 1500, 4000]
                                     .get((attempt - 1) as usize)
@@ -6651,6 +7013,7 @@ async fn background(
                                         !crate::settings_file::load_settings().reduce_motion,
                                     );
                                     let _ = tx2.send(Event::ImageLoaded {
+                                        guard: Some(guard),
                                         key,
                                         bytes,
                                         animation,
@@ -6670,11 +7033,16 @@ async fn background(
                         }
                         if let Some((e, not_found)) = last_error {
                             log::warn!("image load failed for {key}: {e}");
-                            let _ = tx2.send(Event::ImageFailed { key, not_found });
+                            let _ = tx2.send(Event::ImageFailed {
+                                guard: Some(guard),
+                                key,
+                                not_found,
+                            });
                         }
                     });
                 } else {
                     let _ = tx.send(Event::ImageFailed {
+                        guard: None,
                         key,
                         not_found: false,
                     });
@@ -7165,20 +7533,18 @@ async fn background(
                 }
             }
             Command::FetchLastRead { room_id } => {
-                if let Some((_, core)) = &session {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let guard = guard.clone();
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        let receipt = core.own_last_read(room_id.clone()).await;
+                        let (receipt, fallback) = core.room_read_markers(&room_id).await;
                         let _ = tx2.send(Event::LastReadLoaded {
                             room_id,
-                            ts_ms: receipt.ts_ms,
+                            guard,
+                            receipt,
+                            fallback,
                         });
-                    });
-                } else {
-                    let _ = tx.send(Event::LastReadLoaded {
-                        room_id,
-                        ts_ms: None,
                     });
                 }
             }
@@ -7740,24 +8106,6 @@ async fn background(
                     });
                 }
             }
-            Command::ListImagePacks { refresh } => {
-                if let Some((_, core)) = &session {
-                    let core = core.clone();
-                    let tx2 = tx.clone();
-                    spawn_detached(async move {
-                        match core.list_all_image_packs(refresh).await {
-                            Ok(packs) => {
-                                let _ = tx2.send(Event::ImagePacksReady(packs));
-                            }
-                            Err(e) => {
-                                let _ = tx2.send(Event::ImagePacksFailed(format!("{e}")));
-                            }
-                        }
-                    });
-                } else {
-                    let _ = tx.send(Event::ImagePacksFailed("not connected".to_string()));
-                }
-            }
             Command::LoadBookmarks => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
@@ -7910,22 +8258,34 @@ async fn background(
                 }
             }
             Command::MarkThreadReadAt {
+                revision,
+                timestamp_ms,
                 room_id,
                 root_event_id,
                 event_id,
                 send_public_receipt,
             } => {
-                if let Some((_, core)) = &session {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let core = core.clone();
+                    let guard = guard.clone();
+                    let tx = tx.clone();
                     spawn_detached(async move {
-                        let _ = core
+                        let success = core
                             .mark_thread_read_at(
                                 room_id,
                                 root_event_id,
-                                event_id,
+                                event_id.clone(),
                                 send_public_receipt,
                             )
-                            .await;
+                            .await
+                            .is_ok();
+                        let _ = tx.send(Event::ThreadReadResult {
+                            guard,
+                            revision,
+                            event_id,
+                            timestamp_ms,
+                            success,
+                        });
                     });
                 }
             }
@@ -7935,6 +8295,7 @@ async fn background(
                 }
             }
             Command::OpenThread {
+                revision,
                 room_id,
                 root_event_id,
             } => {
@@ -7955,11 +8316,13 @@ async fn background(
                         receiver,
                         move |update| match update {
                             TimelineUpdate::Diff(room_id, diff) => Event::ThreadLiveDiff {
+                                revision,
                                 room_id,
                                 root_event_id: root.clone(),
                                 diff,
                             },
                             TimelineUpdate::Error(message) => Event::ThreadFailed {
+                                revision,
                                 room_id: error_room.clone(),
                                 root_event_id: root.clone(),
                                 message,
@@ -7968,64 +8331,12 @@ async fn background(
                         tx.clone(),
                         guard.clone(),
                     );
-                }
-                if let Some((_, core)) = &session {
-                    let core = core.clone();
-                    let tx2 = tx.clone();
-                    spawn_detached(async move {
-                        match core
-                            .thread_replies(room_id.clone(), root_event_id.clone(), None, 30, false)
-                            .await
-                        {
-                            Ok(page) => {
-                                let _ = tx2.send(Event::ThreadLoaded {
-                                    room_id: page.room_id,
-                                    root_event_id: page.root_event_id,
-                                    messages: page.messages,
-                                    next_batch: page.next_batch,
-                                });
-                            }
-                            Err(e) => {
-                                let _ = tx2.send(Event::ThreadFailed {
-                                    room_id: room_id.clone(),
-                                    root_event_id: root_event_id.clone(),
-                                    message: format!("{e}"),
-                                });
-                            }
-                        }
-                    });
-                }
-            }
-            Command::LoadMoreThread {
-                room_id,
-                root_event_id,
-                from,
-            } => {
-                if let Some((_, core)) = &session {
-                    let core = core.clone();
-                    let tx2 = tx.clone();
-                    spawn_detached(async move {
-                        let error_room = room_id.clone();
-                        match core
-                            .thread_replies(room_id, root_event_id.clone(), from, 30, false)
-                            .await
-                        {
-                            Ok(page) => {
-                                let _ = tx2.send(Event::ThreadLoaded {
-                                    room_id: page.room_id,
-                                    root_event_id: page.root_event_id,
-                                    messages: page.messages,
-                                    next_batch: page.next_batch,
-                                });
-                            }
-                            Err(e) => {
-                                let _ = tx2.send(Event::ThreadFailed {
-                                    room_id: error_room,
-                                    root_event_id: root_event_id.clone(),
-                                    message: format!("{e}"),
-                                });
-                            }
-                        }
+                } else {
+                    let _ = tx.send(Event::ThreadFailed {
+                        revision,
+                        room_id,
+                        root_event_id,
+                        message: crate::l10n::text("no_connection"),
                     });
                 }
             }
@@ -8655,16 +8966,21 @@ async fn background(
                 }
             }
             Command::LoadThreadUnread { room_id } => {
-                if let Some((_, core)) = &session {
+                if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
+                    let guard = guard.clone();
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        let counts = core.thread_unread_counts(room_id).await;
+                        let counts = core.thread_unread_counts(room_id.clone()).await;
                         let map: std::collections::HashMap<_, _> = counts
                             .into_iter()
                             .map(|c| (c.thread_id.clone(), c))
                             .collect();
-                        let _ = tx2.send(Event::ThreadUnread(map));
+                        let _ = tx2.send(Event::ThreadUnread {
+                            room_id,
+                            guard,
+                            counts: map,
+                        });
                     });
                 }
             }

@@ -44,11 +44,8 @@ use repose_material::Icon;
 #[derive(Clone, PartialEq)]
 struct TimelineCacheKey {
     source_ptr: usize,
-    context_id: Option<String>,
-    context_ready: bool,
     me: Option<String>,
-    last_read: Option<u64>,
-    epoch: u64,
+    last_read: Option<sages_core::OwnReceipt>,
     hide_deleted_bits: u64,
     visibility_bits: u64,
     room_retention: Option<u64>,
@@ -99,7 +96,9 @@ struct TimelineDerived {
     messages: Rc<Vec<Rc<MessageEvent>>>,
     plain: Rc<Vec<MessageEvent>>,
     chronological: Rc<Vec<MessageEvent>>,
-    grouping: Rc<Vec<(bool, bool, bool, bool, bool)>>,
+    grouping: Rc<Vec<(bool, bool, bool, bool)>>,
+    unread: Option<usize>,
+    boundary_loaded: bool,
     sender_profiles: Rc<std::collections::HashMap<String, (Option<String>, Option<String>)>>,
     item_ids: Rc<Vec<String>>,
     next_retention_expiry: Option<u64>,
@@ -114,15 +113,8 @@ fn stable_u64(s: &str) -> u64 {
 
 fn is_unread_candidate(m: &MessageEvent, me: Option<&str>) -> bool {
     me != Some(m.sender.as_str())
-        && !m.event_id.is_empty()
-        && !matches!(
-            m.send_state,
-            Some(
-                sages_core::SendState::Sending
-                    | sages_core::SendState::Retrying
-                    | sages_core::SendState::Failed
-            )
-        )
+        && !m.event_id.trim().is_empty()
+        && matches!(m.send_state, None | Some(sages_core::SendState::Sent))
         && matches!(
             m.event_type,
             EventType::Message
@@ -132,6 +124,56 @@ fn is_unread_candidate(m: &MessageEvent, me: Option<&str>) -> bool {
                 | EventType::Location
                 | EventType::LiveLocation
         )
+}
+
+fn first_unread(
+    all: &[MessageEvent],
+    visible: &[MessageEvent],
+    marker: Option<&sages_core::OwnReceipt>,
+    me: Option<&str>,
+) -> (Option<usize>, bool) {
+    let Some(marker) = marker else {
+        return (None, false);
+    };
+    let boundary = marker
+        .event_id
+        .as_ref()
+        .and_then(|id| all.iter().rposition(|m| &m.event_id == id));
+    let after = boundary.map(|i| {
+        all[i + 1..]
+            .iter()
+            .map(|m| m.event_id.as_str())
+            .collect::<std::collections::HashSet<_>>()
+    });
+    let index = visible.iter().position(|m| {
+        is_unread_candidate(m, me)
+            && match &after {
+                Some(ids) => ids.contains(m.event_id.as_str()),
+                None => marker.ts_ms.is_some_and(|ts| m.timestamp_ms > ts),
+            }
+    });
+    (index.map(|i| visible.len() - 1 - i), boundary.is_some())
+}
+
+const NEAR_BOTTOM_ROWS: usize = 3;
+
+pub(super) fn show_jump_button(
+    info: &repose_ui::lazy_states::LazyListLayoutInfo,
+    start: usize,
+) -> bool {
+    info.visible_items
+        .first()
+        .is_some_and(|item| item.index > start + NEAR_BOTTOM_ROWS)
+}
+
+pub(super) fn near_bottom(info: &repose_ui::lazy_states::LazyListLayoutInfo, start: usize) -> bool {
+    info.visible_items.first().is_none_or(|item| {
+        if item.index == start {
+            item.offset_px >= -Dp(8.0).to_px().0.round()
+        } else {
+            item.index <= start + NEAR_BOTTOM_ROWS
+        }
+    })
 }
 
 fn is_system_like(m: &MessageEvent) -> bool {
@@ -823,21 +865,23 @@ pub(super) fn selected_message_bars(
 }
 
 #[derive(Default)]
-struct DateJump {
+struct TimelineJump {
     lookup: crate::request::Request<Option<String>>,
-    search: RefCell<Option<DateSearch>>,
+    page: crate::request::Request<bool>,
+    search: RefCell<Option<JumpSearch>>,
 }
 
-struct DateSearch {
-    day: std::ops::Range<i64>,
+struct JumpSearch {
+    day: Option<std::ops::Range<i64>>,
     event_id: Option<String>,
     pages: u8,
-    phase: DatePhase,
+    phase: JumpPhase,
 }
 
 #[derive(Clone, Copy)]
-enum DatePhase {
+enum JumpPhase {
     Lookup,
+    ThreadLookup,
     Snapshot(Instant),
     Sync(Instant),
     Ready,
@@ -850,12 +894,13 @@ enum DatePhase {
     Exhausted,
 }
 
-impl DateSearch {
+impl JumpSearch {
     fn target(&self, events: &[MessageEvent]) -> Option<usize> {
         if let Some(id) = &self.event_id {
             return events.iter().position(|event| event.event_id == *id);
         }
-        let end = self.day.end.max(0) as u64;
+        let day = self.day.as_ref()?;
+        let end = day.end.max(0) as u64;
         if events.first()?.timestamp_ms >= end {
             return None;
         }
@@ -863,7 +908,7 @@ impl DateSearch {
         Some(
             events[..=last]
                 .iter()
-                .position(|event| event.timestamp_ms >= self.day.start.max(0) as u64)
+                .position(|event| event.timestamp_ms >= day.start.max(0) as u64)
                 .unwrap_or(last),
         )
     }
@@ -878,14 +923,53 @@ impl DateSearch {
     }
 }
 
-impl DateJump {
+impl TimelineJump {
+    fn begin_event(&self, store: &Store, room: String, id: String) {
+        self.lookup.clear();
+        self.page.clear();
+        self.search.take();
+        store.focus_room_event(&room, None);
+        let all = store.messages.get();
+        let known = all.iter().find(|m| m.event_id == id);
+        let root = store
+            .pinned_details
+            .get()
+            .get(&id)
+            .and_then(Option::as_ref)
+            .or(known)
+            .and_then(|m| m.thread_root_event_id.clone());
+        if let Some(root) = root {
+            store.open_thread(room, root, store.active_room_name.get(), Some(id));
+            return;
+        }
+        let phase = if known.is_some() {
+            JumpPhase::Snapshot(Instant::now() + Duration::from_secs(15))
+        } else {
+            let eid = id.clone();
+            self.lookup.start(store, move |client| async move {
+                Ok(client
+                    .event_details(room, eid)
+                    .await?
+                    .and_then(|m| m.thread_root_event_id))
+            });
+            JumpPhase::ThreadLookup
+        };
+        self.search.replace(Some(JumpSearch {
+            day: None,
+            event_id: Some(id),
+            pages: 0,
+            phase,
+        }));
+    }
+
     fn begin(&self, store: &Store, room: String, day: std::ops::Range<i64>) {
+        self.page.clear();
         let start = day.start;
-        self.search.replace(Some(DateSearch {
-            day,
+        self.search.replace(Some(JumpSearch {
+            day: Some(day),
             event_id: None,
             pages: 0,
-            phase: DatePhase::Lookup,
+            phase: JumpPhase::Lookup,
         }));
         store.focus_room_event(&room, None);
         self.lookup.start(store, move |client| async move {
@@ -893,23 +977,25 @@ impl DateJump {
         });
     }
 
-    fn finish_page(&self, result: &Result<Rc<bool>, String>) -> bool {
+    fn finish_page(&self) {
+        let Some(result) = self.page.take() else {
+            return;
+        };
         let mut active = self.search.borrow_mut();
         let Some(search) = active.as_mut() else {
-            return false;
+            return;
         };
-        let DatePhase::Loading(before) = search.phase else {
-            return false;
+        let JumpPhase::Loading(before) = search.phase else {
+            return;
         };
         search.phase = match result {
-            Ok(hit_start) => DatePhase::Settling {
+            Ok(hit_start) => JumpPhase::Settling {
                 before,
-                hit_start: **hit_start,
+                hit_start: *hit_start,
                 until: Instant::now() + Duration::from_secs(10),
             },
-            Err(_) => DatePhase::Exhausted,
+            Err(_) => JumpPhase::Exhausted,
         };
-        true
     }
 
     fn advance(
@@ -917,18 +1003,26 @@ impl DateJump {
         store: &Store,
         room: &str,
         events: &[MessageEvent],
-        page: &crate::request::Request<bool>,
+        history_pending: bool,
     ) -> Option<usize> {
         let mut active = self.search.borrow_mut();
         let search = active.as_mut()?;
-        if matches!(search.phase, DatePhase::Lookup) {
-            search.event_id = self.lookup.take()?.ok().and_then(|id| id.as_ref().clone());
-            search.phase = DatePhase::Snapshot(Instant::now() + Duration::from_secs(15));
+        if matches!(search.phase, JumpPhase::Lookup | JumpPhase::ThreadLookup) {
+            let result = self.lookup.take()?.ok().and_then(|id| id.as_ref().clone());
+            if search.day.is_some() {
+                search.event_id = result;
+            } else if let Some(root) = result {
+                let id = search.event_id.take();
+                *active = None;
+                store.open_thread(room.to_owned(), root, store.active_room_name.get(), id);
+                return None;
+            }
+            search.phase = JumpPhase::Snapshot(Instant::now() + Duration::from_secs(15));
         }
         let count = store.messages.get().len();
         loop {
-            let waiting_for_snapshot = matches!(search.phase, DatePhase::Snapshot(until)
-                if store.timeline_loading.get() && DateSearch::waiting(until));
+            let waiting_for_snapshot = matches!(search.phase, JumpPhase::Snapshot(until)
+                if store.timeline_loading.get() && JumpSearch::waiting(until));
             if (!waiting_for_snapshot || search.event_id.is_some())
                 && let Some(index) = search.target(events)
             {
@@ -936,47 +1030,52 @@ impl DateJump {
                 return Some(index);
             }
             search.phase = match search.phase {
-                DatePhase::Snapshot(_) if waiting_for_snapshot => return None,
-                DatePhase::Snapshot(_) if search.event_id.is_some() => {
-                    DatePhase::Sync(Instant::now() + Duration::from_millis(120 * 18))
+                JumpPhase::Snapshot(_) if waiting_for_snapshot => return None,
+                JumpPhase::Snapshot(_) if search.event_id.is_some() => {
+                    JumpPhase::Sync(Instant::now() + Duration::from_millis(120 * 18))
                 }
-                DatePhase::Snapshot(_) => DatePhase::Ready,
-                DatePhase::Sync(until) if DateSearch::waiting(until) => return None,
-                DatePhase::Sync(_) => DatePhase::Ready,
-                DatePhase::Loading(_) | DatePhase::Lookup => return None,
-                DatePhase::Settling {
+                JumpPhase::Snapshot(_) => JumpPhase::Ready,
+                JumpPhase::Sync(until) if JumpSearch::waiting(until) => return None,
+                JumpPhase::Sync(_) => JumpPhase::Ready,
+                JumpPhase::Loading(_) | JumpPhase::Lookup | JumpPhase::ThreadLookup => return None,
+                JumpPhase::Settling {
                     before,
                     hit_start,
                     until,
                 } => {
-                    if count <= before && DateSearch::waiting(until) {
+                    if count <= before && JumpSearch::waiting(until) {
                         return None;
                     }
                     if hit_start {
-                        DatePhase::Exhausted
+                        JumpPhase::Exhausted
                     } else {
-                        DatePhase::Ready
+                        JumpPhase::Ready
                     }
                 }
-                DatePhase::Ready if search.pages < 30 => {
-                    if !page.pending() {
+                JumpPhase::Ready if search.pages < 30 => {
+                    if !history_pending && !self.page.pending() {
                         search.pages += 1;
-                        search.phase = DatePhase::Loading(count);
+                        search.phase = JumpPhase::Loading(count);
                         let room = room.to_owned();
-                        page.start(store, move |client| async move {
+                        self.page.start(store, move |client| async move {
                             client.paginate_backwards(room, 50).await
                         });
                     }
                     return None;
                 }
-                DatePhase::Ready | DatePhase::Exhausted => {
-                    if search.event_id.take().is_none() {
+                JumpPhase::Ready | JumpPhase::Exhausted => {
+                    if search.day.is_none() || search.event_id.take().is_none() {
+                        let label = if search.day.is_none() {
+                            "message_not_found"
+                        } else {
+                            "jump_to_date_no_messages"
+                        };
                         *active = None;
-                        crate::app::show_snackbar(l10n::text("jump_to_date_no_messages"));
+                        crate::app::show_snackbar(l10n::text(label));
                         return None;
                     }
                     search.pages = 0;
-                    DatePhase::Snapshot(Instant::now() + Duration::from_secs(15))
+                    JumpPhase::Snapshot(Instant::now() + Duration::from_secs(15))
                 }
             };
         }
@@ -987,7 +1086,7 @@ fn room_date_picker(
     store: &Rc<Store>,
     room_id: &str,
     opened: Rc<Signal<Option<u64>>>,
-    jump: Rc<DateJump>,
+    jump: Rc<TimelineJump>,
 ) -> View {
     use chrono::Datelike;
     use repose_material::material3::{
@@ -1042,9 +1141,51 @@ fn live_location_label(count: usize, name: &str) -> String {
 
 #[derive(Clone)]
 struct TimelinePosition {
-    item_id: String,
+    item_id: Option<String>,
     index: usize,
     offset: f32,
+}
+
+#[derive(Clone)]
+enum TimelineRow {
+    Scheduled,
+    Message(Rc<MessageEvent>),
+    History,
+}
+
+#[derive(Default)]
+struct AutoRead {
+    epoch: u64,
+    candidate: Option<(String, Instant)>,
+    marked: Option<String>,
+}
+
+impl AutoRead {
+    fn ready(&mut self, latest: Option<&MessageEvent>, epoch: u64) -> bool {
+        let manual = std::mem::replace(&mut self.epoch, epoch) != epoch;
+        let Some(latest) = latest.filter(|m| !m.event_id.trim().is_empty()) else {
+            self.candidate = None;
+            self.marked = None;
+            return false;
+        };
+        let id = &latest.event_id;
+        if manual {
+            self.candidate = None;
+            self.marked = Some(id.clone());
+        }
+        if self.marked.as_ref() == Some(id) {
+            return false;
+        }
+        if self.candidate.as_ref().is_none_or(|(old, _)| old != id) {
+            self.candidate = Some((id.clone(), Instant::now() + Duration::from_millis(150)));
+        }
+        if JumpSearch::waiting(self.candidate.as_ref().unwrap().1) {
+            return false;
+        }
+        self.candidate = None;
+        self.marked = Some(id.clone());
+        true
+    }
 }
 
 pub fn timeline_screen(store: Rc<Store>) -> View {
@@ -1093,85 +1234,18 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         verified_done.set(true);
     }
 
-    let target = match store.current_route() {
-        Some(Route::Room { event_id, .. }) => event_id,
-        _ => None,
-    };
     let highlight = remember_with_key(format!("timeline:highlight:{room_id}"), || {
         signal(None::<String>)
     });
-    let highlight_target =
-        remember_with_key(format!("timeline:highlight-target:{room_id}"), || {
-            signal(None::<String>)
-        });
-    if highlight_target.get() != target {
-        highlight_target.set(target.clone());
-        highlight.set(target.clone());
-    }
-
-    let context_target = target.as_ref().filter(|id| {
-        !store
-            .messages
-            .get()
-            .iter()
-            .any(|message| &message.event_id == *id)
+    let clear_highlight = remember_with_key(format!("timeline:clear-highlight:{room_id}"), || {
+        repose_core::timer::Debouncer::new(Duration::from_millis(1600))
     });
-    let has_context = context_target.is_some();
-    let mut context_loading = false;
-    let mut context_failure = None;
-    let mut context_source: Option<Vec<MessageEvent>> = None;
-    if let Some(id) = context_target {
-        let context = remember_with_key(
-            format!("timeline:context:{room_id}:{id}"),
-            crate::request::Request::<Vec<MessageEvent>>::new,
-        );
-        let started = remember_with_key(format!("timeline:context-request:{room_id}:{id}"), || {
-            Cell::new(false)
-        });
-        if !started.replace(true) {
-            let (room, id) = (room_id.clone(), id.clone());
-            context.start(&store, move |client| async move {
-                client.room_events_around(room, id).await
-            });
-        }
-        let error = match context.value() {
-            Some(Ok(events)) => match events.iter().find(|event| event.event_id == *id) {
-                Some(event) => {
-                    if let Some(root) = event.thread_root_event_id.clone() {
-                        store.focus_room_event(&room_id, None);
-                        store.open_thread(room_id.clone(), root, title.clone(), Some(id.clone()));
-                    } else {
-                        context_source = Some(
-                            events
-                                .iter()
-                                .filter(|event| event.thread_root_event_id.is_none())
-                                .cloned()
-                                .collect(),
-                        );
-                    }
-                    None
-                }
-                None => Some(l10n::text("message_not_found")),
-            },
-            Some(Err(error)) => Some(error),
-            None => {
-                context_loading = true;
-                None
-            }
-        };
-        if let Some(error) = error {
-            let store = store.clone();
-            let room = room_id.clone();
-            let event = id.clone();
-            context_failure = Some((error, move || {
-                if !context.pending() {
-                    let (room, event) = (room.clone(), event.clone());
-                    context.start(&store, move |client| async move {
-                        client.room_events_around(room, event).await
-                    });
-                }
-            }));
-        }
+    let jump = remember_with_key(format!("timeline:jump:{room_id}"), TimelineJump::default);
+    if let Some(Route::Room {
+        event_id: Some(id), ..
+    }) = store.current_route()
+    {
+        jump.begin_event(&store, room_id.clone(), id);
     }
 
     let back = store.clone();
@@ -1200,13 +1274,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     });
 
     let me = store.active_user_id();
-    let last_read = store.last_read_ts.get();
+    let last_read = store.last_read.get();
     let retained_unread = remember_with_key(
         format!(
             "timeline:retained-unread:{room_id}:{}",
             store.unread_retention_epoch.get()
         ),
-        || RefCell::new(None::<(String, u64)>),
+        || RefCell::new(None::<String>),
     );
 
     let derived_cache = remember_with_key(format!("timeline:derived:{room_id}"), || {
@@ -1221,11 +1295,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .as_millis() as u64;
     let cache_key = TimelineCacheKey {
         source_ptr: Rc::as_ptr(&source_rc) as usize,
-        context_id: context_target.cloned(),
-        context_ready: context_source.is_some(),
         me: me.clone(),
-        last_read,
-        epoch: store.unread_retention_epoch.get(),
+        last_read: last_read.clone(),
         hide_deleted_bits: hide_deleted_after.to_bits(),
         visibility_bits: visibility_settings_bits(&settings_snapshot),
         room_retention: store.room_retention.get(),
@@ -1255,10 +1326,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             }
             derived
         } else {
-            let mut plain: Vec<MessageEvent> = match &context_source {
-                Some(events) => events.clone(),
-                None => (*source_rc).clone(),
-            };
+            let mut plain = (*source_rc).clone();
             plain.retain(|event| event.thread_root_event_id.is_none());
             for event in &plain {
                 store.ensure_link_preview(event, room_profile.is_encrypted);
@@ -1305,8 +1373,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     });
                     map
                 });
-            let mut unread_found = false;
-            let mut grouping: Vec<(bool, bool, bool, bool, bool)> = plain
+            let (unread, boundary_loaded) =
+                first_unread(&source_rc, &plain, last_read.as_ref(), me.as_deref());
+            let mut grouping: Vec<_> = plain
                 .iter()
                 .enumerate()
                 .map(|(index, m)| {
@@ -1324,40 +1393,14 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         .get(index + 1)
                         .is_some_and(|next| format::format_date(next.timestamp_ms) != date);
                     let is_from_me = me.as_deref() == Some(m.sender.as_str());
-                    let unread = !unread_found
-                        && is_unread_candidate(m, me.as_deref())
-                        && last_read.is_some_and(|t| m.timestamp_ms > t);
-                    if unread {
-                        unread_found = true;
-                    }
                     (
                         is_from_me,
                         grouped_prev && !day,
                         grouped_next && !next_day,
                         day,
-                        unread,
                     )
                 })
                 .collect();
-            {
-                let mut retained = retained_unread.borrow_mut();
-                if let Some((_, retained_ts)) = &*retained
-                    && last_read.is_some_and(|t| t < *retained_ts)
-                {
-                    *retained = None;
-                }
-                if retained.is_none()
-                    && let Some(pos) = grouping.iter().position(|g| g.4)
-                    && pos > 0
-                {
-                    *retained = Some((plain[pos].item_id.clone(), plain[pos].timestamp_ms));
-                }
-                if let Some((retained_id, _)) = &*retained {
-                    for (index, group) in grouping.iter_mut().enumerate() {
-                        group.4 = &plain[index].item_id == retained_id;
-                    }
-                }
-            }
             grouping.reverse();
             let chronological = Rc::new(plain.clone());
             let plain_reversed: Vec<MessageEvent> = plain.iter().rev().cloned().collect();
@@ -1369,6 +1412,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 plain: Rc::new(plain_reversed),
                 chronological,
                 grouping: Rc::new(grouping),
+                unread,
+                boundary_loaded,
                 sender_profiles: Rc::new(sender_profiles),
                 item_ids: Rc::new(item_ids),
                 next_retention_expiry,
@@ -1391,24 +1436,15 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let message_count = messages.len();
     let date_open = remember_with_key(format!("timeline:date-open:{room_id}"), || signal(None));
     let date_for_rows = date_open.clone();
-    let date_jump = remember_with_key(format!("timeline:date-search:{room_id}"), DateJump::default);
-    if target.is_some() {
-        date_jump.lookup.clear();
-        date_jump.search.borrow_mut().take();
-    }
-    let date_dialog = room_date_picker(&store, &room_id, date_open.clone(), date_jump.clone());
-    let newest_event_id = messages
-        .iter()
-        .find(|message| !message.event_id.is_empty())
-        .map(|message| message.event_id.clone());
+    let date_dialog = room_date_picker(&store, &room_id, date_open.clone(), jump.clone());
+    let (scheduled_section, schedule_overlay) =
+        crate::components::scheduled::timeline_section(&store, &room_id);
+    let timeline_start = usize::from(scheduled_section.is_some());
     let render_store = store.clone();
     let copy_messages = derived.plain.clone();
     let viewer_events = derived.chronological.clone();
     let list = remember_with_key(format!("timeline:list:{room_id}"), LazyColumnState::new);
     let return_position = remember_with_key(format!("timeline:return:{room_id}"), || {
-        signal(None::<TimelinePosition>)
-    });
-    let pending_return = remember_with_key(format!("timeline:pending-return:{room_id}"), || {
         signal(None::<TimelinePosition>)
     });
     let reply_jump: Rc<dyn Fn(String)> = Rc::new({
@@ -1418,21 +1454,23 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let return_position = return_position.clone();
         let item_ids = derived.item_ids.clone();
         move |event_id| {
-            if return_position.peek().is_none()
-                && let Some((index, offset)) = list.first_visible_item()
-                && let Some(item_id) = item_ids.get(index)
-            {
+            if let Some((index, offset)) = list.first_visible_item() {
+                let message = index.checked_sub(timeline_start);
                 return_position.set(Some(TimelinePosition {
-                    item_id: item_id.clone(),
-                    index,
-                    offset: -offset,
+                    item_id: message.and_then(|i| item_ids.get(i).cloned()),
+                    index: message.unwrap_or_default(),
+                    offset,
                 }));
             }
             store.focus_room_event(&room_id, Some(event_id));
         }
     });
+    let layout = list.layout_info();
     let first_item = list.first_visible_item();
-    let near_bottom = !list.can_scroll_forward();
+    let near_bottom = !layout.visible_items.is_empty() && near_bottom(&layout, timeline_start);
+    let at_newest = first_item.is_some_and(|(i, offset)| {
+        i < timeline_start || (i == timeline_start && offset.round() == 0.0)
+    });
     let page = remember_with_key(
         format!("timeline:page:{room_id}"),
         crate::request::Request::<bool>::new,
@@ -1482,110 +1520,125 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let previous_page = remember_with_key(format!("timeline:page-tail:{room_id}"), || {
         RefCell::new(None)
     });
-    if let Some(result) = page.take()
-        && !date_jump.finish_page(&result)
-    {
-        match result {
-            Ok(reached_start) => history_end.set(*reached_start),
-            Err(error) => crate::app::show_snackbar(error),
-        }
-    }
-    let (first_visible, last_visible) = list.visible_range_signal().get();
-    let unread = last_read.and_then(|last_read| {
-        messages.iter().rposition(|message| {
-            message.timestamp_ms > last_read && is_unread_candidate(message, me.as_deref())
-        })
-    });
-    let opened_unread = remember_with_key(format!("timeline:opened-unread:{room_id}"), || {
+    let positioned = remember_with_key(format!("timeline:positioned:{room_id}"), || {
         Cell::new(false)
     });
     let seek_attempts =
         remember_with_key(format!("timeline:unread-seek-attempts:{room_id}"), || {
             Cell::new(0u32)
         });
-    let seeking_date = date_jump.search.borrow().is_some();
-    let date_index = if seeking_date {
-        opened_unread.set(true);
-        date_jump.advance(&store, &room_id, &derived.chronological, &page)
-    } else {
-        None
-    };
-    if let Some(index) = date_index {
+    if let Some(result) = page.take() {
+        match result {
+            Ok(reached_start) => history_end.set(*reached_start),
+            Err(error) => {
+                if !positioned.get() && seek_attempts.get() > 0 {
+                    seek_attempts.set(30);
+                }
+                crate::app::show_snackbar(error);
+            }
+        }
+    }
+    let unread = derived.unread.map(|i| i + timeline_start);
+    let divider = retained_unread
+        .borrow()
+        .clone()
+        .filter(|id| messages.iter().any(|message| &message.event_id == id))
+        .or_else(|| derived.unread.map(|i| messages[i].event_id.clone()));
+    jump.finish_page();
+    let seeking_jump = jump.search.borrow().is_some();
+    let jump_index = jump.advance(&store, &room_id, &derived.chronological, page.pending());
+    if let Some(index) = jump_index {
+        positioned.set(true);
         highlight.set(Some(derived.chronological[index].event_id.clone()));
-    } else if seeking_date && date_jump.search.borrow().is_none() {
-        highlight.set(None);
-    }
-    if let Some(id) = highlight.get() {
         let clear = highlight.clone();
-        repose_core::timer::scoped_delay_with_key(
-            (room_id.clone(), id),
-            Duration::from_millis(1600),
-            move || clear.set(None),
-        );
+        clear_highlight.call(move || clear.set(None));
+    } else if seeking_jump {
+        clear_highlight.cancel_pending();
+        highlight.set_neq(None);
     }
-    let waiting_to_open_unread = !seeking_date
-        && settings_snapshot.open_at_unread
-        && !opened_unread.get()
-        && unread.is_some()
-        && near_bottom;
-    let last_marked = remember_with_key(format!("timeline:last-marked:{room_id}"), || {
-        RefCell::new(None)
-    });
-    let mark_candidate = remember_with_key(format!("timeline:mark-candidate:{room_id}"), || {
-        RefCell::new(None::<(String, web_time::Instant)>)
-    });
-    let mark_seen_epoch = remember_with_key(format!("timeline:mark-seen-epoch:{room_id}"), || {
-        Cell::new(store.unread_retention_epoch.get())
-    });
-    if mark_seen_epoch.get() != store.unread_retention_epoch.get() {
-        mark_seen_epoch.set(store.unread_retention_epoch.get());
-        mark_candidate.borrow_mut().take();
-        if let Some(event_id) = newest_event_id.clone() {
-            *last_marked.borrow_mut() = Some(event_id);
-        }
-    }
-    let mark_conditions = !has_context
-        && !seeking_date
-        && target.is_none()
+    let was_positioned = positioned.get();
+    let mut initial_index = None;
+    let mut waiting_to_open_unread = false;
+    if !seeking_jump
+        && !positioned.get()
+        && !store.timeline_loading.get()
+        && me.is_some()
+        && message_count > 0
         && first_item.is_some()
-        && near_bottom
-        && !waiting_to_open_unread
-        && pending_return.peek().is_none()
-        && store.settings.get().auto_mark_read_trigger
-            == crate::settings::AutoMarkReadTrigger::WhileOpen;
-    if mark_conditions && let Some(event_id) = newest_event_id.clone() {
-        let mut candidate = mark_candidate.borrow_mut();
-        let ready = matches!(&*candidate, Some((id, at)) if id == &event_id && at.elapsed() >= Duration::from_millis(150));
-        if ready {
-            drop(candidate);
-            if last_marked.borrow().as_ref() != Some(&event_id) {
-                *last_marked.borrow_mut() = Some(event_id);
-                store.mark_room_read(&room_id);
-            }
-            mark_candidate.borrow_mut().take();
+        && let Some(marker) = &last_read
+    {
+        if !settings_snapshot.open_at_unread
+            || !at_newest
+            || (marker.event_id.is_none() && marker.ts_ms.is_none())
+        {
+            positioned.set(true);
         } else {
-            if !matches!(&*candidate, Some((id, _)) if id == &event_id) {
-                *candidate = Some((event_id.clone(), web_time::Instant::now()));
+            let seek = !derived.boundary_loaded
+                && !history_end.get()
+                && marker
+                    .ts_ms
+                    .is_some_and(|ts| messages.last().is_some_and(|m| m.timestamp_ms > ts));
+            if seek && seek_attempts.get() < 30 {
+                waiting_to_open_unread = true;
+                if !page.pending() && !jump.page.pending() {
+                    seek_attempts.set(seek_attempts.get() + 1);
+                    let room = room_id.clone();
+                    page.start(&store, move |client| async move {
+                        client.paginate_backwards(room, 50).await
+                    });
+                }
+            } else {
+                initial_index = if seek {
+                    Some(timeline_start + message_count - 1)
+                } else {
+                    unread
+                };
+                positioned.set(true);
             }
-            drop(candidate);
-            repose_core::timer::scoped_delay_with_key(
-                format!("timeline:mark-delay:{room_id}:{event_id}"),
-                Duration::from_millis(160),
-                || repose_core::request_frame(),
-            );
         }
-    } else {
-        mark_candidate.borrow_mut().take();
     }
-    if store.settings.get().auto_back_pagination
-        && !has_context
-        && !seeking_date
+    let read = remember_with_key(format!("timeline:read:{room_id}"), || {
+        RefCell::new(AutoRead {
+            epoch: store.unread_retention_epoch.get(),
+            ..Default::default()
+        })
+    });
+    let candidate = messages.first().filter(|message| {
+        positioned.get()
+            && !seeking_jump
+            && initial_index.is_none()
+            && !store.timeline_loading.get()
+            && !store.app_in_background.get()
+            && !store.app_locked.get()
+            && store.window_focused.get()
+            && matches!(store.current_route(), Some(Route::Room { .. }))
+            && settings_snapshot.auto_mark_read_trigger
+                == crate::settings::AutoMarkReadTrigger::WhileOpen
+            && !list.is_scroll_in_progress()
+            && !list.can_scroll_backward()
+            && layout
+                .visible_items
+                .iter()
+                .any(|row| row.key == stable_u64(&message.item_id))
+    });
+    if read.borrow_mut().ready(
+        candidate.map(Rc::as_ref),
+        store.unread_retention_epoch.get(),
+    ) {
+        retained_unread.replace(divider.clone());
+        store.mark_room_read(&room_id);
+    }
+    if settings_snapshot.auto_back_pagination
+        && !seeking_jump
+        && !jump.page.pending()
         && !waiting_to_open_unread
         && !room_id.is_empty()
         && !history_end.get()
         && !page.pending()
-        && last_visible > 0
-        && first_visible <= 5
+        && layout
+            .visible_items
+            .last()
+            .is_some_and(|item| item.index + 6 >= layout.total_items_count)
         && let Some(oldest) = messages.last()
         && previous_page.borrow().as_ref() != Some(&oldest.item_id)
     {
@@ -1641,16 +1694,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     ));
-    let focus_index = target
-        .as_ref()
-        .and_then(|id| messages.iter().position(|m| &m.event_id == id));
     let oldest_item_id = messages
         .last()
         .map(|message| message.item_id.clone())
         .unwrap_or_default();
     let mut beginning_chip: Option<View> = None;
     let mut load_row: Option<View> = None;
-    if !has_context && !oldest_item_id.is_empty() {
+    if !oldest_item_id.is_empty() {
         if history_end.get() {
             beginning_chip = Some(
                 Center(Modifier::new().fill_max_width().padding(Dp(8.0))).child(
@@ -1673,7 +1723,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             );
         } else {
             let p_page = page.clone();
-            let pending = p_page.pending() || seeking_date || waiting_to_open_unread;
+            let pending =
+                p_page.pending() || jump.page.pending() || seeking_jump || waiting_to_open_unread;
             let p_store = store.clone();
             let p_room = room_id.clone();
             let p_prev = previous_page.clone();
@@ -1713,26 +1764,27 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     } else {
         load_row.clone()
     };
-    let (scheduled_section, schedule_overlay) =
-        crate::components::scheduled::timeline_section(&store, &room_id);
-    let mut list_items: Vec<Option<Rc<MessageEvent>>> =
-        messages.iter().cloned().map(Some).collect();
-    if history_banner.is_some() || (list_items.is_empty() && scheduled_section.is_some()) {
-        list_items.push(None);
+    let mut list_items = Vec::with_capacity(message_count + 2);
+    if scheduled_section.is_some() {
+        list_items.push(TimelineRow::Scheduled);
     }
-    let visible_date = list_items
-        .iter()
-        .rev()
-        .skip(first_visible)
-        .take(last_visible.saturating_sub(first_visible))
-        .flatten()
-        .next()
-        .map(|message| message.timestamp_ms);
+    list_items.extend(messages.iter().cloned().map(TimelineRow::Message));
+    if history_banner.is_some() {
+        list_items.push(TimelineRow::History);
+    }
+    let visible_date = layout.visible_items.iter().rev().find_map(|item| {
+        let TimelineRow::Message(message) = list_items.get(item.index)? else {
+            return None;
+        };
+        (stable_u64(&message.item_id) == item.key).then_some(message.timestamp_ms)
+    });
     let scroll_date_label =
         remember_with_key(format!("timeline:scroll-date-label:{room_id}"), || {
             Cell::new(None)
         });
-    if let Some(epoch) = visible_date {
+    if message_count == 0 || store.timeline_loading.get() {
+        scroll_date_label.set(None);
+    } else if let Some(epoch) = visible_date {
         scroll_date_label.set(Some(epoch));
     }
     let show_scroll_date =
@@ -1753,7 +1805,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         was_scrolling.set(false);
         hide_scroll_date.cancel_pending();
         show_scroll_date.set_neq(false);
-    } else if scrolling {
+    } else if scrolling && visible_date.is_some() && !waiting_to_open_unread {
         was_scrolling.set(true);
         hide_scroll_date.cancel_pending();
         show_scroll_date.set_neq(true);
@@ -1761,16 +1813,14 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         let visible = show_scroll_date.clone();
         hide_scroll_date.call(move || visible.set_neq(false));
     }
-    let banner_view = history_banner.clone();
     let render_profiles = sender_profiles.clone();
-    let render_row = move |item: Option<Rc<MessageEvent>>, index: usize| {
-        let Some(m) = item else {
-            return banner_view.clone().unwrap_or_else(|| Box(Modifier::new()));
+    let render_row = move |item: TimelineRow, index: usize| {
+        let m = match item {
+            TimelineRow::Scheduled => return scheduled_section.as_ref().unwrap().clone(),
+            TimelineRow::History => return history_banner.as_ref().unwrap().clone(),
+            TimelineRow::Message(m) => m,
         };
-        let (mine, prev, next, day, unread) = grouping
-            .get(index)
-            .copied()
-            .unwrap_or((false, false, false, false, false));
+        let (mine, prev, next, day) = grouping[index - timeline_start];
         let mut nodes = Vec::new();
         let bubble_like = !is_system_like(&m)
             && !matches!(m.event_type, EventType::Location | EventType::LiveLocation);
@@ -1782,7 +1832,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 move || date.set(Some(epoch)),
             ));
         }
-        if unread {
+        if divider.as_ref() == Some(&m.event_id) {
             nodes.push(unread_divider());
         }
         nodes.push(message_row(
@@ -1898,19 +1948,12 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     };
     let timeline = MeasuredLazyColumn(
         list_items,
-        |item: &Option<Rc<MessageEvent>>| match item {
-            Some(m) => stable_u64(&m.item_id),
-            None => stable_u64("timeline:history-banner"),
+        |item: &TimelineRow| match item {
+            TimelineRow::Scheduled => stable_u64("timeline:scheduled"),
+            TimelineRow::Message(m) => stable_u64(&m.item_id),
+            TimelineRow::History => stable_u64("timeline:history-banner"),
         },
-        move |item, index| {
-            let row = render_row(item, index);
-            if index == 0
-                && let Some(section) = &scheduled_section
-            {
-                return Column(Modifier::new().fill_max_width()).child((row, section.clone()));
-            }
-            row
-        },
+        render_row,
         LazyColumnConfig {
             state: list.clone(),
             modifier: crate::components::core::mouse_drag_scroll(
@@ -1924,58 +1967,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
-    let restoring_position = target.is_none()
-        && message_count > 0
-        && last_visible > 0
-        && pending_return.peek().is_some();
-    if let Some(index) = date_index {
-        list.scroll_to_item(message_count - 1 - index, 0.0);
-        pending_return.set(None);
-        return_position.set(None);
-    } else if restoring_position && let Some(position) = pending_return.get() {
-        let index = messages
-            .iter()
-            .position(|message| message.item_id == position.item_id)
-            .unwrap_or_else(|| position.index.min(message_count - 1));
-        list.animate_scroll_to_item(index, position.offset);
-        pending_return.set(None);
-        opened_unread.set(true);
-    }
-    let applied = remember_with_key(format!("timeline:focus:{room_id}"), || RefCell::new(None));
-    if target.is_none() {
-        applied.borrow_mut().take();
-    } else if let Some(index) = focus_index
-        && last_visible > 0
-        && *applied.borrow() != target
-    {
+    let last_content =
+        remember_with_key(format!("timeline:follow:{room_id}"), || RefCell::new(None));
+    let content = (message_count, messages.first().map(|m| m.item_id.clone()));
+    let changed = last_content.replace(Some(content.clone())).as_ref() != Some(&content);
+    if let Some(index) = jump_index {
+        list.scroll_to_item(timeline_start + message_count - 1 - index, 0.0);
+    } else if let Some(index) = initial_index {
         list.scroll_to_item(index, 0.0);
-        *applied.borrow_mut() = target.clone();
-    }
-    if let Some(index) = unread
-        && target.is_none()
-        && last_visible > 0
-        && waiting_to_open_unread
-        && !restoring_position
-    {
-        let boundary_loaded = last_read.is_some_and(|read_ts| {
-            messages
-                .last()
-                .is_some_and(|oldest| oldest.timestamp_ms <= read_ts)
-        });
-        if boundary_loaded {
-            opened_unread.set(true);
-            if first_item.is_some_and(|(first_index, offset)| first_index == 0 && offset >= 0.0) {
-                list.scroll_to_item(index, 0.0);
-            }
-        } else if history_end.get() || seek_attempts.get() >= 30 {
-            opened_unread.set(true);
-        } else if !page.pending() {
-            seek_attempts.set(seek_attempts.get() + 1);
-            let seek_room = room_id.clone();
-            page.start(&store, move |client| async move {
-                client.paginate_backwards(seek_room, 50).await
-            });
-        }
+    } else if changed && was_positioned && near_bottom && message_count > 0 && !seeking_jump {
+        list.scroll_to_item(0, 0.0);
     }
     let mut layers = Vec::new();
     let wallpaper = store
@@ -2005,9 +2006,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let fab_theme = theme();
     let fab_list = list.clone();
     let mut fab_children = Vec::new();
-    let return_to = target.as_ref().and_then(|_| return_position.get());
+    let return_to = return_position.get();
     let can_return = return_to.is_some();
-    if target.is_none()
+    if !can_return
         && let Some(index) = unread
         && first_item.is_some_and(|(visible, _)| visible.abs_diff(index) > 2)
     {
@@ -2026,9 +2027,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .semantics(Semantics::new(Role::Button).with_label(l10n::text("jump_to_unread"))),
         );
     }
-    let fab_store = store.clone();
-    let fab_room = room_id.clone();
-    let focused = target.is_some();
+    let return_ids = derived.item_ids.clone();
     fab_children.push(ExtendedFAB(
         Some(
             Icon(if can_return {
@@ -2044,14 +2043,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             "jump_to_bottom"
         }),
         move || {
-            if focused {
-                pending_return.set(Some(return_to.clone().unwrap_or(TimelinePosition {
-                    item_id: String::new(),
-                    index: 0,
-                    offset: 0.0,
-                })));
+            if let Some(position) = &return_to {
+                let index = position.item_id.as_ref().map_or(0, |id| {
+                    timeline_start
+                        + return_ids
+                            .iter()
+                            .position(|item| item == id)
+                            .unwrap_or_else(|| position.index.min(message_count.saturating_sub(1)))
+                });
+                fab_list.animate_scroll_to_item(index, position.offset);
                 return_position.set(None);
-                fab_store.focus_room_event(&fab_room, None);
             } else {
                 fab_list.animate_scroll_to_item(0, 0.0);
             }
@@ -2063,7 +2064,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         },
     ));
     let fab = AnimatedVisibility(
-        first_item.is_some() && !near_bottom,
+        message_count > 0 && show_jump_button(&layout, timeline_start),
         Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::END))
             .with_children(fab_children),
         AnimatedVisibilityConfig {
@@ -2073,19 +2074,9 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
-    if message_count == 0 || context_loading || context_failure.is_some() {
+    if message_count == 0 {
         let th = theme();
-        let state = if let Some((error, retry)) = context_failure {
-            Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
-                Text(error).color(th.error),
-                repose_material::material3::TextButton(
-                    Modifier::new(),
-                    retry,
-                    Default::default(),
-                    || Text(l10n::text("retry")),
-                ),
-            ))
-        } else if !context_loading && let Some(error) = store.timeline_error.get() {
+        let state = if let Some(error) = store.timeline_error.get() {
             let retry = store.clone();
             let room = room_id.clone();
             Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
@@ -2097,7 +2088,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     || Text(l10n::text("retry")),
                 ),
             ))
-        } else if context_loading || store.timeline_loading.get() {
+        } else if store.timeline_loading.get() {
             CircularWavyProgressIndicator(None, Default::default())
         } else {
             Text(l10n::text("no_messages_yet")).color(th.on_surface_variant)
@@ -2111,7 +2102,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             .child(state),
         );
     }
-    if waiting_to_open_unread || date_jump.search.borrow().is_some() {
+    if waiting_to_open_unread || jump.search.borrow().is_some() {
         let th = theme();
         layers.push(
             Row(Modifier::new()
@@ -2137,6 +2128,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                         ),
                         Text(l10n::text(if waiting_to_open_unread {
                             "loading_unread"
+                        } else if jump
+                            .search
+                            .borrow()
+                            .as_ref()
+                            .is_some_and(|search| search.day.is_none())
+                        {
+                            "loading_pinned"
                         } else {
                             "loading_jump_to_date"
                         }))
