@@ -1,4 +1,4 @@
-use std::{cell::RefCell, path::PathBuf, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 use web_time::Duration;
 
 use crossbeam_channel::Receiver;
@@ -7,7 +7,7 @@ use repose_material::material3::*;
 use repose_ui::*;
 use sages_core::{
     CoreClient, FfiError,
-    qr_login::{QrGrantEvent, QrGrantSession, decode_grant_image},
+    qr_login::{QrGrantEvent, QrGrantSession},
 };
 
 use crate::{app::show_snackbar, l10n, request::Request, store::Store};
@@ -131,7 +131,7 @@ impl GrantDialog {
                                 .map_err(|error| FfiError::Msg(error.to_string()))?
                                 .map_err(FfiError::Msg)?;
                                 #[cfg(target_family = "wasm")]
-                                let path: std::path::PathBuf = {
+                                let path: crate::platform::PickedFile = {
                                     let _ = &core;
                                     return Err(FfiError::Msg(
                                         "Camera QR scanning is not available on the web."
@@ -205,13 +205,16 @@ impl GrantDialog {
     }
 }
 
-async fn start_grant(core: std::sync::Arc<CoreClient>, path: PathBuf) -> Result<Grant, FfiError> {
+async fn start_grant(
+    core: std::sync::Arc<CoreClient>,
+    path: crate::platform::PickedFile,
+) -> Result<Grant, FfiError> {
     #[cfg(not(target_family = "wasm"))]
-    let qr = tokio::task::spawn_blocking(move || decode_grant_image(&path))
+    let qr = tokio::task::spawn_blocking(move || sages_core::qr_login::decode_grant_image(&path))
         .await
         .map_err(|error| FfiError::Msg(error.to_string()))??;
     #[cfg(target_family = "wasm")]
-    let qr = decode_grant_image(&path)?;
+    let qr = sages_core::qr_login::decode_grant_bytes(&path.bytes)?;
     let (events_tx, events_rx) = crossbeam_channel::unbounded();
     let (updates_tx, updates) = crossbeam_channel::unbounded();
     let (confirm, mut confirmations) = tokio::sync::mpsc::unbounded_channel();

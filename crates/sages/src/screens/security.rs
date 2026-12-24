@@ -1458,7 +1458,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                                     "gif" => "image/gif",
                                     _ => "image/png",
                                 };
-                                match std::fs::read(&path) {
+                                match crate::platform::read_picked(&path) {
                                     Ok(bytes) => {
                                         replace.set(Some(Rc::new((
                                             bytes,
@@ -1896,7 +1896,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                             "gif" => "image/gif",
                             _ => "image/png",
                         };
-                        match std::fs::read(&path) {
+                        match crate::platform::read_picked(&path) {
                             Ok(bytes) => {
                                 replace.set(Some(Rc::new((
                                     bytes,

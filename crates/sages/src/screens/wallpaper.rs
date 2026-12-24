@@ -203,7 +203,7 @@ pub fn wallpaper_screen(store: Rc<Store>, room_id: Option<String>) -> View {
                         _ => "image/png",
                     };
                     let _ = store.commands.send(Command::UploadWallpaperImage {
-                        path: path.to_string_lossy().into_owned(),
+                        path,
                         mime: mime.into(),
                         room_id: room,
                     });

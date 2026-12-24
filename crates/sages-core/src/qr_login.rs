@@ -310,10 +310,18 @@ impl QrGrantSession {
 }
 
 pub fn decode_grant_image(path: &std::path::Path) -> Result<Vec<u8>, FfiError> {
+    decode_grant_reader(image::ImageReader::open(path).map_err(FfiError::from)?)
+}
+
+pub fn decode_grant_bytes(bytes: &[u8]) -> Result<Vec<u8>, FfiError> {
+    decode_grant_reader(image::ImageReader::new(std::io::Cursor::new(bytes)))
+}
+
+fn decode_grant_reader(
+    reader: image::ImageReader<impl std::io::BufRead + std::io::Seek>,
+) -> Result<Vec<u8>, FfiError> {
     let invalid = || FfiError::Msg("No QR code was found in that image.".to_owned());
-    let mut reader = image::ImageReader::open(path)
-        .and_then(image::ImageReader::with_guessed_format)
-        .map_err(FfiError::from)?;
+    let mut reader = reader.with_guessed_format().map_err(FfiError::from)?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);

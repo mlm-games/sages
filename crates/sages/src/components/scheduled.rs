@@ -157,8 +157,8 @@ impl Entry {
                 {
                     entry.kind = "attachment".into();
                     entry.attachment_json = Some(
-                        core.upload_attachment_for_delayed(
-                            path.clone(),
+                        core.upload_bytes_for_delayed(
+                            crate::platform::read_picked(path).map_err(FfiError::from)?,
                             mime.clone(),
                             filename.clone(),
                         )
@@ -197,7 +197,7 @@ enum Payload {
     Edit(String),
     Attachment {
         selection: uuid::Uuid,
-        path: String,
+        path: crate::platform::PickedFile,
         mime: String,
         filename: String,
     },

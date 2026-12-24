@@ -757,36 +757,22 @@ fn image_name(path: &Path) -> Option<(String, &'static str)> {
 
 #[cfg(target_family = "wasm")]
 fn pick_web_images(work: &Request<(Mutation, Vec<String>)>, index: usize, zip: bool) {
-    use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
     if work.pending() {
         return;
     }
-    let Some(input) = web_sys::window()
-        .and_then(|window| window.document())
-        .and_then(|document| document.create_element("input").ok())
-        .and_then(|element| element.dyn_into::<web_sys::HtmlInputElement>().ok())
-    else {
-        show_snackbar(l10n::text("sticker_pack_zip_failed"));
-        return;
-    };
-    input.set_type("file");
-    input.set_multiple(!zip);
-    input.set_accept(if zip {
-        ".zip"
-    } else {
-        ".png,.jpg,.jpeg,.webp,.gif,.tgs,.apng,.avif"
-    });
-    let selection = js_sys::Promise::new(&mut |resolve, _| {
-        input.set_onchange(Some(&resolve));
-        input.set_oncancel(Some(&resolve));
-    });
-    input.click();
+    let selection = crate::platform::select_web_files(
+        if zip {
+            ".zip"
+        } else {
+            ".png,.jpg,.jpeg,.webp,.gif,.tgs,.apng,.avif"
+        },
+        !zip,
+    );
     work.start_local(async move {
         let failed = |_| FfiError::Msg(l10n::text("sticker_pack_zip_failed"));
-        JsFuture::from(selection).await.map_err(failed)?;
-        let Some(files) = input.files().filter(|files| files.length() != 0) else {
+        let Some(files) = selection.await.map_err(failed)? else {
             return Ok((Mutation::Cancelled, Vec::new()));
         };
         let mut images = Vec::new();

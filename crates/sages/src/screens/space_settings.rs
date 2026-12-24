@@ -1400,7 +1400,7 @@ fn pick_avatar(store: Rc<Store>, request: Rc<Request<bool>>, room: String) {
                     .map_err(|error| FfiError::Msg(error.to_string()))?
                     .map_err(FfiError::from)?;
                 #[cfg(target_family = "wasm")]
-                let bytes = std::fs::read(&path).map_err(FfiError::from)?;
+                let bytes = crate::platform::read_picked(&path).map_err(FfiError::from)?;
                 core.set_room_avatar(room, bytes, mime.to_owned()).await?;
                 Ok(false)
             });

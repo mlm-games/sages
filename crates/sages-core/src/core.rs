@@ -4385,7 +4385,17 @@ impl CoreClient {
     ) -> Result<String, FfiError> {
         let data =
             std::fs::read(&path).map_err(|e| FfiError::Msg(format!("cannot read file: {e}")))?;
-        let uri = self.upload_bytes(data.clone(), mime.clone()).await?;
+        self.upload_bytes_for_delayed(data, mime, filename).await
+    }
+
+    pub async fn upload_bytes_for_delayed(
+        &self,
+        data: Vec<u8>,
+        mime: String,
+        filename: String,
+    ) -> Result<String, FfiError> {
+        let size = data.len() as u64;
+        let uri = self.upload_bytes(data, mime.clone()).await?;
         let kind = if mime.starts_with("image/") {
             AttachmentKind::Image
         } else if mime.starts_with("video/") {
@@ -4400,7 +4410,7 @@ impl CoreClient {
             mxc_uri: uri,
             file_name: Some(filename),
             mime: Some(mime),
-            size_bytes: Some(data.len() as u64),
+            size_bytes: Some(size),
             width: None,
             height: None,
             duration_ms: None,
@@ -4944,6 +4954,19 @@ impl CoreClient {
         progress: Option<Box<dyn ProgressObserver>>,
         thread_root: Option<String>,
     ) -> Result<(), FfiError> {
+        let data = std::fs::read(&request.path)
+            .map_err(|e| FfiError::Msg(format!("cannot read {}: {e}", request.path)))?;
+        self.send_attachment_bytes(request, data, progress, thread_root)
+            .await
+    }
+
+    pub async fn send_attachment_bytes(
+        &self,
+        request: SendAttachmentRequest,
+        data: Vec<u8>,
+        progress: Option<Box<dyn ProgressObserver>>,
+        thread_root: Option<String>,
+    ) -> Result<(), FfiError> {
         let SendAttachmentRequest {
             room_id,
             path,
@@ -4962,8 +4985,6 @@ impl CoreClient {
         let Some(room) = self.sdk.get_room(&rid) else {
             return Err(FfiError::Msg("room not found".into()));
         };
-        let data =
-            std::fs::read(&path).map_err(|e| FfiError::Msg(format!("cannot read {path}: {e}")))?;
         let mime_type: mime::Mime = mime.parse().unwrap_or(mime::APPLICATION_OCTET_STREAM);
         let fname = filename.unwrap_or_else(|| {
             std::path::Path::new(&path)

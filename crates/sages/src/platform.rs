@@ -889,13 +889,102 @@ pub fn pick_files(
     }
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(not(target_family = "wasm"))]
+pub type PickedFile = PathBuf;
+
+#[cfg(target_family = "wasm")]
+#[derive(Clone, PartialEq)]
+pub struct PickedFile {
+    pub name: PathBuf,
+    pub bytes: std::sync::Arc<[u8]>,
+}
+
+#[cfg(target_family = "wasm")]
+impl std::ops::Deref for PickedFile {
+    type Target = std::path::Path;
+    fn deref(&self) -> &Self::Target {
+        &self.name
+    }
+}
+
+pub fn read_picked(file: &PickedFile) -> std::io::Result<Vec<u8>> {
+    #[cfg(target_family = "wasm")]
+    return Ok(file.bytes.to_vec());
+    #[cfg(not(target_family = "wasm"))]
+    std::fs::read(file)
+}
+
+#[cfg(target_family = "wasm")]
+pub fn select_web_files(
+    accept: &str,
+    multiple: bool,
+) -> impl std::future::Future<Output = Result<Option<web_sys::FileList>, wasm_bindgen::JsValue>> + use<>
+{
+    use wasm_bindgen::JsCast;
+    let input = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.create_element("input").ok())
+        .and_then(|element| element.dyn_into::<web_sys::HtmlInputElement>().ok());
+    let selection = input.map(|input| {
+        input.set_type("file");
+        input.set_multiple(multiple);
+        input.set_accept(accept);
+        let selection = js_sys::Promise::new(&mut |resolve, _| {
+            input.set_onchange(Some(&resolve));
+            input.set_oncancel(Some(&resolve));
+        });
+        input.click();
+        (input, selection)
+    });
+    async move {
+        let (input, selection) = selection.ok_or(wasm_bindgen::JsValue::NULL)?;
+        wasm_bindgen_futures::JsFuture::from(selection).await?;
+        Ok(input.files().filter(|files| files.length() != 0))
+    }
+}
+
+#[cfg(target_family = "wasm")]
 pub fn pick_files(
     _title: String,
-    _extensions: &'static [&'static str],
-    _multiple: bool,
-    _selected: impl FnOnce(Vec<PathBuf>) + 'static,
+    extensions: &'static [&'static str],
+    multiple: bool,
+    selected: impl FnOnce(Vec<PickedFile>) + 'static,
 ) {
+    let accept = extensions
+        .iter()
+        .map(|ext| format!(".{ext}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let selection = select_web_files(&accept, multiple);
+    wasm_bindgen_futures::spawn_local(async move {
+        let Ok(Some(files)) = selection.await else {
+            return;
+        };
+        let mut selected_files = Vec::new();
+        let mut remaining = 250 * 1024 * 1024_u64;
+        for i in 0..files.length() {
+            let Some(file) = files.item(i) else { continue };
+            let size = file.size() as u64;
+            if size > remaining {
+                crate::app::show_snackbar("File selection exceeds 250 MiB.".into());
+                return;
+            }
+            let Ok(buffer) = wasm_bindgen_futures::JsFuture::from(file.array_buffer()).await else {
+                crate::app::show_snackbar(crate::l10n::text_with(
+                    "upload_failed_named",
+                    &[&file.name()],
+                ));
+                return;
+            };
+            selected_files.push(PickedFile {
+                name: file.name().into(),
+                bytes: js_sys::Uint8Array::new(&buffer).to_vec().into(),
+            });
+            remaining -= size;
+        }
+        selected(selected_files);
+        repose_core::request_frame();
+    });
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -915,7 +1004,7 @@ pub fn capture_photo(selected: impl FnOnce(Vec<PathBuf>) + 'static) {
 pub fn pick_file(
     title: String,
     extensions: &'static [&'static str],
-    selected: impl FnOnce(PathBuf) + 'static,
+    selected: impl FnOnce(PickedFile) + 'static,
 ) {
     pick_files(title, extensions, false, move |files| {
         if let Some(file) = files.into_iter().next() {

@@ -306,7 +306,7 @@ pub enum Command {
     },
     LocalThumbnail {
         key: String,
-        path: String,
+        path: crate::platform::PickedFile,
     },
     LoadImage {
         key: String,
@@ -608,7 +608,7 @@ pub enum Command {
         room_id: Option<String>,
     },
     UploadWallpaperImage {
-        path: String,
+        path: crate::platform::PickedFile,
         mime: String,
         room_id: Option<String>,
     },
@@ -1081,7 +1081,7 @@ pub enum Event {
 #[derive(Clone)]
 pub struct AttachmentUi {
     pub selection: uuid::Uuid,
-    pub path: String,
+    pub path: crate::platform::PickedFile,
     pub file_name: String,
     pub mime: String,
     pub size_bytes: u64,
@@ -1751,7 +1751,7 @@ impl Drop for ActiveCall {
 
 #[derive(Clone)]
 pub struct ForwardAttachment {
-    pub path: String,
+    pub path: crate::platform::PickedFile,
     pub mime: String,
     pub file_name: String,
 }
@@ -7141,7 +7141,7 @@ async fn background(
                 let guard = session_guard.clone();
                 #[cfg(not(target_family = "wasm"))]
                 tokio::task::spawn_blocking(move || {
-                    let event = match local_thumbnail(&path) {
+                    let event = match local_thumbnail(&path.to_string_lossy()) {
                         Some(bytes) => {
                             let raster = crate::tgs::prepare(&bytes, 256, false).1;
                             Event::ImageLoaded {
@@ -7163,7 +7163,10 @@ async fn background(
                 #[cfg(target_family = "wasm")]
                 {
                     let _ = spawn_detached(async move {
-                        let event = match local_thumbnail(&path) {
+                        let event = match image::load_from_memory(&path.bytes)
+                            .ok()
+                            .and_then(thumbnail_png)
+                        {
                             Some(bytes) => {
                                 let raster = crate::tgs::prepare(&bytes, 256, false).1;
                                 Event::ImageLoaded {
@@ -8194,9 +8197,7 @@ async fn background(
                                             sages_core::FfiError::Msg(error.to_string())
                                         })?;
                                     #[cfg(target_family = "wasm")]
-                                    let bytes = std::fs::read(&item.path).map_err(|error| {
-                                        sages_core::FfiError::Msg(error.to_string())
-                                    })?;
+                                    let bytes = item.path.bytes.to_vec();
                                     let image = core.upload_pack_image(bytes, item.mime).await?;
                                     core.send_sticker_mxc(
                                         room_id.clone(),
@@ -8234,7 +8235,7 @@ async fn background(
                                 });
                             let request = sages_core::SendAttachmentRequest {
                                 room_id: room_id.clone(),
-                                path: item.path.clone(),
+                                path: item.path.to_string_lossy().into_owned(),
                                 mime: item.mime.clone(),
                                 filename: Some(item.file_name.clone()),
                                 caption: cap,
@@ -8245,14 +8246,24 @@ async fn background(
                                 is_voice: None,
                                 txn_id: Some(item_txn.clone()),
                             };
-                            if let Err(e) = core
+                            #[cfg(target_family = "wasm")]
+                            let result = core
+                                .send_attachment_bytes(
+                                    request,
+                                    item.path.bytes.to_vec(),
+                                    Some(progress),
+                                    thread_root.clone(),
+                                )
+                                .await;
+                            #[cfg(not(target_family = "wasm"))]
+                            let result = core
                                 .send_attachment_from_path_with_thread(
                                     request,
                                     Some(progress),
                                     thread_root.clone(),
                                 )
-                                .await
-                            {
+                                .await;
+                            if let Err(e) = result {
                                 let message = format!("{e}");
                                 let message = if message.trim().is_empty() {
                                     crate::l10n::text_with(
@@ -8764,8 +8775,11 @@ async fn background(
                     let tx2 = tx.clone();
                     spawn_detached(async move {
                         const MAX: u64 = 8 * 1024 * 1024;
-                        let meta = match std::fs::metadata(&path) {
-                            Ok(meta) => meta,
+                        #[cfg(target_family = "wasm")]
+                        let size = path.bytes.len() as u64;
+                        #[cfg(not(target_family = "wasm"))]
+                        let size = match std::fs::metadata(&path) {
+                            Ok(meta) => meta.len(),
                             Err(_) => {
                                 let _ = tx2.send(Event::WallpaperFailed(
                                     "wallpaper_upload_failed".to_string(),
@@ -8773,7 +8787,7 @@ async fn background(
                                 return;
                             }
                         };
-                        if meta.len() > MAX {
+                        if size > MAX {
                             let _ = tx2.send(Event::WallpaperFailed(
                                 "wallpaper_image_too_large".to_string(),
                             ));
@@ -8785,7 +8799,7 @@ async fn background(
                             ));
                             return;
                         }
-                        let bytes = match std::fs::read(&path) {
+                        let bytes = match crate::platform::read_picked(&path) {
                             Ok(bytes) => bytes,
                             Err(_) => {
                                 let _ = tx2.send(Event::WallpaperFailed(
@@ -9403,7 +9417,7 @@ async fn background(
                             for attachment in &attachments {
                                 let request = sages_core::SendAttachmentRequest {
                                     room_id: target.clone(),
-                                    path: attachment.path.clone(),
+                                    path: attachment.path.to_string_lossy().into_owned(),
                                     mime: attachment.mime.clone(),
                                     filename: Some(attachment.file_name.clone()),
                                     caption: None,
@@ -9414,7 +9428,18 @@ async fn background(
                                     is_voice: None,
                                     txn_id: None,
                                 };
-                                match core.send_attachment_from_path(request, None).await {
+                                #[cfg(target_family = "wasm")]
+                                let result = core
+                                    .send_attachment_bytes(
+                                        request,
+                                        attachment.path.bytes.to_vec(),
+                                        None,
+                                        None,
+                                    )
+                                    .await;
+                                #[cfg(not(target_family = "wasm"))]
+                                let result = core.send_attachment_from_path(request, None).await;
+                                match result {
                                     Ok(()) => successful += 1,
                                     Err(_) => {
                                         if first_error.is_none() {
@@ -9777,12 +9802,17 @@ pub(crate) fn mime_from_extension(path: &Path) -> String {
     .to_string()
 }
 
+fn thumbnail_png(image: image::DynamicImage) -> Option<Vec<u8>> {
+    let tile = image.resize_to_fill(160, 160, image::imageops::FilterType::Triangle);
+    let mut encoded = std::io::Cursor::new(Vec::new());
+    tile.write_to(&mut encoded, image::ImageFormat::Png).ok()?;
+    Some(encoded.into_inner())
+}
+
+#[cfg(not(target_family = "wasm"))]
 fn local_thumbnail(path: &str) -> Option<Vec<u8>> {
     if let Ok(image) = image::open(path) {
-        let tile = image.resize_to_fill(160, 160, image::imageops::FilterType::Triangle);
-        let mut encoded = std::io::Cursor::new(Vec::new());
-        tile.write_to(&mut encoded, image::ImageFormat::Png).ok()?;
-        return Some(encoded.into_inner());
+        return thumbnail_png(image);
     }
     // Extract a local video frame or decode a still format outside the image crate's codecs.
     let output = std::process::Command::new("ffmpeg")
@@ -9828,12 +9858,35 @@ fn prune_shared_files(dir: &Path) {
     }
 }
 
+#[cfg(target_family = "wasm")]
+pub fn attachment_from_picked(path: &crate::platform::PickedFile) -> Option<AttachmentUi> {
+    let selection = uuid::Uuid::new_v4();
+    Some(AttachmentUi {
+        selection,
+        path: path.clone(),
+        file_name: path.file_name()?.to_string_lossy().into_owned(),
+        mime: mime_from_extension(path),
+        size_bytes: path.bytes.len() as u64,
+        preview_key: format!("local:{selection}"),
+        as_sticker: false,
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+pub use attachment_from_path as attachment_from_picked;
+
 pub fn attachment_from_path(path: &Path) -> Option<AttachmentUi> {
     let metadata = std::fs::metadata(path).ok()?;
     let file_name = path.file_name()?.to_string_lossy().to_string();
     Some(AttachmentUi {
         selection: uuid::Uuid::new_v4(),
-        path: path.to_string_lossy().into_owned(),
+        #[cfg(not(target_family = "wasm"))]
+        path: path.to_owned(),
+        #[cfg(target_family = "wasm")]
+        path: crate::platform::PickedFile {
+            name: path.to_owned(),
+            bytes: std::fs::read(path).ok()?.into(),
+        },
         file_name,
         mime: mime_from_extension(path),
         size_bytes: metadata.len(),

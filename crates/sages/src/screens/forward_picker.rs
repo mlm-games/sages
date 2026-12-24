@@ -259,7 +259,7 @@ fn forward_attachment_sheet(
             let (pick_store, pick_list) = (pick_store.clone(), pick_list.clone());
             crate::platform::pick_files(l10n::text(title), extensions, true, move |paths| {
                 for path in paths {
-                    if let Some(mut attachment) = attachment_from_path(&path) {
+                    if let Some(mut attachment) = crate::store::attachment_from_picked(&path) {
                         attachment.as_sticker = as_sticker;
                         if as_sticker
                             && path

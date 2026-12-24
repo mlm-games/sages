@@ -1158,9 +1158,18 @@ pub fn attachment_sheet(
             picker_option(symbol, title, detail, move || {
                 sheet.dismiss();
                 let store = store.clone();
+                let room_revision = store.room_revision.get();
+                let thread_revision = store.thread_revision.get();
+                let account = store.active_account.get();
                 crate::platform::pick_files(l10n::text(title), extensions, true, move |paths| {
+                    if room_revision != store.room_revision.get()
+                        || thread_revision != store.thread_revision.get()
+                        || account != store.active_account.get()
+                    {
+                        return;
+                    }
                     for path in paths {
-                        if let Some(mut attachment) = attachment_from_path(&path) {
+                        if let Some(mut attachment) = crate::store::attachment_from_picked(&path) {
                             attachment.as_sticker = as_sticker;
                             store.add_attachment(attachment);
                         }
