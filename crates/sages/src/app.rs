@@ -890,6 +890,11 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     target.offline_banner.set(banner);
                 });
             }
+            Event::RecentEmojiChanged => {
+                store
+                    .recent_emoji_revision
+                    .set(store.recent_emoji_revision.get().wrapping_add(1));
+            }
             Event::RoomActionFailed(msg) => {
                 show_error(msg);
             }

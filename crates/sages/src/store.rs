@@ -798,6 +798,7 @@ pub enum Event {
         name: String,
     },
     RoomActionFailed(String),
+    RecentEmojiChanged,
     RedactBatchFinished {
         ok: u64,
         total: u64,
@@ -1974,6 +1975,7 @@ pub struct Store {
     pub attachment_busy: Signal<Option<String>>,
     pub attachment_txn: Signal<Option<(String, String)>>,
     pub pack_revision: Signal<u64>,
+    pub recent_emoji_revision: Signal<u64>,
     pub(crate) pack_updates: crate::components::sticker_picker::PackUpdates,
     pack_room: RefCell<Option<String>>,
     room_packs: crate::request::Request<Vec<ImagePackSummary>>,
@@ -2549,6 +2551,7 @@ impl Store {
             attachment_busy: signal(None),
             attachment_txn: signal(None),
             pack_revision: signal(0),
+            recent_emoji_revision: signal(0),
             pack_updates: Default::default(),
             pack_room: RefCell::new(None),
             room_packs: Default::default(),
@@ -7234,8 +7237,10 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        if !key.starts_with("mxc://") {
-                            let _ = core.record_emoji_use(key.clone()).await;
+                        if !key.starts_with("mxc://")
+                            && core.record_emoji_use(key.clone()).await.is_ok()
+                        {
+                            let _ = tx2.send(Event::RecentEmojiChanged);
                         }
                         if let Err(e) = core
                             .react(room_id, event_id, key, shortcode, thread_root_event_id)

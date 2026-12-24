@@ -191,7 +191,13 @@ pub fn emoji_browser_with_text_reaction(
         format!("{key}:recents"),
         crate::request::Request::<Vec<sages_core::RecentEmojiEntry>>::new,
     );
-    let recents_started = remember_with_key(format!("{key}:recents-started"), || Cell::new(false));
+    let recents_started = remember_with_key(
+        format!(
+            "{key}:recents-started:{}",
+            store.recent_emoji_revision.get()
+        ),
+        || Cell::new(false),
+    );
     if !recents_started.replace(true) {
         recents.start(
             &store,
