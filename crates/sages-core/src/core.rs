@@ -2115,7 +2115,8 @@ impl CoreClient {
                 Some(&item.unique_id().0.to_string()),
                 &me,
             )?;
-            (!mapped.event_id.is_empty()).then_some(mapped.event_id)
+            (mapped.thread_root_event_id.is_none() && !mapped.event_id.is_empty())
+                .then_some(mapped.event_id)
         });
         Ok(crate::HistoryPage {
             has_more: !hit_start,

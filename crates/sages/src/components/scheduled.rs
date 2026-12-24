@@ -780,9 +780,12 @@ pub fn complete(
     outcome: Outcome,
     guard: Option<sages_core::driver::SessionGuard>,
 ) {
-    let mut pending = store.scheduled_pending.get();
-    pending.remove(&operation.key());
-    store.scheduled_pending.set(pending);
+    let current_session = guard.as_ref().is_none_or(|guard| guard.is_current());
+    if current_session {
+        let mut pending = store.scheduled_pending.get();
+        pending.remove(&operation.key());
+        store.scheduled_pending.set(pending);
+    }
     if !store
         .accounts
         .get()
@@ -791,8 +794,8 @@ pub fn complete(
     {
         return;
     }
-    let active_account = guard.as_ref().is_none_or(|guard| guard.is_current())
-        && store.active_account.get().as_ref() == Some(&operation.account);
+    let active_account =
+        current_session && store.active_account.get().as_ref() == Some(&operation.account);
     let active_room = active_account
         && store.active_room.get().as_ref() == Some(&operation.room)
         && store.thread_root_id.get().is_none();
