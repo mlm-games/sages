@@ -1914,6 +1914,7 @@ pub struct Store {
     pub thread_root_details: crate::request::Request<Option<MessageEvent>>,
     thread_read: RefCell<Option<(String, u64)>>,
     thread_marking: RefCell<Option<String>>,
+    pub thread_read_retry: Signal<u64>,
     pub thread_revision: std::cell::Cell<u64>,
     pub room_info: Signal<Option<sages_core::RoomInfoSnapshot>>,
     pub room_info_loading: Signal<bool>,
@@ -2483,6 +2484,7 @@ impl Store {
             thread_root_details: Default::default(),
             thread_read: RefCell::new(None),
             thread_marking: RefCell::new(None),
+            thread_read_retry: signal(0),
             thread_revision: std::cell::Cell::new(0),
             room_info: signal(None),
             room_info_loading: signal(false),
@@ -4414,6 +4416,9 @@ impl Store {
             let previous = self.thread_read.borrow().as_ref().map_or(0, |(_, ts)| *ts);
             self.thread_read
                 .replace(Some((event_id, previous.max(timestamp_ms))));
+        } else {
+            self.thread_read_retry
+                .set(self.thread_read_retry.get().wrapping_add(1));
         }
     }
 
@@ -4446,6 +4451,7 @@ impl Store {
         if self.thread_root_id.get().is_none() {
             return;
         }
+        self.mark_on_close();
         let _ = self.commands.send(Command::CloseThread);
         self.persist_room_drafts();
         self.thread_room_id.set(None);
@@ -4475,6 +4481,7 @@ impl Store {
         room_name: String,
         focused_event_id: Option<String>,
     ) {
+        self.mark_on_close();
         self.thread_room_id.set(Some(room_id.clone()));
         self.reload_image_packs(&room_id);
         self.thread_root_id.set(Some(root_event_id.clone()));

@@ -46,6 +46,7 @@ impl HistoryRequest {
     pub fn take(&self, events: &[sages_core::MessageEvent]) -> Option<Result<bool, String>> {
         let result = self.page.value()?;
         if let Ok(page) = &result
+            && page.has_more
             && let Some(id) = &page.oldest_event_id
             && !events.iter().any(|event| &event.event_id == id)
         {

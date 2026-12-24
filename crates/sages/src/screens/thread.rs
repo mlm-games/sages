@@ -383,7 +383,13 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     });
     let loading = store.thread_loading.get() || store.thread_page.pending();
     let read = remember_with_key(
-        format!("thread:read:{}", store.thread_revision.get()),
+        format!(
+            "thread:read:{}:{}:{}:{}",
+            store.thread_revision.get(),
+            store.thread_read_retry.get(),
+            store.thread_room_id.get().as_deref().unwrap_or_default(),
+            root_id.as_deref().unwrap_or_default(),
+        ),
         || RefCell::new(None),
     );
     let can_read = !store.thread_loading.get()
