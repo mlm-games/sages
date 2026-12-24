@@ -1419,20 +1419,23 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 if let Some(error) = failure {
                     let same_account = account.as_deref() == store.active_account.get().as_deref();
                     if same_account
-                        && let (Some(root), Some(draft)) =
-                            (thread_root.as_deref(), draft.as_deref())
+                        && let (Some(root), Some(draft)) = (thread_root.as_deref(), draft)
                     {
                         let key = crate::store::thread_draft_key(&room_id, root);
-                        let same_thread = revision == store.thread_revision.get()
-                            && store.thread_room_id.get().as_deref() == Some(room_id.as_str())
+                        let same_thread = store.thread_room_id.get().as_deref()
+                            == Some(room_id.as_str())
                             && store.thread_root_id.get().as_deref() == Some(root);
-                        if !same_thread
-                            || (store.message_text.get().trim().is_empty()
-                                && store.editing.get().is_none())
+                        if store.room_draft(&key).is_empty()
+                            && (!same_thread
+                                || (store.message_text.get().trim().is_empty()
+                                    && store.editing.get().is_none()
+                                    && store.reply_to.get().is_none()
+                                    && store.attachments.get().is_empty()))
                         {
-                            store.save_room_draft(&key, draft);
+                            store.save_room_draft(&key, &draft.text);
                             if same_thread {
-                                store.message_text.set(draft.to_owned());
+                                store.message_text.set(draft.text);
+                                store.reply_to.set(draft.reply);
                             }
                         }
                     }

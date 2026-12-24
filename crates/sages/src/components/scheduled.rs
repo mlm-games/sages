@@ -703,15 +703,7 @@ pub fn save_edit(store: &Store) {
                 .iter_mut()
                 .find(|e| e.same_event(&edit))
             {
-                entry.recovery = if text == entry.body {
-                    if matches!(&entry.recovery, Some(Recovery::Edit(_))) {
-                        None
-                    } else {
-                        entry.recovery.clone()
-                    }
-                } else {
-                    Some(Recovery::Edit(text))
-                };
+                entry.recovery = Some(Recovery::Edit(text));
             }
         });
     }

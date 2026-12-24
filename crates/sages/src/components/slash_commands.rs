@@ -616,23 +616,12 @@ fn send_typed(
     formatted_body: Option<String>,
     send_type: MessageSendType,
     thread_root: Option<&str>,
-    reply_to: Option<String>,
 ) -> bool {
     if store.message_too_long(room, &body, formatted_body.as_deref()) {
         show_snackbar(crate::l10n::text("message_too_long"));
         return false;
     }
-    let _ = store.commands.send(Command::SendTypedMessage {
-        revision: store.thread_revision.get(),
-        account: store.active_account.get(),
-        room_id: room.to_string(),
-        body,
-        formatted_body,
-        send_type,
-        thread_root: thread_root.map(str::to_owned),
-        reply_to,
-    });
-    true
+    store.send_typed_message(room, body, formatted_body, send_type, thread_root)
 }
 
 fn execute_send(
@@ -650,16 +639,7 @@ fn execute_send(
             .map(|parsed| (parsed.plain_body, Some(parsed.formatted_body)))
             .unwrap_or_else(|| (message.clone(), None))
     };
-    let reply_to = store.reply_to.get().map(|event| event.event_id);
-    send_typed(
-        store,
-        room,
-        body,
-        formatted_body,
-        send_type,
-        thread_root,
-        reply_to,
-    )
+    send_typed(store, room, body, formatted_body, send_type, thread_root)
 }
 
 pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>) -> bool {
@@ -695,7 +675,6 @@ pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>)
                 }
                 SlashAction::Rainbow { message, send_type } => {
                     let formatted = rainbow_html(&message);
-                    let reply_to = store.reply_to.get().map(|event| event.event_id);
                     if !send_typed(
                         store,
                         room,
@@ -703,7 +682,6 @@ pub fn handle(store: &Store, room: &str, draft: &str, thread_root: Option<&str>)
                         Some(formatted),
                         send_type,
                         thread_root,
-                        reply_to,
                     ) {
                         return true;
                     }

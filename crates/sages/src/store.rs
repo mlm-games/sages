@@ -210,6 +210,11 @@ pub enum CredentialPurpose {
     DisableLock,
 }
 
+pub struct ThreadDraft {
+    pub text: String,
+    pub reply: Option<MessageEvent>,
+}
+
 pub enum Command {
     #[cfg(feature = "calls")]
     StartCall {
@@ -430,19 +435,10 @@ pub enum Command {
         lon: f64,
     },
     RequestCurrentLocation,
-    SendThreadText {
-        revision: u64,
-        account: Option<String>,
-        room_id: String,
-        root_event_id: String,
-        draft: String,
-        body: String,
-        formatted_body: Option<String>,
-        reply_to: Option<String>,
-    },
     SendTypedMessage {
         revision: u64,
         account: Option<String>,
+        draft: Option<Box<ThreadDraft>>,
         room_id: String,
         body: String,
         formatted_body: Option<String>,
@@ -969,7 +965,7 @@ pub enum Event {
         account: Option<String>,
         room_id: String,
         thread_root: Option<String>,
-        draft: Option<String>,
+        draft: Option<Box<ThreadDraft>>,
         failure: Option<String>,
     },
     RoomInfoReady(sages_core::RoomInfoSnapshot),
@@ -1922,7 +1918,6 @@ pub struct Store {
     pub thread_root_details: crate::request::Request<Option<MessageEvent>>,
     thread_read: RefCell<Option<(String, u64)>>,
     thread_marking: RefCell<Option<String>>,
-    pub thread_read_retry: Signal<u64>,
     pub thread_revision: std::cell::Cell<u64>,
     pub room_info: Signal<Option<sages_core::RoomInfoSnapshot>>,
     pub room_info_loading: Signal<bool>,
@@ -2493,7 +2488,6 @@ impl Store {
             thread_root_details: Default::default(),
             thread_read: RefCell::new(None),
             thread_marking: RefCell::new(None),
-            thread_read_retry: signal(0),
             thread_revision: std::cell::Cell::new(0),
             room_info: signal(None),
             room_info_loading: signal(false),
@@ -3710,7 +3704,7 @@ impl Store {
         *self.composer_backup.borrow_mut() = self.message_text.get();
     }
 
-    fn room_draft(&self, room_id: &str) -> String {
+    pub(crate) fn room_draft(&self, room_id: &str) -> String {
         let Some(account) = self.active_account.get() else {
             return String::new();
         };
@@ -3728,6 +3722,38 @@ impl Store {
         if self.settings.get().room_drafts_json != encoded {
             self.update_settings(|settings| settings.room_drafts_json = encoded);
         }
+    }
+
+    pub(crate) fn send_typed_message(
+        &self,
+        room: &str,
+        body: String,
+        formatted_body: Option<String>,
+        send_type: MessageSendType,
+        thread_root: Option<&str>,
+    ) -> bool {
+        let reply = self.reply_to.get();
+        let command = Command::SendTypedMessage {
+            revision: self.thread_revision.get(),
+            account: self.active_account.get(),
+            room_id: room.to_owned(),
+            body,
+            formatted_body,
+            send_type,
+            thread_root: thread_root.map(str::to_owned),
+            reply_to: reply.as_ref().map(|event| event.event_id.clone()),
+            draft: thread_root.map(|_| {
+                Box::new(ThreadDraft {
+                    text: self.message_text.get(),
+                    reply,
+                })
+            }),
+        };
+        if self.commands.send(command).is_err() {
+            crate::app::show_snackbar(crate::l10n::text("no_connection"));
+            return false;
+        }
+        true
     }
 
     fn submit_composer(&self, room_id: &str, thread_root: Option<&str>) {
@@ -3778,16 +3804,15 @@ impl Store {
                 reply_to_event_id: reply_to,
             });
         } else if let Some(root) = thread_root {
-            let _ = self.commands.send(Command::SendThreadText {
-                revision: self.thread_revision.get(),
-                account: self.active_account.get(),
-                draft: self.message_text.get(),
-                room_id: room_id.to_owned(),
-                root_event_id: root.to_owned(),
+            if !self.send_typed_message(
+                room_id,
                 body,
                 formatted_body,
-                reply_to: self.reply_to.get().map(|event| event.event_id),
-            });
+                MessageSendType::Text,
+                Some(root),
+            ) {
+                return;
+            }
         } else if let Some(replying) = self.reply_to.get() {
             let _ = self.commands.send(Command::SendReply {
                 room_id: room_id.to_string(),
@@ -4436,9 +4461,6 @@ impl Store {
             let previous = self.thread_read.borrow().as_ref().map_or(0, |(_, ts)| *ts);
             self.thread_read
                 .replace(Some((event_id, previous.max(timestamp_ms))));
-        } else {
-            self.thread_read_retry
-                .set(self.thread_read_retry.get().wrapping_add(1));
         }
     }
 
@@ -4471,7 +4493,6 @@ impl Store {
         if self.thread_root_id.get().is_none() {
             return;
         }
-        self.mark_on_close();
         let _ = self.commands.send(Command::CloseThread);
         self.persist_room_drafts();
         self.thread_room_id.set(None);
@@ -4515,12 +4536,14 @@ impl Store {
         self.editing.set(None);
         self.retry_thread_load();
         let focused = focused_event_id;
-        self.push_route(Route::Thread {
+        let mut stack = self.nav.get();
+        stack.push(Route::Thread {
             room_id,
             root_event_id,
             room_name,
             focused_event_id: focused,
         });
+        self.nav.set(stack);
     }
 
     pub fn retry_thread_load(&self) {
@@ -4556,6 +4579,9 @@ impl Store {
         if self.active_room.get().as_deref() != Some(room_id) {
             self.open_room(room_id, event_id);
             return;
+        }
+        if matches!(self.current_route(), Some(Route::Thread { .. })) {
+            self.mark_on_close();
         }
         self.close_thread();
         let mut stack = self.nav.get();
@@ -4673,7 +4699,9 @@ impl Store {
     }
 
     pub fn open_room_named(&self, room_id: &str, name: &str, event_id: Option<String>) {
-        if self.active_room.get().as_deref() != Some(room_id) {
+        if self.active_room.get().as_deref() != Some(room_id)
+            || matches!(self.current_route(), Some(Route::Thread { .. }))
+        {
             self.mark_on_close();
         }
         self.close_thread();
@@ -7447,46 +7475,6 @@ async fn background(
                     let _ = tx.send(Event::CurrentLocationReady(None));
                 }
             }
-            Command::SendThreadText {
-                revision,
-                account,
-                draft,
-                room_id,
-                root_event_id,
-                body,
-                formatted_body,
-                reply_to,
-            } => {
-                if let Some((_, core)) = &session {
-                    let core = core.clone();
-                    let tx2 = tx.clone();
-                    let event_room = room_id.clone();
-                    let event_root = root_event_id.clone();
-                    spawn_detached(async move {
-                        let failed = core
-                            .send_thread_text(
-                                room_id,
-                                root_event_id,
-                                body,
-                                reply_to,
-                                None,
-                                formatted_body,
-                            )
-                            .await
-                            .err()
-                            .map(|error| error.to_string());
-                        let restore = failed.as_ref().map(|_| draft);
-                        let _ = tx2.send(Event::ThreadSendResult {
-                            revision,
-                            account,
-                            room_id: event_room,
-                            thread_root: Some(event_root),
-                            draft: restore,
-                            failure: failed,
-                        });
-                    });
-                }
-            }
             Command::SetScreenSecurity(enabled) => {
                 let _ = tx.send(Event::ScreenSecurityChanged(enabled));
             }
@@ -7607,6 +7595,7 @@ async fn background(
             Command::SendTypedMessage {
                 revision,
                 account,
+                draft,
                 room_id,
                 body,
                 formatted_body,
@@ -7614,7 +7603,10 @@ async fn background(
                 thread_root,
                 reply_to,
             } => {
-                if let Some((_, core)) = &session {
+                if let Some((_, core)) = session
+                    .as_ref()
+                    .filter(|(id, _)| account.as_ref() == Some(id))
+                {
                     let core = core.clone();
                     let tx2 = tx.clone();
                     let event_room = room_id.clone();
@@ -7639,18 +7631,27 @@ async fn background(
                             core.send_message_typed(room_id, body, formatted_body, send_type)
                                 .await
                         };
-                        if let Err(error) = result {
-                            let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
-                        } else if in_thread {
+                        if in_thread {
                             let _ = tx2.send(Event::ThreadSendResult {
                                 revision,
                                 account,
                                 room_id: event_room,
                                 thread_root: event_root,
-                                draft: None,
-                                failure: None,
+                                draft,
+                                failure: result.err().map(|error| error.to_string()),
                             });
+                        } else if let Err(error) = result {
+                            let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
                         }
+                    });
+                } else {
+                    let _ = tx.send(Event::ThreadSendResult {
+                        revision,
+                        account,
+                        room_id,
+                        thread_root,
+                        draft,
+                        failure: Some(crate::l10n::text("no_connection")),
                     });
                 }
             }
