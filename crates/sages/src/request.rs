@@ -15,6 +15,60 @@ pub struct Request<T> {
     result: RefCell<Option<Result<Rc<T>, String>>>,
 }
 
+#[derive(Default)]
+pub struct HistoryRequest {
+    page: Request<sages_core::HistoryPage>,
+    deadline: std::cell::Cell<Option<web_time::Instant>>,
+}
+
+impl HistoryRequest {
+    pub fn start(&self, store: &Store, room: String, thread: Option<String>, count: u16) {
+        if self.pending() {
+            return;
+        }
+        self.page.start(store, move |client| async move {
+            match thread {
+                Some(root) => client.thread_history_page(room, root, count).await,
+                None => client.room_history_page(room, count).await,
+            }
+        });
+    }
+
+    pub fn pending(&self) -> bool {
+        self.page.pending() || self.deadline.get().is_some()
+    }
+
+    pub fn clear(&self) {
+        self.page.clear();
+        self.deadline.set(None);
+    }
+
+    pub fn take(&self, events: &[sages_core::MessageEvent]) -> Option<Result<bool, String>> {
+        let result = self.page.value()?;
+        if let Ok(page) = &result
+            && let Some(id) = &page.oldest_event_id
+            && !events.iter().any(|event| &event.event_id == id)
+        {
+            let now = web_time::Instant::now();
+            let until = self
+                .deadline
+                .get()
+                .unwrap_or_else(|| now + web_time::Duration::from_secs(10));
+            if now < until {
+                self.deadline.set(Some(until));
+                repose_core::timer::scoped_delay_with_key(
+                    until,
+                    until - now,
+                    repose_core::request_frame,
+                );
+                return None;
+            }
+        }
+        self.clear();
+        Some(result.map(|page| page.has_more))
+    }
+}
+
 impl<T: Send + 'static> Default for Request<T> {
     fn default() -> Self {
         Self::new()

@@ -268,9 +268,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 }
             }
             Event::ScheduledFinished(guard, operation, outcome) => {
-                if guard.as_ref().is_none_or(|guard| guard.is_current()) {
-                    crate::components::scheduled::complete(&store, operation, outcome, guard);
-                }
+                crate::components::scheduled::complete(&store, operation, outcome, guard);
             }
             Event::VerificationInboxError(message) => {
                 let formatted = crate::l10n::text_with("verification_inbox_error", &[&message]);
@@ -294,6 +292,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.verification.set(Some(verification));
             }
             Event::Connected { user_id, restored } => {
+                store.pack_updates.reset();
                 store.reset_scheduling();
                 store.reset_read_markers();
                 store.booting.set(false);
@@ -548,8 +547,14 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 store.rooms_loading.set(false);
                 show_error(msg);
             }
-            Event::TimelineDiff { room_id, diff } => {
-                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+            Event::TimelineDiff {
+                revision,
+                room_id,
+                diff,
+            } => {
+                if store.room_revision.get() == revision
+                    && store.active_room.get().as_deref() == Some(room_id.as_str())
+                {
                     let arrivals = match &diff {
                         TimelineDiffKind::Append { values } => values.as_slice(),
                         TimelineDiffKind::PushBack { value } => std::slice::from_ref(value),
@@ -658,10 +663,8 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     }
                     apply_timeline_diff(&store.messages, diff);
                     store.resolve_read_markers();
-                    if initial && store.last_read.get().is_none() {
-                        let _ = store.commands.send(Command::FetchLastRead {
-                            room_id: room_id.clone(),
-                        });
+                    if initial {
+                        store.refresh_read_markers(&room_id);
                     }
                     if store.thread_room_id.get().as_ref() == Some(&room_id)
                         && let Some(id) = store.thread_root_id.get()
@@ -712,8 +715,14 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.room_retention.set_neq(max_lifetime_ms);
                 }
             }
-            Event::TimelineFailed { room_id, message } => {
-                if store.active_room.get().as_deref() == Some(room_id.as_str()) {
+            Event::TimelineFailed {
+                revision,
+                room_id,
+                message,
+            } => {
+                if store.room_revision.get() == revision
+                    && store.active_room.get().as_deref() == Some(room_id.as_str())
+                {
                     store.timeline_loading.set(false);
                     store.timeline_error.set(Some(message));
                 }
@@ -772,7 +781,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                 guard,
                 key,
                 bytes,
-                animation,
+                source,
                 raster,
             } => {
                 if guard.is_some_and(|guard| !guard.is_current()) {
@@ -783,43 +792,25 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     .avatar_viewer
                     .get()
                     .is_some_and(|(url, _)| Store::file_image_key(&url, 512) == key);
-                let animate = !store.settings.get().reduce_motion
-                    && !(viewer_image && bytes.len() > MAX_AVATAR_MEDIA_BYTES);
-                // The TGS rasterisation runs in the image loader; a first
-                // animation frame is the static fallback when motion is off.
-                let static_frame = raster.or_else(|| {
-                    animation
-                        .as_ref()
-                        .map(|a| (a.width, a.height, a.frames[0].0.clone()))
-                });
-                let decoded = animate
-                    .then(|| animation.or_else(|| crate::store::decode_animation(&bytes)))
-                    .flatten();
+                let source =
+                    source.filter(|_| !viewer_image || bytes.len() <= MAX_AVATAR_MEDIA_BYTES);
                 let image = repose_core::ImageHandleGuard::new(render_cx);
                 let handle = image.handle;
-                if let Some(animation) = decoded {
-                    render_cx.set_image_rgba8(
-                        handle,
-                        animation.width,
-                        animation.height,
-                        animation.frames[0].0.clone(),
-                        true,
-                    );
-                    repose_core::set_image_intrinsic_size(
-                        handle,
-                        animation.width,
-                        animation.height,
-                    );
-                    store.image_loaded(key.clone(), image);
-                    store.install_animation(&key, handle, true, animation);
+                if let Some((width, height, rgba)) = raster {
+                    render_cx.set_image_rgba8(handle, width, height, rgba, true);
+                    repose_core::set_image_intrinsic_size(handle, width, height);
                 } else {
-                    match static_frame {
-                        Some((width, height, rgba)) => {
-                            render_cx.set_image_rgba8(handle, width, height, rgba, true);
-                        }
-                        None => render_cx.set_image_encoded(handle, bytes, true),
-                    }
-                    store.image_loaded(key, image);
+                    render_cx.set_image_encoded(handle, bytes, true);
+                }
+                store.image_loaded(key, image, source);
+            }
+            Event::AnimationLoaded {
+                guard,
+                key,
+                animation,
+            } => {
+                if guard.is_current() {
+                    store.install_animation(&key, render_cx, animation);
                 }
             }
             Event::ImageFailed {
@@ -1128,7 +1119,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Event::AppWentToForeground(at) => {
                 store.set_backgrounded(false, at);
                 if let Some(Route::Room { room_id, .. }) = store.current_route() {
-                    let _ = store.commands.send(Command::FetchLastRead { room_id });
+                    store.refresh_read_markers(&room_id);
                 }
                 #[cfg(feature = "calls")]
                 if let Some(session) = store.call.get() {
@@ -1397,13 +1388,38 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
             Event::ThreadReadResult {
                 guard,
+                room_id,
                 revision,
                 event_id,
                 timestamp_ms,
                 success,
             } => {
-                if guard.is_current() && store.thread_revision.get() == revision {
-                    store.finish_thread_read(event_id, timestamp_ms, success);
+                if guard.is_current() {
+                    if store.thread_revision.get() == revision {
+                        store.finish_thread_read(event_id, timestamp_ms, success);
+                    }
+                    if success && store.active_room.get().as_ref() == Some(&room_id) {
+                        let _ = store.commands.send(Command::LoadThreadUnread { room_id });
+                    }
+                }
+            }
+            Event::ThreadSendResult { revision, failure } => {
+                if revision != store.thread_revision.get() {
+                    continue;
+                }
+                if let Some((draft, error)) = failure {
+                    if store.message_text.get().trim().is_empty()
+                        && store.editing.get().is_none()
+                        && let (Some(room), Some(root)) =
+                            (store.thread_room_id.get(), store.thread_root_id.get())
+                    {
+                        store.message_text.set(draft.clone());
+                        store
+                            .save_room_draft(&crate::store::thread_draft_key(&room, &root), &draft);
+                    }
+                    show_error(error);
+                } else {
+                    store.thread_sent(revision);
                 }
             }
             Event::NotificationRulesReady {
@@ -1753,14 +1769,9 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     store.thread_error.set(Some(message));
                 }
             }
-            Event::LastReadLoaded {
-                room_id,
-                guard,
-                receipt,
-                fallback,
-            } => {
-                if guard.is_current() && store.active_room.get().as_ref() == Some(&room_id) {
-                    store.receive_read_markers(receipt, fallback);
+            Event::ReadMarkersChanged { room_id, guard } => {
+                if guard.is_current() {
+                    store.refresh_read_markers(&room_id);
                 }
             }
             Event::MarkedReadAt {
@@ -1824,6 +1835,8 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     }
 
     let nav = store.nav.get();
+    store.finish_read_markers();
+    store.pack_updates.finish();
     let back_store = store.clone();
     let back_check_store = store.clone();
     let back_check = nav.clone();

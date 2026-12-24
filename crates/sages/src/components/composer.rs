@@ -1186,6 +1186,9 @@ pub fn attachment_sheet(
                 let (store, sheet) = (store.clone(), attach_state.clone());
                 move || {
                     sheet.dismiss();
+                    if let Some(room) = store.active_room.get() {
+                        store.reload_image_packs(&room);
+                    }
                     store.sticker_picker_open.set(true);
                 }
             },

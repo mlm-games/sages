@@ -384,7 +384,10 @@ pub(super) enum MessageTimeline {
         jump: Rc<dyn Fn(String)>,
         highlighted: Option<String>,
     },
-    Thread,
+    Thread {
+        jump: Rc<dyn Fn(String)>,
+        focused: Option<String>,
+    },
 }
 
 pub(super) fn message_row(
@@ -402,8 +405,8 @@ pub(super) fn message_row(
     let event_id = m.event_id.clone();
     let room_id = m.room_id.clone();
     let (on_reply_jump, highlighted, in_thread) = match timeline {
-        MessageTimeline::Room { jump, highlighted } => (Some(jump), highlighted, false),
-        MessageTimeline::Thread => (None, None, true),
+        MessageTimeline::Room { jump, highlighted } => (jump, highlighted, false),
+        MessageTimeline::Thread { jump, focused } => (jump, focused, true),
     };
 
     let open_store = store.clone();
@@ -498,7 +501,7 @@ pub(super) fn message_row(
     let thread_root = m.thread_root_event_id.clone().or_else(|| {
         (m.thread_reply_count.unwrap_or(0) > 0 && !event_id.is_empty()).then(|| event_id.clone())
     });
-    let on_open_thread: Option<Rc<dyn Fn()>> = match thread_root {
+    let on_open_thread: Option<Rc<dyn Fn()>> = match thread_root.filter(|_| !in_thread) {
         Some(root) => Some(Rc::new(move || {
             route_store.open_thread(
                 thread_room.clone(),
@@ -588,17 +591,11 @@ pub(super) fn message_row(
         on_react,
         on_open_attachment,
         on_show_preview,
-        on_reply_preview_click: m.reply_to_event_id.clone().map(|reply| {
-            let store = store.clone();
-            let room_id = room_id.clone();
-            Rc::new(move || {
-                if let Some(jump) = &on_reply_jump {
-                    jump(reply.clone());
-                } else {
-                    store.focus_room_event(&room_id, Some(reply.clone()));
-                }
-            }) as Rc<dyn Fn()>
-        }),
+        on_reply_preview_click: m
+            .reply_to_event_id
+            .clone()
+            .filter(|_| !selecting)
+            .map(|reply| Rc::new(move || on_reply_jump(reply.clone())) as Rc<dyn Fn()>),
         on_open_thread,
         on_sender_click: (!is_mine && !selecting).then(|| {
             let store = store.clone();
@@ -867,7 +864,7 @@ pub(super) fn selected_message_bars(
 #[derive(Default)]
 struct TimelineJump {
     lookup: crate::request::Request<Option<String>>,
-    page: crate::request::Request<bool>,
+    page: crate::request::HistoryRequest,
     search: RefCell<Option<JumpSearch>>,
 }
 
@@ -885,12 +882,7 @@ enum JumpPhase {
     Snapshot(Instant),
     Sync(Instant),
     Ready,
-    Loading(usize),
-    Settling {
-        before: usize,
-        hit_start: bool,
-        until: Instant,
-    },
+    Loading,
     Exhausted,
 }
 
@@ -977,24 +969,20 @@ impl TimelineJump {
         });
     }
 
-    fn finish_page(&self) {
-        let Some(result) = self.page.take() else {
+    fn finish_page(&self, events: &[MessageEvent]) {
+        let Some(result) = self.page.take(events) else {
             return;
         };
         let mut active = self.search.borrow_mut();
         let Some(search) = active.as_mut() else {
             return;
         };
-        let JumpPhase::Loading(before) = search.phase else {
+        let JumpPhase::Loading = search.phase else {
             return;
         };
         search.phase = match result {
-            Ok(hit_start) => JumpPhase::Settling {
-                before,
-                hit_start: *hit_start,
-                until: Instant::now() + Duration::from_secs(10),
-            },
-            Err(_) => JumpPhase::Exhausted,
+            Ok(true) => JumpPhase::Ready,
+            Ok(false) | Err(_) => JumpPhase::Exhausted,
         };
     }
 
@@ -1019,7 +1007,6 @@ impl TimelineJump {
             }
             search.phase = JumpPhase::Snapshot(Instant::now() + Duration::from_secs(15));
         }
-        let count = store.messages.get().len();
         loop {
             let waiting_for_snapshot = matches!(search.phase, JumpPhase::Snapshot(until)
                 if store.timeline_loading.get() && JumpSearch::waiting(until));
@@ -1037,29 +1024,12 @@ impl TimelineJump {
                 JumpPhase::Snapshot(_) => JumpPhase::Ready,
                 JumpPhase::Sync(until) if JumpSearch::waiting(until) => return None,
                 JumpPhase::Sync(_) => JumpPhase::Ready,
-                JumpPhase::Loading(_) | JumpPhase::Lookup | JumpPhase::ThreadLookup => return None,
-                JumpPhase::Settling {
-                    before,
-                    hit_start,
-                    until,
-                } => {
-                    if count <= before && JumpSearch::waiting(until) {
-                        return None;
-                    }
-                    if hit_start {
-                        JumpPhase::Exhausted
-                    } else {
-                        JumpPhase::Ready
-                    }
-                }
+                JumpPhase::Loading | JumpPhase::Lookup | JumpPhase::ThreadLookup => return None,
                 JumpPhase::Ready if search.pages < 30 => {
                     if !history_pending && !self.page.pending() {
                         search.pages += 1;
-                        search.phase = JumpPhase::Loading(count);
-                        let room = room.to_owned();
-                        self.page.start(store, move |client| async move {
-                            client.paginate_backwards(room, 50).await
-                        });
+                        search.phase = JumpPhase::Loading;
+                        self.page.start(store, room.to_owned(), None, 50);
                     }
                     return None;
                 }
@@ -1146,9 +1116,30 @@ struct TimelinePosition {
     offset: f32,
 }
 
+pub(crate) struct RoomTimelineState {
+    list: Rc<LazyColumnState>,
+    return_position: Signal<Option<TimelinePosition>>,
+    positioned: Cell<bool>,
+    page: Rc<crate::request::HistoryRequest>,
+    history_end: Rc<Cell<bool>>,
+}
+
+impl Default for RoomTimelineState {
+    fn default() -> Self {
+        Self {
+            list: Default::default(),
+            return_position: signal(None),
+            positioned: Cell::new(false),
+            page: Default::default(),
+            history_end: Default::default(),
+        }
+    }
+}
+
 #[derive(Clone)]
 enum TimelineRow {
     Scheduled,
+    Empty,
     Message(Rc<MessageEvent>),
     History,
 }
@@ -1210,6 +1201,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             });
     let settings_snapshot = store.settings.get();
     let room_id = store.active_room.get().unwrap_or_default();
+    let revision = store.room_revision.get();
+    let room_state = store.room_timeline.borrow().clone();
     let hide_deleted_after = settings_snapshot.hide_deleted_messages_after;
     let local_retention =
         (hide_deleted_after > 0.0).then_some((hide_deleted_after * 60_000.0) as u64);
@@ -1234,13 +1227,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         verified_done.set(true);
     }
 
-    let highlight = remember_with_key(format!("timeline:highlight:{room_id}"), || {
+    let highlight = remember_with_key(format!("timeline:highlight:{revision}"), || {
         signal(None::<String>)
     });
-    let clear_highlight = remember_with_key(format!("timeline:clear-highlight:{room_id}"), || {
+    let clear_highlight = remember_with_key(format!("timeline:clear-highlight:{revision}"), || {
         repose_core::timer::Debouncer::new(Duration::from_millis(1600))
     });
-    let jump = remember_with_key(format!("timeline:jump:{room_id}"), TimelineJump::default);
+    let jump = remember_with_key(format!("timeline:jump:{revision}"), TimelineJump::default);
     if let Some(Route::Room {
         event_id: Some(id), ..
     }) = store.current_route()
@@ -1277,7 +1270,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let last_read = store.last_read.get();
     let retained_unread = remember_with_key(
         format!(
-            "timeline:retained-unread:{room_id}:{}",
+            "timeline:retained-unread:{revision}:{}",
             store.unread_retention_epoch.get()
         ),
         || RefCell::new(None::<String>),
@@ -1443,10 +1436,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let render_store = store.clone();
     let copy_messages = derived.plain.clone();
     let viewer_events = derived.chronological.clone();
-    let list = remember_with_key(format!("timeline:list:{room_id}"), LazyColumnState::new);
-    let return_position = remember_with_key(format!("timeline:return:{room_id}"), || {
-        signal(None::<TimelinePosition>)
-    });
+    let list = room_state.list.clone();
+    let return_position = room_state.return_position.clone();
     let reply_jump: Rc<dyn Fn(String)> = Rc::new({
         let store = store.clone();
         let room_id = room_id.clone();
@@ -1458,7 +1449,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 let message = index.checked_sub(timeline_start);
                 return_position.set(Some(TimelinePosition {
                     item_id: message.and_then(|i| item_ids.get(i).cloned()),
-                    index: message.unwrap_or_default(),
+                    index,
                     offset,
                 }));
             }
@@ -1471,10 +1462,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let at_newest = first_item.is_some_and(|(i, offset)| {
         i < timeline_start || (i == timeline_start && offset.round() == 0.0)
     });
-    let page = remember_with_key(
-        format!("timeline:page:{room_id}"),
-        crate::request::Request::<bool>::new,
-    );
+    let page = room_state.page.clone();
     let action_state = remember_with_key(
         format!("timeline:actions:{room_id}"),
         crate::request::Request::<sages_core::RoomActionState>::new,
@@ -1514,22 +1502,18 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             Ok(client.room_upgrade_links(rid).await)
         });
     }
-    let history_end = remember_with_key(format!("timeline:history-end:{room_id}"), || {
-        Cell::new(false)
-    });
-    let previous_page = remember_with_key(format!("timeline:page-tail:{room_id}"), || {
+    let history_end = room_state.history_end.clone();
+    let previous_page = remember_with_key(format!("timeline:page-tail:{revision}"), || {
         RefCell::new(None)
     });
-    let positioned = remember_with_key(format!("timeline:positioned:{room_id}"), || {
-        Cell::new(false)
-    });
+    let positioned = &room_state.positioned;
     let seek_attempts =
-        remember_with_key(format!("timeline:unread-seek-attempts:{room_id}"), || {
+        remember_with_key(format!("timeline:unread-seek-attempts:{revision}"), || {
             Cell::new(0u32)
         });
-    if let Some(result) = page.take() {
+    if let Some(result) = page.take(&source_rc) {
         match result {
-            Ok(reached_start) => history_end.set(*reached_start),
+            Ok(has_more) => history_end.set(!has_more),
             Err(error) => {
                 if !positioned.get() && seek_attempts.get() > 0 {
                     seek_attempts.set(30);
@@ -1544,7 +1528,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         .clone()
         .filter(|id| messages.iter().any(|message| &message.event_id == id))
         .or_else(|| derived.unread.map(|i| messages[i].event_id.clone()));
-    jump.finish_page();
+    jump.finish_page(&source_rc);
     let seeking_jump = jump.search.borrow().is_some();
     let jump_index = jump.advance(&store, &room_id, &derived.chronological, page.pending());
     if let Some(index) = jump_index {
@@ -1562,7 +1546,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     if !seeking_jump
         && !positioned.get()
         && !store.timeline_loading.get()
-        && me.is_some()
+        && me.as_ref().is_some_and(|id| !id.is_empty())
         && message_count > 0
         && first_item.is_some()
         && let Some(marker) = &last_read
@@ -1582,10 +1566,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 waiting_to_open_unread = true;
                 if !page.pending() && !jump.page.pending() {
                     seek_attempts.set(seek_attempts.get() + 1);
-                    let room = room_id.clone();
-                    page.start(&store, move |client| async move {
-                        client.paginate_backwards(room, 50).await
-                    });
+                    page.start(&store, room_id.clone(), None, 50);
                 }
             } else {
                 initial_index = if seek {
@@ -1597,7 +1578,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             }
         }
     }
-    let read = remember_with_key(format!("timeline:read:{room_id}"), || {
+    let read = remember_with_key(format!("timeline:read:{revision}"), || {
         RefCell::new(AutoRead {
             epoch: store.unread_retention_epoch.get(),
             ..Default::default()
@@ -1629,6 +1610,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         store.mark_room_read(&room_id);
     }
     if settings_snapshot.auto_back_pagination
+        && !store.timeline_loading.get()
         && !seeking_jump
         && !jump.page.pending()
         && !waiting_to_open_unread
@@ -1643,10 +1625,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         && previous_page.borrow().as_ref() != Some(&oldest.item_id)
     {
         *previous_page.borrow_mut() = Some(oldest.item_id.clone());
-        let room_id = room_id.clone();
-        page.start(&store, move |client| async move {
-            client.paginate_backwards(room_id, 50).await
-        });
+        page.start(&store, room_id.clone(), None, 50);
     }
     let search = store.clone();
     let search_id = room_id.clone();
@@ -1737,10 +1716,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                             return;
                         }
                         *p_prev.borrow_mut() = Some(oldest.clone());
-                        let room = p_room.clone();
-                        p_page.start(&p_store, move |client| async move {
-                            client.paginate_backwards(room, 50).await
-                        });
+                        p_page.start(&p_store, p_room.clone(), None, 50);
                     };
                     if pending {
                         CircularWavyProgressIndicator(
@@ -1767,6 +1743,10 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let mut list_items = Vec::with_capacity(message_count + 2);
     if scheduled_section.is_some() {
         list_items.push(TimelineRow::Scheduled);
+    }
+    if messages.is_empty() && !store.timeline_loading.get() && store.timeline_error.get().is_none()
+    {
+        list_items.push(TimelineRow::Empty);
     }
     list_items.extend(messages.iter().cloned().map(TimelineRow::Message));
     if history_banner.is_some() {
@@ -1817,6 +1797,19 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let render_row = move |item: TimelineRow, index: usize| {
         let m = match item {
             TimelineRow::Scheduled => return scheduled_section.as_ref().unwrap().clone(),
+            TimelineRow::Empty => {
+                return Box(Modifier::new()
+                    .fill_max_width()
+                    .padding_values(crate::components::core::pad_v(Dp(64.0))))
+                .child(crate::components::core::empty_state(
+                    Icon(Symbols::chat_bubble)
+                        .size(Sp(64.0))
+                        .color(theme().on_surface_variant.with_alpha_f32(0.6)),
+                    l10n::text("no_messages_yet"),
+                    Some(l10n::text("send_message_to_start")),
+                    None,
+                ));
+            }
             TimelineRow::History => return history_banner.as_ref().unwrap().clone(),
             TimelineRow::Message(m) => m,
         };
@@ -1950,6 +1943,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         list_items,
         |item: &TimelineRow| match item {
             TimelineRow::Scheduled => stable_u64("timeline:scheduled"),
+            TimelineRow::Empty => stable_u64("timeline:empty"),
             TimelineRow::Message(m) => stable_u64(&m.item_id),
             TimelineRow::History => stable_u64("timeline:history-banner"),
         },
@@ -1968,7 +1962,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         },
     );
     let last_content =
-        remember_with_key(format!("timeline:follow:{room_id}"), || RefCell::new(None));
+        remember_with_key(format!("timeline:follow:{revision}"), || RefCell::new(None));
     let content = (message_count, messages.first().map(|m| m.item_id.clone()));
     let changed = last_content.replace(Some(content.clone())).as_ref() != Some(&content);
     if let Some(index) = jump_index {
@@ -2044,13 +2038,16 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
         }),
         move || {
             if let Some(position) = &return_to {
-                let index = position.item_id.as_ref().map_or(0, |id| {
-                    timeline_start
-                        + return_ids
-                            .iter()
-                            .position(|item| item == id)
-                            .unwrap_or_else(|| position.index.min(message_count.saturating_sub(1)))
-                });
+                let index = position
+                    .item_id
+                    .as_ref()
+                    .and_then(|id| return_ids.iter().position(|item| item == id))
+                    .map(|index| timeline_start + index)
+                    .unwrap_or_else(|| {
+                        position
+                            .index
+                            .min(fab_list.layout_info().total_items_count.saturating_sub(1))
+                    });
                 fab_list.animate_scroll_to_item(index, position.offset);
                 return_position.set(None);
             } else {
@@ -2074,13 +2071,13 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     );
-    if message_count == 0 {
-        let th = theme();
+    if message_count == 0 && (store.timeline_loading.get() || store.timeline_error.get().is_some())
+    {
         let state = if let Some(error) = store.timeline_error.get() {
             let retry = store.clone();
             let room = room_id.clone();
             Column(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
-                Text(error).color(th.error),
+                Text(error).color(theme().error),
                 repose_material::material3::TextButton(
                     Modifier::new(),
                     move || retry.reload_room_timeline(&room),
@@ -2088,10 +2085,8 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     || Text(l10n::text("retry")),
                 ),
             ))
-        } else if store.timeline_loading.get() {
-            CircularWavyProgressIndicator(None, Default::default())
         } else {
-            Text(l10n::text("no_messages_yet")).color(th.on_surface_variant)
+            CircularWavyProgressIndicator(None, Default::default())
         };
         layers.push(
             Box(Modifier::new()

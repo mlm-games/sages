@@ -1949,52 +1949,97 @@ impl CoreClient {
             .map(|event_id| event_id.to_string())
     }
 
-    pub async fn room_read_markers(&self, room_id: &str) -> (OwnReceipt, Option<String>) {
-        let receipt = self.own_last_read(room_id.to_owned()).await;
+    pub async fn room_read_markers(
+        &self,
+        room_id: &str,
+    ) -> Result<(OwnReceipt, Option<String>), FfiError> {
+        let receipt = self.room_receipt(room_id).await?;
         let fallback = if receipt.ts_ms.unwrap_or_default() == 0 {
             self.fully_read_event_id(room_id.to_owned()).await
         } else {
             None
         };
-        (receipt, fallback)
+        Ok((receipt, fallback))
     }
 
     pub async fn own_last_read(&self, room_id: String) -> OwnReceipt {
-        let empty = OwnReceipt {
-            event_id: None,
-            ts_ms: None,
+        self.room_receipt(&room_id).await.unwrap_or_default()
+    }
+
+    async fn room_receipt(&self, room_id: &str) -> Result<OwnReceipt, FfiError> {
+        let rid = Self::parse_rid(room_id)?;
+        let room = self
+            .sdk
+            .get_room(&rid)
+            .ok_or_else(|| FfiError::Msg("room not found".into()))?;
+        let me = self
+            .sdk
+            .user_id()
+            .ok_or_else(|| FfiError::Msg("not connected".into()))?;
+        let receipts =
+            Self::own_read_receipts(&room, me, &[ReceiptThread::Unthreaded, ReceiptThread::Main])
+                .await;
+        let items = match self.timeline_mgr.cached_timeline_for(&rid) {
+            Some(timeline) if receipts.as_ref().is_ok_and(|r| !r.is_empty()) => {
+                Some(timeline.items().await)
+            }
+            _ => None,
         };
-        let Ok(rid) = OwnedRoomId::try_from(room_id) else {
-            return empty;
+        let position = |id: &OwnedEventId| {
+            items.as_ref()?.iter().enumerate().find_map(|(i, item)| {
+                let event = item.as_event()?;
+                (event.event_id() == Some(id.as_ref())).then(|| (i, u64::from(event.timestamp().0)))
+            })
         };
-        let Some(me) = self.sdk.user_id() else {
-            return empty;
-        };
-        if let Some(tl) = self.timeline_mgr.cached_timeline_for(&rid) {
-            if let Some((eid, receipt)) = tl.latest_user_read_receipt(me).await {
-                return OwnReceipt {
-                    event_id: Some(eid.to_string()),
-                    ts_ms: receipt.ts.map(|t| t.0.into()),
-                };
+        let mut inside = None;
+        let mut outside = None;
+        for (id, ts) in receipts.iter().flatten() {
+            if let Some((index, event_ts)) = position(id) {
+                if inside.is_none_or(|(best, _, best_ts, _)| (index, *ts) > (best, best_ts)) {
+                    inside = Some((index, id, *ts, event_ts));
+                }
+            } else if let Some(ts) = *ts
+                && outside.is_none_or(|(_, best)| ts >= best)
+            {
+                outside = Some((id, ts));
             }
         }
-        let Some(room) = self.sdk.get_room(&rid) else {
-            return empty;
+        let latest = match (inside, outside) {
+            (Some((_, _, Some(ts), _)), Some((id, other))) if other > ts => Some((id, other)),
+            (Some((_, id, ts, event_ts)), _) => Some((id, ts.unwrap_or(event_ts))),
+            (None, outside) => outside,
         };
-        match room
-            .load_user_receipt(
-                matrix_sdk::ruma::events::receipt::ReceiptType::Read,
-                &ReceiptThread::Unthreaded,
-                me,
-            )
-            .await
-        {
-            Ok(Some((eid, receipt))) => OwnReceipt {
-                event_id: Some(eid.to_string()),
-                ts_ms: receipt.ts.map(|t| t.0.into()),
-            },
-            _ => empty,
+        if let Some((id, ts)) = latest {
+            return Ok(OwnReceipt {
+                event_id: Some(id.to_string()),
+                ts_ms: Some(ts),
+            });
         }
+        if let Some(tl) = self.timeline_mgr.timeline_for(&rid).await
+            && let Some((id, receipt)) = tl.latest_user_read_receipt(me).await
+        {
+            return Ok(OwnReceipt {
+                event_id: Some(id.to_string()),
+                ts_ms: receipt.ts.map(|ts| ts.0.into()),
+            });
+        }
+        let id = match room.read_receipts().latest_active {
+            Some(latest) => latest.event_id,
+            None => match receipts?.into_iter().next() {
+                Some((id, _)) => id,
+                None => return Ok(OwnReceipt::default()),
+            },
+        };
+        let ts_ms = room
+            .load_or_fetch_event(&id, None)
+            .await
+            .ok()
+            .and_then(|event| event.timestamp())
+            .map(|ts| ts.0.into());
+        Ok(OwnReceipt {
+            event_id: Some(id.to_string()),
+            ts_ms,
+        })
     }
 
     pub async fn is_event_read_by(
@@ -2045,6 +2090,14 @@ impl CoreClient {
     }
 
     pub async fn paginate_backwards(&self, room_id: String, count: u16) -> Result<bool, FfiError> {
+        Ok(!self.room_history_page(room_id, count).await?.has_more)
+    }
+
+    pub async fn room_history_page(
+        &self,
+        room_id: String,
+        count: u16,
+    ) -> Result<crate::HistoryPage, FfiError> {
         let rid = OwnedRoomId::try_from(room_id.as_str())
             .map_err(|_| FfiError::Msg("invalid room id".into()))?;
         let tl = self
@@ -2053,7 +2106,21 @@ impl CoreClient {
             .await
             .ok_or_else(|| FfiError::Msg("timeline not found".into()))?;
         let me = self.user_id_str();
-        paginate_backwards_visible(&tl, &rid, &me, count as usize).await
+        let hit_start = paginate_backwards_visible(&tl, &rid, &me, count as usize).await?;
+        let oldest_event_id = tl.items().await.iter().find_map(|item| {
+            let event = item.as_event()?;
+            let mapped = map_timeline_event(
+                event,
+                rid.as_str(),
+                Some(&item.unique_id().0.to_string()),
+                &me,
+            )?;
+            (!mapped.event_id.is_empty()).then_some(mapped.event_id)
+        });
+        Ok(crate::HistoryPage {
+            has_more: !hit_start,
+            oldest_event_id,
+        })
     }
 
     pub async fn paginate_forwards(&self, room_id: String, count: u16) -> Result<bool, FfiError> {
@@ -4529,7 +4596,11 @@ impl CoreClient {
         enabled: bool,
     ) -> Result<(), FfiError> {
         let rid = Self::parse_rid(&room_id)?;
-        crate::image_packs::set_image_pack_enabled(&self.sdk, rid, state_key, enabled).await
+        self.sdk
+            .account()
+            .set_image_pack_enabled_globally(&rid, &state_key, enabled)
+            .await
+            .ffi()
     }
 
     pub async fn can_edit_image_packs(&self, room_id: String) -> Result<bool, FfiError> {
@@ -7419,6 +7490,18 @@ impl CoreClient {
         root_event_id: String,
         count: u16,
     ) -> Result<bool, FfiError> {
+        Ok(self
+            .thread_history_page(room_id, root_event_id, count)
+            .await?
+            .has_more)
+    }
+
+    pub async fn thread_history_page(
+        &self,
+        room_id: String,
+        root_event_id: String,
+        count: u16,
+    ) -> Result<crate::HistoryPage, FfiError> {
         self.ensure_sync_active().await;
         let rid = OwnedRoomId::try_from(room_id.as_str())
             .map_err(|_| FfiError::Msg("invalid room id".into()))?;
@@ -7430,7 +7513,14 @@ impl CoreClient {
             .ok_or_else(|| FfiError::Msg("event cache is disabled".into()))?;
         let (cache, _drop_handles) = cache.thread(&rid, &root).await.ffi()?;
         let outcome = cache.pagination().run_backwards_once(count).await.ffi()?;
-        Ok(!outcome.reached_start && !outcome.events.is_empty())
+        Ok(crate::HistoryPage {
+            has_more: !outcome.reached_start && !outcome.events.is_empty(),
+            oldest_event_id: outcome
+                .events
+                .iter()
+                .rev()
+                .find_map(|event| event.event_id().map(ToString::to_string)),
+        })
     }
 
     pub async fn events_by_ids(
@@ -7513,28 +7603,31 @@ impl CoreClient {
         slots.into_iter().flatten().collect()
     }
 
-    async fn latest_own_receipt(
+    async fn own_read_receipts(
         room: &Room,
-        thread: ReceiptThread,
         me: &UserId,
-    ) -> Option<(OwnedEventId, u64)> {
-        use matrix_sdk::ruma::events::receipt::ReceiptType as EventsReceiptType;
-        let mut best: Option<(OwnedEventId, u64)> = None;
-        for receipt_type in [EventsReceiptType::ReadPrivate, EventsReceiptType::Read] {
-            let Ok(Some((event_id, receipt))) =
-                room.load_user_receipt(receipt_type, &thread, me).await
-            else {
-                continue;
-            };
-            let Some(ts) = receipt.ts else { continue };
-            if best
-                .as_ref()
-                .is_none_or(|(_, current)| u64::from(ts.0) > *current)
-            {
-                best = Some((event_id, ts.0.into()));
+        threads: &[ReceiptThread],
+    ) -> Result<Vec<(OwnedEventId, Option<u64>)>, FfiError> {
+        use matrix_sdk::ruma::events::receipt::ReceiptType;
+        let mut receipts = Vec::new();
+        let mut failure = None;
+        for thread in threads {
+            for kind in [ReceiptType::Read, ReceiptType::ReadPrivate] {
+                match room.load_user_receipt(kind, thread, me).await.ffi() {
+                    Ok(Some((id, receipt))) => {
+                        receipts.push((id, receipt.ts.map(|ts| ts.0.into())))
+                    }
+                    Ok(None) => {}
+                    Err(error) => failure = Some(error),
+                }
             }
         }
-        best
+        if receipts.is_empty()
+            && let Some(error) = failure
+        {
+            return Err(error);
+        }
+        Ok(receipts)
     }
 
     pub async fn own_thread_last_read(&self, room_id: String, thread_id: String) -> OwnReceipt {
@@ -7554,7 +7647,13 @@ impl CoreClient {
         let Some(me) = self.sdk.user_id() else {
             return empty;
         };
-        match Self::latest_own_receipt(&room, ReceiptThread::Thread(root), me).await {
+        match Self::own_read_receipts(&room, me, &[ReceiptThread::Thread(root)])
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|(id, ts)| Some((id, ts?)))
+            .max_by_key(|(_, ts)| *ts)
+        {
             Some((event_id, ts_ms)) => OwnReceipt {
                 event_id: Some(event_id.to_string()),
                 ts_ms: Some(ts_ms),

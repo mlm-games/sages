@@ -623,6 +623,7 @@ fn send_typed(
         return false;
     }
     let _ = store.commands.send(Command::SendTypedMessage {
+        revision: store.thread_revision.get(),
         room_id: room.to_string(),
         body,
         formatted_body,

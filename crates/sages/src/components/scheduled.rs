@@ -152,6 +152,7 @@ impl Entry {
                     path,
                     mime,
                     filename,
+                    ..
                 } = payload
                 {
                     entry.kind = "attachment".into();
@@ -195,6 +196,7 @@ enum Payload {
     RawText,
     Edit(String),
     Attachment {
+        selection: uuid::Uuid,
         path: String,
         mime: String,
         filename: String,
@@ -323,7 +325,6 @@ pub fn message_schedule_overlay(store: &Rc<Store>) -> View {
                     draft: body,
                     body: None,
                     payload,
-                    attachment_path: None,
                     schedule,
                 },
             );
@@ -340,7 +341,6 @@ enum Action {
         draft: String,
         body: Option<String>,
         payload: Payload,
-        attachment_path: Option<String>,
         schedule: Schedule,
     },
     Remove {
@@ -783,7 +783,16 @@ pub fn complete(
     let mut pending = store.scheduled_pending.get();
     pending.remove(&operation.key());
     store.scheduled_pending.set(pending);
-    let active_account = store.active_account.get().as_ref() == Some(&operation.account);
+    if !store
+        .accounts
+        .get()
+        .iter()
+        .any(|account| account.id == operation.account)
+    {
+        return;
+    }
+    let active_account = guard.as_ref().is_none_or(|guard| guard.is_current())
+        && store.active_account.get().as_ref() == Some(&operation.account);
     let active_room = active_account
         && store.active_room.get().as_ref() == Some(&operation.room)
         && store.thread_root_id.get().is_none();
@@ -796,10 +805,9 @@ pub fn complete(
             return;
         }
         Outcome::ReplacementFailed(error, event) => {
-            if active_account
-                && let Action::Reschedule {
-                    entry, schedule, ..
-                } = &operation.action
+            if let Action::Reschedule {
+                entry, schedule, ..
+            } = &operation.action
             {
                 let mut failed = entry.clone();
                 failed.cancel_on_reply = schedule.cancel_on_reply;
@@ -808,14 +816,16 @@ pub fn complete(
                     delay: schedule.delay,
                 });
                 recovery = Some(failed.clone());
-                let store = Rc::downgrade(store);
-                crate::app::show_retry(error, move || {
-                    if let Some(store) = store.upgrade()
-                        && guard.as_ref().is_some_and(|guard| guard.is_current())
-                    {
-                        retry(&store, &failed);
-                    }
-                });
+                if active_account {
+                    let store = Rc::downgrade(store);
+                    crate::app::show_retry(error, move || {
+                        if let Some(store) = store.upgrade()
+                            && guard.as_ref().is_some_and(|guard| guard.is_current())
+                        {
+                            retry(&store, &failed);
+                        }
+                    });
+                }
             }
             None
         }
@@ -872,6 +882,25 @@ pub fn complete(
             }
         });
     }
+    if let Action::Create {
+        draft,
+        payload: Payload::Text | Payload::RawText | Payload::Attachment { .. },
+        ..
+    }
+    | Action::CancelId { draft, .. } = &operation.action
+    {
+        store.clear_scheduled_draft(&operation.account, &operation.room, draft);
+    }
+    if let Action::Create {
+        payload: Payload::Attachment { selection, .. },
+        ..
+    } = &operation.action
+        && active_account
+    {
+        store
+            .attachments
+            .update(|items| items.retain(|item| item.selection != *selection));
+    }
     if !active_room {
         return;
     }
@@ -887,29 +916,6 @@ pub fn complete(
                 store.message_text.set(current.clone());
                 store.save_room_draft(&operation.room, &current);
             }
-        }
-        Action::Create {
-            draft,
-            attachment_path,
-            payload: Payload::Text | Payload::RawText | Payload::Attachment { .. },
-            ..
-        } if store.message_text.get() == draft
-            && store.editing.get().is_none()
-            && store.scheduled_edit.get().is_none() =>
-        {
-            store.finish_scheduling(&operation.room);
-            if let Some(path) = attachment_path {
-                let mut attachments = store.attachments.get();
-                attachments.retain(|att| att.path != path);
-                store.attachments.set(attachments);
-            }
-        }
-        Action::CancelId { draft, .. }
-            if store.message_text.get() == draft
-                && store.editing.get().is_none()
-                && store.scheduled_edit.get().is_none() =>
-        {
-            store.finish_scheduling(&operation.room);
         }
         Action::Remove {
             entry,
@@ -1007,7 +1013,6 @@ pub fn confirm_edit(store: &Store, room: &str) {
                 draft,
                 body: None,
                 payload: Payload::Edit(entry.id.clone()),
-                attachment_path: None,
                 schedule: Schedule {
                     delay: (entry.send_at - entry.created_at).max(MINUTE_MS as i64) as u64,
                     cancel_on_reply: entry.cancel_on_reply,
@@ -1036,7 +1041,6 @@ pub fn handle_command(store: &Store, room: &str, draft: &str) -> bool {
                         draft: draft.to_owned(),
                         body: Some(body.to_owned()),
                         payload: Payload::RawText,
-                        attachment_path: None,
                         schedule: Schedule {
                             delay: MINUTE_MS * minutes,
                             cancel_on_reply: true,
@@ -1132,6 +1136,7 @@ pub fn composer_controls(
             let attachment = attachments.first().cloned();
             let payload = match attachment.as_ref() {
                 Some(att) => Payload::Attachment {
+                    selection: att.selection,
                     path: att.path.clone(),
                     mime: att.mime.clone(),
                     filename: att.file_name.clone(),
@@ -1145,7 +1150,6 @@ pub fn composer_controls(
                     draft: store.message_text.get(),
                     body: None,
                     payload,
-                    attachment_path: attachment.map(|att| att.path),
                     schedule,
                 },
             )
@@ -1182,7 +1186,6 @@ pub fn poll_schedule_overlay(
                     answers: answers.clone(),
                     max_selections,
                 },
-                attachment_path: None,
                 schedule,
             },
         );
@@ -1218,7 +1221,6 @@ pub fn location_schedule_overlay(
                     event_type: "m.room.message".to_owned(),
                     content_json: content.to_string(),
                 },
-                attachment_path: None,
                 schedule,
             },
         );

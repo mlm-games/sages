@@ -86,7 +86,7 @@ pub(super) struct Recorder {
     capture: RefCell<Option<Capture>>,
     finished: RefCell<Option<Rc<Recording>>>,
     playback: RefCell<Option<(rodio::Player, rodio::MixerDeviceSink)>>,
-    upload: Request<()>,
+    upload: Request<Option<u64>>,
     commands: RefCell<Option<crossbeam_channel::Sender<Command>>>,
     permission_retry_seq: Cell<u64>,
     pending_start: Cell<bool>,
@@ -190,9 +190,12 @@ impl Recorder {
     pub(super) fn bar(self: &Rc<Self>, store: &Store) -> Option<View> {
         if let Some(result) = self.upload.take() {
             match result {
-                Ok(_) => {
+                Ok(revision) => {
                     self.finished.borrow_mut().take();
                     store.reply_to.set(None);
+                    if let Some(revision) = *revision {
+                        store.thread_sent(revision);
+                    }
                 }
                 Err(error) => show_snackbar(error),
             }
@@ -371,9 +374,11 @@ impl Recorder {
                 let wav = recording.wav();
                 let duration = recording.duration_ms();
                 let waveform = recording.waveform.clone();
+                let revision = thread.as_ref().map(|_| store.thread_revision.get());
                 recorder.upload.start(&store, move |core| async move {
                     core.send_voice_recording(room, wav, duration, waveform, reply, thread)
                         .await
+                        .map(|_| revision)
                 });
             }
         };

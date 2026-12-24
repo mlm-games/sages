@@ -1,5 +1,6 @@
 use std::{
-    cell::Cell,
+    cell::{Cell, RefCell},
+    collections::HashMap,
     hash::{Hash, Hasher},
     rc::Rc,
 };
@@ -21,8 +22,87 @@ use crate::symbols::Symbols;
 use crate::theme;
 
 fn sticker_pack(pack: &ImagePackSummary) -> bool {
-    !pack.images.is_empty()
-        && (pack.usage.is_empty() || pack.usage.iter().any(|usage| usage == "sticker"))
+    pack.usage.is_empty() || pack.usage.iter().any(|usage| usage == "sticker")
+}
+
+#[derive(Default)]
+struct Discovery {
+    request: Request<Vec<ImagePackSummary>>,
+    packs: RefCell<Option<Rc<Vec<ImagePackSummary>>>>,
+}
+
+impl Discovery {
+    fn load(&self, store: &Store) {
+        if !self.request.pending() {
+            let refresh = self.packs.borrow().is_some();
+            self.request.start(store, move |core| async move {
+                core.list_all_image_packs(refresh).await
+            });
+        }
+    }
+
+    fn results(&self, store: &Store) -> Option<Rc<Vec<ImagePackSummary>>> {
+        if let Some(result) = self.request.take() {
+            let first = self.packs.borrow().is_none();
+            self.packs.replace(Some(result.unwrap_or_default()));
+            if first {
+                self.load(store);
+            }
+        }
+        self.packs.borrow().clone()
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct PackUpdates {
+    pending: RefCell<HashMap<String, (bool, Request<()>)>>,
+    applied: RefCell<HashMap<String, bool>>,
+}
+
+impl PackUpdates {
+    fn start(&self, store: &Store, id: String, source: String, key: String, enabled: bool) {
+        self.pending.borrow_mut().entry(id).or_insert_with(|| {
+            let request = Request::new();
+            request.start(store, move |core| async move {
+                core.set_image_pack_enabled(source, key, enabled).await
+            });
+            (enabled, request)
+        });
+    }
+
+    pub(crate) fn finish(&self) {
+        self.pending.borrow_mut().retain(|id, (enabled, request)| {
+            let Some(result) = request.take() else {
+                return true;
+            };
+            if result.is_ok() {
+                self.applied.borrow_mut().insert(id.clone(), *enabled);
+                crate::app::show_snackbar(l10n::text("updated"));
+            } else {
+                crate::app::show_error(l10n::text("failed_to_update_sticker_pack"));
+            }
+            false
+        });
+    }
+
+    pub(crate) fn reset(&self) {
+        self.pending.borrow_mut().clear();
+        self.applied.borrow_mut().clear();
+    }
+
+    fn status(&self, pack: &ImagePackSummary) -> (bool, bool) {
+        if let Some((enabled, _)) = self.pending.borrow().get(&pack.pack_id) {
+            return (*enabled, true);
+        }
+        let mut applied = self.applied.borrow_mut();
+        if let Some(&enabled) = applied.get(&pack.pack_id) {
+            if pack.is_global != enabled {
+                return (enabled, false);
+            }
+            applied.remove(&pack.pack_id);
+        }
+        (pack.is_global, false)
+    }
 }
 
 pub fn sticker_picker(
@@ -31,7 +111,7 @@ pub fn sticker_picker(
     room_id: String,
     thread_root_event_id: Option<String>,
 ) -> View {
-    let sheet_key = state.key(&room_id);
+    let sheet_key = state.key(&format!("{:?}:{room_id}", store.active_account.get()));
     let query = remember_with_key(format!("{sheet_key}:query"), || signal(String::new()));
     if !state.is_visible() {
         if !query.get().is_empty() {
@@ -45,37 +125,22 @@ pub fn sticker_picker(
         );
     }
     let key = sheet_key;
-    let discover = remember_with_key(
-        format!("{key}:discover"),
-        Request::<Vec<ImagePackSummary>>::new,
-    );
-    let updating = remember_with_key(format!("{key}:update"), Request::<()>::new);
+    let discover = remember_with_key(format!("{key}:discover"), Discovery::default);
     let showing_discovery = remember_with_key(format!("{key}:mode"), || signal(false));
-    let update_error = remember_with_key(format!("{key}:error"), || signal(None::<String>));
     let in_discovery = showing_discovery.get();
-
-    if let Some(result) = updating.take() {
-        match result {
-            Ok(_) => {
-                store.reload_image_packs(&room_id);
-                if in_discovery {
-                    discover.start(&store, move |core| async move {
-                        core.list_all_image_packs(false).await
-                    });
-                }
-            }
-            Err(message) => update_error.set(Some(message)),
-        }
-    }
-
+    let discovered = discover.results(&store);
     let room_packs = store.room_image_packs(&room_id);
     let active_packs = if in_discovery {
-        discover.value()
+        discovered.map(Ok)
     } else {
         room_packs.clone()
     };
     let visible_ids = room_packs.as_ref().and_then(|packs| packs.as_ref().ok());
-    let has_any_image = visible_ids.is_some_and(|packs| packs.iter().any(sticker_pack));
+    let has_any_image = visible_ids.is_some_and(|packs| {
+        packs
+            .iter()
+            .any(|p| sticker_pack(p) && !p.images.is_empty())
+    });
     let needle = if in_discovery {
         String::new()
     } else {
@@ -90,10 +155,8 @@ pub fn sticker_picker(
         move || {
             let open = !mode.get();
             mode.set(open);
-            if open && discover.value().is_none() && !discover.pending() {
-                discover.start(&store, move |core| async move {
-                    core.list_all_image_packs(false).await
-                });
+            if open {
+                discover.load(&store);
             }
         }
     };
@@ -102,7 +165,10 @@ pub fn sticker_picker(
         toggle,
         Default::default(),
         move || {
-            Row(Modifier::new().gap(Dp(6.0)).align_items(AlignItems::CENTER)).child((
+            Row(Modifier::new()
+                .gap(theme::spacing::XS)
+                .align_items(AlignItems::CENTER))
+            .child((
                 Icon(if in_discovery {
                     Symbols::arrow_back
                 } else {
@@ -113,13 +179,15 @@ pub fn sticker_picker(
                     "sticker_picker_discover_back"
                 } else {
                     "sticker_picker_discover"
-                })),
+                }))
+                .single_line()
+                .overflow_ellipsize(),
             ))
         },
     )];
     if in_discovery {
         let store = store.clone();
-        let discovering = discover.pending();
+        let discovering = discover.request.pending();
         actions.push(
             IconButton(
                 if discovering {
@@ -134,13 +202,7 @@ pub fn sticker_picker(
                 } else {
                     Icon(Symbols::refresh).size(Sp(18.0))
                 },
-                move || {
-                    if !discover.pending() {
-                        discover.start(&store, move |core| async move {
-                            core.list_all_image_packs(true).await
-                        });
-                    }
-                },
+                move || discover.load(&store),
                 repose_material::material3::IconButtonConfig {
                     enabled: !discovering,
                     container_size: Some(repose_core::DpSize::new(
@@ -170,10 +232,8 @@ pub fn sticker_picker(
         Some(Err(message)) => pack_views.push(Text(message).color(th.error)),
         Some(Ok(packs)) => {
             let encrypted = store
-                .rooms
-                .get()
-                .iter()
-                .any(|room| room.room_id == room_id && room.is_encrypted);
+                .room_profile_for(&room_id)
+                .is_some_and(|room| room.is_encrypted);
             let mut sections = Vec::new();
             let any_sticker_pack = packs.iter().any(sticker_pack);
             for (index, pack) in packs
@@ -181,10 +241,6 @@ pub fn sticker_picker(
                 .enumerate()
                 .filter(|(_, pack)| sticker_pack(pack))
             {
-                let filtered_images = matching_images(pack, &needle);
-                if filtered_images.is_empty() {
-                    continue;
-                }
                 if in_discovery
                     && visible_ids.is_some_and(|visible| {
                         visible.iter().any(|entry| entry.pack_id == pack.pack_id)
@@ -192,21 +248,24 @@ pub fn sticker_picker(
                 {
                     continue;
                 }
-                let (source, state_key, enabled) = (
-                    pack.source_room.clone(),
-                    pack.state_key.clone(),
-                    pack.is_global,
-                );
+                let filtered_images = matching_images(pack, &needle);
+                if !needle.is_empty() && filtered_images.is_empty() {
+                    continue;
+                }
+                let (enabled, updating_pack) = store.pack_updates.status(pack);
                 let enable = {
                     let store = store.clone();
-                    let updating = updating.clone();
+                    let id = pack.pack_id.clone();
+                    let source = pack.source_room.clone();
+                    let state_key = pack.state_key.clone();
                     move || {
-                        if !updating.pending() {
-                            let (source, key) = (source.clone(), state_key.clone());
-                            updating.start(&store, move |core| async move {
-                                core.set_image_pack_enabled(source, key, !enabled).await
-                            });
-                        }
+                        store.pack_updates.start(
+                            &store,
+                            id.clone(),
+                            source.clone(),
+                            state_key.clone(),
+                            !enabled,
+                        );
                     }
                 };
                 let title = pack
@@ -214,7 +273,6 @@ pub fn sticker_picker(
                     .clone()
                     .or_else(|| pack.source_room_name.clone())
                     .unwrap_or_else(|| pack.source_room.clone());
-                let updating_pack = updating.pending();
                 let heading = Row(Modifier::new()
                     .fill_max_width()
                     .padding_values(PaddingValues {
@@ -364,10 +422,6 @@ pub fn sticker_picker(
             }
         }
     }
-    if let Some(error) = update_error.get() {
-        pack_views.push(Text(error).color(th.error));
-    }
-
     let mut content_children = vec![
         Row(Modifier::new()
             .fill_max_width()
@@ -574,9 +628,8 @@ pub fn pack_image_tile(
         .split(['?', '#'])
         .next()
         .is_some_and(|s| s.to_ascii_lowercase().ends_with(".tgs"));
-    let animated = tgs
-        || image.is_animated == Some(true)
-        || matches!(mime.as_str(), "image/gif" | "image/webp" | "image/apng");
+    let original = tgs || matches!(mime.as_str(), "image/gif" | "image/webp" | "image/apng");
+    let animated = original || image.is_animated == Some(true);
     let mut handle = None;
     if animated {
         let source = interactions.source();
@@ -605,20 +658,19 @@ pub fn pack_image_tile(
         }
     }
     if handle.is_none() {
-        let file = if tgs {
-            Some(image.mxc_url.as_str())
+        let source = if original {
+            image.mxc_url.as_str()
         } else {
-            image.thumbnail_mxc_uri.as_deref()
+            image.thumbnail_mxc_uri.as_deref().unwrap_or(&image.mxc_url)
         };
-        let source = file.unwrap_or(&image.mxc_url);
-        let key = if file.is_some() {
+        let key = if original {
             Store::file_image_key(source, 128)
         } else {
             format!("{source}@128")
         };
         handle = store.image_handle(&key);
         if handle.is_none() {
-            if file.is_some() {
+            if original {
                 store.request_image_file(source, 128);
             } else {
                 store.request_image(source, 128);

@@ -61,7 +61,12 @@ pub(crate) fn tgs_animation(bytes: &[u8], max_side: u32) -> Option<crate::store:
     let json = tgs_json(bytes)?;
     let text = std::str::from_utf8(&json).ok()?;
     let animation = rasterlottie::Animation::from_json_str(text).ok()?;
-    if animation.width == 0 || animation.height == 0 || animation.frame_rate <= 0.0 {
+    if animation.width == 0
+        || animation.height == 0
+        || animation.width > 1024
+        || animation.height > 1024
+        || animation.frame_rate <= 0.0
+    {
         return None;
     }
     let span = animation.out_point - animation.in_point;

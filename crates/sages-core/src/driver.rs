@@ -244,7 +244,7 @@ async fn run_account_data_once(
 pub enum RoomPolicyUpdate {
     Permissions(crate::types::RoomActionState),
     Retention(Option<u64>),
-    ReadMarkers(crate::types::OwnReceipt, Option<String>),
+    ReadMarkersChanged,
 }
 
 pub async fn run_room_receipts(
@@ -261,12 +261,7 @@ pub async fn run_room_receipts(
         let changes = core.receipts_changed_stream(&rid).await;
         let mut changes = changes.map(Box::pin);
         loop {
-            let (receipt, fallback) = core.room_read_markers(room_id).await;
-            if !guard.is_current()
-                || tx
-                    .send(RoomPolicyUpdate::ReadMarkers(receipt, fallback))
-                    .is_err()
-            {
+            if !guard.is_current() || tx.send(RoomPolicyUpdate::ReadMarkersChanged).is_err() {
                 return;
             }
             let Some(stream) = &mut changes else { break };

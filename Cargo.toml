@@ -30,7 +30,6 @@ repose-render-wgpu = "0.39.74"
 repose-text = { version = "0.39.74", features = ["emoji", "symbols-filled"] }
 repose-canvas = "0.39.74"
 repame-l10n = "0.3.50"
-image-webp = "0.2"
 sages-core = { path = "crates/sages-core" }
 sages-protocol = { path = "crates/sages-protocol" }
 sages-matrix = { path = "crates/sages-matrix" }

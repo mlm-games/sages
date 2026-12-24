@@ -664,6 +664,11 @@ pub struct RoomTags {
     pub is_low_priority: bool,
 }
 
+pub struct HistoryPage {
+    pub has_more: bool,
+    pub oldest_event_id: Option<String>,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct ThreadPage {
     pub root_event_id: String,

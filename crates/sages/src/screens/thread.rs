@@ -281,10 +281,10 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                 .set(Some(l10n::text("failed_to_load_thread")));
         }
     }
-    if let Some(result) = store.thread_page.take() {
+    if let Some(result) = store.thread_page.take(&store.thread_live_messages.get()) {
         match result {
             Ok(more) => {
-                store.thread_has_more.set(*more);
+                store.thread_has_more.set(more);
                 if !store.thread_messages.get().is_empty() {
                     store.thread_error.set_neq(None);
                 }
@@ -369,7 +369,8 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         }
         slot.as_ref().unwrap().4.clone()
     };
-    let list = remember_with_key(format!("thread:list:{root_id:?}"), LazyColumnState::new);
+    let revision = store.thread_revision.get();
+    let list = remember_with_key(format!("thread:list:{revision}"), LazyColumnState::new);
     let layout = list.layout_info();
     let near_bottom = super::timeline::near_bottom(&layout, 0);
     let focus_index = focused.as_ref().and_then(|id| {
@@ -377,7 +378,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             .iter()
             .position(|m| m.as_ref().is_some_and(|e| &e.event_id == id))
     });
-    let attempts = remember_with_key(format!("thread:focus:{root_id:?}:{focused:?}"), || {
+    let attempts = remember_with_key(format!("thread:focus:{revision}:{focused:?}"), || {
         std::cell::Cell::new(0)
     });
     let loading = store.thread_loading.get() || store.thread_page.pending();
@@ -406,6 +407,19 @@ pub fn thread_screen(store: Rc<Store>) -> View {
     }
     let grouped_items = items.clone();
     let root_for_rows = root_id.clone();
+    let focused_for_rows = focused.clone();
+    let reply_jump: Rc<dyn Fn(String)> = Rc::new({
+        let list = list.clone();
+        let items = items.clone();
+        move |target| {
+            if let Some(index) = items
+                .iter()
+                .position(|item| item.as_ref().is_some_and(|event| event.event_id == target))
+            {
+                list.animate_scroll_to_item(index, 0.0);
+            }
+        }
+    });
     let render = store.clone();
     let thread = MeasuredLazyColumn(
         (*items).clone(),
@@ -452,13 +466,16 @@ pub fn thread_screen(store: Rc<Store>) -> View {
             let mine = me.as_deref() == Some(m.sender.as_str());
             use crate::components::format::is_same_message_group;
             let prev = grouped_items.get(index + 1).and_then(|o| o.as_ref());
-            let grouped_prev = prev.is_some_and(|p| is_same_message_group(p, &m));
+            let grouped_prev = prev.is_some_and(|p| {
+                Some(&p.event_id) != root_for_rows.as_ref() && is_same_message_group(p, &m)
+            });
             let next = if index > 0 {
                 grouped_items.get(index - 1).and_then(|o| o.as_ref())
             } else {
                 None
             };
-            let grouped_next = next.is_some_and(|n| is_same_message_group(&m, n));
+            let grouped_next = Some(&m.event_id) != root_for_rows.as_ref()
+                && next.is_some_and(|n| is_same_message_group(&m, n));
             let bubble = message_row(
                 render.clone(),
                 &m,
@@ -466,7 +483,10 @@ pub fn thread_screen(store: Rc<Store>) -> View {
                 grouped_prev,
                 grouped_next,
                 thread_is_dm,
-                MessageTimeline::Thread,
+                MessageTimeline::Thread {
+                    jump: reply_jump.clone(),
+                    focused: focused_for_rows.clone(),
+                },
             );
             if root_for_rows.as_ref() == Some(&m.event_id) {
                 thread_root_card(render.clone(), &m, bubble)
@@ -491,7 +511,7 @@ pub fn thread_screen(store: Rc<Store>) -> View {
         },
     );
     let last_content =
-        remember_with_key(format!("thread:follow:{root_id:?}"), || RefCell::new(None));
+        remember_with_key(format!("thread:follow:{revision}"), || RefCell::new(None));
     let reply_count = messages.len()
         - usize::from(
             messages
