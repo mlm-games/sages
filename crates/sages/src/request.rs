@@ -171,6 +171,22 @@ impl<T: Send + 'static> Request<T> {
         repose_core::request_frame();
     }
 
+    #[cfg(target_family = "wasm")]
+    pub fn start_local(&self, task: impl Future<Output = Result<T, FfiError>> + 'static) {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        self.pending.replace(Some(rx));
+        self.result.take();
+        wasm_bindgen_futures::spawn_local(async move {
+            if tx
+                .send(task.await.map_err(|error| error.to_string()))
+                .is_ok()
+            {
+                crate::platform::wake_event_loop();
+            }
+        });
+        repose_core::request_frame();
+    }
+
     pub fn value(&self) -> Option<Result<Rc<T>, String>> {
         let received = self.pending.borrow().as_ref().map(Receiver::try_recv);
         let result = match received {

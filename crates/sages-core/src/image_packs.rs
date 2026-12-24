@@ -285,6 +285,9 @@ pub(crate) async fn write_room_image_pack(
     key: Option<String>,
     write: PackWrite,
 ) -> Result<String, FfiError> {
+    if write.images.is_empty() {
+        return Err(FfiError::Msg("cannot save an empty image pack".into()));
+    }
     let (_, mut content) = write.into_content()?;
     let state_key = match key {
         Some(key) => {

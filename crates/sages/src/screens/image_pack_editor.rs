@@ -1,9 +1,4 @@
-use std::{
-    io::Read,
-    path::{Path, PathBuf},
-    rc::Rc,
-    sync::Arc,
-};
+use std::{io::Read, path::Path, rc::Rc, sync::Arc};
 
 use repose_core::{FontWeight, PaddingValues, prelude::*};
 use repose_material::{Icon, Symbol, material3::*};
@@ -76,6 +71,7 @@ impl From<&ImagePackSummary> for Pack {
 }
 
 enum Mutation {
+    Cancelled,
     Save,
     Remove(usize),
     Global(usize, bool),
@@ -100,7 +96,9 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
     let saving_packs = remember_with_key(format!("packs:saving:{room_id}"), || {
         signal(std::collections::HashSet::<usize>::new())
     });
-    let uploading = remember_with_key(format!("packs:uploading:{room_id}"), || signal(false));
+    let uploading = remember_with_key(format!("packs:uploading:{room_id}"), || {
+        signal(None::<(Arc<std::sync::atomic::AtomicUsize>, usize)>)
+    });
     if loaded.get().is_none() && load.value().is_none() && !load.pending() {
         load_packs(&load, &store, &room_id);
     }
@@ -113,9 +111,10 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
             Ok(result) => {
                 let errors = result.1.clone();
                 match &result.0 {
+                    Mutation::Cancelled => {}
                     Mutation::Save => {
                         saving_packs.set(std::collections::HashSet::new());
-                        uploading.set(false);
+                        uploading.set(None);
                         if errors.is_empty() {
                             show_snackbar(l10n::text("image_packs_saved"));
                         }
@@ -158,13 +157,16 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
                 if !errors.is_empty() {
                     show_snackbar(errors.join("\n"));
                 }
-                if !matches!(result.0, Mutation::Import(..)) {
+                if !matches!(
+                    result.0,
+                    Mutation::Import(..) | Mutation::Cancelled | Mutation::Noop
+                ) {
                     store.invalidate_image_packs();
                 }
             }
             Err(message) => {
                 saving_packs.set(std::collections::HashSet::new());
-                uploading.set(false);
+                uploading.set(None);
                 show_snackbar(message);
             }
         }
@@ -206,10 +208,16 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
                 return;
             }
             saving_packs.set(targets.iter().map(|(index, _)| *index).collect());
-            uploading.set(true);
+            let total = targets.iter().map(|(_, pack)| pack.pending.len() + 1).sum();
+            let completed = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            uploading.set(Some((completed.clone(), total)));
             let room = room.clone();
             work.start(&store, move |client| async move {
                 let mut failures: Vec<String> = Vec::new();
+                let advance = || {
+                    completed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    crate::platform::wake_event_loop();
+                };
                 for (_, pack) in targets {
                     let mut images: Vec<PackImageDraft> = pack
                         .stored
@@ -229,6 +237,7 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
                         };
                         if pending.error.is_some() {
                             failures.push(fallback);
+                            advance();
                             continue;
                         }
                         match client
@@ -243,14 +252,14 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
                             }),
                             Err(_) => failures.push(fallback),
                         }
+                        advance();
                     }
                     if pack.name.trim().is_empty() {
                         failures.push(l10n::text("an_unnamed_pack"));
-                        continue;
-                    }
-                    if write_pack(&client, &room, &pack, images).await.is_err() {
+                    } else if write_pack(&client, &room, &pack, images).await.is_err() {
                         failures.push(pack.name.clone());
                     }
+                    advance();
                 }
                 let errors = if failures.is_empty() {
                     Vec::new()
@@ -301,10 +310,10 @@ pub fn image_pack_editor_screen(store: Rc<Store>, room_id: String) -> View {
     if loaded.get() == Some(false) {
         body.push(notice("sticker_pack_editing_disabled"));
     }
-    if uploading.get() {
+    if let Some((completed, total)) = uploading.get() {
         body.push(
             Box(Modifier::new().fill_max_width()).child(WavyProgressIndicator(
-                None,
+                Some(completed.load(std::sync::atomic::Ordering::Relaxed) as f32 / total as f32),
                 WavyProgressIndicatorConfig {
                     modifier: Modifier::new().fill_max_width(),
                     ..Default::default()
@@ -439,15 +448,20 @@ fn pack_grid(
             {
                 let (store, work) = (store.clone(), work.clone());
                 move || {
-                    let (store, work) = (store.clone(), work.clone());
-                    crate::platform::pick_files(
-                        "Images".into(),
-                        &["png", "jpg", "jpeg", "webp", "gif", "tgs", "apng", "avif"],
-                        true,
-                        move |paths| {
-                            import_images(&store, &work, index, move || read_images(paths))
-                        },
-                    );
+                    #[cfg(target_family = "wasm")]
+                    pick_web_images(&work, index, false);
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        let (store, work) = (store.clone(), work.clone());
+                        crate::platform::pick_files(
+                            "Images".into(),
+                            &["png", "jpg", "jpeg", "webp", "gif", "tgs", "apng", "avif"],
+                            true,
+                            move |paths| {
+                                import_images(&store, &work, index, move || read_images(paths))
+                            },
+                        );
+                    }
                 }
             },
             Some("sticker_pack_add_images"),
@@ -458,10 +472,20 @@ fn pack_grid(
             {
                 let (store, work) = (store.clone(), work.clone());
                 move || {
-                    let (store, work) = (store.clone(), work.clone());
-                    crate::platform::pick_file("ZIP".into(), &["zip"], move |path| {
-                        import_images(&store, &work, index, move || read_zip(path));
-                    });
+                    #[cfg(target_family = "wasm")]
+                    pick_web_images(&work, index, true);
+                    #[cfg(not(target_family = "wasm"))]
+                    {
+                        let (store, work) = (store.clone(), work.clone());
+                        crate::platform::pick_file("ZIP".into(), &["zip"], move |path| {
+                            import_images(&store, &work, index, move || {
+                                let file = std::fs::File::open(path).map_err(|_| {
+                                    FfiError::Msg(l10n::text("sticker_pack_zip_unreadable"))
+                                })?;
+                                read_zip(file)
+                            });
+                        });
+                    }
                 }
             },
             Some("sticker_pack_import_zip"),
@@ -731,7 +755,72 @@ fn image_name(path: &Path) -> Option<(String, &'static str)> {
     Some((path.file_stem()?.to_string_lossy().into_owned(), mime))
 }
 
-fn read_images(paths: Vec<PathBuf>) -> Result<Vec<ImageInput>, FfiError> {
+#[cfg(target_family = "wasm")]
+fn pick_web_images(work: &Request<(Mutation, Vec<String>)>, index: usize, zip: bool) {
+    use wasm_bindgen::JsCast;
+    use wasm_bindgen_futures::JsFuture;
+
+    if work.pending() {
+        return;
+    }
+    let Some(input) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.create_element("input").ok())
+        .and_then(|element| element.dyn_into::<web_sys::HtmlInputElement>().ok())
+    else {
+        show_snackbar(l10n::text("sticker_pack_zip_failed"));
+        return;
+    };
+    input.set_type("file");
+    input.set_multiple(!zip);
+    input.set_accept(if zip {
+        ".zip"
+    } else {
+        ".png,.jpg,.jpeg,.webp,.gif,.tgs,.apng,.avif"
+    });
+    let selection = js_sys::Promise::new(&mut |resolve, _| {
+        input.set_onchange(Some(&resolve));
+        input.set_oncancel(Some(&resolve));
+    });
+    input.click();
+    work.start_local(async move {
+        let failed = |_| FfiError::Msg(l10n::text("sticker_pack_zip_failed"));
+        JsFuture::from(selection).await.map_err(failed)?;
+        let Some(files) = input.files().filter(|files| files.length() != 0) else {
+            return Ok((Mutation::Cancelled, Vec::new()));
+        };
+        let mut images = Vec::new();
+        let mut remaining = MAX_IMPORT_BYTES;
+        for i in 0..files.length().min(MAX_IMPORT_IMAGES as u32) {
+            let Some(file) = files.item(i) else { continue };
+            let size = file.size() as u64;
+            if size == 0 || size > remaining || (!zip && size > MAX_IMAGE_BYTES) {
+                continue;
+            }
+            if zip {
+                let buffer = JsFuture::from(file.array_buffer()).await.map_err(failed)?;
+                images = read_zip(std::io::Cursor::new(
+                    js_sys::Uint8Array::new(&buffer).to_vec(),
+                ))?;
+                break;
+            }
+            let Some((base, mime)) = image_name(Path::new(&file.name())) else {
+                continue;
+            };
+            let buffer = JsFuture::from(file.array_buffer()).await.map_err(failed)?;
+            let bytes = js_sys::Uint8Array::new(&buffer).to_vec().into();
+            images.push(ImageInput { base, mime, bytes });
+            remaining -= size;
+        }
+        if images.is_empty() {
+            return Err(FfiError::Msg(l10n::text("sticker_pack_zip_failed")));
+        }
+        Ok((Mutation::Import(index, images), Vec::new()))
+    });
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn read_images(paths: Vec<std::path::PathBuf>) -> Result<Vec<ImageInput>, FfiError> {
     let mut images = Vec::new();
     let mut remaining = MAX_IMPORT_BYTES;
     for path in paths.into_iter().take(MAX_IMPORT_IMAGES) {
@@ -746,9 +835,8 @@ fn read_images(paths: Vec<PathBuf>) -> Result<Vec<ImageInput>, FfiError> {
     Ok(images)
 }
 
-fn read_zip(path: PathBuf) -> Result<Vec<ImageInput>, FfiError> {
+fn read_zip(file: impl Read + std::io::Seek) -> Result<Vec<ImageInput>, FfiError> {
     let error = || FfiError::Msg(l10n::text("sticker_pack_zip_unreadable"));
-    let file = std::fs::File::open(path).map_err(|_| error())?;
     let mut archive = zip::ZipArchive::new(file).map_err(|_| error())?;
     let mut images = Vec::new();
     let mut remaining = MAX_IMPORT_BYTES;
@@ -787,6 +875,7 @@ fn bounded_image(reader: impl Read, remaining: &mut u64) -> Option<Arc<[u8]>> {
     Some(bytes.into())
 }
 
+#[cfg(not(target_family = "wasm"))]
 fn import_images(
     store: &Store,
     work: &Request<(Mutation, Vec<String>)>,
@@ -797,12 +886,9 @@ fn import_images(
         return;
     }
     work.start(store, move |_| async move {
-        #[cfg(not(target_family = "wasm"))]
         let images = tokio::task::spawn_blocking(read)
             .await
             .map_err(|error| FfiError::Msg(error.to_string()))??;
-        #[cfg(target_family = "wasm")]
-        let images = read()?;
         if images.is_empty() {
             return Err(FfiError::Msg(l10n::text("sticker_pack_zip_failed")));
         }
