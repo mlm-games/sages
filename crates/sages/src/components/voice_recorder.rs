@@ -190,7 +190,8 @@ impl Recorder {
     pub(super) fn bar(self: &Rc<Self>, store: &Store) -> Option<View> {
         if let Some(result) = self.upload.take() {
             match result {
-                Ok((revision, reply)) => {
+                Ok(result) => {
+                    let (revision, reply) = result.as_ref();
                     self.finished.borrow_mut().take();
                     if reply.as_deref()
                         == store
