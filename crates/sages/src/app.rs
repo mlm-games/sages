@@ -1403,22 +1403,36 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
                     }
                 }
             }
-            Event::ThreadSendResult { revision, failure } => {
-                if revision != store.thread_revision.get() {
-                    continue;
-                }
-                if let Some((draft, error)) = failure {
-                    if store.message_text.get().trim().is_empty()
-                        && store.editing.get().is_none()
-                        && let (Some(room), Some(root)) =
-                            (store.thread_room_id.get(), store.thread_root_id.get())
+            Event::ThreadSendResult {
+                revision,
+                account,
+                room_id,
+                thread_root,
+                draft,
+                failure,
+            } => {
+                if let Some(error) = failure {
+                    let same_account = account.as_deref() == store.active_account.get().as_deref();
+                    if same_account
+                        && let (Some(root), Some(draft)) =
+                            (thread_root.as_deref(), draft.as_deref())
                     {
-                        store.message_text.set(draft.clone());
-                        store
-                            .save_room_draft(&crate::store::thread_draft_key(&room, &root), &draft);
+                        let key = crate::store::thread_draft_key(&room_id, root);
+                        let same_thread = revision == store.thread_revision.get()
+                            && store.thread_room_id.get().as_deref() == Some(room_id.as_str())
+                            && store.thread_root_id.get().as_deref() == Some(root);
+                        if !same_thread
+                            || (store.message_text.get().trim().is_empty()
+                                && store.editing.get().is_none())
+                        {
+                            store.save_room_draft(&key, draft);
+                            if same_thread {
+                                store.message_text.set(draft.to_owned());
+                            }
+                        }
                     }
                     show_error(error);
-                } else {
+                } else if revision == store.thread_revision.get() {
                     store.thread_sent(revision);
                 }
             }

@@ -690,20 +690,28 @@ pub fn save_edit(store: &Store) {
         return;
     };
     let text = store.message_text.get();
-    if store
+    let needs_change = store
         .settings
         .get()
         .scheduled_messages
         .iter()
-        .any(|e| e.same_event(&edit) && e.draft() != text)
-    {
+        .any(|e| e.same_event(&edit) && e.draft() != text);
+    if needs_change {
         store.update_settings(|settings| {
             if let Some(entry) = settings
                 .scheduled_messages
                 .iter_mut()
                 .find(|e| e.same_event(&edit))
             {
-                entry.recovery = Some(Recovery::Edit(text));
+                entry.recovery = if text == entry.body {
+                    if matches!(&entry.recovery, Some(Recovery::Edit(_))) {
+                        None
+                    } else {
+                        entry.recovery.clone()
+                    }
+                } else {
+                    Some(Recovery::Edit(text))
+                };
             }
         });
     }

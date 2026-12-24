@@ -432,6 +432,7 @@ pub enum Command {
     RequestCurrentLocation,
     SendThreadText {
         revision: u64,
+        account: Option<String>,
         room_id: String,
         root_event_id: String,
         draft: String,
@@ -441,6 +442,7 @@ pub enum Command {
     },
     SendTypedMessage {
         revision: u64,
+        account: Option<String>,
         room_id: String,
         body: String,
         formatted_body: Option<String>,
@@ -540,6 +542,7 @@ pub enum Command {
     },
     SendAttachments {
         revision: u64,
+        account: Option<String>,
         room_id: String,
         thread_root: Option<String>,
         items: Vec<AttachmentUi>,
@@ -962,7 +965,11 @@ pub enum Event {
     },
     ThreadSendResult {
         revision: u64,
-        failure: Option<(String, String)>,
+        account: Option<String>,
+        room_id: String,
+        thread_root: Option<String>,
+        draft: Option<String>,
+        failure: Option<String>,
     },
     RoomInfoReady(sages_core::RoomInfoSnapshot),
     RoomProfileReady {
@@ -2824,10 +2831,10 @@ impl Store {
         {
             return Some(handle);
         }
-        let token = remember_with_key(format!("media:playing:{key}:{handle:?}"), || {
-            std::cell::Cell::new(false)
-        });
         if let Some(animation) = self.animations.borrow().get(key) {
+            let token = remember_with_key(format!("media:playing:{key}:{handle:?}"), || {
+                std::cell::Cell::new(false)
+            });
             let playing = Rc::downgrade(&token);
             if !animation.playing.borrow().ptr_eq(&playing)
                 && let Some(render) = self.render_context()
@@ -2838,8 +2845,9 @@ impl Store {
             }
             return Some(animation.image.handle);
         }
-        if !token.replace(true) && self.image_failed_until(key).is_none() {
-            self.load_image(key.to_owned(), source.clone(), true);
+        let source = source.clone();
+        if self.image_failed_until(key).is_none() && !self.image_pending.borrow().contains(key) {
+            self.load_image(key.to_owned(), source, true);
         }
         Some(handle)
     }
@@ -3116,6 +3124,9 @@ impl Store {
             .map(|(rgba, _)| rgba.len() as u64)
             .sum();
         if bytes > MAX_ANIMATION_BYTES {
+            if let Some(cached) = self.images.borrow_mut().get_mut(key) {
+                cached.source = None;
+            }
             return;
         }
         {
@@ -3131,6 +3142,9 @@ impl Store {
                     .min_by_key(|(_, animation)| animation.started.get())
                     .map(|(key, _)| key.clone())
                 else {
+                    if let Some(cached) = self.images.borrow_mut().get_mut(key) {
+                        cached.source = None;
+                    }
                     return;
                 };
                 animations.remove(&oldest);
@@ -3595,6 +3609,7 @@ impl Store {
 
     pub fn reset_scheduling(&self) {
         crate::components::scheduled::save_edit(self);
+        self.scheduled_pending.set(Default::default());
         self.scheduled_server.set(Vec::new());
         self.scheduled_revision.set(0);
         self.scheduled_edit.set(None);
@@ -3751,6 +3766,7 @@ impl Store {
             let reply_to = self.reply_to.get().map(|event| event.event_id);
             let _ = self.commands.send(Command::SendAttachments {
                 revision: self.thread_revision.get(),
+                account: self.active_account.get(),
                 room_id: room_id.to_string(),
                 thread_root: thread_root.map(str::to_owned),
                 items,
@@ -3761,6 +3777,7 @@ impl Store {
         } else if let Some(root) = thread_root {
             let _ = self.commands.send(Command::SendThreadText {
                 revision: self.thread_revision.get(),
+                account: self.active_account.get(),
                 draft: self.message_text.get(),
                 room_id: room_id.to_owned(),
                 root_event_id: root.to_owned(),
@@ -7427,6 +7444,7 @@ async fn background(
             }
             Command::SendThreadText {
                 revision,
+                account,
                 draft,
                 room_id,
                 root_event_id,
@@ -7437,8 +7455,10 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
+                    let event_room = room_id.clone();
+                    let event_root = root_event_id.clone();
                     spawn_detached(async move {
-                        let failure = core
+                        let failed = core
                             .send_thread_text(
                                 room_id,
                                 root_event_id,
@@ -7449,8 +7469,16 @@ async fn background(
                             )
                             .await
                             .err()
-                            .map(|error| (draft, error.to_string()));
-                        let _ = tx2.send(Event::ThreadSendResult { revision, failure });
+                            .map(|error| error.to_string());
+                        let restore = failed.as_ref().map(|_| draft);
+                        let _ = tx2.send(Event::ThreadSendResult {
+                            revision,
+                            account,
+                            room_id: event_room,
+                            thread_root: Some(event_root),
+                            draft: restore,
+                            failure: failed,
+                        });
                     });
                 }
             }
@@ -7573,6 +7601,7 @@ async fn background(
             }
             Command::SendTypedMessage {
                 revision,
+                account,
                 room_id,
                 body,
                 formatted_body,
@@ -7583,6 +7612,8 @@ async fn background(
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
+                    let event_room = room_id.clone();
+                    let event_root = thread_root.clone();
                     spawn_detached(async move {
                         let in_thread = thread_root.is_some();
                         let result = if let Some(root) = thread_root {
@@ -7608,6 +7639,10 @@ async fn background(
                         } else if in_thread {
                             let _ = tx2.send(Event::ThreadSendResult {
                                 revision,
+                                account,
+                                room_id: event_room,
+                                thread_root: event_root,
+                                draft: None,
                                 failure: None,
                             });
                         }
@@ -8083,6 +8118,7 @@ async fn background(
             }
             Command::SendAttachments {
                 revision,
+                account,
                 room_id,
                 thread_root,
                 items,
@@ -8094,6 +8130,8 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     let total = items.len();
+                    let result_room = room_id.clone();
+                    let result_root = thread_root.clone();
                     spawn_detached(async move {
                         for (index, item) in items.into_iter().enumerate() {
                             let is_last = index + 1 == total;
@@ -8199,9 +8237,13 @@ async fn background(
                                 return;
                             }
                         }
-                        if thread_root.is_some() {
+                        if result_root.is_some() {
                             let _ = tx2.send(Event::ThreadSendResult {
                                 revision,
+                                account,
+                                room_id: result_room,
+                                thread_root: result_root,
+                                draft: None,
                                 failure: None,
                             });
                         }

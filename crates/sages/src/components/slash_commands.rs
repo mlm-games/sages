@@ -624,6 +624,7 @@ fn send_typed(
     }
     let _ = store.commands.send(Command::SendTypedMessage {
         revision: store.thread_revision.get(),
+        account: store.active_account.get(),
         room_id: room.to_string(),
         body,
         formatted_body,
