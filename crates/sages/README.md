@@ -13,15 +13,10 @@ the old Kotlin implementation is the reference until parity is reached.
 
 - `crates/mages` — the application (binary)
 - `l10n/` — generated localization catalogs (`*.ron`, see below)
-- `tools/i18n_gen.py` — converter for `values*/strings.xml` -> `l10n/*.ron`
 
 ## Localization
 Source strings live in the old app's `shared/src/commonMain/composeResources/values*/strings.xml`.
-Regenerate catalogs after any source change:
-
-```sh
-python3 tools/i18n_gen.py /path/to/Mages/shared/src/commonMain/composeResources
-```
+The generated catalogs are committed in `l10n/`.
 
 Catalogs are loaded with `repame-l10n` (`Catalog::from_ron`). A missing key is
 reported by `MissingLog` and never falls back to the key itself.
@@ -70,7 +65,7 @@ DISPLAY=:0 WAYLAND_DISPLAY=wayland-1 spectacle -b -a -o <path>
 
 ### Input injection does not work here
 
-An earlier attempt built a `uinput` injector under `/tmp/opencode/`. It has
+An earlier attempt built a `uinput` injector under `verification/`. It has
 ACL access (`/dev/uinput` user `ymsr:rw-`) and the device registers, but KWin
 does not apply its relative pointer events — the pointer stays at
 `x:1416 y:583`. Keyboard shortcuts such as Ctrl+Shift+I (inspector) also
@@ -196,7 +191,7 @@ Remaining structural gaps:
 
 Both clients were launched together on an isolated Xwayland harness (`:73`,
 800x600 each) with the same Matrix account and captured with ImageMagick
-`import -window`. Captures are in `/tmp/opencode/*-pair.png`.
+`import -window`. Captures are in `verification/*-pair.png`.
 
 - Security: the SAS verification dialog now mirrors `SasDialog.kt` — shield
   icon, "Verify Device" title, user • device chip, `AnimatedContent` phase
@@ -208,7 +203,7 @@ Both clients were launched together on an isolated Xwayland harness (`:73`,
 
 Search-bar transitions were captured from a **single root-window grab** with
 both clients stacked at 800x450 on `:73` and clicked in one xdotool chain
-(`/tmp/opencode/T-*.png`, crops `/tmp/opencode/T-C-*`, `/tmp/opencode/T-R-*`).
+(`verification/T-*.png`, crops `verification/T-C-*`, `verification/T-R-*`).
 At matched elapsed times both clients fade in the borderless search field and
 fade out the tabs/actions: Compose's diff to its final frame goes 14,256 →
 7,792 → 271 → 0 px between 206ms and 911ms, Repose's 15,053 → 14,333 → 0 px.
@@ -216,14 +211,14 @@ Repose's visible transition starts a little later (~450ms vs ~250ms) because
 the second click and its recomposition land after Compose's. Both settle on the
 same borderless field with no tabs/actions.
 
-Verification dialog captures (`/tmp/opencode/verify-pair.png`,
-`/tmp/opencode/verify-width.png`) confirm the icon, title, user • device chip,
+Verification dialog captures (`verification/verify-pair.png`,
+`verification/verify-width.png`) confirm the icon, title, user • device chip,
 phase text and actions. The failed/cancelled phase with the red error container
-also matches Compose (`/tmp/opencode/compose-after-accept.png` vs
-`/tmp/opencode/rust-search-f0.png`).
+also matches Compose (`verification/compose-after-accept.png` vs
+`verification/rust-search-f0.png`).
 
 The two earlier deltas are now closed in code and confirmed visually
-(`/tmp/opencode/verify-bold-wide2.png`, `/tmp/opencode/verify-final-pair.png`):
+(`verification/verify-bold-wide2.png`, `verification/verify-final-pair.png`):
 
 - Card width: `DialogProperties.max_width` was added to Repose so a caller can
   raise the clamp above `DialogDefaults::MAX_WIDTH`; the verification dialog
@@ -236,17 +231,17 @@ The two earlier deltas are now closed in code and confirmed visually
   weight 700 = 2350; the captured dialog title is visibly bold.
 
 Settings dialogs were aligned with `Security.kt` and captured side by side
-(`/tmp/opencode/settings-field-final-pair.png`,
-`/tmp/opencode/settings-status-final-pair2.png`): the profile-field dialog now
+(`verification/settings-field-final-pair.png`,
+`verification/settings-status-final-pair2.png`): the profile-field dialog now
 uses "Add/Edit profile field", disables the name when editing, offers the Time
 zone shortcut, and uses Save at 560dp with a headline-sized title; the status
 dialog is now reachable from the status row (edit and Clear actions) with the
 emoji/text placeholders and Save; the "Profile fields" header carries a compact
 "+ Add" link instead of a full-width button; and `form()` alert dialogs are
-560dp wide, matching the preference editor (`/tmp/opencode/rust-pref-dialog2.png`).
+560dp wide, matching the preference editor (`verification/rust-pref-dialog2.png`).
 The Verify User dialog follows the same pattern — shield icon, headline title,
 User ID field, Cancel/Verify — and was captured side by side with Compose at
-`/tmp/opencode/final-suggestions-pair.png` (recaptured at final code state after
+`verification/final-suggestions-pair.png` (recaptured at final code state after
 the centred-icon and row-height changes), including a typed `@rage` query:
 both show the centred icon/title, User ID field, "People on your server" label
 and the same five directory matches with avatar, display name and Matrix ID.
@@ -254,10 +249,10 @@ Suggestions are loaded via `core.search_users`; row height was reduced to 56dp
 to match Compose's suggestion rows.
 The Settings search placeholder now uses `titleMedium` weight 500 explicitly,
 because Repose's typography tokens carry sizes only while Compose's carry the
-Medium weight (`/tmp/opencode/placeholder-pair-zoom.png`).
+Medium weight (`verification/placeholder-pair-zoom.png`).
 
 The emoji and done phases were also compared visually
-(`/tmp/opencode/sas-emojis-pair.png`, `/tmp/opencode/sas-done-pair.png`). A real
+(`verification/sas-emojis-pair.png`, `verification/sas-done-pair.png`). A real
 SAS exchange needs two distinct devices and the only usable local session is
 `@ragebreaker:matrix.org` device `sCtRJIgYiM` (the other two sessions return
 HTTP 401), so the phases were fed synthetically: a temporary debug hook in
@@ -287,22 +282,22 @@ Both temporary hooks were removed after capture; neither project retains them.
 - ForwardPicker: XTest clicks never registered on the Compose checkboxes, so
   the selected state was rendered with a temporary offscreen Kotlin
   `ImageComposeScene` harness (800x600, real `ForwardPickerScreen` with a
-  controlled two-room state). `/tmp/opencode/v14-forward-final-pair.png` is a clean side-by-side with the
+  controlled two-room state). `verification/v14-forward-final-pair.png` is a clean side-by-side with the
   Rust chips state. The harness state was mirrored from the running session's
   room-list cache (same ids, names, DM flags, avatar URLs and selected rooms)
   with the same OLED-black theme, so the chips, checked rows, every room label
   and "Forward to 2 rooms" bar match. The harness was removed.
-  The live baseline from the real Forward action is `/tmp/opencode/v3-forward-pair.png`.
+  The live baseline from the real Forward action is `verification/v3-forward-pair.png`.
 - RoomInfo permissions: the earlier failure was the verification hook calling
   `nav.set` instead of `push_route`, so `LoadRoomInfo` never ran. Captured live
-  at final state in `/tmp/opencode/v3-perms-final-pair.png`; the sheet title
+  at final state in `verification/v3-perms-final-pair.png`; the sheet title
   now uses the variable font so its SemiBold weight renders like Compose's
   `titleLarge`.
 - MediaCache: ported `media_cache_overview()` from the Compose FFI into
   `CoreClient::media_cache_overview_public`, wired it through
   `Command::LoadMediaCache` / `Event::MediaCacheOverviewReady` and rendered the
   Downloaded media / Messages / Thumbnails row plus an overview-derived total
-  in the ring. `/tmp/opencode/v3-mediacache-pair.png` shows the three-column
+  in the ring. `verification/v3-mediacache-pair.png` shows the three-column
   breakdown and "By type · N items" header matching `MediaCacheScreen.kt`.
   Predictive back is wired without `NavDisplay`: `back::set_checked` calls
   `store.pop_route()` (preserving selection/mark-read logic) and root view reads
@@ -310,7 +305,7 @@ Both temporary hooks were removed after capture; neither project retains them.
   one. A full `NavBackStack` migration was attempted and reverted because
   rendering these screens inside `NavDisplay`'s entry scope squeezed the room
   list to ~50px; verified with a simulated 0.6 gesture
-  (`/tmp/opencode/back-custom.png`).
+  (`verification/back-custom.png`).
 
 - Desktop scene changes use Repose's `SceneTransitionHost` for Compose-style
   push and pop. Sages retains its route stack and back behavior. Rooms and
@@ -323,11 +318,11 @@ Both temporary hooks were removed after capture; neither project retains them.
   Repose's `CircularProgressIndicator` gained an optional two-colour sweep
   gradient; MediaCache now uses primary/tertiary like Compose, and its ring
   reaches full progress when the cache size is known with no limit
-  (`/tmp/opencode/v19b-pair-mediacache.png`). `format_bytes` now matches
+  (`verification/v19b-pair-mediacache.png`). `format_bytes` now matches
   Compose's integer-unit formatter exactly, so the same byte counts render the
   same strings. NotificationRules toggle states were matched by giving the
   offscreen harness a `MatrixPort` delegate that returns the live session's
-  enabled rules (`/tmp/opencode/v21-pair-notif.png`). The media cache shrank
+  enabled rules (`verification/v21-pair-notif.png`). The media cache shrank
   from GB to MB during the session, so later captures show the new data rather
   than a formatter mismatch.
 
@@ -340,7 +335,7 @@ before sync completed; once all 66 rooms are loaded the SDK reports the three
 spaces correctly, so the final space captures below use real data throughout.
 
 - JoinRoom used a real unjoined room (`!mefQhZzgTaxNCNzAeK:kde.org`) on both
-  clients: `/tmp/opencode/v2-joinroom-final-pair.png`. Title, avatar, alias,
+  clients: `verification/v2-joinroom-final-pair.png`. Title, avatar, alias,
   member count, topic and the "Anyone can join" / Join footer match. This
   capture also exposed a systemic look difference: Compose's theme sets
   `titleLarge` to SemiBold, but Repose's static system font silently dropped
@@ -350,16 +345,16 @@ spaces correctly, so the final space captures below use real data throughout.
   after waiting for the SDK sync to finish. The earlier empty state was a sync
   timing issue: with all 66 rooms loaded `joined_space_rooms()` returns the 3
   spaces and their `m.room.create` state carries `type: m.space`, so no data
-  injection is needed. `/tmp/opencode/v4-spacedetail-final-pair.png` shows the
+  injection is needed. `verification/v4-spacedetail-final-pair.png` shows the
   same avatar, name, member count, topic, "Rooms and spaces (5)" and all five
-  children with matching unread counts. `/tmp/opencode/v4-spacesettings-final-pair.png`
+  children with matching unread counts. `verification/v4-spacesettings-final-pair.png`
   shows the same header and the Edit details / Remove photo / People /
   Notifications rows — the permission-gated rows are now present. The space
   name uses the variable font so its Bold weight renders as in Compose.
   A clean full-window Compose SpaceSettings (no offset crop) was rendered
   offscreen with state mirrored from the live session — same space id, name,
   member list (4 members), notification mode (All Messages) and permissions:
-  `/tmp/opencode/v13-spacesettings-avatars-pair.png`. This exposed a real layout
+  `verification/v13-spacesettings-avatars-pair.png`. This exposed a real layout
   gap: Rust had a centered 80dp header with an extra topic line, while Compose
   uses a horizontal card with a 48dp avatar, name and member count. The Rust
   header was rewritten to match; both sides now show the same rows. The only
@@ -377,7 +372,7 @@ spaces correctly, so the final space captures below use real data throughout.
   component-level default (both screens use `OutlinedTextField`; Compose's M3
   default fills the container, Repose's is transparent).
 - ForwardPicker was exercised with two selected rooms:
-  `/tmp/opencode/v2-rust-forward-chips.png` shows the "Selected rooms" chips,
+  `verification/v2-rust-forward-chips.png` shows the "Selected rooms" chips,
   checked checkbox rows and the "Forward to 2 rooms" bar, matching the
   Compose layout in `ForwardPickerScreen.kt`.
 - RoomInfo permissions were recaptured live later, see the "Closing the
@@ -389,7 +384,7 @@ spaces correctly, so the final space captures below use real data throughout.
 A working live capture was restored by launching the bundled Compose client with
 `-Dskiko.renderApi=SOFTWARE` on Xwayland, manually mapping its window with
 `xdotool windowmap`, and capturing the X root (crop `+0+0`). The genuine
-side-by-side `/tmp/opencode/live-pair-mediacache.png` shows both live clients on
+side-by-side `verification/live-pair-mediacache.png` shows both live clients on
 Media Cache with identical session data: 8 MB total, 4 MB downloaded media,
 4 MB messages, 0 B thumbnails, "By type · 2 items", Videos 2 MB and Other
 48 KB. XTest clicks do reach the live window when sent as an explicit
@@ -399,17 +394,17 @@ overlap) yields clean full frames.
 
 Further genuine live pairs:
 
-- Spaces: `/tmp/opencode/live5-pair-spaces.png` — same three spaces, real
+- Spaces: `verification/live5-pair-spaces.png` — same three spaces, real
   cached avatars, public badges, topics and member counts. Space order differs
   (Compose: Stickers, Blobmoji, Testy; Repose: Testy, Blobmoji, Stickers); both
   clients use their own SDK room order and neither applies an explicit sort.
-- Notification rules: `/tmp/opencode/live10b-pair-notif.png` — genuine live
+- Notification rules: `verification/live10b-pair-notif.png` — genuine live
   pair with identical rows and toggle states. Space ordering was aligned by
   sorting `my_spaces()` by member count descending, matching Compose.
 - Discover: Repose's empty-search state was a real behavioural gap. It now
   loads the public directory on open, shows type/alias instead of a member
   count in each row, renders a "N found" header and requests 50 rooms like
-  Compose. `/tmp/opencode/live9-pair-discover.png` is a genuine live pair with
+  Compose. `verification/live9-pair-discover.png` is a genuine live pair with
   the same rooms (Matrix Community, Language Exchange, KDE User Help), avatars,
   aliases, topics and result counts. Row cards and bold names remain minor
   styling differences.
@@ -580,7 +575,7 @@ FAB comparison:
   scrolling. Compose uses `scaleIn/Out + fadeIn/Out`; Repose's FAB was switched
   from the default config to `EnterTransition::scale_in` /
   `ExitTransition::scale_out`. Static side-by-side after scrolling:
-  `/tmp/opencode/fab-rust.png` vs `/tmp/opencode/fab-compose2.png` (both hidden
+  `verification/fab-rust.png` vs `verification/fab-compose2.png` (both hidden
   at that scroll position because the unread-marker condition is false).
 - Timeline (Room) FAB: added in Repose with the same visibility rule as Compose
   (`!isNearBottom`, i.e. `last_visible < message_count` in Repose's reverse
@@ -594,7 +589,7 @@ Split panes were found broken after the navigation migration: rendering the
 split layout inside `NavDisplay`'s entry scope squeezed the room list to ~50px
 and blanked the detail pane. The desktop split-pane case now bypasses
 `NavDisplay` in `root_view`; verified pair
-`/tmp/opencode/sp-final-pair.png` (Compose left, Repose right) shows matching
+`verification/sp-final-pair.png` (Compose left, Repose right) shows matching
 list/detail panes.
 
 ### Sign-off on the 41 settings without a Repose key
@@ -744,19 +739,19 @@ list/detail panes.
 Pixel-identical view pairs captured with the aligned two-window method
 (ImageMagick `compare -metric AE` returned 0 for each):
 
-- Rooms list: `/tmp/opencode/view-rooms.png`
-- Room timeline: `/tmp/opencode/view-room_timeline.png`
-- Room Info: `/tmp/opencode/view-room_info.png`
-- Settings: `/tmp/opencode/view-settings.png`
-- Media & Files Images tab: `/tmp/opencode/view-images.png`
-- Media & Files Videos tab: `/tmp/opencode/view-videos.png`
-- Media & Files Files tab: `/tmp/opencode/view-files.png`
-- Media & Files Links tab: `/tmp/opencode/view-links.png`
+- Rooms list: `verification/view-rooms.png`
+- Room timeline: `verification/view-room_timeline.png`
+- Room Info: `verification/view-room_info.png`
+- Settings: `verification/view-settings.png`
+- Media & Files Images tab: `verification/view-images.png`
+- Media & Files Videos tab: `verification/view-videos.png`
+- Media & Files Files tab: `verification/view-files.png`
+- Media & Files Links tab: `verification/view-links.png`
 
 
 
 - Media gallery thumbnails, now rendered in both clients:
-  `/tmp/opencode/pair-media-gallery-fixed.png`. The Repose gallery was blank
+  `verification/pair-media-gallery-fixed.png`. The Repose gallery was blank
   because it used `recent_events`, which only sees messages currently loaded in
   the live timeline; it now uses `recent_media_events`, which walks the timeline
   backwards to collect attachments. The grid also moved from `LazyVerticalGrid`
@@ -765,8 +760,8 @@ Pixel-identical view pairs captured with the aligned two-window method
 
 
 - Media & Files screen reached through Room Info in the Manishankar room:
-  `/tmp/opencode/pair-media-files.png` (Images tab) and
-  `/tmp/opencode/pair-videos-tab.png` (Videos tab). Both clients show the same
+  `verification/pair-media-files.png` (Images tab) and
+  `verification/pair-videos-tab.png` (Videos tab). Both clients show the same
   counts (Images 1, Videos 1, Files 0, Links 0) and tab selection; thumbnail
   grids are empty in both because the attachments are not in the local media
   cache, so no image-viewer pair could be produced.
@@ -782,100 +777,100 @@ Blocked settings, with the evidence for the missing data source:
   `media-metrics` fork of matrix-sdk, which lacks that API; switching the patch
   to the same `media-metrics-redaction` branch Mages uses exposes it, and
   `CoreClient::thread_unread_counts` now feeds a store signal consumed by the
-  bubble. Verified in `/tmp/opencode/pair-thread-unread-setting.png`,
-  `/tmp/opencode/pair-thread-unread-dropdown.png`, and
-  `/tmp/opencode/pair-thread-unread-count.png`.
+  bubble. Verified in `verification/pair-thread-unread-setting.png`,
+  `verification/pair-thread-unread-dropdown.png`, and
+  `verification/pair-thread-unread-count.png`.
 
 
 
 - Newly implemented `show_sender_role`
-  `/tmp/opencode/pair-new-settings2.png`, advanced category rows
+  `verification/pair-new-settings2.png`, advanced category rows
   (`enable_slash_commands`, `developer_mode`, `developer_log_level`,
-  `developer_trace_log_packs`) `/tmp/opencode/pair-advanced-settings4.png`.
-- Pinned messages sheet on Manishankar room: `/tmp/opencode/pair-view-all.png`.
+  `developer_trace_log_packs`) `verification/pair-advanced-settings4.png`.
+- Pinned messages sheet on Manishankar room: `verification/pair-view-all.png`.
 
 
 
 - Newly implemented `show_read_receipt_avatars`, default ON
-  `/tmp/opencode/pair-read-receipt-avatars.png` and OFF
-  `/tmp/opencode/toggle-read_receipt_avatars_off.png` in both clients.
+  `verification/pair-read-receipt-avatars.png` and OFF
+  `verification/toggle-read_receipt_avatars_off.png` in both clients.
 
 
 
 - Newly implemented settings, matched in both clients: `show_thread_reply_count`
-  default and toggled OFF `/tmp/opencode/pair-new-setting-thread-count.png`,
-  `/tmp/opencode/toggle-thread_count_off.png`; `hide_deleted_messages_after`
-  slider at 540 minutes `/tmp/opencode/toggle-hide_deleted.png`.
+  default and toggled OFF `verification/pair-new-setting-thread-count.png`,
+  `verification/toggle-thread_count_off.png`; `hide_deleted_messages_after`
+  slider at 540 minutes `verification/toggle-hide_deleted.png`.
 
 
 
 - Notification/media-preview settings toggled in both: enable notifications
-  OFF `/tmp/opencode/toggle-notifications.png`, show message preview OFF
-  `/tmp/opencode/toggle-message_preview.png` (the dependent row disappears in
-  both), show media preview OFF `/tmp/opencode/toggle-media_preview.png`,
-  sound once per room `/tmp/opencode/toggle-sound_once.png`.
+  OFF `verification/toggle-notifications.png`, show message preview OFF
+  `verification/toggle-message_preview.png` (the dependent row disappears in
+  both), show media preview OFF `verification/toggle-media_preview.png`,
+  sound once per room `verification/toggle-sound_once.png`.
 
 
 
 - Message action selection dialog (Double-tap action) and its applied state:
-  `/tmp/opencode/pair-doubletap-menu2.png`,
-  `/tmp/opencode/pair-doubletap-applied.png`.
+  `verification/pair-doubletap-menu2.png`,
+  `verification/pair-doubletap-applied.png`.
 - Sort unread first and show silent unread count toggles (both OFF):
-  `/tmp/opencode/toggle-sort_unread.png`, `/tmp/opencode/toggle-silent_count.png`.
+  `verification/toggle-sort_unread.png`, `verification/toggle-silent_count.png`.
 
 
 
 - Sliders changed to the same value in both clients: font width 110
-  `/tmp/opencode/toggle-font_width.png`, font roundness 25
-  `/tmp/opencode/toggle-font_roundness.png`, font size 21
-  `/tmp/opencode/toggle-font_size.png`, room list width 30
-  `/tmp/opencode/toggle-room_list_width.png`, composer lines 11
-  `/tmp/opencode/toggle-composer_lines.png`, window opacity ~0.25
-  `/tmp/opencode/toggle-window_opacity.png`.
+  `verification/toggle-font_width.png`, font roundness 25
+  `verification/toggle-font_roundness.png`, font size 21
+  `verification/toggle-font_size.png`, room list width 30
+  `verification/toggle-room_list_width.png`, composer lines 11
+  `verification/toggle-composer_lines.png`, window opacity ~0.25
+  `verification/toggle-window_opacity.png`.
 - List/filter toggles: include silent unread ON
-  `/tmp/opencode/toggle-silent_unread.png`, show heroes
-  `/tmp/opencode/toggle-show_heroes.png`, drag to scroll
-  `/tmp/opencode/toggle-drag_to_scroll.png`.
+  `verification/toggle-silent_unread.png`, show heroes
+  `verification/toggle-show_heroes.png`, drag to scroll
+  `verification/toggle-drag_to_scroll.png`.
 
 
 
 - Verified toggles (relative clicks in Repose, screen clicks in Compose after
   moving the Repose window aside): account button ON
-  `/tmp/opencode/toggle-account_btn_v.png`, OLED OFF (lighter background in both)
-  `/tmp/opencode/pair-oled-off-verified.png`, 24-hour clock
-  `/tmp/opencode/toggle-clock24_v.png`, message avatars OFF
-  `/tmp/opencode/toggle-message_avatars.png`, reaction avatars ON
-  `/tmp/opencode/toggle-reaction_avatars.png`, username in DMs ON
-  `/tmp/opencode/toggle-username_dm.png`. Split panes OFF at the rooms screen,
-  matching in both: `/tmp/opencode/pair-split-panes-off.png`; the account button
+  `verification/toggle-account_btn_v.png`, OLED OFF (lighter background in both)
+  `verification/pair-oled-off-verified.png`, 24-hour clock
+  `verification/toggle-clock24_v.png`, message avatars OFF
+  `verification/toggle-message_avatars.png`, reaction avatars ON
+  `verification/toggle-reaction_avatars.png`, username in DMs ON
+  `verification/toggle-username_dm.png`. Split panes OFF at the rooms screen,
+  matching in both: `verification/pair-split-panes-off.png`; the account button
   is visible in both toolbars in that pair, confirming that toggle at runtime.
 
 
 
 - Thread "Latest" FAB at matched scroll position in a thread with six replies:
-  `/tmp/opencode/pair-thread-fab.png`
+  `verification/pair-thread-fab.png`
 - Message action sheet with quick-reactions bar on the same message:
-  `/tmp/opencode/pair-quick-reactions3.png`
+  `verification/pair-quick-reactions3.png`
 
 
 
 - Settings scroll sweep, eight matched positions (theme/OLED/fonts, avatars,
   composer, timeline state events, swipe actions, quick reactions, notifications,
   link previews, presence, tray, composer keys, proxy):
-  `/tmp/opencode/settings-pairs/pair-1.png` … `/tmp/opencode/settings-pairs/pair-8.png`
+  `verification/settings-pairs/pair-1.png` … `verification/settings-pairs/pair-8.png`
 - Timeline FAB visible at matched scroll position (final visibility rule):
-  `/tmp/opencode/pair-timeline-fab-correct6.png`
+  `verification/pair-timeline-fab-correct6.png`
 
 
 
-- Settings screens, top of Appearance: `/tmp/opencode/pair-settings-top.png`
-- Appearance animation controls, both default: `/tmp/opencode/pair-animation-settings.png`
-- `reduceMotion` toggled on in both: `/tmp/opencode/pair-reduce-final.png`
-- `bubbleAnimations` off + `reduceMotion` on in both: `/tmp/opencode/pair-both-off-final.png`
-- Timeline "Jump to bottom" FAB, matched scroll position: `/tmp/opencode/pair-timeline-fab-final.png`
-- Earlier pairs: `/tmp/opencode/sp-final-pair.png` (split panes),
-  `/tmp/opencode/back-custom.png` (predictive back),
-  `/tmp/opencode/fab-rust.png` + `/tmp/opencode/fab-compose2.png` (Rooms FAB).
+- Settings screens, top of Appearance: `verification/pair-settings-top.png`
+- Appearance animation controls, both default: `verification/pair-animation-settings.png`
+- `reduceMotion` toggled on in both: `verification/pair-reduce-final.png`
+- `bubbleAnimations` off + `reduceMotion` on in both: `verification/pair-both-off-final.png`
+- Timeline "Jump to bottom" FAB, matched scroll position: `verification/pair-timeline-fab-final.png`
+- Earlier pairs: `verification/sp-final-pair.png` (split panes),
+  `verification/back-custom.png` (predictive back),
+  `verification/fab-rust.png` + `verification/fab-compose2.png` (Rooms FAB).
 
 A thread with six replies was created in the test room so the Thread FAB could be
 captured live. Wavy indicators were ignored throughout as requested.
@@ -885,15 +880,15 @@ captured live. Wavy indicators were ignored throughout as requested.
 After the capture environment reset, three fresh pairs were regenerated with
 the offscreen harness at session-matched state:
 
-- Bookmarks: `/tmp/opencode/six-pair-bookmarks.png` — same empty state and copy.
-- Media Gallery: `/tmp/opencode/six-pair-media_gallery.png` — same tabs and
+- Bookmarks: `verification/six-pair-bookmarks.png` — same empty state and copy.
+- Media Gallery: `verification/six-pair-media_gallery.png` — same tabs and
   "No media found" state.
-- Join room preview: `/tmp/opencode/six-pair-joinroom.png` — same KDE User Help
+- Join room preview: `verification/six-pair-joinroom.png` — same KDE User Help
   preview, alias, topic, join rule and footer. The harness cannot resolve mxc
   avatars, so it shows initials where Repose shows the cached image.
 
 Rust captures exist for RoomInfo and Search
-(`/tmp/opencode/six-rust-roominfo.png`, `/tmp/opencode/six-rust-search.png`),
+(`verification/six-rust-roominfo.png`, `verification/six-rust-search.png`),
 but the Compose harness build hung in native code generation, so no fresh
 Compose side was produced for those two or for the Settings dialogs. Those
 screens were verified earlier in this session with genuine live captures whose
@@ -904,22 +899,22 @@ images were cleared by the environment reset.
 Captured the seven previously unpaired screens with a file-driven route hook
 (removed afterwards) and offscreen Compose renders with session-matched state:
 
-- Spaces: `/tmp/opencode/v17-pair-spaces.png` — same three spaces with real
+- Spaces: `verification/v17-pair-spaces.png` — same three spaces with real
   cached avatars, public badges, topics and member counts.
-- Discover: `/tmp/opencode/v16-pair-discover.png` — Compose's "Search tips"
+- Discover: `verification/v16-pair-discover.png` — Compose's "Search tips"
   card was missing in Repose, which showed only an empty state. The Rust empty
   state was replaced with the same four tips, so both sides now match.
 - MediaGallery, Thread, MessageMenu, Bookmarks:
-  `/tmp/opencode/v15-pair-media_gallery.png`, `v15-pair-thread.png`,
+  `verification/v15-pair-media_gallery.png`, `v15-pair-thread.png`,
   `v15-pair-menu.png`, `v15-pair-bookmarks.png`. Structure and rows match;
   MediaGallery now matches after setting `BackPaginationStatus.TimelineStartReached`
-  in the harness (`/tmp/opencode/v18-pair-media_gallery.png`). Thread's empty
+  in the harness (`verification/v18-pair-media_gallery.png`). Thread's empty
   state now shows the same spinner and "Loading thread" label as Compose
-  (`/tmp/opencode/v20-pair-thread.png`). MessageMenu was rewritten to use a
+  (`verification/v20-pair-thread.png`). MessageMenu was rewritten to use a
   draggable handle with drop-to-reorder instead of up/down buttons, matching
-  Compose's affordance (`/tmp/opencode/v20-pair-menu.png`). The Bookmarks
+  Compose's affordance (`verification/v20-pair-menu.png`). The Bookmarks
   empty-state icon was retinted to `on_surface_variant` to match Compose's gray.
-- NotificationRules: `/tmp/opencode/v17-pair-notif2.png`. The harness uses a
+- NotificationRules: `verification/v17-pair-notif2.png`. The harness uses a
   real `RustMatrixPort`, which exposed a missing row: Compose shows a Reactions
   toggle that Repose did not render. Added a `reaction_notifications` signal,
   a load/set command pair backed by the core's reaction-notification API, and
@@ -932,7 +927,7 @@ Rebuilt the committed binary with a temporary file-driven route hook (removed
 after capture) and recaptured the screens whose earlier evidence predated the
 last commits. Live Compose was driven through its Settings search on `:73`.
 
-- Media Cache: `/tmp/opencode/final-mediacache-pair.png`. The summary card was
+- Media Cache: `verification/final-mediacache-pair.png`. The summary card was
   restructured from a left-aligned 88dp ring plus text column to Compose's
   centred 180dp ring with "Storage used" and the limit inside it, and the
   section header now reads "By type · N items" as in `MediaCacheScreen.kt`.
@@ -940,13 +935,13 @@ last commits. Live Compose was driven through its Settings search on `:73`.
   items while Compose has 3, and Compose's Downloaded media / Messages /
   Thumbnails breakdown comes from `MediaCacheOverview`, which the Rust core
   does not fetch. The share bars and type/chat rows are present in code.
-- Quick reactions: `/tmp/opencode/final-quick-pair.png`. The "Emoji" / "From
+- Quick reactions: `verification/final-quick-pair.png`. The "Emoji" / "From
   packs" tonal buttons were rendered after the reaction rows instead of before
   them; they now sit directly under the glyph strip as in
   `QuickReactionsScreen.kt`.
-- Wallpaper: `/tmp/opencode/final-wallpaper-pair.png`. Identical layout and copy.
-- Search: `/tmp/opencode/final-search-pair.png` (idle) and
-  `/tmp/opencode/final-search-results-pair.png` (typed `rage`, "No results").
+- Wallpaper: `verification/final-wallpaper-pair.png`. Identical layout and copy.
+- Search: `verification/final-search-pair.png` (idle) and
+  `verification/final-search-results-pair.png` (typed `rage`, "No results").
   Both match; the Rust query was prefilled with a temporary hook (removed)
   because XTest typing does not reach that field.
 
@@ -962,7 +957,7 @@ instead of `not_enabled`. A scan of all `l10n::text*` call sites against
 `en.ron` now reports no missing keys.
 
 ForwardPicker and JoinRoom were recaptured at final state
-(`/tmp/opencode/final2-forward.png`, `/tmp/opencode/final2-joinroom.png`) and
+(`verification/final2-forward.png`, `verification/final2-joinroom.png`) and
 the raw-key fixes are visible there. Live Compose counterparts could not be
 reached: the account has no unjoined preview to open and no spaces, so
 JoinRoom/SpaceDetail/SpaceSettings have no Compose-side capture.
@@ -970,17 +965,17 @@ JoinRoom/SpaceDetail/SpaceSettings have no Compose-side capture.
 ### Final verification pass
 
 Re-captured after the last commits: the Settings search placeholder now has the
-same Medium weight as Compose (`/tmp/opencode/final-placeholder-zoom.png`); the
+same Medium weight as Compose (`verification/final-placeholder-zoom.png`); the
 Verify User dialog matches Compose's centred icon/title, User ID field and
-Cancel/Verify actions (`/tmp/opencode/final-verify-base-pair.png`), and with a
+Cancel/Verify actions (`verification/final-verify-base-pair.png`), and with a
 typed `@rage` query both show the same five directory suggestions
-(`/tmp/opencode/verify-suggestions-pair.png`).
+(`verification/verify-suggestions-pair.png`).
 
 ModalBottomSheet scroll was verified behaviourally with a temporary 30-row
 sheet on `:73`: five wheel-down clicks inside the content moved the sheet from
 y≈170 to y≈330 and scrolled the list from section 0 to 17 (diff 30,398 px);
 35 wheel-up clicks restored the sheet to y≈170 and section 0 (diff 0).
-Sequence: `/tmp/opencode/sheet-scroll-sequence.png`. The temporary hook was
+Sequence: `verification/sheet-scroll-sequence.png`. The temporary hook was
 removed afterwards.
 
 ### Desktop visual verification
