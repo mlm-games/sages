@@ -242,6 +242,40 @@ fn load_once<T: Send + 'static, F, Fut>(
 const BIOGRAPHY_FIELD: &str = "gay.fomx.biography";
 const BANNER_FIELD: &str = "chat.commet.profile_banner";
 
+fn avatar_mime(path: &std::path::Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => "image/png",
+    }
+}
+
+fn stage_avatar(
+    replace: &Signal<Option<Rc<(Vec<u8>, String, String)>>>,
+    remove: &Signal<bool>,
+    path: crate::platform::PickedFile,
+) {
+    let mime = avatar_mime(&path);
+    match crate::platform::read_picked(&path) {
+        Ok(bytes) => {
+            replace.set(Some(Rc::new((
+                bytes,
+                mime.to_owned(),
+                path.to_string_lossy().into_owned(),
+            ))));
+            remove.set(false);
+        }
+        Err(error) => crate::app::show_snackbar(error.to_string()),
+    }
+}
+
 fn biography_body(value: Option<&str>) -> String {
     let Some(value) = value.filter(|value| !value.trim().is_empty()) else {
         return String::new();
@@ -1363,119 +1397,324 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         }
     }
 
+    let fields_expanded =
+        remember_with_key(format!("security:fields-expanded:{user}"), || signal(false));
+    let avatar_menu = remember_with_key(format!("security:avatar-menu:{user}"), MenuState::new);
+    let banner_menu = remember_with_key(format!("security:banner-menu:{user}"), MenuState::new);
+    let banner_replace = remember_with_key(format!("security:banner-replace:{user}"), || {
+        signal(None::<Rc<(Vec<u8>, String, String)>>)
+    });
+    let banner_remove =
+        remember_with_key(format!("security:banner-remove:{user}"), || signal(false));
+    let banner_save_req =
+        remember_with_key(format!("security:banner-save:{user}"), Request::<()>::new);
+    let banner_delete_req =
+        remember_with_key(format!("security:banner-delete:{user}"), Request::<()>::new);
+    if let Some(result) = banner_save_req.take() {
+        match result {
+            Ok(_) => {
+                banner_replace.set(None);
+                fields_loaded.set(false);
+                crate::app::show_snackbar(l10n::text("profile_updated"));
+            }
+            Err(_) => crate::app::show_snackbar(l10n::text("profile_picture_was_rejected")),
+        }
+    }
+    if let Some(result) = banner_delete_req.take() {
+        match result {
+            Ok(_) => {
+                banner_remove.set(false);
+                fields_loaded.set(false);
+            }
+            Err(_) => crate::app::show_snackbar(l10n::text("profile_field_could_not_be_removed")),
+        }
+    }
+    let biography = remember_with_key("security:biography", || signal(String::new()));
+    let biography_value = fields.value().and_then(Result::ok).and_then(|list| {
+        list.iter()
+            .find(|field| field.name == BIOGRAPHY_FIELD)
+            .map(|field| field.value.clone())
+    });
+    let biography_seen = remember_with_key("security:biography-seen", || {
+        RefCell::new(None::<Option<String>>)
+    });
+    if biography_seen.borrow().as_ref() != Some(&biography_value) {
+        *biography_seen.borrow_mut() = Some(biography_value.clone());
+        biography.set(biography_body(biography_value.as_deref()));
+    }
+    let biography_dirty =
+        biography.get().trim() != biography_body(biography_value.as_deref()).trim();
+    let banner_value = fields.value().and_then(Result::ok).and_then(|list| {
+        list.iter()
+            .find(|field| field.name == BANNER_FIELD)
+            .map(|field| field.value.clone())
+    });
+    let banner_mxc = banner_value.as_deref().and_then(|raw| {
+        let value = serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_owned());
+        value.starts_with("mxc://").then_some(value)
+    });
+    let banner_image: Option<View> = if let Some(replaced) = banner_replace.get() {
+        let (bytes, _, path) = &*replaced;
+        let preview = remember_with_key(format!("security:banner-preview:{user}:{path}"), || {
+            s.create_image_preview(bytes)
+        });
+        preview.as_ref().as_ref().map(|preview| {
+            Image(Modifier::new().fill_max_size(), preview.handle)
+                .image_fit(repose_core::ImageFit::Cover)
+        })
+    } else if !banner_remove.get() {
+        banner_mxc.as_deref().and_then(|mxc| {
+            let key = format!("{mxc}@1024");
+            let handle = s.image_handle(&key).or_else(|| {
+                s.request_image(mxc, 1024);
+                None
+            })?;
+            Some(
+                Image(Modifier::new().fill_max_size(), handle)
+                    .image_fit(repose_core::ImageFit::Cover),
+            )
+        })
+    } else {
+        None
+    };
+    let save_banner = {
+        let (st, replace, remove, save_req, delete_req) = (
+            s.clone(),
+            banner_replace.clone(),
+            banner_remove.clone(),
+            banner_save_req.clone(),
+            banner_delete_req.clone(),
+        );
+        Rc::new(move || {
+            if remove.get() {
+                if !delete_req.pending() {
+                    delete_req.start(&st, move |c| async move {
+                        c.delete_profile_field(BANNER_FIELD.to_owned()).await
+                    });
+                }
+            } else if let Some((bytes, mime, _)) = replace.get().map(|value| (*value).clone()) {
+                if !save_req.pending() {
+                    save_req.start(&st, move |c| async move {
+                        let mxc = c.upload_bytes(bytes, mime).await?;
+                        c.set_profile_field(BANNER_FIELD.to_owned(), mxc).await
+                    });
+                }
+            }
+        })
+    };
+    let open_field_dialog = field_dialog.clone();
+    let avatar_name = if name_text.trim().is_empty() {
+        user.clone()
+    } else {
+        name_text.clone()
+    };
+    let preview_url = if avatar_remove.get() || avatar_replace.get().is_some() {
+        None
+    } else {
+        profile.avatar_url.as_deref()
+    };
+    let replace_now = avatar_replace.get();
+    let preview_handle = replace_now.as_ref().and_then(|rc| {
+        let (bytes, _mime, path) = &**rc;
+        Some(remember_with_key(
+            format!("security:avatar-preview:{user}:{path}"),
+            || s.create_image_preview(bytes),
+        ))
+    });
+    let avatar_view = if avatar_remove.get() {
+        crate::components::avatar::palette_avatar(s, &avatar_name, None, Dp(128.0), &user)
+    } else if let Some(guard) = preview_handle.as_ref().and_then(|rc| rc.as_ref().as_ref()) {
+        Image(
+            Modifier::new()
+                .size(Dp(128.0), Dp(128.0))
+                .clip_rounded(Dp(64.0)),
+            guard.handle,
+        )
+        .image_fit(repose_core::ImageFit::Cover)
+    } else {
+        crate::components::avatar::palette_avatar(s, &avatar_name, preview_url, Dp(128.0), &user)
+    };
+    let avatar_view = if let Some(url) = preview_url {
+        let view_store = s.clone();
+        let view_url = url.to_string();
+        let view_name = avatar_name.clone();
+        Box(Modifier::new().on_click(move || {
+            view_store
+                .avatar_viewer
+                .set(Some((view_url.clone(), view_name.clone())));
+        }))
+        .child(avatar_view)
+    } else {
+        avatar_view
+    };
+    let avatar_control = if profile.can_change_avatar {
+        let mut entries = Vec::new();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let replace = avatar_replace.clone();
+            let remove = avatar_remove.clone();
+            let menu = avatar_menu.clone();
+            entries.push(DropdownMenuEntry::Item(
+                DropdownMenuItem::new(l10n::text("picker_camera"), move || {
+                    menu.dismiss();
+                    crate::platform::capture_photo(move |paths| {
+                        if let Some(path) = paths.into_iter().next() {
+                            stage_avatar(&replace, &remove, path);
+                        }
+                    });
+                })
+                .leading_icon(
+                    Icon(Symbols::photo_camera)
+                        .size(Sp(24.0))
+                        .color(theme().on_surface_variant),
+                ),
+            ));
+        }
+        let replace = avatar_replace.clone();
+        let remove = avatar_remove.clone();
+        let menu = avatar_menu.clone();
+        entries.push(DropdownMenuEntry::Item(
+            DropdownMenuItem::new(l10n::text("profile_change_photo"), move || {
+                menu.dismiss();
+                let replace = replace.clone();
+                let remove = remove.clone();
+                crate::platform::pick_file(
+                    "Images".into(),
+                    &["png", "jpg", "jpeg", "webp", "gif"],
+                    move |path| stage_avatar(&replace, &remove, path),
+                );
+            })
+            .leading_icon(
+                Icon(Symbols::photo_library)
+                    .size(Sp(24.0))
+                    .color(theme().on_surface_variant),
+            ),
+        ));
+        if profile.avatar_url.is_some() || avatar_replace.get().is_some() {
+            let replace = avatar_replace.clone();
+            let remove = avatar_remove.clone();
+            let menu = avatar_menu.clone();
+            entries.push(DropdownMenuEntry::Item(
+                DropdownMenuItem::new(l10n::text("profile_remove_photo"), move || {
+                    menu.dismiss();
+                    remove.set(true);
+                    replace.set(None);
+                })
+                .leading_icon(
+                    Icon(Symbols::delete)
+                        .size(Sp(24.0))
+                        .color(theme().on_surface_variant),
+                ),
+            ));
+        }
+        let open = avatar_menu.clone();
+        DropdownMenu(
+            avatar_menu.clone(),
+            Modifier::new(),
+            editable_avatar(avatar_view, Dp(128.0), move || open.open()),
+            entries,
+            Default::default(),
+        )
+    } else {
+        avatar_view
+    };
+    let has_banner = banner_image.is_some();
+    let banner_height = if has_banner { Dp(180.0) } else { Dp(48.0) };
+    let banner_control = if can_fields.get() {
+        let mut entries = Vec::new();
+        {
+            let menu = banner_menu.clone();
+            let replace = banner_replace.clone();
+            let remove = banner_remove.clone();
+            entries.push(DropdownMenuEntry::Item(
+                DropdownMenuItem::new(l10n::text("profile_banner_set"), move || {
+                    menu.dismiss();
+                    let replace = replace.clone();
+                    let remove = remove.clone();
+                    crate::platform::pick_file(
+                        "Images".into(),
+                        &["png", "jpg", "jpeg", "webp", "gif"],
+                        move |path| stage_avatar(&replace, &remove, path),
+                    );
+                })
+                .leading_icon(
+                    Icon(Symbols::photo_library)
+                        .size(Sp(24.0))
+                        .color(theme().on_surface_variant),
+                ),
+            ));
+        }
+        if has_banner || banner_remove.get() {
+            let menu = banner_menu.clone();
+            let replace = banner_replace.clone();
+            let remove = banner_remove.clone();
+            entries.push(DropdownMenuEntry::Item(
+                DropdownMenuItem::new(l10n::text("profile_banner_remove"), move || {
+                    menu.dismiss();
+                    if replace.get().is_some() {
+                        replace.set(None);
+                    } else {
+                        remove.set(true);
+                    }
+                })
+                .leading_icon(
+                    Icon(Symbols::delete)
+                        .size(Sp(24.0))
+                        .color(theme().on_surface_variant),
+                ),
+            ));
+        }
+        let open = banner_menu.clone();
+        Some(DropdownMenu(
+            banner_menu.clone(),
+            Modifier::new(),
+            IconButton(
+                Icon(Symbols::image)
+                    .size(Sp(24.0))
+                    .color(theme().on_surface_variant),
+                move || open.open(),
+                IconButtonConfig::default(),
+            ),
+            entries,
+            Default::default(),
+        ))
+    } else {
+        None
+    };
+    let mut banner_layers = Vec::new();
+    if let Some(image) = banner_image {
+        banner_layers.push(image);
+        banner_layers.push(
+            Box(Modifier::new().fill_max_size().background_brush(
+                repose_core::LinearGradient::vertical(
+                    Color::TRANSPARENT,
+                    theme().surface_container_low,
+                ),
+            ))
+            .child(UiBox(Modifier::new())),
+        );
+    }
+    if let Some(control) = banner_control {
+        banner_layers.push(Box(Modifier::new().padding(Dp(8.0))).child(control));
+    }
     let mut items = vec![
+        Box(Modifier::new()
+            .fill_max_width()
+            .height(banner_height)
+            .content_alignment(Alignment::TopEnd))
+        .with_children(banner_layers),
         Column(
             Modifier::new()
                 .fill_max_width()
                 .padding_values(PaddingValues {
-                    left: Dp::ZERO,
-                    right: Dp::ZERO,
-                    top: Dp(24.0),
-                    bottom: Dp::ZERO,
+                    top: Dp(8.0),
+                    ..PaddingValues::default()
                 })
                 .align_items(AlignItems::CENTER)
                 .gap(Dp(8.0)),
         )
         .child((
-            {
-                let avatar_name = if name_text.trim().is_empty() {
-                    user.clone()
-                } else {
-                    name_text.clone()
-                };
-                let preview_url = if avatar_remove.get() || avatar_replace.get().is_some() {
-                    None
-                } else {
-                    profile.avatar_url.as_deref()
-                };
-                let replace_now = avatar_replace.get();
-                let preview_handle = replace_now.as_ref().and_then(|rc| {
-                    let (bytes, _mime, path) = &**rc;
-                    Some(remember_with_key(
-                        format!("security:avatar-preview:{user}:{path}"),
-                        || s.create_image_preview(bytes),
-                    ))
-                });
-                let avatar_view = if avatar_remove.get() {
-                    crate::components::avatar::palette_avatar(
-                        s,
-                        &avatar_name,
-                        None,
-                        Dp(128.0),
-                        &user,
-                    )
-                } else if let Some(guard) =
-                    preview_handle.as_ref().and_then(|rc| rc.as_ref().as_ref())
-                {
-                    Image(
-                        Modifier::new()
-                            .size(Dp(128.0), Dp(128.0))
-                            .clip_rounded(Dp(64.0)),
-                        guard.handle,
-                    )
-                    .image_fit(repose_core::ImageFit::Cover)
-                } else {
-                    crate::components::avatar::palette_avatar(
-                        s,
-                        &avatar_name,
-                        preview_url,
-                        Dp(128.0),
-                        &user,
-                    )
-                };
-                let avatar_view = if let Some(url) = preview_url {
-                    let view_store = s.clone();
-                    let view_url = url.to_string();
-                    let view_name = avatar_name.clone();
-                    Box(Modifier::new().on_click(move || {
-                        view_store
-                            .avatar_viewer
-                            .set(Some((view_url.clone(), view_name.clone())));
-                    }))
-                    .child(avatar_view)
-                } else {
-                    avatar_view
-                };
-                if profile.can_change_avatar {
-                    let replace = avatar_replace.clone();
-                    let remove = avatar_remove.clone();
-                    editable_avatar(avatar_view, Dp(128.0), move || {
-                        let replace = replace.clone();
-                        let remove = remove.clone();
-                        crate::platform::pick_file(
-                            "Images".into(),
-                            &["png", "jpg", "jpeg", "webp", "gif"],
-                            move |path| {
-                                let mime = match path
-                                    .extension()
-                                    .and_then(|ext| ext.to_str())
-                                    .unwrap_or_default()
-                                    .to_ascii_lowercase()
-                                    .as_str()
-                                {
-                                    "jpg" | "jpeg" => "image/jpeg",
-                                    "webp" => "image/webp",
-                                    "gif" => "image/gif",
-                                    _ => "image/png",
-                                };
-                                match crate::platform::read_picked(&path) {
-                                    Ok(bytes) => {
-                                        replace.set(Some(Rc::new((
-                                            bytes,
-                                            mime.to_owned(),
-                                            path.to_string_lossy().into_owned(),
-                                        ))));
-                                        remove.set(false);
-                                    }
-                                    Err(error) => crate::app::show_snackbar(error.to_string()),
-                                }
-                            },
-                        );
-                    })
-                } else {
-                    avatar_view
-                }
-            },
+            avatar_control,
             Text(user.clone())
                 .size(theme().typography.body_small)
                 .color(theme().on_surface_variant)
@@ -1487,8 +1726,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             .padding_values(PaddingValues {
                 left: Dp(16.0),
                 right: Dp(16.0),
-                top: Dp::ZERO,
-                bottom: Dp::ZERO,
+                ..PaddingValues::default()
             }))
         .child(OutlinedTextField(
             Modifier::new().fill_max_width(),
@@ -1506,60 +1744,18 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             },
         )),
     ];
-    if profile.can_change_avatar && profile.avatar_url.is_some() {
-        let remove = avatar_remove.clone();
-        let replace = avatar_replace.clone();
-        items.push(ListItem(
-            l10n::text("profile_remove_photo"),
-            None,
-            None,
-            Some(
-                Icon(Symbols::delete)
-                    .size(Sp(24.0))
-                    .color(theme().on_surface_variant),
-            ),
-            None,
-            Some(Rc::new(move || {
-                remove.set(true);
-                replace.set(None);
-            })),
-            None,
-            Default::default(),
-        ));
-    }
-    let open_field_dialog = field_dialog.clone();
-    let biography = remember_with_key("security:biography", || signal(String::new()));
-    let biography_value = fields.value().and_then(Result::ok).and_then(|list| {
-        list.iter()
-            .find(|field| field.name == BIOGRAPHY_FIELD)
-            .map(|field| field.value.clone())
-    });
-    let biography_seen = remember_with_key("security:biography-seen", || {
-        RefCell::new(None::<Option<String>>)
-    });
-    if biography_seen.borrow().as_ref() != Some(&biography_value) {
-        *biography_seen.borrow_mut() = Some(biography_value.clone());
-        biography.set(biography_body(biography_value.as_deref()));
-    }
-    let biography_dirty =
-        biography.get().trim() != biography_body(biography_value.as_deref()).trim();
     if can_fields.get() {
-        let has_biography = biography_value.is_some();
-        let text_now = biography.get();
         items.push(
-            Column(
-                Modifier::new()
-                    .fill_max_width()
-                    .padding_values(PaddingValues {
-                        left: Dp(16.0),
-                        right: Dp(16.0),
-                        ..PaddingValues::default()
-                    })
-                    .gap(Dp(8.0)),
-            )
-            .child((OutlinedTextField(
+            Box(Modifier::new()
+                .fill_max_width()
+                .padding_values(PaddingValues {
+                    left: Dp(16.0),
+                    right: Dp(16.0),
+                    ..PaddingValues::default()
+                }))
+            .child(OutlinedTextField(
                 Modifier::new().fill_max_width(),
-                text_now,
+                biography.get(),
                 {
                     let biography = biography.clone();
                     move |value| biography.set(value)
@@ -1570,21 +1766,23 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     max_lines: 6,
                     ..Default::default()
                 },
-            ),)),
+            )),
         );
     }
     let save_enabled = name_text.trim() != profile.display_name.clone().unwrap_or_default().trim()
         || avatar_replace.get().is_some()
         || avatar_remove.get()
-        || biography_dirty;
+        || biography_dirty
+        || banner_replace.get().is_some()
+        || banner_remove.get();
+    let save_banner_for_button = save_banner.clone();
     items.push(
         Box(Modifier::new()
             .fill_max_width()
             .padding_values(PaddingValues {
                 left: Dp(16.0),
                 right: Dp(16.0),
-                top: Dp::ZERO,
-                bottom: Dp::ZERO,
+                ..PaddingValues::default()
             }))
         .child(Button(
             Modifier::new().fill_max_width(),
@@ -1667,6 +1865,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                             None => Ok(()),
                         }
                     });
+                    save_banner_for_button();
                     replace.set(None);
                     remove.set(false);
                 }
@@ -1798,231 +1997,59 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             )),
         );
     }
-    let banner_replace = remember_with_key(format!("security:banner-replace:{user}"), || {
-        signal(None::<Rc<(Vec<u8>, String, String)>>)
-    });
-    let banner_remove =
-        remember_with_key(format!("security:banner-remove:{user}"), || signal(false));
-    let banner_save_req =
-        remember_with_key(format!("security:banner-save:{user}"), Request::<()>::new);
-    let banner_delete_req =
-        remember_with_key(format!("security:banner-delete:{user}"), Request::<()>::new);
-    if let Some(result) = banner_save_req.take() {
-        match result {
-            Ok(_) => {
-                banner_replace.set(None);
-                fields_loaded.set(false);
-                crate::app::show_snackbar(l10n::text("profile_updated"));
-            }
-            Err(_) => crate::app::show_snackbar(l10n::text("profile_picture_was_rejected")),
-        }
-    }
-    if let Some(result) = banner_delete_req.take() {
-        match result {
-            Ok(_) => {
-                banner_remove.set(false);
-                fields_loaded.set(false);
-            }
-            Err(_) => crate::app::show_snackbar(l10n::text("profile_field_could_not_be_removed")),
-        }
-    }
-    let banner_value = fields.value().and_then(Result::ok).and_then(|list| {
-        list.iter()
-            .find(|field| field.name == BANNER_FIELD)
-            .map(|field| field.value.clone())
-    });
-    let banner_mxc = banner_value.as_deref().and_then(|raw| {
-        let value = serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_owned());
-        value.starts_with("mxc://").then_some(value)
-    });
-    let banner_image: Option<View> = if let Some(replaced) = banner_replace.get() {
-        let (bytes, _, path) = &*replaced;
-        let preview = remember_with_key(format!("security:banner-preview:{user}:{path}"), || {
-            s.create_image_preview(bytes)
-        });
-        preview.as_ref().as_ref().map(|preview| {
-            Image(
-                Modifier::new()
-                    .fill_max_width()
-                    .height(Dp(180.0))
-                    .clip_rounded(Dp(12.0)),
-                preview.handle,
-            )
-            .image_fit(repose_core::ImageFit::Cover)
-        })
-    } else if !banner_remove.get() {
-        banner_mxc.as_deref().and_then(|mxc| {
-            let key = format!("{mxc}@1024");
-            let handle = s.image_handle(&key).or_else(|| {
-                s.request_image(mxc, 1024);
-                None
-            })?;
-            Some(
-                Image(
-                    Modifier::new()
-                        .fill_max_width()
-                        .height(Dp(180.0))
-                        .clip_rounded(Dp(12.0)),
-                    handle,
-                )
-                .image_fit(repose_core::ImageFit::Cover),
-            )
-        })
-    } else {
-        None
-    };
     if can_fields.get() {
-        let has_banner = banner_value.is_some();
-        let dirty = banner_replace.get().is_some() || banner_remove.get();
-        let pick_banner = {
-            let replace = banner_replace.clone();
-            let remove = banner_remove.clone();
-            move || {
-                let replace = replace.clone();
-                let remove = remove.clone();
-                crate::platform::pick_file(
-                    "Images".into(),
-                    &["png", "jpg", "jpeg", "webp", "gif"],
-                    move |path| {
-                        let mime = match path
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .unwrap_or_default()
-                            .to_ascii_lowercase()
-                            .as_str()
-                        {
-                            "jpg" | "jpeg" => "image/jpeg",
-                            "webp" => "image/webp",
-                            "gif" => "image/gif",
-                            _ => "image/png",
-                        };
-                        match crate::platform::read_picked(&path) {
-                            Ok(bytes) => {
-                                replace.set(Some(Rc::new((
-                                    bytes,
-                                    mime.to_owned(),
-                                    path.to_string_lossy().into_owned(),
-                                ))));
-                                remove.set(false);
-                            }
-                            Err(error) => crate::app::show_snackbar(error.to_string()),
-                        }
-                    },
-                );
-            }
-        };
-        let save_banner = {
-            let (st, replace, remove, save_req, delete_req) = (
-                s.clone(),
-                banner_replace.clone(),
-                banner_remove.clone(),
-                banner_save_req.clone(),
-                banner_delete_req.clone(),
-            );
-            move || {
-                if remove.get() {
-                    if !delete_req.pending() {
-                        delete_req.start(&st, move |c| async move {
-                            c.delete_profile_field(BANNER_FIELD.to_owned()).await
-                        });
-                    }
-                } else if let Some((bytes, mime, _)) = replace.get().map(|value| (*value).clone()) {
-                    if !save_req.pending() {
-                        save_req.start(&st, move |c| async move {
-                            let mxc = c.upload_bytes(bytes, mime).await?;
-                            c.set_profile_field(BANNER_FIELD.to_owned(), mxc).await
-                        });
-                    }
-                }
-            }
-        };
-        items.push(
-            Column(
-                Modifier::new()
+        let other_fields: Vec<ProfileField> = fields
+            .value()
+            .and_then(Result::ok)
+            .map(|list| {
+                list.iter()
+                    .filter(|field| field.name != BIOGRAPHY_FIELD && field.name != BANNER_FIELD)
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let expanded = fields_expanded.get();
+        items.push(ListItem(
+            l10n::text("profile_fields"),
+            Some(other_fields.len().to_string()),
+            None,
+            Some(
+                Icon(Symbols::tag)
+                    .size(Sp(24.0))
+                    .color(theme().on_surface_variant),
+            ),
+            None,
+            Some(Rc::new({
+                let expanded = fields_expanded.clone();
+                move || expanded.set(!expanded.get())
+            })),
+            None,
+            Default::default(),
+        ));
+        if expanded {
+            items.push(
+                Row(Modifier::new()
                     .fill_max_width()
                     .padding_values(PaddingValues {
                         left: Dp(16.0),
                         right: Dp(16.0),
                         ..PaddingValues::default()
                     })
-                    .gap(Dp(8.0)),
-            )
-            .child((
-                banner_image.unwrap_or_else(|| Box(Modifier::new().gone())),
-                Row(Modifier::new()
-                    .fill_max_width()
-                    .min_height(Dp(48.0))
-                    .align_items(AlignItems::CENTER)
-                    .justify_content(JustifyContent::SPACE_BETWEEN))
-                .child((
-                    Text(l10n::text("profile_banner")).size(theme().typography.body_medium),
-                    Row(Modifier::new().gap(Dp(8.0))).child((
-                        TextButton(
-                            Modifier::new(),
-                            pick_banner,
-                            ButtonConfig::default(),
-                            || Text(l10n::text("edit")),
-                        ),
-                        if has_banner {
-                            TextButton(
-                                Modifier::new(),
-                                {
-                                    let remove = banner_remove.clone();
-                                    move || remove.set(true)
-                                },
-                                ButtonConfig::default(),
-                                || Text(l10n::text("remove")),
-                            )
-                        } else {
-                            Box(Modifier::new())
-                        },
-                    )),
-                )),
-                Button(
-                    Modifier::new().fill_max_width(),
-                    save_banner,
-                    ButtonConfig {
-                        enabled: dirty,
-                        ..Default::default()
-                    },
-                    || Text(l10n::text("save")),
-                ),
-            )),
-        );
-    }
-
-    if can_fields.get() {
-        items.push(
-            Row(Modifier::new()
-                .fill_max_width()
-                .padding_values(PaddingValues {
-                    left: Dp(16.0),
-                    right: Dp(16.0),
-                    ..PaddingValues::default()
-                })
-                .align_items(AlignItems::CENTER)
-                .justify_content(JustifyContent::SPACE_BETWEEN))
-            .child((
-                Text(l10n::text("profile_fields"))
-                    .size(theme().typography.title_small)
-                    .font_weight(FontWeight::SEMI_BOLD)
-                    .color(theme().primary),
-                TextButton(
+                    .justify_content(JustifyContent::END))
+                .child(TextButton(
                     Modifier::new(),
-                    move || open_field_dialog.show(),
+                    {
+                        let dialog = open_field_dialog.clone();
+                        move || dialog.show()
+                    },
                     ButtonConfig::default(),
                     || {
                         Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER))
                             .child((Icon(Symbols::add).size(Sp(24.0)), Text(l10n::text("add"))))
                     },
-                ),
-            )),
-        );
-        if let Some(Ok(list)) = fields.value() {
-            for f in list
-                .iter()
-                .filter(|field| field.name != BIOGRAPHY_FIELD && field.name != BANNER_FIELD)
-            {
+                )),
+            );
+            for f in other_fields {
                 let (n, v) = (f.name.clone(), f.value.clone());
                 let (name, value, dialog, editing) = (
                     field_name.clone(),

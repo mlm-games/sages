@@ -887,6 +887,8 @@
         "profile": "Profile",
         "profile_biography": "Biography",
         "profile_banner": "Profile banner",
+        "profile_banner_remove": "Remove banner",
+        "profile_banner_set": "Set banner",
         "profile_change_photo": "Change photo",
         "profile_display_name": "Display name",
         "profile_display_name_placeholder": "Your name",
