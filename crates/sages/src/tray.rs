@@ -1,4 +1,4 @@
-use std::sync::mpsc;
+use std::{cell::Cell, sync::mpsc};
 
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
@@ -13,7 +13,24 @@ const TOGGLE_ID: &str = "toggle";
 const QUIT_ID: &str = "quit";
 
 pub struct AppTray {
-    _icon: tray_icon::TrayIcon,
+    icon: tray_icon::TrayIcon,
+    base: Vec<u8>,
+    shown: Cell<u64>,
+}
+
+impl AppTray {
+    pub fn set_unread(&self, count: u64) {
+        if self.shown.replace(count) == count {
+            return;
+        }
+        let _ = self.icon.set_icon(Some(create_icon(&self.base, count)));
+        let tooltip = if count == 0 {
+            "Sages".to_owned()
+        } else {
+            format!("Sages ({count} unread)")
+        };
+        let _ = self.icon.set_tooltip(Some(tooltip));
+    }
 }
 
 impl AppTray {
@@ -46,22 +63,98 @@ impl AppTray {
             }
         }));
 
+        let base = base_rgba();
         let icon = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             .with_tooltip("Sages")
-            .with_icon(create_icon())
+            .with_icon(create_icon(&base, 0))
             .build()
             .expect("system tray icon could not be created");
-        Self { _icon: icon }
+        Self {
+            icon,
+            base,
+            shown: Cell::new(0),
+        }
     }
 }
 
-fn create_icon() -> Icon {
+fn base_rgba() -> Vec<u8> {
     let bytes = include_bytes!("../../../packaging/icon.png");
-    let image = image::load_from_memory(bytes)
+    image::load_from_memory(bytes)
         .expect("tray icon is a valid image")
         .resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
-        .to_rgba8();
-    let (width, height) = image.dimensions();
-    Icon::from_rgba(image.into_raw(), width, height).expect("tray icon is valid RGBA")
+        .to_rgba8()
+        .into_raw()
+}
+
+fn create_icon(base: &[u8], count: u64) -> Icon {
+    let mut rgba = base.to_vec();
+    if count > 0 {
+        let cap = crate::theme::limits::UNREAD_BADGE_CAP;
+        let label = if count > cap {
+            format!("{cap}+")
+        } else {
+            count.to_string()
+        };
+        draw_badge(&mut rgba, &label);
+    }
+    Icon::from_rgba(rgba, 64, 64).expect("tray icon is valid RGBA")
+}
+
+fn draw_badge(rgba: &mut [u8], text: &str) {
+    let center_x = 47.0_f32;
+    let center_y = 46.0_f32;
+    for y in 0..64 {
+        for x in 0..64 {
+            let distance = ((x as f32 - center_x).powi(2) + (y as f32 - center_y).powi(2)).sqrt();
+            if distance > 17.0 {
+                continue;
+            }
+            let pixel = (y * 64 + x) * 4;
+            let color = if distance > 15.0 {
+                [24, 24, 27, 255]
+            } else {
+                [220, 38, 38, 255]
+            };
+            rgba[pixel..pixel + 4].copy_from_slice(&color);
+        }
+    }
+    let width = text.len() * 6 + text.len().saturating_sub(1) * 2;
+    let start_x = 47 - width / 2;
+    let start_y = 41;
+    for (index, ch) in text.chars().enumerate() {
+        let glyph = digit(ch);
+        for (row, bits) in glyph.iter().enumerate() {
+            for (column, bit) in bits.bytes().enumerate() {
+                if bit != b'1' {
+                    continue;
+                }
+                for dy in 0..2 {
+                    for dx in 0..2 {
+                        let px = start_x + index * 8 + column * 2 + dx;
+                        let py = start_y + row * 2 + dy;
+                        let pixel = (py * 64 + px) * 4;
+                        rgba[pixel..pixel + 4].copy_from_slice(&[255, 255, 255, 255]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn digit(ch: char) -> [&'static str; 5] {
+    match ch {
+        '0' => ["111", "101", "101", "101", "111"],
+        '1' => ["010", "110", "010", "010", "111"],
+        '2' => ["111", "001", "111", "100", "111"],
+        '3' => ["111", "001", "111", "001", "111"],
+        '4' => ["101", "101", "111", "001", "001"],
+        '5' => ["111", "100", "111", "001", "111"],
+        '6' => ["111", "100", "111", "101", "111"],
+        '7' => ["111", "001", "010", "010", "010"],
+        '8' => ["111", "101", "111", "101", "111"],
+        '9' => ["111", "101", "111", "001", "111"],
+        '+' => ["000", "010", "111", "010", "000"],
+        _ => ["000", "000", "000", "000", "000"],
+    }
 }

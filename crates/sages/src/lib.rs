@@ -48,7 +48,9 @@ pub fn desktop_main() {
     #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
     let _tray = {
         let (command_tx, command_rx) = std::sync::mpsc::channel();
-        let tray = settings.enable_tray.then(|| tray::AppTray::new(command_tx));
+        let tray = settings
+            .enable_tray
+            .then(|| std::rc::Rc::new(tray::AppTray::new(command_tx)));
         if tray.is_some() {
             let start_hidden = settings.start_in_tray && pending_link.borrow().is_none();
             repose_platform::set_close_to_tray(true);
@@ -79,6 +81,7 @@ pub fn desktop_main() {
         tray
     };
     let store2 = store.clone();
+    let tray_view = _tray.clone();
     repose_platform::run_desktop_app_with_config(
         move |sched, rc| {
             let link_can_open = matches!(store2.nav.get().first(), Some(store::Route::Rooms))
@@ -86,6 +89,9 @@ pub fn desktop_main() {
             if link_can_open && let Some(link) = pending_link2.borrow_mut().take() {
                 log::info!("received desktop Matrix link");
                 let _ = store2.commands.send(store::Command::OpenMatrixLink(link));
+            }
+            if let Some(tray) = &tray_view {
+                tray.set_unread(store.total_unread.get());
             }
             app::root_view(store.clone(), rc, sched.window_focused)
         },
