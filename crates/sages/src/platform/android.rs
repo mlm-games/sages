@@ -688,6 +688,29 @@ pub fn share_file(path: &Path, mime: &str, subject: &str) {
 }
 
 pub fn open_file(path: &Path, mime: &str) {
+    let mime = if mime.is_empty() || mime == "*/*" || mime == "application/octet-stream" {
+        match path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "apk" => "application/vnd.android.package-archive",
+            "pdf" => "application/pdf",
+            "jpg" | "jpeg" => "image/jpeg",
+            "png" => "image/png",
+            "gif" => "image/gif",
+            "webp" => "image/webp",
+            "mp4" | "m4v" => "video/mp4",
+            "webm" => "video/webm",
+            "mp3" => "audio/mpeg",
+            "zip" => "application/zip",
+            _ => mime,
+        }
+    } else {
+        mime
+    };
     let _ = with_context(|env, _ctx| {
         let path_str = env.new_string(path.to_string_lossy().as_ref())?;
         let mime_str = env.new_string(mime)?;
