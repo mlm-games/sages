@@ -1619,7 +1619,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     } else {
         avatar_view
     };
-    let has_banner = banner_image.is_some();
+    let has_banner = banner_mxc.is_some() || banner_replace.get().is_some();
     let banner_height = if has_banner { Dp(180.0) } else { Dp(48.0) };
     let banner_control = if can_fields.get() {
         let mut entries = Vec::new();
@@ -2019,7 +2019,15 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     .size(Sp(24.0))
                     .color(theme().on_surface_variant),
             ),
-            None,
+            Some(
+                Icon(if expanded {
+                    Symbols::expand_less
+                } else {
+                    Symbols::expand_more
+                })
+                .size(Sp(24.0))
+                .color(theme().on_surface_variant),
+            ),
             Some(Rc::new({
                 let expanded = fields_expanded.clone();
                 move || expanded.set(!expanded.get())

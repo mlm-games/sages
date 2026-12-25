@@ -363,7 +363,7 @@ pub(crate) fn room_member_body(
     let header_tint = match (seed_tint, profile.banner_url.as_deref()) {
         (Some(seed), None) => Modifier::new().background_brush(LinearGradient::vertical(
             seed.with_alpha_f32(0.22),
-            Color::TRANSPARENT,
+            theme().surface_container_low,
         )),
         _ => Modifier::new(),
     };
