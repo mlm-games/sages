@@ -743,6 +743,8 @@
         "privacy": "Privatnost",
         "private_space": "Privatni prostor",
         "profile": "Profil",
+        "profile_banner_remove": "Ukloni zastavicu",
+        "profile_banner_set": "Postavi zastavicu",
         "profile_change_photo": "Promijeni fotografiju",
         "profile_display_name": "Prikazno ime",
         "profile_display_name_placeholder": "Vaše ime",

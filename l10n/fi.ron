@@ -743,6 +743,8 @@
         "privacy": "Yksityisyys",
         "private_space": "Yksityinen tila",
         "profile": "Profiili",
+        "profile_banner_remove": "Poista banneri",
+        "profile_banner_set": "Aseta banneri",
         "profile_change_photo": "Vaihda valokuva",
         "profile_display_name": "Näyttönimi",
         "profile_display_name_placeholder": "Sinun nimesi",

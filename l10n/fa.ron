@@ -743,6 +743,8 @@
         "privacy": "حریم خصوصی",
         "private_space": "فضای خصوصی",
         "profile": "نمایه",
+        "profile_banner_remove": "حذف بنر",
+        "profile_banner_set": "تنظیم بنر",
         "profile_change_photo": "تغییر تصویر",
         "profile_display_name": "نام نمایشی",
         "profile_display_name_placeholder": "نام شما",

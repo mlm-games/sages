@@ -743,6 +743,8 @@
         "privacy": "Gizlilik",
         "private_space": "Özel Alan",
         "profile": "Profil",
+        "profile_banner_remove": "Afişi kaldır",
+        "profile_banner_set": "Afiş ayarla",
         "profile_change_photo": "Fotoğrafı değiştir",
         "profile_display_name": "Görünen ad",
         "profile_display_name_placeholder": "Adınız",

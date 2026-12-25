@@ -743,6 +743,8 @@
         "privacy": "Soukromí",
         "private_space": "Soukromý prostor",
         "profile": "Profil",
+        "profile_banner_remove": "Odebrat banner",
+        "profile_banner_set": "Nastavit banner",
         "profile_change_photo": "Změnit fotografii",
         "profile_display_name": "Zobrazované jméno",
         "profile_display_name_placeholder": "Vaše jméno",

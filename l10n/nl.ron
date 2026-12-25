@@ -743,6 +743,8 @@
         "privacy": "Privacy",
         "private_space": "Privéruimte",
         "profile": "Profiel",
+        "profile_banner_remove": "Banner verwijderen",
+        "profile_banner_set": "Banner instellen",
         "profile_change_photo": "Foto wijzigen",
         "profile_display_name": "Weergavenaam",
         "profile_display_name_placeholder": "Uw naam",

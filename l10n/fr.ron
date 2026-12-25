@@ -743,6 +743,8 @@
         "privacy": "Confidentialité",
         "private_space": "Espace privé",
         "profile": "Profil",
+        "profile_banner_remove": "Supprimer la bannière",
+        "profile_banner_set": "Définir la bannière",
         "profile_change_photo": "Changer la photo",
         "profile_display_name": "Nom affiché",
         "profile_display_name_placeholder": "Votre nom",

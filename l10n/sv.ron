@@ -743,6 +743,8 @@
         "privacy": "Integritet",
         "private_space": "Privat utrymme",
         "profile": "Profil",
+        "profile_banner_remove": "Ta bort banner",
+        "profile_banner_set": "Ange banner",
         "profile_change_photo": "Byt foto",
         "profile_display_name": "Visningsnamn",
         "profile_display_name_placeholder": "Ditt namn",

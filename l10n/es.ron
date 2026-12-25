@@ -743,6 +743,8 @@
         "privacy": "Privacidad",
         "private_space": "Espacio privado",
         "profile": "Perfil",
+        "profile_banner_remove": "Quitar portada",
+        "profile_banner_set": "Establecer portada",
         "profile_change_photo": "Cambiar foto",
         "profile_display_name": "Nombre para mostrar",
         "profile_display_name_placeholder": "Tu nombre",

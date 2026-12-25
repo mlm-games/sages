@@ -743,6 +743,8 @@
         "privacy": "隐私",
         "private_space": "私人空间",
         "profile": "个人资料",
+        "profile_banner_remove": "移除横幅",
+        "profile_banner_set": "设置横幅",
         "profile_change_photo": "更换头像",
         "profile_display_name": "显示名称",
         "profile_display_name_placeholder": "您的名字",

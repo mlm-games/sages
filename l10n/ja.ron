@@ -743,6 +743,8 @@
         "privacy": "プライバシー",
         "private_space": "プライベートスペース",
         "profile": "プロフィール",
+        "profile_banner_remove": "バナーを削除",
+        "profile_banner_set": "バナーを設定",
         "profile_change_photo": "写真を変更",
         "profile_display_name": "表示名",
         "profile_display_name_placeholder": "あなたの名前",

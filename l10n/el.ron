@@ -743,6 +743,8 @@
         "privacy": "Απόρρητο",
         "private_space": "Ιδιωτικός Χώρος",
         "profile": "Προφίλ",
+        "profile_banner_remove": "Αφαίρεση πανό",
+        "profile_banner_set": "Ορισμός πανό",
         "profile_change_photo": "Αλλαγή φωτογραφίας",
         "profile_display_name": "Όνομα εμφάνισης",
         "profile_display_name_placeholder": "Το όνομά σας",

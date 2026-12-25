@@ -743,6 +743,8 @@
         "privacy": "Adatvédelem",
         "private_space": "Privát tér",
         "profile": "Profil",
+        "profile_banner_remove": "Banner eltávolítása",
+        "profile_banner_set": "Banner beállítása",
         "profile_change_photo": "Fénykép módosítása",
         "profile_display_name": "Megjelenítési név",
         "profile_display_name_placeholder": "Neve",

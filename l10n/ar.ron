@@ -743,6 +743,8 @@
         "privacy": "الخصوصية",
         "private_space": "مساحة خاصة",
         "profile": "الملف الشخصي",
+        "profile_banner_remove": "إزالة اللافتة",
+        "profile_banner_set": "تعيين اللافتة",
         "profile_change_photo": "تغيير الصورة",
         "profile_display_name": "اسم العرض",
         "profile_display_name_placeholder": "اسمك",

@@ -743,6 +743,8 @@
         "privacy": "Конфиденциальность",
         "private_space": "Частное пространство",
         "profile": "Профиль",
+        "profile_banner_remove": "Удалить баннер",
+        "profile_banner_set": "Установить баннер",
         "profile_change_photo": "Изменить фото",
         "profile_display_name": "Отображаемое имя",
         "profile_display_name_placeholder": "Ваше имя",

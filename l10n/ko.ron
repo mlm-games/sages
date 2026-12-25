@@ -743,6 +743,8 @@
         "privacy": "개인정보",
         "private_space": "프라이빗 공간",
         "profile": "프로필",
+        "profile_banner_remove": "배너 제거",
+        "profile_banner_set": "배너 설정",
         "profile_change_photo": "사진 변경",
         "profile_display_name": "표시 이름",
         "profile_display_name_placeholder": "내 이름",
