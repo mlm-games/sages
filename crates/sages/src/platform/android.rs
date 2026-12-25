@@ -373,6 +373,13 @@ pub fn select_unified_push_distributor(package: &str) -> bool {
 }
 
 pub fn register_unified_push() {
+    if unified_push_endpoint().is_none()
+        && unified_push_distributors()
+            .iter()
+            .any(|(package, _)| package == "org.mlm.sages")
+    {
+        select_unified_push_distributor("org.mlm.sages");
+    }
     rlobkit_app_events::push::register();
 }
 

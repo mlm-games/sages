@@ -27,6 +27,7 @@ android_libs = [
     "org.jetbrains.kotlin:kotlin-bom:2.2.10!platform",
     "org.jetbrains.kotlin:kotlin-stdlib:2.2.10",
     "androidx.core:core-splashscreen:1.2.0",
+    "org.unifiedpush.android:embedded-fcm-distributor:3.1.0",
 ]
 
 [package.metadata.android.sdk]
@@ -77,6 +78,17 @@ data = [{ scheme = "sages", host = "room" }]
 [[package.metadata.android.application.service]]
 name = "rust.rlobkit.UnifiedPushReceiver"
 exported = false
+
+[[package.metadata.android.application.receiver]]
+name = "org.mlm.sages.EmbeddedDistributor"
+exported = false
+
+[[package.metadata.android.application.receiver.intent_filter]]
+actions = [
+    "org.unifiedpush.android.distributor.feature.BYTES_MESSAGE",
+    "org.unifiedpush.android.distributor.REGISTER",
+    "org.unifiedpush.android.distributor.UNREGISTER",
+]
 
 [[package.metadata.android.application.receiver]]
 name = "rust.rlobkit.NotificationActionReceiver"
