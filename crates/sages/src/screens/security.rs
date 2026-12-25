@@ -4,6 +4,7 @@ use std::{
     sync::Arc,
 };
 
+use repose_core::Alignment;
 use repose_core::prelude::*;
 use repose_core::{FontWeight, PaddingValues, TextAlign};
 use repose_material::Icon;
@@ -1691,7 +1692,7 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
                     theme().surface_container_low,
                 ),
             ))
-            .child(UiBox(Modifier::new())),
+            .child(Box(Modifier::new())),
         );
     }
     if let Some(control) = banner_control {
