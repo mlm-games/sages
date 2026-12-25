@@ -1558,6 +1558,8 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
             entries.push(DropdownMenuEntry::Item(
                 DropdownMenuItem::new(l10n::text("picker_camera"), move || {
                     menu.dismiss();
+                    let replace = replace.clone();
+                    let remove = remove.clone();
                     crate::platform::capture_photo(move |paths| {
                         if let Some(path) = paths.into_iter().next() {
                             stage_avatar(&replace, &remove, path);
