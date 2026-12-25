@@ -2087,8 +2087,17 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     } else {
         gesture.touch_y - *touch_start.borrow()
     };
+    let back_overlay_open = store.app_locked.get()
+        || store.avatar_viewer.get().is_some()
+        || store.location_viewer.get().is_some()
+        || store.location_picker_open.get()
+        || store.expanded_message_id.get().is_some()
+        || store.viewer_event_id.get().is_some()
+        || store.call.peek().is_some()
+        || store.call_connecting.peek().is_some();
     let predictive = gesture.progress > 0.0
         && nav.len() > 1
+        && !back_overlay_open
         && settings.nav_animation != NavAnimation::Instant
         && motion != SceneMotion::Fade
         && !split_panes;
