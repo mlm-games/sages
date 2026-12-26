@@ -10175,7 +10175,7 @@ dependencies = [
 
 [[package]]
 name = "sages"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "chrono",
  "clipawl",
@@ -10250,7 +10250,7 @@ dependencies = [
 
 [[package]]
 name = "sages-backends"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "sages-irc",
  "sages-matrix",
@@ -10303,7 +10303,7 @@ dependencies = [
 
 [[package]]
 name = "sages-core"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "async-stream",
  "blake3",
@@ -10345,7 +10345,7 @@ dependencies = [
 
 [[package]]
 name = "sages-irc"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10367,7 +10367,7 @@ dependencies = [
 
 [[package]]
 name = "sages-matrix"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10380,7 +10380,7 @@ dependencies = [
 
 [[package]]
 name = "sages-nostr"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10395,7 +10395,7 @@ dependencies = [
 
 [[package]]
 name = "sages-protocol"
-version = "0.3.13"
+version = "0.3.14"
 dependencies = [
  "async-trait",
  "futures-core",
