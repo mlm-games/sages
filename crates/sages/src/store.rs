@@ -7049,9 +7049,9 @@ async fn background(
             }
             Command::RefreshSync => {
                 if let Some((_, core)) = &session {
-                    let core = core.clone();
+                    let sync_core = core.clone();
                     spawn_detached(async move {
-                        core.ensure_sync_active().await;
+                        sync_core.ensure_sync_active().await;
                     });
                     for (account, room_id, event_id) in pending_enrich.drain(..) {
                         let core = core.clone();
