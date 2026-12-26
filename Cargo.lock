@@ -9185,9 +9185,9 @@ dependencies = [
 
 [[package]]
 name = "repose-app"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d23bb833d19f1d3057ded0874664d65b8e917c5e66c9c5b28a1ec516bf33d732"
+checksum = "d4365a35765ec30b2661334f389554d37d3aa5b69a070a213e7f63e874c11d4b"
 dependencies = [
  "log",
  "repose-core",
@@ -9198,9 +9198,9 @@ dependencies = [
 
 [[package]]
 name = "repose-canvas"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efcd97395a9177afa8d6bd29eb08fbf482fb880e99f898386148d573afb17ea6"
+checksum = "8c85166e3ea9f43accac4e8ff337d6e4b0626b659c799657a12071873fc82cfd"
 dependencies = [
  "lyon_path",
  "lyon_tessellation",
@@ -9210,9 +9210,9 @@ dependencies = [
 
 [[package]]
 name = "repose-core"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "02d7d2ec2b7732d64cd8e9ab125c32a46d89f5b4fb1db57783c6bafd47aed5d9"
+checksum = "834efbd69b2fd0b5817bd408bec78f57daecdcca9605d466ad42f4849ee2ba8a"
 dependencies = [
  "accesskit",
  "log",
@@ -9225,9 +9225,9 @@ dependencies = [
 
 [[package]]
 name = "repose-devtools"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7264abd3eae249108cf59de4d98a456122b7a6caf7e873664dc808a980a9af7"
+checksum = "28713345ab9b4a077e747c767eee70cce3c6ae64b0b1febe48cb79af80ce4c9b"
 dependencies = [
  "repose-core",
  "web-time",
@@ -9236,9 +9236,9 @@ dependencies = [
 
 [[package]]
 name = "repose-macros"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "38a63abb10a5a4653b61cc66876fb2f267d2cc49d080020af141daaa7c013264"
+checksum = "7621cece0e7f3536140a2884ebc2a8249ab1f3759d21f304708f4b2086db5a1c"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -9247,9 +9247,9 @@ dependencies = [
 
 [[package]]
 name = "repose-material"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b9bad7138e3f01538eeb9f1eaac375ead320b6784e75b69029c5964ceb1628cd"
+checksum = "66fe745900d220f337d8cf65659d06b16d23c9d2e7e5d04bab12d595c65e1541"
 dependencies = [
  "chrono",
  "repose-canvas",
@@ -9262,9 +9262,9 @@ dependencies = [
 
 [[package]]
 name = "repose-navigation"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9fc3095d2ae08ba49f99e3de185a0f6ddbe8da8695d5c3dc8a067ead32aa243e"
+checksum = "0360abcb0851560671e09e3bc0274714d22068d0e6a00be457444756749aa3fb"
 dependencies = [
  "log",
  "repose-core",
@@ -9275,9 +9275,9 @@ dependencies = [
 
 [[package]]
 name = "repose-platform"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2f86c912782a144db0e1718959754318f3ae91558c50643bb587758df776128"
+checksum = "bd2338917194c70451db9b39a455d895a72e00e1b9ed1484ac319ff65400303b"
 dependencies = [
  "accesskit",
  "accesskit_android",
@@ -9313,9 +9313,9 @@ dependencies = [
 
 [[package]]
 name = "repose-render-wgpu"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36792c8ea710ab4efa01b2da22d409110df3a52585f9197aa5d44ba35772dc27"
+checksum = "87c96a34b63ae3783b85d529408823207523d6eb7bb2fa963ebb516f501dc90d"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -9324,6 +9324,7 @@ dependencies = [
  "lyon_path",
  "lyon_tessellation",
  "pollster 1.0.3",
+ "raw-window-handle 0.6.2",
  "repose-core",
  "repose-text",
  "web-time",
@@ -9335,9 +9336,9 @@ dependencies = [
 
 [[package]]
 name = "repose-text"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aaaa763a09102744f10cf0f16513b9b5383643229e0a96983416b85e3da74ef9"
+checksum = "4f87542d0d9a5eb8ba00794c2de55b26d4fb12e07562690026e9832bd47aae5d"
 dependencies = [
  "font-awl",
  "js-sys",
@@ -9356,9 +9357,9 @@ dependencies = [
 
 [[package]]
 name = "repose-tree"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7a6c0a1f5dd6a39a8a8cd241b0152086598e2476169ce4a4b4ae521da868281"
+checksum = "2318f3822252b1f7d7ed1a2f06b5b3639d1ebcbff808fd88ed0f6b9e1c7d0aa4"
 dependencies = [
  "log",
  "rapidhash",
@@ -9371,9 +9372,9 @@ dependencies = [
 
 [[package]]
 name = "repose-ui"
-version = "0.39.78"
+version = "0.39.79"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b86a6f755df5f84403003168e30848952374dc433f155c4c5a2d62d27c5a8fea"
+checksum = "e437031b5ed90054c37e18e9d32ddd34326cce2f90f0f9eb5ce5539d57f9c86f"
 dependencies = [
  "log",
  "repose-core",
@@ -9521,9 +9522,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-app-events"
-version = "0.8.48"
+version = "0.8.51"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c471a3d41364a5083d52732c677d1554328cd4f9b08b241ab6dbe3c9d32d4b23"
+checksum = "3b1d6844c8c3e82b1ab07e781dcd4b42a25ab25bdb1aab89a4473a13d3a278d3"
 dependencies = [
  "jni 0.22.4",
  "jni-min-helper",
@@ -9537,9 +9538,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-core"
-version = "0.8.48"
+version = "0.8.51"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4312e45aa9829c869e6a0b4b5fd266c9bd4cb94c144d641beaa10285bf3350b"
+checksum = "7dd10981558b3f6450dd7c2ef54e6d810b86157525052e9aeb14df55311c8b60"
 dependencies = [
  "bytes",
  "dirs",
@@ -10174,7 +10175,7 @@ dependencies = [
 
 [[package]]
 name = "sages"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "chrono",
  "clipawl",
@@ -10249,7 +10250,7 @@ dependencies = [
 
 [[package]]
 name = "sages-backends"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "sages-irc",
  "sages-matrix",
@@ -10302,7 +10303,7 @@ dependencies = [
 
 [[package]]
 name = "sages-core"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-stream",
  "blake3",
@@ -10344,7 +10345,7 @@ dependencies = [
 
 [[package]]
 name = "sages-irc"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10366,7 +10367,7 @@ dependencies = [
 
 [[package]]
 name = "sages-matrix"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10379,7 +10380,7 @@ dependencies = [
 
 [[package]]
 name = "sages-nostr"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10394,7 +10395,7 @@ dependencies = [
 
 [[package]]
 name = "sages-protocol"
-version = "0.3.8"
+version = "0.3.9"
 dependencies = [
  "async-trait",
  "futures-core",
