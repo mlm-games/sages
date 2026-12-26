@@ -1430,13 +1430,13 @@ async fn post_push_notification(
     account: &str,
     room_id: String,
     event_id: String,
-) {
+) -> bool {
     let event = match core.event_details(room_id.clone(), event_id).await {
         Ok(Some(event)) => event,
         _ => {
             let settings = crate::settings_file::load_settings();
             if !settings.notifications_enabled {
-                return;
+                return true;
             }
             let allowed = match core
                 .room_notification_mode(room_id.clone())
@@ -1449,28 +1449,39 @@ async fn post_push_notification(
                 _ => true,
             };
             if !allowed {
-                return;
+                return true;
             }
             let quiet = crate::settings::in_quiet_hours(&settings);
-            let title = crate::l10n::text("notif_new_message");
+            let room_name = core
+                .room_profile(room_id.clone())
+                .await
+                .ok()
+                .flatten()
+                .map(|profile| profile.name)
+                .unwrap_or_default();
+            let title = if room_name.trim().is_empty() {
+                crate::l10n::text("notif_new_message")
+            } else {
+                room_name
+            };
             crate::platform::notify_room(
                 &title,
-                &title,
+                &crate::l10n::text("notif_new_message"),
                 &room_id,
                 None,
                 settings.notification_vibrate && !quiet,
                 settings.notification_sound && !quiet,
                 0,
             );
-            return;
+            return false;
         }
     };
     if event.sender == account {
-        return;
+        return true;
     }
     let settings = crate::settings_file::load_settings();
     if !settings.notifications_enabled {
-        return;
+        return true;
     }
     let is_mention = event.mentions_room || event.mentioned_user_ids.iter().any(|id| id == account);
     let allowed = match core
@@ -1485,7 +1496,7 @@ async fn post_push_notification(
         None => true,
     };
     if !allowed {
-        return;
+        return true;
     }
     let room_name = core
         .room_profile(room_id.clone())
@@ -1517,6 +1528,7 @@ async fn post_push_notification(
         settings.notification_sound && !quiet,
         0,
     );
+    true
 }
 
 fn summarize_push_payload(raw: &str) -> String {
@@ -6252,8 +6264,15 @@ async fn background(
         0.0
     };
     let mut app_backgrounded = false;
+    let (enrich_tx, enrich_rx) = std::sync::mpsc::channel::<(String, String, String)>();
+    let mut pending_enrich: Vec<(String, String, String)> = Vec::new();
 
     loop {
+        while let Ok(item) = enrich_rx.try_recv() {
+            if !pending_enrich.contains(&item) && pending_enrich.len() < 32 {
+                pending_enrich.push(item);
+            }
+        }
         let cmd = loop {
             match rx.try_recv() {
                 Ok(cmd) => break Some(cmd),
@@ -7034,6 +7053,15 @@ async fn background(
                     spawn_detached(async move {
                         core.ensure_sync_active().await;
                     });
+                    for (account, room_id, event_id) in pending_enrich.drain(..) {
+                        let core = core.clone();
+                        let enrich_tx = enrich_tx.clone();
+                        spawn_detached(async move {
+                            if !post_push_notification(&core, &account, room_id.clone(), event_id.clone()).await {
+                                let _ = enrich_tx.send((account, room_id, event_id));
+                            }
+                        });
+                    }
                 }
             }
             Command::CheckRoomAlias { alias, generation } => {
@@ -7546,8 +7574,11 @@ async fn background(
                     for (room_id, event_id) in push_payload_events(&raw) {
                         let core = core.clone();
                         let account = account.clone();
+                        let enrich_tx = enrich_tx.clone();
                         spawn_detached(async move {
-                            post_push_notification(&core, &account, room_id, event_id).await;
+                            if !post_push_notification(&core, &account, room_id.clone(), event_id.clone()).await {
+                                let _ = enrich_tx.send((account, room_id, event_id));
+                            }
                         });
                     }
                 }
@@ -7620,7 +7651,22 @@ async fn background(
                     coordinator.set_min_distance(min_distance_m);
                 }
             }
-            Command::SetAppBackgrounded(background) => app_backgrounded = background,
+            Command::SetAppBackgrounded(background) => {
+                app_backgrounded = background;
+                if !background
+                    && let Some((_, core)) = &session
+                {
+                    for (account, room_id, event_id) in pending_enrich.drain(..) {
+                        let core = core.clone();
+                        let enrich_tx = enrich_tx.clone();
+                        spawn_detached(async move {
+                            if !post_push_notification(&core, &account, room_id.clone(), event_id.clone()).await {
+                                let _ = enrich_tx.send((account, room_id, event_id));
+                            }
+                        });
+                    }
+                }
+            }
             Command::ResumeSending(guard) => {
                 if guard.is_current()
                     && session_guard.as_ref().is_some_and(SessionGuard::is_current)
