@@ -1431,8 +1431,39 @@ async fn post_push_notification(
     room_id: String,
     event_id: String,
 ) {
-    let Ok(Some(event)) = core.event_details(room_id.clone(), event_id).await else {
-        return;
+    let event = match core.event_details(room_id.clone(), event_id).await {
+        Ok(Some(event)) => event,
+        _ => {
+            let settings = crate::settings_file::load_settings();
+            if !settings.notifications_enabled {
+                return;
+            }
+            let allowed = match core
+                .room_notification_mode(room_id.clone())
+                .await
+                .ok()
+                .flatten()
+            {
+                Some(sages_core::FfiRoomNotificationMode::Mute)
+                | Some(sages_core::FfiRoomNotificationMode::MentionsAndKeywordsOnly) => false,
+                _ => true,
+            };
+            if !allowed {
+                return;
+            }
+            let quiet = crate::app::in_quiet_hours(&settings);
+            let title = crate::l10n::text("notif_new_message");
+            crate::platform::notify_room(
+                &title,
+                &title,
+                &room_id,
+                None,
+                settings.notification_vibrate && !quiet,
+                settings.notification_sound && !quiet,
+                0,
+            );
+            return;
+        }
     };
     if event.sender == account {
         return;

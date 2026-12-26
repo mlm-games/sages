@@ -133,6 +133,24 @@ fn initialize() -> std::rc::Rc<store::Store> {
     l10n::set_locale_tag(settings.language);
     let store = store::Store::new();
     store::register_active_store(&store);
+    #[cfg(not(target_family = "wasm"))]
+    {
+        let commands = store.commands.clone();
+        let ui_events = store.ui_events.clone();
+        repose_platform::add_lifecycle_listener(Box::new(move |state| {
+            let at = repose_platform::lifecycle_transition()
+                .map(|(_, instant)| instant)
+                .unwrap_or_else(web_time::Instant::now);
+            let _ = commands.send(store::Command::SetAppBackgrounded(matches!(
+                state,
+                repose_platform::AppLifecycle::Background
+            )));
+            let _ = ui_events.send(match state {
+                repose_platform::AppLifecycle::Foreground => store::Event::AppWentToForeground(at),
+                repose_platform::AppLifecycle::Background => store::Event::AppWentToBackground(at),
+            });
+        }));
+    }
     store
 }
 

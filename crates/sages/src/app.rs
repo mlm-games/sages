@@ -1918,28 +1918,6 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         #[cfg(target_os = "android")]
         rlobkit_app_events::splash::set_keep_on_screen(false);
     }
-    let lifecycle_registered = remember_state_with_key("app-lifecycle-listener", || false);
-    if !*lifecycle_registered.borrow() {
-        *lifecycle_registered.borrow_mut() = true;
-        #[cfg(not(target_family = "wasm"))]
-        {
-            let tx = store.ui_events.clone();
-            let commands = store.commands.clone();
-            repose_platform::add_lifecycle_listener(Box::new(move |state| {
-                let at = repose_platform::lifecycle_transition()
-                    .map(|(_, instant)| instant)
-                    .unwrap_or_else(web_time::Instant::now);
-                let _ = commands.send(Command::SetAppBackgrounded(matches!(
-                    state,
-                    repose_platform::AppLifecycle::Background
-                )));
-                let _ = tx.send(match state {
-                    repose_platform::AppLifecycle::Foreground => Event::AppWentToForeground(at),
-                    repose_platform::AppLifecycle::Background => Event::AppWentToBackground(at),
-                });
-            }));
-        }
-    }
     let notif_permission_asked = remember_state_with_key("notif-permission-request", || false);
     if !*notif_permission_asked.borrow()
         && cfg!(target_os = "android")
