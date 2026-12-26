@@ -1,6 +1,7 @@
 use std::{
     cell::RefCell,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::{OnceLock, mpsc},
 };
 

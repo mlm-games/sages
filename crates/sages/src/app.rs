@@ -221,7 +221,7 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext, focused: bool) -> 
         controller
     });
     SNACKBARS.with_borrow_mut(|slot| *slot = Rc::downgrade(&snackbars));
-    themed(|| root_view_inner(store, render_cx), &store)
+    themed(|| root_view_inner(store.clone(), render_cx), &store)
 }
 
 fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
