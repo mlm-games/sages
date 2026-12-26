@@ -200,6 +200,37 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+pub fn register_notification_actions(store: Rc<crate::store::Store>) {
+    use rlobkit_app_events::notifications::NotificationAction;
+    let action_store = store.clone();
+    rlobkit_app_events::notifications::set_on_notification_action(move |room_id, action| {
+        match action {
+            NotificationAction::MarkRead => {
+                let send_receipt = action_store.settings.get().send_read_receipts;
+                let _ = action_store.commands.send(crate::store::Command::MarkRead {
+                    room_id: room_id.to_owned(),
+                    send_public_receipt: send_receipt,
+                });
+                cancel_room_notifications(room_id);
+            }
+            NotificationAction::Dismiss => cancel_room_notifications(room_id),
+            NotificationAction::DeclineCall => {}
+        }
+    });
+    rlobkit_app_events::notifications::set_on_notification_reply(move |room_id, text| {
+        let _ = store.commands.send(crate::store::Command::SendMessage {
+            room_id: room_id.clone(),
+            body: text,
+        });
+        let send_receipt = store.settings.get().send_read_receipts;
+        let _ = store.commands.send(crate::store::Command::MarkRead {
+            room_id: room_id.clone(),
+            send_public_receipt: send_receipt,
+        });
+        cancel_room_notifications(&room_id);
+    });
+}
+
 pub fn bubble_room_id(intent: &str) -> Option<String> {
     let url = url::Url::parse(intent).ok()?;
     let raw = if url.scheme() == "sages" {

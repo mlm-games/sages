@@ -163,6 +163,8 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
         return;
     }
     let store = initialize();
+    #[cfg(target_os = "android")]
+    platform::register_notification_actions(store.clone());
     if store.booting.get() {
         repose_platform::android::keep_splash_on_screen();
     }
