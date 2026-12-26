@@ -38,7 +38,7 @@ jobs:
       features: "calls"
       desktop-platforms: ${{ (inputs.platforms == 'macos' && '["ubuntu-latest","macos-latest"]') || (inputs.platforms == 'windows' && '["ubuntu-latest","windows-latest"]') || (inputs.platforms == 'arm' && '["ubuntu-latest","ubuntu-26.04-arm"]') || (inputs.platforms == 'all' && '["ubuntu-latest","ubuntu-26.04-arm","macos-latest","windows-latest"]') || (inputs.platforms == 'linux' && '["ubuntu-latest"]') || vars.DESKTOP_CI_PLATFORMS || '["ubuntu-latest"]' }}
       android-check-rapk: true
-      cargo-rapk-version: "0.26.4"
+      cargo-rapk-version: "0.26.5"
       android-rapk-args: "-p sages"
       upload-artifacts: true
       app-slug: "sages"
