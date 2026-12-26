@@ -7,6 +7,8 @@ use std::{
 use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
 use repose_core::modifier::PaddingValues;
 use repose_core::prelude::*;
+use repose_core::render_context::RenderContext;
+use repose_core::runtime::Scheduler;
 use repose_ui::{Box as UiBox, ViewExt};
 use rlobkit_dialogs::{OpenFileOptions, RlobKit, RlobKitMode, RlobKitType, SaveFileOptions};
 use winit::platform::android::activity::AndroidApp;
@@ -157,8 +159,77 @@ pub fn initialize_android(app: &AndroidApp) -> Result<(), Box<dyn std::error::Er
         Ok(())
     });
     rlobkit_app_events::intents::set_on_new_intent(repose_platform::wake_event_loop);
+    rlobkit_app_events::bubble::set_on_bubble_event(|event| {
+        use rlobkit_app_events::bubble::BubbleEvent;
+        let ev = match event {
+            BubbleEvent::Created { native_window } => {
+                repose_platform::ExternalSurfaceEvent::Created { native_window }
+            }
+            BubbleEvent::Changed { width, height } => {
+                repose_platform::ExternalSurfaceEvent::Changed { width, height }
+            }
+            BubbleEvent::Destroyed => repose_platform::ExternalSurfaceEvent::Destroyed,
+            BubbleEvent::Touch { action, x, y } => {
+                repose_platform::ExternalSurfaceEvent::Touch { action, x, y }
+            }
+        };
+        repose_platform::push_external_surface_event(ev);
+    });
     with_context(rustls_platform_verifier::android::init_with_env)?;
     Ok(())
+}
+
+fn percent_decode(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+                && let Ok(byte) = u8::from_str_radix(hex, 16)
+            {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn bubble_room_id(intent: &str) -> Option<String> {
+    let url = url::Url::parse(intent).ok()?;
+    let raw = if url.scheme() == "sages" {
+        url.query_pairs()
+            .find(|(key, _)| key == "id")
+            .map(|(_, value)| value.into_owned())?
+    } else {
+        let fragment = url.fragment()?;
+        fragment
+            .trim_start_matches('/')
+            .split('/')
+            .next()?
+            .to_owned()
+    };
+    let decoded = percent_decode(&raw);
+    decoded.starts_with('!').then_some(decoded)
+}
+
+pub fn external_surface_root(
+    store: Rc<crate::store::Store>,
+) -> impl FnMut(&mut Scheduler, &RenderContext) -> View {
+    move |_sched, _context| {
+        let intent = rlobkit_app_events::bubble::bubble_intent_data();
+        if let Some(room_id) = bubble_room_id(&intent)
+            && store.active_room.get().as_deref() != Some(room_id.as_str())
+        {
+            store.open_room(&room_id, None);
+        }
+        let content = crate::screens::timeline::timeline_screen(store.clone());
+        crate::app::themed(|| crate::platform::layout(content, false), &store)
+    }
 }
 
 pub fn layout(content: View, login: bool) -> View {

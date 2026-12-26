@@ -193,14 +193,7 @@ fn connection_banner(state: &ConnectionState) -> Option<ConnectionState> {
     }
 }
 
-pub fn root_view(store: Rc<Store>, render_cx: &RenderContext, focused: bool) -> View {
-    store.window_focused.set_neq(focused);
-    let snackbars = remember_with_key("app:snackbars", || {
-        let controller = SnackbarController::ambient();
-        controller.set_queue_limit(32);
-        controller
-    });
-    SNACKBARS.with_borrow_mut(|slot| *slot = Rc::downgrade(&snackbars));
+pub fn themed(content: impl FnOnce() -> View, store: &Store) -> View {
     let settings = store.settings.get();
     let variation =
         (settings.app_font == crate::settings::AppFontFamily::GoogleSansFlex).then(|| {
@@ -216,8 +209,19 @@ pub fn root_view(store: Rc<Store>, render_cx: &RenderContext, focused: bool) -> 
     MaterialTheme(th, || {
         let mut style = th.typography.body_large.to_text_style();
         style.font_variation_settings = variation;
-        repose_core::locals::with_text_style(style, || root_view_inner(store, render_cx))
+        repose_core::locals::with_text_style(style, content)
     })
+}
+
+pub fn root_view(store: Rc<Store>, render_cx: &RenderContext, focused: bool) -> View {
+    store.window_focused.set_neq(focused);
+    let snackbars = remember_with_key("app:snackbars", || {
+        let controller = SnackbarController::ambient();
+        controller.set_queue_limit(32);
+        controller
+    });
+    SNACKBARS.with_borrow_mut(|slot| *slot = Rc::downgrade(&snackbars));
+    themed(|| root_view_inner(store, render_cx), &store)
 }
 
 fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {

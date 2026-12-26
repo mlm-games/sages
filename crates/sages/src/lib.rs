@@ -166,6 +166,9 @@ pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidA
     if store.booting.get() {
         repose_platform::android::keep_splash_on_screen();
     }
+    repose_platform::android::set_external_surface_root(platform::android::external_surface_root(
+        store.clone(),
+    ));
     let mut pending_link = None;
     if let Err(error) = repose_platform::android::run_android_app_with_options(
         app,
