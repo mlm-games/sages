@@ -1459,7 +1459,9 @@ async fn post_push_notification(
                 .unwrap_or_default();
             let avatar = push_avatar_bytes(
                 core,
-                profile.as_ref().and_then(|profile| profile.avatar_url.as_deref()),
+                profile
+                    .as_ref()
+                    .and_then(|profile| profile.avatar_url.as_deref()),
             )
             .await;
             let title = if room_name.trim().is_empty() {
@@ -1509,7 +1511,9 @@ async fn post_push_notification(
         .unwrap_or_default();
     let avatar = push_avatar_bytes(
         core,
-        profile.as_ref().and_then(|profile| profile.avatar_url.as_deref()),
+        profile
+            .as_ref()
+            .and_then(|profile| profile.avatar_url.as_deref()),
     )
     .await;
     let title = if room_name.trim().is_empty() {
