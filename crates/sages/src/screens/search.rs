@@ -455,10 +455,15 @@ pub fn search_screen(store: Rc<Store>) -> View {
             },
         ));
     }
-    let bar = Box(Modifier::new()
+    let bar_modifier = Modifier::new()
         .fill_max_width()
-        .padding_values(crate::components::core::pad_hv(Dp(16.0), Dp(8.0))))
-    .child(SearchBarInputField(
+        .padding_values(crate::components::core::pad_hv(Dp(16.0), Dp(8.0)));
+    let bar_modifier = if show_room {
+        bar_modifier.status_bars_padding()
+    } else {
+        bar_modifier
+    };
+    let bar = Box(bar_modifier).child(SearchBarInputField(
         l10n::text("search_messages_placeholder"),
         query.clone(),
         Rc::new(move |value| {
