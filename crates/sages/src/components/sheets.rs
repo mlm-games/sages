@@ -432,6 +432,7 @@ pub fn room_actions_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             Rc::new(move || {
                 let _ = mark_read_store.commands.send(Command::MarkRead {
                     room_id: rid.clone(),
+                    thread_root: None,
                     send_public_receipt: send_receipt,
                 });
             }),

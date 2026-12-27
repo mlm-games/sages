@@ -210,34 +210,50 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+static SEND_READ_RECEIPTS: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_send_read_receipts(value: bool) {
+    SEND_READ_RECEIPTS.store(value, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn send_read_receipts() -> bool {
+    SEND_READ_RECEIPTS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn register_notification_actions(store: Rc<crate::store::Store>) {
     use rlobkit_app_events::notifications::NotificationAction;
-    let send_receipts = store.settings.get().send_read_receipts;
+    set_send_read_receipts(store.settings.get().send_read_receipts);
     let commands = store.commands.clone();
-    rlobkit_app_events::notifications::set_on_notification_action(move |room_id, action| {
+    rlobkit_app_events::notifications::set_on_notification_action(move |tag, action| {
+        let (room_id, thread_root) = crate::store::split_notification_tag(tag);
         match action {
             NotificationAction::MarkRead => {
                 let _ = commands.send(crate::store::Command::MarkRead {
-                    room_id: room_id.to_owned(),
-                    send_public_receipt: send_receipts,
+                    room_id,
+                    thread_root,
+                    send_public_receipt: send_read_receipts(),
                 });
-                cancel_room_notifications(room_id);
+                cancel_room_notifications(tag);
             }
-            NotificationAction::Dismiss => cancel_room_notifications(room_id),
+            NotificationAction::Dismiss => cancel_room_notifications(tag),
             NotificationAction::DeclineCall => {}
         }
     });
     let commands = store.commands.clone();
-    rlobkit_app_events::notifications::set_on_notification_reply(move |room_id, text| {
+    rlobkit_app_events::notifications::set_on_notification_reply(move |tag, text| {
+        let (room_id, thread_root) = crate::store::split_notification_tag(&tag);
         let _ = commands.send(crate::store::Command::SendMessage {
             room_id: room_id.clone(),
             body: text,
+            thread_root: thread_root.clone(),
         });
         let _ = commands.send(crate::store::Command::MarkRead {
-            room_id: room_id.clone(),
-            send_public_receipt: send_receipts,
+            room_id,
+            thread_root,
+            send_public_receipt: send_read_receipts(),
         });
-        cancel_room_notifications(&room_id);
+        cancel_room_notifications(&tag);
     });
 }
 
@@ -491,14 +507,31 @@ pub fn select_unified_push_distributor(package: &str) -> bool {
 }
 
 pub fn register_unified_push() {
-    if unified_push_endpoint().is_none()
-        && unified_push_distributors()
+    let saved = rlobkit_app_events::push::selected_distributor();
+    let distributors = unified_push_distributors();
+    log::warn!(
+        "unified push register: saved={:?} available={:?}",
+        saved,
+        distributors.iter().map(|(pkg, _)| pkg).collect::<Vec<_>>()
+    );
+    if saved.is_none() {
+        let external: Vec<_> = distributors
             .iter()
-            .any(|(package, _)| package == "org.mlm.sages")
-    {
-        select_unified_push_distributor("org.mlm.sages");
+            .filter(|(pkg, _)| pkg != "org.mlm.sages")
+            .collect();
+        if external.len() == 1 {
+            select_unified_push_distributor(&external[0].0);
+        } else if let Some((pkg, _)) = distributors.iter().find(|(pkg, _)| pkg == "org.mlm.sages") {
+            select_unified_push_distributor(pkg);
+        } else if distributors.len() == 1 {
+            select_unified_push_distributor(&distributors[0].0);
+        }
     }
     rlobkit_app_events::push::register();
+    log::warn!(
+        "unified push register finished: endpoint_present={}",
+        unified_push_endpoint().is_some()
+    );
 }
 
 pub fn unified_push_endpoint() -> Option<String> {

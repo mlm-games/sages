@@ -3510,6 +3510,40 @@ impl CoreClient {
         self.sdk.pusher().set(pusher.into(), true).await.ffi()
     }
 
+    pub async fn fetch_notification(
+        &self,
+        room_id: &str,
+        event_id: &str,
+    ) -> Option<crate::types::RenderedNotification> {
+        use matrix_sdk_ui::notification_client::{
+            NotificationClient, NotificationProcessSetup, NotificationStatus,
+        };
+        self.ensure_sync_service().await;
+        let sync_service = self
+            .sync_service
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()?;
+        let rid = OwnedRoomId::try_from(room_id).ok()?;
+        let eid = OwnedEventId::try_from(event_id).ok()?;
+        let client = NotificationClient::new(
+            self.sdk.clone(),
+            NotificationProcessSetup::SingleProcess { sync_service },
+        )
+        .await
+        .ok()?;
+        let status = timeout_compat(Duration::from_secs(7), client.get_notification(&rid, &eid))
+            .await
+            .ok()?
+            .ok()?;
+        match status {
+            NotificationStatus::Event(item) => {
+                crate::map_notification_item_to_rendered(&rid, &eid, &item, None)
+            }
+            _ => None,
+        }
+    }
+
     pub async fn register_webpush_pusher(
         &self,
         endpoint: String,

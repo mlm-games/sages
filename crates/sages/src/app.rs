@@ -1850,6 +1850,8 @@ pub(crate) fn process_events(
 
 pub fn root_view(store: Rc<Store>, render_cx: &RenderContext, focused: bool) -> View {
     store.window_focused.set_neq(focused);
+    #[cfg(target_os = "android")]
+    crate::platform::set_send_read_receipts(store.settings.get().send_read_receipts);
     let snackbars = remember_with_key("app:snackbars", || {
         let controller = SnackbarController::ambient();
         controller.set_queue_limit(32);
@@ -2490,6 +2492,10 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str, thread_ro
 }
 
 fn dispatch_register_pusher(store: &Store, endpoint: &str) {
+    let host = url::Url::parse(endpoint)
+        .ok()
+        .and_then(|url| url.host_str().map(str::to_owned));
+    log::info!("dispatching unified push endpoint registration host={host:?}");
     #[cfg(target_family = "wasm")]
     {
         let Some((p256dh, auth)) = crate::platform::web_push_keys() else {

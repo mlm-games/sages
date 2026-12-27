@@ -160,6 +160,9 @@ fn initialize() -> std::rc::Rc<store::Store> {
 #[unsafe(no_mangle)]
 pub extern "C" fn android_main(app: winit::platform::android::activity::AndroidApp) {
     sages_core::init_tracing();
+    winit::platform::android::activity::input::set_motion_event_observer(Some(
+        repose_platform::android::observe_motion_event,
+    ));
     if let Err(error) = platform::initialize_android(&app) {
         log::error!("Android initialization failed: {error}");
         return;

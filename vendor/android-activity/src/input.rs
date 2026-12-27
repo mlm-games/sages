@@ -1323,6 +1323,15 @@ pub struct InputIterator<'a> {
     pub(crate) inner: crate::activity_impl::InputIteratorInner<'a>,
 }
 
+thread_local! {
+    static MOTION_OBSERVER: std::cell::Cell<Option<fn(Option<&MotionEvent<'_>>)>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub fn set_motion_event_observer(observer: Option<fn(Option<&MotionEvent<'_>>)>) {
+    MOTION_OBSERVER.set(observer);
+}
+
 impl InputIterator<'_> {
     /// Reads and handles the next input event by passing it to the given `callback`
     ///
@@ -1333,7 +1342,15 @@ impl InputIterator<'_> {
     where
         F: FnOnce(&crate::activity_impl::input::InputEvent) -> InputStatus,
     {
-        self.inner.next(callback)
+        self.inner.next(|event| {
+            if let (InputEvent::MotionEvent(motion), Some(observe)) = (event, MOTION_OBSERVER.get()) {
+                observe(Some(motion));
+                let status = callback(event);
+                observe(None);
+                return status;
+            }
+            callback(event)
+        })
     }
 }
 

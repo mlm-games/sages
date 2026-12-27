@@ -882,6 +882,7 @@ fn bulk_mark_read(store: &Store) {
     for_each_selected(store, |store, id| {
         let _ = store.commands.send(Command::MarkRead {
             room_id: id.to_string(),
+            thread_root: None,
             send_public_receipt: store.send_receipt_setting(id),
         });
     });

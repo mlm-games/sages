@@ -303,6 +303,7 @@ pub enum Command {
     SendMessage {
         room_id: String,
         body: String,
+        thread_root: Option<String>,
     },
     LocalThumbnail {
         key: String,
@@ -316,6 +317,7 @@ pub enum Command {
     Logout,
     MarkRead {
         room_id: String,
+        thread_root: Option<String>,
         send_public_receipt: bool,
     },
     MarkReadAt {
@@ -1431,13 +1433,71 @@ async fn post_push_notification(
     room_id: String,
     event_id: String,
 ) -> bool {
+    let settings = crate::settings_file::load_settings();
+    if !settings.notifications_enabled {
+        return true;
+    }
+    if let Some(rendered) = core.fetch_notification(&room_id, &event_id).await {
+        if rendered.sender_user_id == account
+            || matches!(&rendered.kind, sages_core::NotificationKind::StateEvent)
+        {
+            return true;
+        }
+        let allowed = match core
+            .room_notification_mode(room_id.clone())
+            .await
+            .ok()
+            .flatten()
+        {
+            Some(sages_core::FfiRoomNotificationMode::AllMessages) => true,
+            Some(sages_core::FfiRoomNotificationMode::MentionsAndKeywordsOnly) => {
+                rendered.has_mention
+            }
+            Some(sages_core::FfiRoomNotificationMode::Mute) => false,
+            None => true,
+        };
+        if !allowed {
+            return true;
+        }
+        let receipt = core.own_last_read(room_id.clone()).await;
+        if receipt.ts_ms.is_some_and(|ts| rendered.ts_ms <= ts) {
+            return true;
+        }
+        let quiet = crate::settings::in_quiet_hours(&settings);
+        let title = if rendered.room_name.trim().is_empty() {
+            rendered.sender.clone()
+        } else {
+            rendered.room_name.clone()
+        };
+        let body = if settings.notification_show_preview && !rendered.content.body.trim().is_empty()
+        {
+            rendered.content.body.clone()
+        } else if settings.notification_show_preview
+            && let Some(name) = rendered.content.file_name.as_deref()
+            && !name.trim().is_empty()
+        {
+            name.to_owned()
+        } else {
+            crate::l10n::text("notif_new_message")
+        };
+        let avatar = push_avatar_bytes(core, rendered.room_avatar_url.as_deref()).await;
+        crate::platform::notify_room(
+            &title,
+            &body,
+            &rendered.room_id,
+            rendered.thread_id.as_deref(),
+            settings.notification_vibrate && !quiet,
+            settings.notification_sound && !quiet,
+            0,
+            avatar.as_deref(),
+        );
+        log::info!("push notification posted for {}", rendered.room_id);
+        return true;
+    }
     let event = match core.event_details(room_id.clone(), event_id).await {
         Ok(Some(event)) => event,
         _ => {
-            let settings = crate::settings_file::load_settings();
-            if !settings.notifications_enabled {
-                return true;
-            }
+            log::warn!("push notification lookup failed for {room_id}; posting fallback");
             let allowed = match core
                 .room_notification_mode(room_id.clone())
                 .await
@@ -1479,14 +1539,10 @@ async fn post_push_notification(
                 0,
                 avatar.as_deref(),
             );
-            return false;
+            return true;
         }
     };
     if event.sender == account {
-        return true;
-    }
-    let settings = crate::settings_file::load_settings();
-    if !settings.notifications_enabled {
         return true;
     }
     let is_mention = event.mentions_room || event.mentioned_user_ids.iter().any(|id| id == account);
@@ -1550,6 +1606,64 @@ async fn push_avatar_bytes(core: &CoreClient, avatar_url: Option<&str>) -> Optio
         Err(_) => core.media_bytes(url).await.ok(),
     };
     bytes.filter(|bytes| !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024)
+}
+
+fn post_push_fallback_payload(raw: &str) {
+    let settings = crate::settings_file::load_settings();
+    if !settings.notifications_enabled {
+        return;
+    }
+    let Ok(root) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return;
+    };
+    let notification = root.get("notification").unwrap_or(&root);
+    let room_id = notification
+        .get("room_id")
+        .and_then(|v| v.as_str())
+        .or_else(|| root.get("room_id").and_then(|v| v.as_str()))
+        .unwrap_or_default();
+    if room_id.is_empty() {
+        return;
+    }
+    let room_name = notification
+        .get("room_name")
+        .and_then(|v| v.as_str())
+        .or_else(|| root.get("room_name").and_then(|v| v.as_str()))
+        .unwrap_or_default();
+    let sender = notification
+        .get("sender_display_name")
+        .and_then(|v| v.as_str())
+        .or_else(|| notification.get("sender").and_then(|v| v.as_str()))
+        .unwrap_or_default();
+    let body = notification
+        .get("content")
+        .and_then(|content| content.get("body"))
+        .and_then(|v| v.as_str())
+        .unwrap_or_default();
+    let quiet = crate::settings::in_quiet_hours(&settings);
+    let title = if !room_name.trim().is_empty() {
+        room_name.to_owned()
+    } else if !sender.trim().is_empty() {
+        sender.to_owned()
+    } else {
+        crate::l10n::text("notif_new_message")
+    };
+    let shown = if settings.notification_show_preview && !body.trim().is_empty() {
+        body.to_owned()
+    } else {
+        crate::l10n::text("notif_new_message")
+    };
+    crate::platform::notify_room(
+        &title,
+        &shown,
+        room_id,
+        None,
+        settings.notification_vibrate && !quiet,
+        settings.notification_sound && !quiet,
+        0,
+        None,
+    );
+    log::warn!("push notification posted from payload fallback for {room_id}");
 }
 
 fn summarize_push_payload(raw: &str) -> String {
@@ -2994,16 +3108,6 @@ impl Store {
         if self.images.borrow().contains_key(&key)
             || self.image_pending.borrow().contains(&key)
             || self.image_failed_until(&key).is_some()
-        {
-            return;
-        }
-        if max_px >= 256
-            && !self
-                .settings
-                .get()
-                .auto_download_photos
-                .iter()
-                .any(|network| network == crate::platform::network_kind())
         {
             return;
         }
@@ -5009,6 +5113,7 @@ impl Store {
         }
         let _ = self.commands.send(Command::MarkRead {
             room_id: room_id.to_owned(),
+            thread_root: None,
             send_public_receipt: self.send_receipt_setting(room_id),
         });
     }
@@ -6889,13 +6994,25 @@ async fn background(
             }
             Command::MarkRead {
                 room_id,
+                thread_root,
                 send_public_receipt,
             } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        if let Err(e) = core.mark_read(room_id, send_public_receipt).await {
+                        let result = if let Some(root) = thread_root {
+                            core.mark_thread_read_at(
+                                room_id.clone(),
+                                root.clone(),
+                                root,
+                                send_public_receipt,
+                            )
+                            .await
+                        } else {
+                            core.mark_read(room_id.clone(), send_public_receipt).await
+                        };
+                        if let Err(e) = result {
                             let _ = tx2.send(Event::RoomActionFailed(format!("{e}")));
                         }
                     });
@@ -7376,11 +7493,21 @@ async fn background(
                     });
                 }
             }
-            Command::SendMessage { room_id, body } => {
+            Command::SendMessage {
+                room_id,
+                body,
+                thread_root,
+            } => {
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     spawn_detached(async move {
-                        if let Err(e) = core.send_message(room_id, body, None).await {
+                        let result = if let Some(root) = thread_root {
+                            core.send_thread_text(room_id, root, body, None, None, None)
+                                .await
+                        } else {
+                            core.send_message(room_id, body, None).await
+                        };
+                        if let Err(e) = result {
                             log::error!("send failed: {e}");
                         }
                     });
@@ -7615,25 +7742,30 @@ async fn background(
             }
             Command::PushPayload(raw) => {
                 let _ = tx.send(Event::PushPayload(raw.clone()));
-                if app_backgrounded && let Some((account, core)) = &session {
-                    let core = core.clone();
-                    let account = account.clone();
-                    for (room_id, event_id) in push_payload_events(&raw) {
+                let events = push_payload_events(&raw);
+                if app_backgrounded {
+                    if let Some((account, core)) = &session {
                         let core = core.clone();
                         let account = account.clone();
-                        let enrich_tx = enrich_tx.clone();
-                        spawn_detached(async move {
-                            if !post_push_notification(
-                                &core,
-                                &account,
-                                room_id.clone(),
-                                event_id.clone(),
-                            )
-                            .await
-                            {
-                                let _ = enrich_tx.send((account, room_id, event_id));
-                            }
-                        });
+                        for (room_id, event_id) in events {
+                            let core = core.clone();
+                            let account = account.clone();
+                            let enrich_tx = enrich_tx.clone();
+                            spawn_detached(async move {
+                                if !post_push_notification(
+                                    &core,
+                                    &account,
+                                    room_id.clone(),
+                                    event_id.clone(),
+                                )
+                                .await
+                                {
+                                    let _ = enrich_tx.send((account, room_id, event_id));
+                                }
+                            });
+                        }
+                    } else if !events.is_empty() {
+                        post_push_fallback_payload(&raw);
                     }
                 }
             }
@@ -7651,13 +7783,19 @@ async fn background(
                     let core = core.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        if let Err(error) = core
+                        match core
                             .register_http_pusher(endpoint, app_id, device_name, lang, profile_tag)
                             .await
                         {
-                            let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
+                            Ok(()) => log::info!("matrix push gateway pusher registered"),
+                            Err(error) => {
+                                log::warn!("matrix pusher registration failed: {error}");
+                                let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
+                            }
                         }
                     });
+                } else {
+                    log::warn!("matrix pusher registration skipped: no active session");
                 }
             }
             Command::RegisterWebPushPusher {

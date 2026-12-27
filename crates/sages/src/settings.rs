@@ -199,7 +199,10 @@ pub const PLATFORM_GATED_ROWS: &[(&str, &[SettingPlatform])] = &[
     ("window_background_alpha", &[SettingPlatform::Jvm]),
     ("open_bubble_settings", &[SettingPlatform::Android]),
     ("request_notification_permission", &[SettingPlatform::Web]),
-    ("test_notification", &[SettingPlatform::Web]),
+    (
+        "test_notification",
+        &[SettingPlatform::Web, SettingPlatform::Android],
+    ),
     ("notification_vibrate", &[SettingPlatform::Android]),
     ("app_lock_enabled", &[SettingPlatform::Android]),
     ("app_lock_timeout", &[SettingPlatform::Android]),
