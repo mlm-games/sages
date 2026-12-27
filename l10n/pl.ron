@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "Nie będziesz już otrzymywać wiadomości z tego pokoju. Możesz dołączyć ponownie, jeśli zostaniesz zaproszony.",
         "your_devices": "Twoje urządzenia",
         "your_role": "Twoja rola",
+        "setting_app_icon": "Ikona aplikacji",
+        "setting_app_icon_description": "Zmienia ikonę na ekranie głównym",
+        "setting_app_icon_options.0": "Domyślny",
+        "setting_app_icon_options.1": "Niebieski",
+        "setting_app_icon_options.2": "Zielony",
+        "setting_app_icon_options.3": "Bursztynowy",
     },
     plurals: {
         "forward_item_count": {

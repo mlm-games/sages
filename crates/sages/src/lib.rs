@@ -131,6 +131,8 @@ fn initialize() -> std::rc::Rc<store::Store> {
         matches!(settings.app_font, settings::AppFontFamily::GoogleSansFlex),
     );
     l10n::set_locale_tag(settings.language);
+    #[cfg(target_os = "android")]
+    platform::apply_app_icon(settings.app_icon);
     let store = store::Store::new();
     store::register_active_store(&store);
     #[cfg(not(target_family = "wasm"))]

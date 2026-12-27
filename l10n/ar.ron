@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "لن تتلقى رسائل من هذه الغرفة بعد الآن. يمكنك العودة إذا دُعيت مرة أخرى.",
         "your_devices": "أجهزتك",
         "your_role": "دورك",
+        "setting_app_icon": "أيقونة التطبيق",
+        "setting_app_icon_description": "يغيّر الأيقونة على الشاشة الرئيسية",
+        "setting_app_icon_options.0": "الافتراضي",
+        "setting_app_icon_options.1": "أزرق",
+        "setting_app_icon_options.2": "أخضر",
+        "setting_app_icon_options.3": "كهرماني",
     },
     plurals: {
         "forward_item_count": {

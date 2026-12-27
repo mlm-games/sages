@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "לא תקבל עוד הודעות מהחדר הזה. תוכל להצטרף מחדש אם תוזמן שוב.",
         "your_devices": "המכשירים שלך",
         "your_role": "התפקיד שלך",
+        "setting_app_icon": "סמל האפליקציה",
+        "setting_app_icon_description": "משנה את הסמל במסך הבית",
+        "setting_app_icon_options.0": "ברירת מחדל",
+        "setting_app_icon_options.1": "כחול",
+        "setting_app_icon_options.2": "ירוק",
+        "setting_app_icon_options.3": "ענבר",
     },
     plurals: {
         "forward_item_count": {

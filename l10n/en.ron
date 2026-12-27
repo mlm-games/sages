@@ -1759,6 +1759,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "You will no longer receive messages from this room. You can rejoin if invited again.",
         "your_devices": "Your Devices",
         "your_role": "Your role",
+        "setting_app_icon": "App icon",
+        "setting_app_icon_description": "Changes the icon on your home screen",
+        "setting_app_icon_options.0": "Default",
+        "setting_app_icon_options.1": "Blue",
+        "setting_app_icon_options.2": "Green",
+        "setting_app_icon_options.3": "Amber",
     },
     plurals: {
         "call_participant_count": {

@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "Sie erhalten keine Nachrichten aus diesem Raum mehr. Sie können wieder beitreten, wenn Sie erneut eingeladen werden.",
         "your_devices": "Ihre Geräte",
         "your_role": "Ihre Rolle",
+        "setting_app_icon": "App-Symbol",
+        "setting_app_icon_description": "Ändert das Symbol auf dem Startbildschirm",
+        "setting_app_icon_options.0": "Standard",
+        "setting_app_icon_options.1": "Blau",
+        "setting_app_icon_options.2": "Grün",
+        "setting_app_icon_options.3": "Bernstein",
     },
     plurals: {
         "forward_item_count": {

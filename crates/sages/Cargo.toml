@@ -57,10 +57,6 @@ launch_mode = "singleTask"
 supports_picture_in_picture = true
 
 [[package.metadata.android.application.activity.intent_filter]]
-actions = ["android.intent.action.MAIN"]
-categories = ["android.intent.category.LAUNCHER"]
-
-[[package.metadata.android.application.activity.intent_filter]]
 actions = ["android.intent.action.VIEW"]
 categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"]
 data = [{ scheme = "matrix" }]
@@ -160,6 +156,38 @@ document_launch_mode = "always"
 name = "org.mlm.sages.CallCaptureActivity"
 exported = false
 theme = "@android:style/Theme.Translucent.NoTitleBar"
+
+[[package.metadata.android.application.activity_alias]]
+name = "org.mlm.sages.IconDefault"
+target_activity = "rust.rlobkit.RlobKitMainActivity"
+enabled = true
+exported = true
+icon = "@mipmap/ic_launcher"
+round_icon = "@mipmap/ic_launcher"
+
+[[package.metadata.android.application.activity_alias]]
+name = "org.mlm.sages.IconBlue"
+target_activity = "rust.rlobkit.RlobKitMainActivity"
+enabled = false
+exported = true
+icon = "@mipmap/ic_launcher_blue"
+round_icon = "@mipmap/ic_launcher_blue"
+
+[[package.metadata.android.application.activity_alias]]
+name = "org.mlm.sages.IconGreen"
+target_activity = "rust.rlobkit.RlobKitMainActivity"
+enabled = false
+exported = true
+icon = "@mipmap/ic_launcher_green"
+round_icon = "@mipmap/ic_launcher_green"
+
+[[package.metadata.android.application.activity_alias]]
+name = "org.mlm.sages.IconAmber"
+target_activity = "rust.rlobkit.RlobKitMainActivity"
+enabled = false
+exported = true
+icon = "@mipmap/ic_launcher_amber"
+round_icon = "@mipmap/ic_launcher_amber"
 
 [[package.metadata.android.application.service]]
 name = "org.mlm.sages.CallProjectionService"

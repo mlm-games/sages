@@ -26,6 +26,7 @@ choices! {
     PresenceMode: [Online, Offline, Unavailable]; MediaPreviewsMode: [On, Private, Off];
     ThreadUnreadIndicator: [Off, Dot, Count];
     NavAnimation: [Slide, Fade, Aosp, Instant];
+    AppIcon: [Default, Blue, Green, Amber];
 }
 macro_rules! fields {
     ($s:expr, $id:expr, $($name:ident),+ $(,)?) => {match $id {
@@ -69,6 +70,7 @@ fn choice<'a>(s: &'a mut Settings, id: &str) -> Option<&'a mut dyn Choice> {
         media_previews,
         thread_unread_indicator,
         nav_animation,
+        app_icon,
     )
 }
 pub(super) fn index(s: &mut Settings, id: &str) -> usize {

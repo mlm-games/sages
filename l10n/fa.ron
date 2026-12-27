@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "دیگر پیامی از این اتاق دریافت نمی‌کنید. اگر دوباره دعوت شوید می‌توانید بپیوندید.",
         "your_devices": "دستگاه های شما",
         "your_role": "نقش شما",
+        "setting_app_icon": "نماد برنامه",
+        "setting_app_icon_description": "نماد روی صفحه اصلی را تغییر می‌دهد",
+        "setting_app_icon_options.0": "پیش‌فرض",
+        "setting_app_icon_options.1": "آبی",
+        "setting_app_icon_options.2": "سبز",
+        "setting_app_icon_options.3": "کهربایی",
     },
     plurals: {
         "forward_item_count": {

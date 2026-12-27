@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "Ви більше не отримуватимете повідомлень від цієї кімнати. Ви зможете приєднатися знову, якщо вас запросять.",
         "your_devices": "Ваші пристрої",
         "your_role": "Ваша роль",
+        "setting_app_icon": "Значок застосунку",
+        "setting_app_icon_description": "Змінює значок на головному екрані",
+        "setting_app_icon_options.0": "Типовий",
+        "setting_app_icon_options.1": "Синій",
+        "setting_app_icon_options.2": "Зелений",
+        "setting_app_icon_options.3": "Бурштиновий",
     },
     plurals: {
         "forward_item_count": {

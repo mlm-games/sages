@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "Ya no recibirás mensajes de esta sala. Puedes unirte de nuevo si te invitan otra vez.",
         "your_devices": "Tus dispositivos",
         "your_role": "Tu rol",
+        "setting_app_icon": "Icono de la aplicación",
+        "setting_app_icon_description": "Cambia el icono en la pantalla de inicio",
+        "setting_app_icon_options.0": "Predeterminado",
+        "setting_app_icon_options.1": "Azul",
+        "setting_app_icon_options.2": "Verde",
+        "setting_app_icon_options.3": "Ámbar",
     },
     plurals: {
         "forward_item_count": {

@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "您將不再收到此房間的訊息。若再次受邀可重新加入。",
         "your_devices": "您的裝置",
         "your_role": "您的角色",
+        "setting_app_icon": "應用程式圖示",
+        "setting_app_icon_description": "變更主畫面上的圖示",
+        "setting_app_icon_options.0": "預設",
+        "setting_app_icon_options.1": "藍色",
+        "setting_app_icon_options.2": "綠色",
+        "setting_app_icon_options.3": "琥珀色",
     },
     plurals: {
         "forward_item_count": {

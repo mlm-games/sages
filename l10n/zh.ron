@@ -1466,6 +1466,12 @@
         "you_will_no_longer_receive_messages_from_this_room_you_can_rejoin_if_invited_again": "您将不再收到来自此房间的消息。如果再次被邀请，您可以重新加入。",
         "your_devices": "您的设备",
         "your_role": "您的角色",
+        "setting_app_icon": "应用图标",
+        "setting_app_icon_description": "更改主屏幕上的图标",
+        "setting_app_icon_options.0": "默认",
+        "setting_app_icon_options.1": "蓝色",
+        "setting_app_icon_options.2": "绿色",
+        "setting_app_icon_options.3": "琥珀色",
     },
     plurals: {
         "forward_item_count": {

@@ -974,3 +974,127 @@ pub fn complete_picker() {
         PICKER.with_borrow_mut(|pending| *pending = Some(poll));
     }
 }
+
+fn app_icon_alias(icon: crate::settings::AppIcon) -> &'static str {
+    match icon {
+        crate::settings::AppIcon::Default => "IconDefault",
+        crate::settings::AppIcon::Blue => "IconBlue",
+        crate::settings::AppIcon::Green => "IconGreen",
+        crate::settings::AppIcon::Amber => "IconAmber",
+    }
+}
+
+const APP_ICON_ALIASES: [(&str, crate::settings::AppIcon); 4] = [
+    ("IconDefault", crate::settings::AppIcon::Default),
+    ("IconBlue", crate::settings::AppIcon::Blue),
+    ("IconGreen", crate::settings::AppIcon::Green),
+    ("IconAmber", crate::settings::AppIcon::Amber),
+];
+
+fn app_icon_component<'local>(
+    env: &mut jni::Env<'local>,
+    package: &jni::objects::JString<'local>,
+    package_text: &str,
+    alias: &str,
+) -> jni::errors::Result<jni::objects::JObject<'local>> {
+    let class_name = env.new_string(format!("{package_text}.{alias}"))?;
+    env.new_object(
+        jni_str!("android/content/ComponentName"),
+        jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+        &[package.into(), (&class_name).into()],
+    )
+}
+
+pub fn apply_app_icon(icon: crate::settings::AppIcon) {
+    let target_alias = app_icon_alias(icon);
+    let marker = crate::store::base_store_dir().join("app_icon_alias");
+    if std::fs::read_to_string(&marker).is_ok_and(|saved| saved == target_alias) {
+        return;
+    }
+    let result = with_context(|env, context| {
+        const STATE_DEFAULT: i32 = 0;
+        const STATE_ENABLED: i32 = 1;
+        const STATE_DISABLED: i32 = 2;
+        const DONT_KILL_APP: i32 = 1;
+
+        let package = env
+            .call_method(
+                &context,
+                jni_str!("getPackageName"),
+                jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )?
+            .l()?;
+        let package = unsafe { jni::objects::JString::from_raw(env, package.as_raw()) };
+        let package_text = String::from(env.get_string(&package)?);
+        let manager = env
+            .call_method(
+                &context,
+                jni_str!("getPackageManager"),
+                jni_sig!("()Landroid/content/pm/PackageManager;"),
+                &[],
+            )?
+            .l()?;
+        let target = app_icon_component(env, &package, &package_text, target_alias)?;
+        let target_state = env
+            .call_method(
+                &manager,
+                jni_str!("getComponentEnabledSetting"),
+                jni_sig!("(Landroid/content/ComponentName;)I"),
+                &[(&target).into()],
+            )?
+            .i()?;
+        if target_state != STATE_ENABLED {
+            env.call_method(
+                &manager,
+                jni_str!("setComponentEnabledSetting"),
+                jni_sig!("(Landroid/content/ComponentName;II)V"),
+                &[
+                    (&target).into(),
+                    jni::objects::JValue::Int(STATE_ENABLED),
+                    jni::objects::JValue::Int(DONT_KILL_APP),
+                ],
+            )?;
+        }
+        for (alias, _) in APP_ICON_ALIASES {
+            if alias == target_alias {
+                continue;
+            }
+            let component = app_icon_component(env, &package, &package_text, alias)?;
+            let state = env
+                .call_method(
+                    &manager,
+                    jni_str!("getComponentEnabledSetting"),
+                    jni_sig!("(Landroid/content/ComponentName;)I"),
+                    &[(&component).into()],
+                )?
+                .i()?;
+            let enabled =
+                state == STATE_ENABLED || (state == STATE_DEFAULT && alias == "IconDefault");
+            if enabled {
+                env.call_method(
+                    &manager,
+                    jni_str!("setComponentEnabledSetting"),
+                    jni_sig!("(Landroid/content/ComponentName;II)V"),
+                    &[
+                        (&component).into(),
+                        jni::objects::JValue::Int(STATE_DISABLED),
+                        jni::objects::JValue::Int(DONT_KILL_APP),
+                    ],
+                )?;
+            }
+        }
+        Ok(())
+    });
+    match result {
+        Ok(()) => {
+            if let Some(parent) = marker.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            if let Err(error) = std::fs::write(&marker, target_alias) {
+                log::warn!("could not persist app icon alias: {error}");
+            }
+        }
+        Err(error) => log::warn!("could not switch app icon alias: {error}"),
+    }
+}

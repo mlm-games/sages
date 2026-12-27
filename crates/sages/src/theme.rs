@@ -156,7 +156,10 @@ pub fn apply(settings: &crate::settings::Settings) {
     ));
     let dark = resolve_dark(settings.theme_mode, system_is_dark());
     #[cfg(target_os = "android")]
-    set_android_bar_icons(dark);
+    {
+        set_android_bar_icons(dark);
+        crate::platform::apply_app_icon(settings.app_icon);
+    }
     set_theme_default(theme_for(
         dark,
         settings.oled_black,
