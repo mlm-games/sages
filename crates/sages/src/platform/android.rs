@@ -170,9 +170,19 @@ pub fn initialize_android(app: &AndroidApp) -> Result<(), Box<dyn std::error::Er
                 repose_platform::ExternalSurfaceEvent::Changed { width, height }
             }
             BubbleEvent::Destroyed => repose_platform::ExternalSurfaceEvent::Destroyed,
-            BubbleEvent::Touch { action, x, y } => {
-                repose_platform::ExternalSurfaceEvent::Touch { action, x, y }
-            }
+            BubbleEvent::Touch {
+                action,
+                id,
+                x,
+                y,
+                time_ms,
+            } => repose_platform::ExternalSurfaceEvent::Touch {
+                action,
+                id,
+                x,
+                y,
+                time_ms,
+            },
         };
         repose_platform::push_external_surface_event(ev);
     });
@@ -252,7 +262,12 @@ pub fn bubble_room_id(intent: &str) -> Option<String> {
 pub fn external_surface_root(
     store: Rc<crate::store::Store>,
 ) -> impl FnMut(&mut Scheduler, &RenderContext) -> View {
-    move |_sched, _context| {
+    move |_sched, context| {
+        store.set_render_cx(context.clone());
+        let paused = remember_with_key("app:paused", || {
+            std::cell::RefCell::new(std::rc::Weak::<sages_core::driver::SessionGuard>::new())
+        });
+        crate::app::process_events(store.clone(), context, &paused);
         let intent = rlobkit_app_events::bubble::bubble_intent_data();
         if let Some(room_id) = bubble_room_id(&intent)
             && store.active_room.get().as_deref() != Some(room_id.as_str())

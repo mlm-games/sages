@@ -9293,6 +9293,7 @@ dependencies = [
  "jni-min-helper",
  "js-sys",
  "log",
+ "ndk",
  "pollster 1.0.3",
  "repose-app",
  "repose-core",
@@ -9323,8 +9324,8 @@ dependencies = [
  "log",
  "lyon_path",
  "lyon_tessellation",
+ "ndk",
  "pollster 1.0.3",
- "raw-window-handle 0.6.2",
  "repose-core",
  "repose-text",
  "web-time",
@@ -9522,9 +9523,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-app-events"
-version = "0.8.53"
+version = "0.8.54"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "50072889f85b940aaa86bcfa9c6a9357be768159896e2357e5a1fcc14aeb66c0"
+checksum = "f0be14dec18330939156a549fdc1840bd40457dd1f3b00060ddfbba7196cc7c8"
 dependencies = [
  "jni 0.22.4",
  "jni-min-helper",
@@ -9538,9 +9539,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-core"
-version = "0.8.53"
+version = "0.8.54"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d3d1afb646ebd464846f5b62637641f6c13f024b6dafdb6cf61aef9ca87681e"
+checksum = "ad704b9ebf5cc0ce5f0bd52cce89da3380be91c8f0e602c1eac6c6298bd9aa5f"
 dependencies = [
  "bytes",
  "dirs",

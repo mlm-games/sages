@@ -213,24 +213,11 @@ pub fn themed(content: impl FnOnce() -> View, store: &Store) -> View {
     })
 }
 
-pub fn root_view(store: Rc<Store>, render_cx: &RenderContext, focused: bool) -> View {
-    store.window_focused.set_neq(focused);
-    let snackbars = remember_with_key("app:snackbars", || {
-        let controller = SnackbarController::ambient();
-        controller.set_queue_limit(32);
-        controller
-    });
-    SNACKBARS.with_borrow_mut(|slot| *slot = Rc::downgrade(&snackbars));
-    themed(|| root_view_inner(store.clone(), render_cx), &store)
-}
-
-fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
-    store.set_render_cx(render_cx.clone());
-    let paused = remember_with_key("app:paused", || {
-        std::cell::RefCell::new(std::rc::Weak::<sages_core::driver::SessionGuard>::new())
-    });
-    #[cfg(target_os = "android")]
-    crate::platform::complete_picker();
+pub(crate) fn process_events(
+    store: Rc<Store>,
+    render_cx: &RenderContext,
+    paused: &std::cell::RefCell<std::rc::Weak<sages_core::driver::SessionGuard>>,
+) {
     while let Ok(evt) = store.events.try_recv() {
         store.prune_incoming_calls();
         match evt {
@@ -1859,7 +1846,27 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             }
         }
     }
+}
 
+pub fn root_view(store: Rc<Store>, render_cx: &RenderContext, focused: bool) -> View {
+    store.window_focused.set_neq(focused);
+    let snackbars = remember_with_key("app:snackbars", || {
+        let controller = SnackbarController::ambient();
+        controller.set_queue_limit(32);
+        controller
+    });
+    SNACKBARS.with_borrow_mut(|slot| *slot = Rc::downgrade(&snackbars));
+    themed(|| root_view_inner(store.clone(), render_cx), &store)
+}
+
+fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
+    store.set_render_cx(render_cx.clone());
+    let paused = remember_with_key("app:paused", || {
+        std::cell::RefCell::new(std::rc::Weak::<sages_core::driver::SessionGuard>::new())
+    });
+    #[cfg(target_os = "android")]
+    crate::platform::complete_picker();
+    process_events(store.clone(), render_cx, &paused);
     let nav = store.nav.get();
     store.finish_read_markers();
     crate::components::voice_recorder::finish_uploads(&store);
