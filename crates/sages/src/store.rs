@@ -7057,7 +7057,14 @@ async fn background(
                         let core = core.clone();
                         let enrich_tx = enrich_tx.clone();
                         spawn_detached(async move {
-                            if !post_push_notification(&core, &account, room_id.clone(), event_id.clone()).await {
+                            if !post_push_notification(
+                                &core,
+                                &account,
+                                room_id.clone(),
+                                event_id.clone(),
+                            )
+                            .await
+                            {
                                 let _ = enrich_tx.send((account, room_id, event_id));
                             }
                         });
@@ -7576,7 +7583,14 @@ async fn background(
                         let account = account.clone();
                         let enrich_tx = enrich_tx.clone();
                         spawn_detached(async move {
-                            if !post_push_notification(&core, &account, room_id.clone(), event_id.clone()).await {
+                            if !post_push_notification(
+                                &core,
+                                &account,
+                                room_id.clone(),
+                                event_id.clone(),
+                            )
+                            .await
+                            {
                                 let _ = enrich_tx.send((account, room_id, event_id));
                             }
                         });
@@ -7653,14 +7667,19 @@ async fn background(
             }
             Command::SetAppBackgrounded(background) => {
                 app_backgrounded = background;
-                if !background
-                    && let Some((_, core)) = &session
-                {
+                if !background && let Some((_, core)) = &session {
                     for (account, room_id, event_id) in pending_enrich.drain(..) {
                         let core = core.clone();
                         let enrich_tx = enrich_tx.clone();
                         spawn_detached(async move {
-                            if !post_push_notification(&core, &account, room_id.clone(), event_id.clone()).await {
+                            if !post_push_notification(
+                                &core,
+                                &account,
+                                room_id.clone(),
+                                event_id.clone(),
+                            )
+                            .await
+                            {
                                 let _ = enrich_tx.send((account, room_id, event_id));
                             }
                         });
