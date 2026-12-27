@@ -348,6 +348,7 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 CardConfig {
                     modifier: Modifier::new()
                         .fill_max_width()
+                        .clickable()
                         .on_click(move || s.push_route(Route::JoinRoom(link.clone()))),
                     container_color: theme().primary_container,
                     content_color: theme().on_primary_container,
@@ -533,12 +534,14 @@ pub fn discover_screen(store: Rc<Store>) -> View {
                 let via = room_via(&target, Vec::new(), &space_servers);
                 items.push(Card(
                     CardConfig {
-                        modifier: Modifier::new().fill_max_width().on_click(move || {
-                            s.push_route(Route::JoinRoom(RoomLink {
-                                via: via.clone(),
-                                ..RoomLink::room(target.clone())
-                            }))
-                        }),
+                        modifier: Modifier::new().fill_max_width().clickable().on_click(
+                            move || {
+                                s.push_route(Route::JoinRoom(RoomLink {
+                                    via: via.clone(),
+                                    ..RoomLink::room(target.clone())
+                                }))
+                            },
+                        ),
                         ..Default::default()
                     },
                     move || {

@@ -925,6 +925,7 @@ fn tile(preview: View, label: View, editable: bool, remove: impl Fn() + 'static)
                 .clip_rounded(Dp(24.0))
                 .align_items(AlignItems::CENTER)
                 .justify_content(JustifyContent::CENTER)
+                .clickable()
                 .on_click(remove))
             .child(
                 Box(Modifier::new()

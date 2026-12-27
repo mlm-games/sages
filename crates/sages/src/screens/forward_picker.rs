@@ -123,6 +123,7 @@ fn forward_tray(store: &Rc<Store>, list: &Rc<Signal<Vec<AttachmentUi>>>) -> View
                         .offset_right(Dp(3.0))
                         .clip_rounded(Dp(10.0))
                         .background(th.surface.with_alpha_f32(0.8))
+                        .clickable()
                         .on_click(remove),
                 )
                 .child(Icon(Symbols::close).size(Sp(12.0)).color(th.on_surface))
@@ -165,13 +166,19 @@ fn forward_tray(store: &Rc<Store>, list: &Rc<Signal<Vec<AttachmentUi>>>) -> View
                 ),
             );
             contents.push(
-                Center(Modifier::new().size(Dp(24.0), Dp(24.0)).on_click(remove))
-                    .child(
-                        Icon(Symbols::close)
-                            .size(Sp(18.0))
-                            .color(th.on_surface_variant),
-                    )
-                    .semantics(remove_label),
+                Center(
+                    Modifier::new()
+                        .size(Dp(24.0), Dp(24.0))
+                        .clip_rounded(Dp(12.0))
+                        .clickable()
+                        .on_click(remove),
+                )
+                .child(
+                    Icon(Symbols::close)
+                        .size(Sp(18.0))
+                        .color(th.on_surface_variant),
+                )
+                .semantics(remove_label),
             );
             chips.push(
                 Row(Modifier::new()
@@ -594,7 +601,7 @@ pub fn forward_picker_screen(store: Rc<Store>, room_id: String, event_ids: Vec<S
                         .fill_max_width()
                         .padding_values(pad_hv(theme::spacing::MD, theme::spacing::SM))
                         .align_items(AlignItems::CENTER)
-                        .on_click(move || click()))
+                        .clickable_ext(!row_submitting.get(), None, None, move || click()))
                     .child((
                         Checkbox(
                             is_selected,

@@ -357,6 +357,7 @@ fn month_tiles(
                 .height(tile)
                 .clip_rounded(shape)
                 .background(th.surface_container_low)
+                .clickable()
                 .on_click(move || {
                     if selection_mode {
                         let mut ids = selected2.get();

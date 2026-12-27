@@ -2146,6 +2146,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
             move || date_open.set(Some(click_epoch))
         };
         let chip = Box(Modifier::new()
+            .clickable()
             .on_click(chip_click)
             .clip_rounded(Dp(999.0))
             .elevation(Dp(3.0))
@@ -2480,6 +2481,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 .padding_values(crate::components::core::pad_h(Dp(16.0)))
                 .gap(Dp(8.0))
                 .align_items(AlignItems::CENTER)
+                .clickable()
                 .on_click(move || jump.focus_room_event(&room, Some(id.clone()))))
             .child((
                 indicators,
@@ -2577,7 +2579,7 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                     Icon(Symbols::push_pin_filled)
                         .size(Sp(18.0))
                         .color(th.primary),
-                    Column(Modifier::new().weight(1.0).on_click(move || {
+                    Column(Modifier::new().weight(1.0).clickable().on_click(move || {
                         jump.pinned_open.set(false);
                         jump.focus_room_event(&room, Some(jump_id.clone()));
                     }))

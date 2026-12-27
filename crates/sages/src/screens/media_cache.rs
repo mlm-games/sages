@@ -120,6 +120,7 @@ fn media_items_dialog(
                     .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
                     .gap(Dp(8.0))
                     .align_items(AlignItems::CENTER)
+                    .clickable()
                     .on_click({
                         let selection = click_store.clone();
                         let uri = click_uri.clone();

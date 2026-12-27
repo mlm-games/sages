@@ -956,6 +956,7 @@ pub fn location_viewer(store: Rc<Store>, room_id: &str) -> View {
                     .padding(theme::spacing::MD)
                     .align_items(AlignItems::CENTER)
                     .gap(theme::spacing::MD)
+                    .clickable()
                     .on_click({
                         let row_user = row_user.clone();
                         move || {

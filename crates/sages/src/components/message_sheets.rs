@@ -374,13 +374,16 @@ pub(crate) fn room_member_body(
             .gap(Dp(12.0))
             .align_items(AlignItems::CENTER))
         .child((
-            Box(Modifier::new().on_click(move || {
-                if let Some(url) = &avatar_url {
-                    avatar_store
-                        .avatar_viewer
-                        .set(Some((url.clone(), avatar_name.clone())));
-                }
-            }))
+            Box(Modifier::new()
+                .clip_rounded(Dp(24.0))
+                .clickable()
+                .on_click(move || {
+                    if let Some(url) = &avatar_url {
+                        avatar_store
+                            .avatar_viewer
+                            .set(Some((url.clone(), avatar_name.clone())));
+                    }
+                }))
             .child(crate::components::avatar::palette_avatar(
                 &store,
                 &name,
@@ -2325,6 +2328,7 @@ pub fn read_receipts_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         .fill_max_width()
                         .align_items(AlignItems::CENTER)
                         .gap(Dp(16.0))
+                        .clickable()
                         .on_click(move || {
                             member_store.read_receipts.set(None);
                             member_store.select_room_member(target.clone());
@@ -2413,7 +2417,7 @@ pub fn seen_by_chip(
         );
     }
 
-    Box(Modifier::new().on_click(move || on_click())).child(
+    Box(Modifier::new().clickable().on_click(move || on_click())).child(
         Box(Modifier::new().padding(Dp(2.0)).clip_rounded(Dp(10.0))).child(
             Row(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(4.0)))
                 .with_children(text_children),

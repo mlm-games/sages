@@ -12,9 +12,9 @@ use repose_core::{
 use repose_material::Icon;
 use repose_material::material3::{
     Card, CardConfig, DividerConfig, FilledIconButton, HorizontalDivider, IconButton,
-    IconButtonConfig, LoadingIndicator, LoadingIndicatorConfig, ModalBottomSheet,
-    OutlinedTextFieldConfig, OutlinedTextFieldState, SheetState, Surface, SurfaceConfig,
-    TextFieldDefaults, WavyProgressIndicator, WavyProgressIndicatorConfig,
+    IconButtonConfig, ListItem, ListItemConfig, LoadingIndicator, LoadingIndicatorConfig,
+    ModalBottomSheet, OutlinedTextFieldConfig, OutlinedTextFieldState, SheetState, Surface,
+    SurfaceConfig, TextFieldDefaults, WavyProgressIndicator, WavyProgressIndicatorConfig,
 };
 use repose_ui::anim_ext::{AnimatedVisibility, AnimatedVisibilityConfig};
 use repose_ui::textfield::TextFieldState;
@@ -352,6 +352,7 @@ fn attachment_tray(store: Rc<Store>) -> View {
                         .offset_right(Dp(3.0))
                         .clip_rounded(Dp(10.0))
                         .background(th.surface.with_alpha_f32(0.8))
+                        .clickable()
                         .on_click(remove),
                 )
                 .child(Icon(Symbols::close).size(Sp(12.0)).color(th.on_surface))
@@ -394,13 +395,19 @@ fn attachment_tray(store: Rc<Store>) -> View {
                 ),
             );
             contents.push(
-                Center(Modifier::new().size(Dp(24.0), Dp(24.0)).on_click(remove))
-                    .child(
-                        Icon(Symbols::close)
-                            .size(Sp(18.0))
-                            .color(th.on_surface_variant),
-                    )
-                    .semantics(remove_label),
+                Center(
+                    Modifier::new()
+                        .size(Dp(24.0), Dp(24.0))
+                        .clip_rounded(Dp(12.0))
+                        .clickable()
+                        .on_click(remove),
+                )
+                .child(
+                    Icon(Symbols::close)
+                        .size(Sp(18.0))
+                        .color(th.on_surface_variant),
+                )
+                .semantics(remove_label),
             );
             chips.push(
                 Row(Modifier::new()
@@ -452,21 +459,20 @@ pub(crate) fn picker_option(
         .align_items(AlignItems::CENTER)
         .justify_content(JustifyContent::CENTER))
     .child(Icon(symbol).size(Sp(24.0)).color(th.on_primary_container));
-    Row(Modifier::new()
-        .fill_max_width()
-        .padding(Dp(12.0))
-        .gap(Dp(16.0))
-        .align_items(AlignItems::CENTER)
-        .on_click(click))
-    .child((
-        tile,
-        Column(Modifier::new().gap(Dp(2.0))).child((
-            Text(l10n::text(title)).type_style(th.typography.body_large),
-            Text(l10n::text(detail))
-                .type_style(th.typography.body_medium)
-                .color(th.on_surface_variant),
-        )),
-    ))
+    ListItem(
+        l10n::text(title),
+        Some(l10n::text(detail)),
+        None,
+        Some(tile),
+        None,
+        None,
+        None,
+        ListItemConfig {
+            modifier: Modifier::new().clickable().on_click(click),
+            shape_radius: Dp::ZERO,
+            ..Default::default()
+        },
+    )
 }
 
 fn paste_clipboard_image(store: &Store) -> bool {

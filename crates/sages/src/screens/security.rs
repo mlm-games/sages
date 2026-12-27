@@ -41,7 +41,7 @@ fn action_card(
 ) -> View {
     Surface(
         SurfaceConfig {
-            modifier: Modifier::new().weight(1.0).on_click(move || click()),
+            modifier: Modifier::new().weight(1.0).clickable().on_click(click),
             color: theme().surface_container,
             shape_radius: Dp(12.0),
             ..Default::default()
@@ -1539,11 +1539,14 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
         let view_store = s.clone();
         let view_url = url.to_string();
         let view_name = avatar_name.clone();
-        Box(Modifier::new().on_click(move || {
-            view_store
-                .avatar_viewer
-                .set(Some((view_url.clone(), view_name.clone())));
-        }))
+        Box(Modifier::new()
+            .clip_rounded(Dp(64.0))
+            .clickable()
+            .on_click(move || {
+                view_store
+                    .avatar_viewer
+                    .set(Some((view_url.clone(), view_name.clone())));
+            }))
         .child(avatar_view)
     } else {
         avatar_view

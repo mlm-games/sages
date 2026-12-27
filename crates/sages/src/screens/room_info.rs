@@ -393,11 +393,14 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         let view_store = store.clone();
         let view_url = profile.avatar_url.clone().expect("mxc avatar");
         let view_name = profile.name.clone();
-        Box(Modifier::new().on_click(move || {
-            view_store
-                .avatar_viewer
-                .set(Some((view_url.clone(), view_name.clone())));
-        }))
+        Box(Modifier::new()
+            .clip_rounded(theme().shapes.large)
+            .clickable()
+            .on_click(move || {
+                view_store
+                    .avatar_viewer
+                    .set(Some((view_url.clone(), view_name.clone())));
+            }))
         .child(photo)
     } else {
         photo
@@ -3415,15 +3418,18 @@ pub(crate) fn join_rule_space_picker_sheet(
                     th.surface_container_low
                 },
                 shape_radius: th.shapes.medium,
-                modifier: Modifier::new().fill_max_width().on_click(move || {
-                    let mut next = toggle.get().clone();
-                    if next.contains(&room_id) {
-                        next.retain(|id| id != &room_id);
-                    } else {
-                        next.push(room_id.clone());
-                    }
-                    toggle.set(next);
-                }),
+                modifier: Modifier::new()
+                    .fill_max_width()
+                    .clickable()
+                    .on_click(move || {
+                        let mut next = toggle.get().clone();
+                        if next.contains(&room_id) {
+                            next.retain(|id| id != &room_id);
+                        } else {
+                            next.push(room_id.clone());
+                        }
+                        toggle.set(next);
+                    }),
                 ..Default::default()
             },
             {
@@ -3621,6 +3627,7 @@ fn notifications_sheet(
                     })
                     .padding_values(pad_hv(Dp(16.0), Dp(8.0)))
                     .align_items(AlignItems::CENTER)
+                    .clickable()
                     .on_click(move || {
                         let room = row_room.clone();
                         let option = option.clone();

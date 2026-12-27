@@ -429,13 +429,11 @@ pub fn day_divider(text: String, on_click: impl Fn() + 'static) -> View {
             SurfaceConfig {
                 color: th.colors.surface_container_low,
                 shape_radius: th.shapes.small,
+                modifier: Modifier::new().clickable().on_click(on_click),
                 ..Default::default()
             },
             || {
-                Box(Modifier::new()
-                    .on_click(on_click)
-                    .padding_values(pad_hv(theme::spacing::MD, Dp(4.0))))
-                .child(
+                Box(Modifier::new().padding_values(pad_hv(theme::spacing::MD, Dp(4.0)))).child(
                     Text(text)
                         .type_style(th.typography.label_small)
                         .color(th.on_surface_variant),

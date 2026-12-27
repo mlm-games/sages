@@ -592,7 +592,7 @@ fn space_card(store: &Store, space: &sages_core::SpaceInfo, open: impl Fn() + 's
     );
     Surface(
         SurfaceConfig {
-            modifier: Modifier::new().fill_max_width().on_click(open),
+            modifier: Modifier::new().fill_max_width().clickable().on_click(open),
             shape_radius: th.shapes.medium,
             color: th.surface_container_low,
             ..Default::default()

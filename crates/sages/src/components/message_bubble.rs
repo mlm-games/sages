@@ -1234,6 +1234,7 @@ fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) 
         .background(th.surface.with_alpha_f32(0.7))
         .padding(theme::spacing::SM)
         .align_items(AlignItems::CENTER)
+        .clickable()
         .on_click(move || {
             let _ = crate::platform::open_url(&url);
         }))

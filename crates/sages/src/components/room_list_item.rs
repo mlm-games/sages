@@ -741,7 +741,10 @@ pub fn invite_list_item(store: &Store, entry: &RoomListEntry, on_open: Rc<dyn Fn
         SurfaceConfig {
             color: th.surface_container,
             tonal_elevation: Dp(3.0),
-            modifier: Modifier::new().fill_max_width().on_click(move || on_open()),
+            modifier: Modifier::new()
+                .fill_max_width()
+                .clickable()
+                .on_click(move || on_open()),
             ..Default::default()
         },
         move || {
