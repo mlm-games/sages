@@ -1452,13 +1452,16 @@ async fn post_push_notification(
                 return true;
             }
             let quiet = crate::settings::in_quiet_hours(&settings);
-            let room_name = core
-                .room_profile(room_id.clone())
-                .await
-                .ok()
-                .flatten()
-                .map(|profile| profile.name)
+            let profile = core.room_profile(room_id.clone()).await.ok().flatten();
+            let room_name = profile
+                .as_ref()
+                .map(|profile| profile.name.clone())
                 .unwrap_or_default();
+            let avatar = push_avatar_bytes(
+                core,
+                profile.as_ref().and_then(|profile| profile.avatar_url.as_deref()),
+            )
+            .await;
             let title = if room_name.trim().is_empty() {
                 crate::l10n::text("notif_new_message")
             } else {
@@ -1472,6 +1475,7 @@ async fn post_push_notification(
                 settings.notification_vibrate && !quiet,
                 settings.notification_sound && !quiet,
                 0,
+                avatar.as_deref(),
             );
             return false;
         }
@@ -1498,13 +1502,16 @@ async fn post_push_notification(
     if !allowed {
         return true;
     }
-    let room_name = core
-        .room_profile(room_id.clone())
-        .await
-        .ok()
-        .flatten()
-        .map(|profile| profile.name)
+    let profile = core.room_profile(room_id.clone()).await.ok().flatten();
+    let room_name = profile
+        .as_ref()
+        .map(|profile| profile.name.clone())
         .unwrap_or_default();
+    let avatar = push_avatar_bytes(
+        core,
+        profile.as_ref().and_then(|profile| profile.avatar_url.as_deref()),
+    )
+    .await;
     let title = if room_name.trim().is_empty() {
         crate::components::format::format_display_name(&event.sender)
     } else {
@@ -1527,8 +1534,18 @@ async fn post_push_notification(
         settings.notification_vibrate && !quiet,
         settings.notification_sound && !quiet,
         0,
+        avatar.as_deref(),
     );
     true
+}
+
+async fn push_avatar_bytes(core: &CoreClient, avatar_url: Option<&str>) -> Option<Vec<u8>> {
+    let url = avatar_url.filter(|url| url.starts_with("mxc://"))?;
+    let bytes = match core.media_thumbnail_bytes(url, 256, 256, false).await {
+        Ok(bytes) => Some(bytes),
+        Err(_) => core.media_bytes(url).await.ok(),
+    };
+    bytes.filter(|bytes| !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024)
 }
 
 fn summarize_push_payload(raw: &str) -> String {
@@ -2845,6 +2862,25 @@ impl Store {
         }
         self.open_room_named(&call.room_id, &call.room_name, None);
         self.dismiss_incoming_call(&call.room_id, &call.event_id);
+    }
+
+    pub fn room_avatar_bytes(&self, room_id: &str) -> Option<Vec<u8>> {
+        let profile = self.room_profile_for(room_id)?;
+        let url = profile.avatar_url?;
+        if !url.starts_with("mxc://") {
+            return None;
+        }
+        let account_id = self.active_account.get()?;
+        let cache_dir =
+            accounts::account_store_dir(&self.data_dir, &account_id).join("image_cache");
+        for px in [256u32, 128, 512, 64, 96, 192, 384] {
+            for key in [Self::image_key(&url, px), Self::file_image_key(&url, px)] {
+                if let Some(bytes) = read_cached_image(&cache_dir, &key) {
+                    return Some(bytes);
+                }
+            }
+        }
+        None
     }
 
     pub fn image_handle(&self, key: &str) -> Option<ImageHandle> {

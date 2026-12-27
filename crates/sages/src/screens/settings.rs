@@ -140,6 +140,7 @@ fn preference(
                         settings.notification_vibrate,
                         settings.notification_sound,
                         0,
+                        None,
                     );
                 }));
             } else if row.action == Some("RequestNotificationPermissionAction") {

@@ -514,13 +514,14 @@ pub fn notify_room(
     vibrate: bool,
     _sound: bool,
     number: u32,
+    avatar: Option<&[u8]>,
 ) {
     let tag = crate::store::notification_tag(room_id, thread_root);
     let deep_link = match thread_root {
         Some(root) => format!("sages://room?id={room_id}&thread={root}"),
         None => format!("https://matrix.to/#/{room_id}"),
     };
-    rlobkit_app_events::notifications::post_room_conversation(
+    rlobkit_app_events::notifications::post_room_conversation_with_icons(
         title,
         title,
         body,
@@ -529,6 +530,8 @@ pub fn notify_room(
         BUBBLE_ACTIVITY_CLASS,
         vibrate,
         number as i32,
+        avatar,
+        None,
     );
 }
 
@@ -551,14 +554,19 @@ pub fn home_screen_shortcut_supported() -> bool {
     rlobkit_app_events::notifications::can_pin_shortcut()
 }
 
-pub fn add_home_screen_shortcut(label: &str, room_id: &str) -> Result<(), String> {
+pub fn add_home_screen_shortcut(
+    label: &str,
+    room_id: &str,
+    avatar: Option<&[u8]>,
+) -> Result<(), String> {
     let mut url = url::Url::parse("sages://room").map_err(|_| String::new())?;
     url.query_pairs_mut().append_pair("id", room_id);
-    if rlobkit_app_events::notifications::pin_shortcut(
+    if rlobkit_app_events::notifications::pin_shortcut_with_icon(
         room_id,
         label,
         url.as_str(),
         MAIN_ACTIVITY_CLASS,
+        avatar,
     ) {
         Ok(())
     } else {
@@ -570,12 +578,12 @@ pub fn can_bubble() -> bool {
     rlobkit_app_events::notifications::can_bubble()
 }
 
-pub fn open_room_in_bubble(title: &str, room_id: &str) -> bool {
+pub fn open_room_in_bubble(title: &str, room_id: &str, avatar: Option<&[u8]>) -> bool {
     if !can_bubble() {
         return false;
     }
     let deep_link = format!("https://matrix.to/#/{room_id}");
-    rlobkit_app_events::notifications::post_room_conversation(
+    rlobkit_app_events::notifications::post_room_conversation_with_icons(
         title,
         title,
         "",
@@ -584,6 +592,8 @@ pub fn open_room_in_bubble(title: &str, room_id: &str) -> bool {
         BUBBLE_ACTIVITY_CLASS,
         false,
         0,
+        avatar,
+        None,
     );
     true
 }

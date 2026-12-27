@@ -1112,24 +1112,30 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
         if shortcut_supported {
             let shortcut_room = room_id.clone();
             let shortcut_label = shortcut_title.clone();
+            let shortcut_store = store.clone();
             shortcuts.push(settings_action(
                 "add_to_home_screen",
                 Some(l10n::text("create_a_launcher_shortcut_for_this_room")),
                 Symbols::home,
                 None,
                 true,
-                move || match crate::platform::add_home_screen_shortcut(
-                    &shortcut_label,
-                    &shortcut_room,
-                ) {
-                    Ok(()) => show_snackbar(l10n::text("shortcut_added")),
-                    Err(message) if !message.is_empty() => show_snackbar(message),
-                    Err(_) => show_snackbar(l10n::text("unable_to_add_shortcut")),
+                move || {
+                    let avatar = shortcut_store.room_avatar_bytes(&shortcut_room);
+                    match crate::platform::add_home_screen_shortcut(
+                        &shortcut_label,
+                        &shortcut_room,
+                        avatar.as_deref(),
+                    ) {
+                        Ok(()) => show_snackbar(l10n::text("shortcut_added")),
+                        Err(message) if !message.is_empty() => show_snackbar(message),
+                        Err(_) => show_snackbar(l10n::text("unable_to_add_shortcut")),
+                    }
                 },
             ));
         }
         if bubble_supported {
             let bubble_room = room_id.clone();
+            let bubble_store = store.clone();
             shortcuts.push(settings_action(
                 "open_in_bubble",
                 None,
@@ -1137,7 +1143,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 None,
                 true,
                 move || {
-                    if !crate::platform::open_room_in_bubble(&shortcut_title, &bubble_room) {
+                    let avatar = bubble_store.room_avatar_bytes(&bubble_room);
+                    if !crate::platform::open_room_in_bubble(
+                        &shortcut_title,
+                        &bubble_room,
+                        avatar.as_deref(),
+                    ) {
                         show_snackbar(l10n::text("bubble_unavailable"));
                     }
                 },

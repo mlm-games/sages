@@ -511,7 +511,7 @@ pub fn can_bubble() -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn open_room_in_bubble(_title: &str, _room_id: &str) -> bool {
+pub fn open_room_in_bubble(_title: &str, _room_id: &str, _avatar: Option<&[u8]>) -> bool {
     false
 }
 
@@ -521,7 +521,11 @@ pub fn home_screen_shortcut_supported() -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn add_home_screen_shortcut(_label: &str, _room_id: &str) -> Result<(), String> {
+pub fn add_home_screen_shortcut(
+    _label: &str,
+    _room_id: &str,
+    _avatar: Option<&[u8]>,
+) -> Result<(), String> {
     Err("Shortcuts are not available on this platform".to_string())
 }
 
@@ -708,6 +712,7 @@ pub fn notify_room(
     vibrate: bool,
     sound: bool,
     _number: u32,
+    _avatar: Option<&[u8]>,
 ) {
     let room_id = crate::store::notification_tag(room_id, thread_root);
     let room_id = room_id.as_str();
@@ -770,6 +775,7 @@ pub fn notify_room(
     _vibrate: bool,
     _sound: bool,
     _number: u32,
+    _avatar: Option<&[u8]>,
 ) {
     use wasm_bindgen::JsCast;
 

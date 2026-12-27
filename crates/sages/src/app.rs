@@ -2469,6 +2469,7 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str, thread_ro
     };
     let quiet = crate::settings::in_quiet_hours(&settings);
     store.note_notification_tag(crate::store::notification_tag(room_id, thread_root));
+    let avatar = store.room_avatar_bytes(room_id);
     crate::platform::notify_room(
         title,
         &shown_body,
@@ -2477,6 +2478,7 @@ fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str, thread_ro
         settings.notification_vibrate && !quiet,
         settings.notification_sound && !quiet,
         number,
+        avatar.as_deref(),
     );
 }
 
@@ -2669,35 +2671,36 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
                 .clip_to_bounds()
         };
         let list = rooms::rooms_screen(store.clone());
-        let open = matches!(route, Route::Room { .. });
         let empty = crate::components::core::empty_state(
             repose_material::Icon(crate::symbols::Symbols::chat_bubble).size(Sp(64.0)),
             crate::l10n::text("select_conversation_title"),
             Some(crate::l10n::text("select_conversation_subtitle")),
             None,
         );
-        let chat = open.then(|| timeline::timeline_screen(store.clone()));
-        let last_chat = remember_with_key("split:detail-chat", || {
-            std::cell::RefCell::new(None::<View>)
-        });
-        if let Some(chat) = &chat {
-            *last_chat.borrow_mut() = Some(chat.clone());
-        }
-        let previous = last_chat.borrow().clone();
-        let chat_layer = match previous {
-            Some(view) => repose_ui::anim_ext::AnimatedVisibility(
-                open,
-                view,
-                repose_ui::anim_ext::AnimatedVisibilityConfig::with_key("split:detail-chat-vis"),
-            ),
-            None => Box(Modifier::new()),
+        let selected = match route {
+            Route::Room { room_id, .. } => Some(room_id.clone()),
+            _ => None,
         };
-        let empty_layer = repose_ui::anim_ext::AnimatedVisibility(
-            !open,
-            empty,
-            repose_ui::anim_ext::AnimatedVisibilityConfig::with_key("split:detail-empty"),
+        let detail_store = store.clone();
+        let fade_ms = if store.settings.get().reduce_motion {
+            150
+        } else {
+            300
+        };
+        let detail = repose_ui::anim_ext::Crossfade(
+            selected,
+            repose_ui::anim_ext::CrossfadeConfig {
+                key: "split:detail-pane".into(),
+                spec: repose_core::animation::AnimationSpec::tween(
+                    std::time::Duration::from_millis(fade_ms),
+                    repose_core::animation::Easing::FastOutSlowIn,
+                ),
+            },
+            move |selected| match selected {
+                Some(_) => timeline::timeline_screen(detail_store.clone()),
+                None => empty.clone(),
+            },
         );
-        let detail = ZStack(Modifier::new().fill_max_size()).child((chat_layer, empty_layer));
         return Row(Modifier::new().fill_max_size()).child((
             Box(pane(percent)).child(list),
             VerticalDivider(Default::default()),
