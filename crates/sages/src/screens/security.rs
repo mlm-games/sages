@@ -2438,6 +2438,28 @@ fn profile_tab(s: &Rc<Store>, password_dialog: Rc<DialogState>) -> View {
     )
 }
 
+fn search_icon_motion(key: &str) -> AnimatedVisibilityConfig {
+    AnimatedVisibilityConfig {
+        key: key.into(),
+        enter: EnterTransition::fade_in()
+            + EnterTransition::scale_in(0.6)
+            + EnterTransition::expand_horizontally(),
+        exit: ExitTransition::fade_out()
+            + ExitTransition::scale_out(0.6)
+            + ExitTransition::shrink_horizontally(),
+        ..Default::default()
+    }
+}
+
+fn toolbar_action_motion(key: &str) -> AnimatedVisibilityConfig {
+    AnimatedVisibilityConfig {
+        key: key.into(),
+        enter: EnterTransition::fade_in() + EnterTransition::expand_horizontally(),
+        exit: ExitTransition::fade_out() + ExitTransition::shrink_horizontally(),
+        ..Default::default()
+    }
+}
+
 pub fn security_screen(store: Rc<Store>) -> View {
     let grant = remember_with_key(
         "security:qr-grant",
@@ -2487,7 +2509,7 @@ pub fn security_screen(store: Rc<Store>) -> View {
                 store.account_switcher_open.set(true)
             })
             .semantics(Semantics::new(Role::Button).with_label(l10n::text("account"))),
-            AnimatedVisibilityConfig::with_key("security_account_action"),
+            toolbar_action_motion("security_account_action"),
         ));
     }
     let search_open_icon = search_open.clone();
@@ -2495,22 +2517,13 @@ pub fn security_screen(store: Rc<Store>) -> View {
         selected == 2 && !searching,
         icon_button(Symbols::search, move || search_open_icon.set(true))
             .semantics(Semantics::new(Role::Button).with_label(l10n::text("search_settings"))),
-        AnimatedVisibilityConfig {
-            key: "security_search_action".into(),
-            enter: EnterTransition::fade_in()
-                .and(EnterTransition::scale_in(0.6))
-                .and(EnterTransition::expand_horizontally()),
-            exit: ExitTransition::fade_out()
-                .and(ExitTransition::scale_out(0.6))
-                .and(ExitTransition::shrink_horizontally()),
-            ..Default::default()
-        },
+        search_icon_motion("security_search_action"),
     ));
     let title_search = search.clone();
     let title = AnimatedContent(
         searching,
         move |searching| {
-            if searching {
+            let content = if searching {
                 settings_search_field(title_search.clone())
             } else {
                 Text(l10n::text("security_settings"))
@@ -2518,7 +2531,12 @@ pub fn security_screen(store: Rc<Store>) -> View {
                     .font_weight(FontWeight::SEMI_BOLD)
                     .max_lines(1)
                     .overflow_ellipsize()
-            }
+            };
+            Box(Modifier::new()
+                .fill_max_width()
+                .height(Dp(48.0))
+                .align_items(AlignItems::CENTER))
+            .child(content)
         },
         AnimatedContentConfig {
             key: "security_search_title".into(),
@@ -2549,7 +2567,12 @@ pub fn security_screen(store: Rc<Store>) -> View {
     let tabs = AnimatedVisibility(
         !searching,
         tabs,
-        AnimatedVisibilityConfig::with_key("security_tabs"),
+        AnimatedVisibilityConfig {
+            key: "security_tabs".into(),
+            enter: EnterTransition::fade_in() + EnterTransition::expand_vertically(),
+            exit: ExitTransition::fade_out() + ExitTransition::shrink_vertically(),
+            ..Default::default()
+        },
     );
     let header = Column(Modifier::new().fill_max_width()).child((bar, tabs));
     let content_store = store.clone();
@@ -2748,18 +2771,9 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
     });
     let value = query.get();
     state.borrow_mut().apply_controlled_value(&value);
-    let clear_query = query.clone();
-    let clear = AnimatedVisibility(
-        !value.is_empty(),
-        icon_button(Symbols::close, move || clear_query.set(String::new()))
-            .semantics(Semantics::new(Role::Button).with_label(l10n::text("clear_search"))),
-        AnimatedVisibilityConfig::with_key("security_search_clear"),
-    );
     let change_query = query.clone();
-    Row(Modifier::new()
-        .fill_max_width()
-        .align_items(AlignItems::CENTER))
-    .child((
+    let clear_query = query.clone();
+    let mut children = vec![
         Box(Modifier::new().weight(1.0)).child(
             BasicTextField(
                 state,
@@ -2789,8 +2803,17 @@ fn settings_search_field(query: Rc<Signal<String>>) -> View {
                 theme().on_surface
             }),
         ),
-        clear,
-    ))
+    ];
+    if !value.is_empty() {
+        children.push(
+            icon_button(Symbols::close, move || clear_query.set(String::new()))
+                .semantics(Semantics::new(Role::Button).with_label(l10n::text("clear_search"))),
+        );
+    }
+    Row(Modifier::new()
+        .fill_max_width()
+        .align_items(AlignItems::CENTER))
+    .with_children(children)
 }
 
 #[derive(Clone, PartialEq)]
