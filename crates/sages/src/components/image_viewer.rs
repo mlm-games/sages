@@ -357,8 +357,20 @@ fn image_page(
     let loading = Text(l10n::text("loading"))
         .type_style(theme().typography.body_medium)
         .color(Color::WHITE.with_alpha_f32(0.75));
+    let downloads = store.attachment_downloads.get();
+    let media_mxc = event
+        .attachment
+        .as_ref()
+        .map(|attachment| attachment.mxc_uri.clone())
+        .or_else(|| sticker_attachment(&event).map(|attachment| attachment.mxc_uri));
+    let download = media_mxc.and_then(|mxc| downloads.get(&mxc).copied());
+    let mut stack_children: Vec<View> =
+        vec![image.unwrap_or_else(|| Center(Modifier::new().fill_max_size()).child(loading))];
+    if download.is_some() {
+        stack_children.push(crate::components::core::download_overlay(download, false));
+    }
     let stack = ZStack(Modifier::new().fill_max_size().background(Color::BLACK))
-        .child(image.unwrap_or_else(|| Center(Modifier::new().fill_max_size()).child(loading)));
+        .with_children(stack_children);
     let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
     let transforms = {
         let zoom = zoom.clone();

@@ -347,6 +347,13 @@ fn month_tiles(
                 .fill_max_size()
                 .background(th.primary_container)));
         }
+        let download = event
+            .attachment
+            .as_ref()
+            .and_then(|att| store.attachment_downloads.get().get(&att.mxc_uri).copied());
+        if download.is_some() {
+            cell.push(crate::components::core::download_overlay(download, false));
+        }
         let download_store = store.clone();
         let attachment = event.attachment.clone();
         let long_selected = selected.clone();
@@ -700,6 +707,8 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                 let selected_list = selected.clone();
                 let id = e.item_id.clone();
                 let open_store = store.clone();
+                let download_store = store.clone();
+                let download_key = att.mxc_uri.clone();
                 let long_selected = selected.clone();
                 let long_id = e.item_id.clone();
                 let row_att = att.clone();
@@ -778,7 +787,7 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                             row_children
                                 .push(Icon(Symbols::download).size(Sp(20.0)).color(th.primary));
                         }
-                        Row(Modifier::new()
+                        let row = Row(Modifier::new()
                             .fill_max_width()
                             .padding(Dp(12.0))
                             .gap(Dp(12.0))
@@ -817,7 +826,20 @@ pub fn media_gallery_screen(store: Rc<Store>, room_id: String) -> View {
                             .on_long_click(move || {
                                 long_selected.set(vec![long_id.clone()]);
                             }))
-                        .with_children(row_children)
+                        .with_children(row_children);
+                        let download = download_store
+                            .attachment_downloads
+                            .get()
+                            .get(&download_key)
+                            .copied();
+                        if download.is_some() {
+                            ZStack(Modifier::new().fill_max_width()).child((
+                                row,
+                                crate::components::core::download_overlay(download, true),
+                            ))
+                        } else {
+                            row
+                        }
                     },
                 ));
             }

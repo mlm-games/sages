@@ -9,8 +9,9 @@ use repose_core::prelude::*;
 use repose_core::{FontWeight, TextAlign};
 use repose_material::Icon;
 use repose_material::material3::{
-    AlertDialogConfig, BadgeConfig, Dialog, DialogProperties, DialogState, DividerConfig,
-    HorizontalDivider, Surface, SurfaceConfig, TextBadge,
+    AlertDialogConfig, BadgeConfig, CircularProgressIndicator, CircularProgressIndicatorConfig,
+    Dialog, DialogProperties, DialogState, DividerConfig, HorizontalDivider, Surface,
+    SurfaceConfig, TextBadge,
 };
 use repose_material::ripple::{RippleConfig, ripple};
 use repose_ui::anim::animate_f32_from;
@@ -49,6 +50,38 @@ pub fn finish_editing() -> repose_core::KeyboardActions {
         on_done: Some(Rc::new(|_| repose_core::clear_focus(false))),
         ..Default::default()
     }
+}
+
+pub(crate) fn download_overlay(download: Option<Option<f32>>, compact: bool) -> View {
+    let th = theme();
+    let progress = download.flatten();
+    let diameter = if compact { Dp(24.0) } else { Dp(32.0) };
+    let stroke = if compact { Dp(2.5) } else { Dp(3.0) };
+    let mut children: Vec<View> = vec![CircularProgressIndicator(
+        progress,
+        CircularProgressIndicatorConfig {
+            modifier: Modifier::new().size(diameter, diameter),
+            stroke_width: stroke,
+            color: Color::WHITE,
+            ..Default::default()
+        },
+    )];
+    if let Some(value) = progress {
+        children.push(
+            Text(format!("{}%", (value * 100.0).round() as i32))
+                .type_style(th.typography.label_small)
+                .color(Color::WHITE),
+        );
+    }
+    Box(Modifier::new()
+        .match_parent_size()
+        .background(Color::BLACK.with_alpha_f32(0.55))
+        .align_items(AlignItems::CENTER)
+        .justify_content(JustifyContent::CENTER))
+    .child(
+        Column(Modifier::new().align_items(AlignItems::CENTER).gap(Dp(2.0)))
+            .with_children(children),
+    )
 }
 
 pub(crate) fn ripple_clickable(color: Color) -> Modifier {

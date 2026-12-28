@@ -4948,10 +4948,67 @@ impl CoreClient {
         &self,
         attachment: &crate::types::AttachmentInfo,
     ) -> Result<Vec<u8>, FfiError> {
-        if let Some(encrypted) = &attachment.encrypted {
-            return self.encrypted_media_bytes(encrypted).await;
-        }
-        self.media_bytes(&attachment.mxc_uri).await
+        self.download_attachment_with_progress(attachment, None)
+            .await
+    }
+
+    pub async fn download_attachment_with_progress(
+        &self,
+        attachment: &crate::types::AttachmentInfo,
+        progress: Option<Box<dyn ProgressObserver>>,
+    ) -> Result<Vec<u8>, FfiError> {
+        use matrix_sdk::media::{MediaFormat, MediaRequestParameters};
+        use matrix_sdk::ruma::OwnedMxcUri;
+        use matrix_sdk::ruma::events::room::{EncryptedFile, MediaSource};
+
+        let request = if let Some(encrypted) = &attachment.encrypted {
+            let file: EncryptedFile = serde_json::from_str(&encrypted.json)
+                .map_err(|error| FfiError::Msg(format!("invalid encrypted file: {error}")))?;
+            MediaRequestParameters {
+                source: MediaSource::Encrypted(Box::new(file)),
+                format: MediaFormat::File,
+            }
+        } else {
+            let uri = OwnedMxcUri::try_from(attachment.mxc_uri.as_str())
+                .map_err(|_| FfiError::Msg("invalid mxc uri".into()))?;
+            MediaRequestParameters {
+                source: MediaSource::Plain(uri),
+                format: MediaFormat::File,
+            }
+        };
+        self.fetch_media_request(request, progress).await
+    }
+
+    async fn fetch_media_request(
+        &self,
+        request: matrix_sdk::media::MediaRequestParameters,
+        progress: Option<Box<dyn ProgressObserver>>,
+    ) -> Result<Vec<u8>, FfiError> {
+        let media = self.sdk.media();
+        let mut media_request = media.get_media_content(&request, true);
+        let progress_subscriber = progress
+            .as_ref()
+            .map(|_| media_request.subscribe_to_recv_progress());
+        let result = match progress_subscriber {
+            Some(mut subscriber) => {
+                let mut fetch = std::pin::pin!(std::future::IntoFuture::into_future(media_request));
+                loop {
+                    tokio::select! {
+                        result = &mut fetch => break result,
+                        Some(update) = subscriber.next() => {
+                            if let Some(observer) = progress.as_ref() {
+                                observer.on_progress(
+                                    update.current as u64,
+                                    (update.total > 0).then_some(update.total as u64),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+            None => media_request.await,
+        };
+        result.map_err(Self::media_load_error)
     }
 
     pub async fn encrypted_media_bytes(

@@ -17,7 +17,7 @@ use sages_core::{
 
 use crate::components::avatar::avatar;
 use crate::components::core::{
-    ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
+    download_overlay, ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
 };
 use crate::components::format;
 use crate::components::message::{body_text_with_chip, bubble_radii, redacted_body};
@@ -556,6 +556,10 @@ fn media_tile(
             )),
         );
     }
+    let download = store.attachment_downloads.get().get(&att.mxc_uri).copied();
+    if download.is_some() {
+        layers.push(download_overlay(download, false));
+    }
 
     let media = BoxWithConstraints(
         Modifier::new()
@@ -608,6 +612,7 @@ fn caption_view(store: &Rc<Store>, event: &MessageEvent, args: &BubbleArgs) -> V
 }
 
 fn file_bubble(
+    store: &Rc<Store>,
     event: &MessageEvent,
     att: &AttachmentInfo,
     args: &BubbleArgs,
@@ -669,17 +674,8 @@ fn file_bubble(
         );
     }
 
-    Box(ripple_clickable(content)
-        .max_width(FILE_MAX_WIDTH)
-        .clip_rounded(Dp(10.0))
-        .background(content.with_alpha_f32(0.08))
-        .border(Dp(1.0), content.with_alpha_f32(0.2), Dp(10.0))
-        .on_click(move || on_open())
-        .on_long_click({
-            let cb = args.on_long_press.clone();
-            move || cb()
-        }))
-    .child(
+    let download = store.attachment_downloads.get().get(&att.mxc_uri).copied();
+    let mut layers: Vec<View> = vec![
         Row(Modifier::new()
             .padding_values(repose_core::PaddingValues {
                 left: Dp(12.0),
@@ -699,7 +695,23 @@ fn file_bubble(
             .child(Icon(Symbols::description).size(Sp(18.0)).color(accent)),
             Column(Modifier::new().max_width(Dp(240.0))).with_children(column_children),
         )),
+    ];
+    if download.is_some() {
+        layers.push(download_overlay(download, true));
+    }
+    ZStack(
+        ripple_clickable(content)
+            .max_width(FILE_MAX_WIDTH)
+            .clip_rounded(Dp(10.0))
+            .background(content.with_alpha_f32(0.08))
+            .border(Dp(1.0), content.with_alpha_f32(0.2), Dp(10.0))
+            .on_click(move || on_open())
+            .on_long_click({
+                let cb = args.on_long_press.clone();
+                move || cb()
+            }),
     )
+    .with_children(layers)
 }
 
 fn audio_title(event: &MessageEvent, att: &AttachmentInfo) -> String {
@@ -1571,7 +1583,13 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
             }
         }
         Some(att) => {
-            bubble_children.push(file_bubble(event, att, args, open_attachment.clone()));
+            bubble_children.push(file_bubble(
+                &store,
+                event,
+                att,
+                args,
+                open_attachment.clone(),
+            ));
             match format::media_caption(event) {
                 Some(_) => {
                     bubble_children.push(Space(Modifier::new().height(theme::spacing::XS)));

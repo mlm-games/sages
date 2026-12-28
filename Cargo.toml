@@ -39,11 +39,11 @@ sages-matrix = { path = "crates/sages-matrix" }
 sages-nostr = { path = "crates/sages-nostr" }
 sages-irc = { path = "crates/sages-irc" }
 sages-backends = { path = "crates/sages-backends" }
-sages-call = { git = "https://github.com/mlm-games/sages-call", rev = "72efe84208af2a5b3381bd0ea1ef38e79f13d39b", features = [
+sages-call = { git = "https://github.com/mlm-games/sages-call", rev = "fee8df5ee50e032ba41bd6180cbd98149b27c936", features = [
     "fake",
     "matrixrtc",
 ] }
-sages-call-repose = { git = "https://github.com/mlm-games/sages-call", rev = "72efe84208af2a5b3381bd0ea1ef38e79f13d39b" }
+sages-call-repose = { git = "https://github.com/mlm-games/sages-call", rev = "fee8df5ee50e032ba41bd6180cbd98149b27c936" }
 async-stream = "0.3"
 async-trait = "0.1"
 futures-core = "0.3"
@@ -64,21 +64,21 @@ rfd = "0.17"
 gpu-allocator = { path = "vendor/gpu-allocator" }
 rusqlite = { path = "vendor/rusqlite" }
 android-activity = { path = "vendor/android-activity" }
-matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-common = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-crypto = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-sqlite = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-store-encryption = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-search = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-indexeddb = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
+matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-common = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-crypto = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-sqlite = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-store-encryption = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-search = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-indexeddb = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
 winit = { git = "https://github.com/mlm-games/winit", branch = "0.30.x-cpick" }
 
 [patch."https://github.com/element-hq/matrix-rust-rtc"]
-matrix-rtc-matrix-sdk = { git = "https://github.com/mlm-games/sages-call", rev = "72efe84208af2a5b3381bd0ea1ef38e79f13d39b" }
+matrix-rtc-matrix-sdk = { git = "https://github.com/mlm-games/sages-call", rev = "fee8df5ee50e032ba41bd6180cbd98149b27c936" }
 
 [patch."https://github.com/matrix-org/matrix-rust-sdk"]
-matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
-matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "03b8374000f92163a395fb3ccd643b1195802c7c" }
+matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-base = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
+matrix-sdk-ui = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }

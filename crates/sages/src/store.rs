@@ -82,6 +82,21 @@ impl sages_core::ProgressObserver for UploadProgress {
     }
 }
 
+struct DownloadProgress {
+    key: String,
+    tx: EventSender,
+}
+
+impl sages_core::ProgressObserver for DownloadProgress {
+    fn on_progress(&self, sent: u64, total: Option<u64>) {
+        let _ = self.tx.send(Event::AttachmentDownloadProgress {
+            key: self.key.clone(),
+            sent,
+            total,
+        });
+    }
+}
+
 #[derive(Clone, PartialEq, Debug)]
 pub enum Route {
     Connect,
@@ -912,6 +927,11 @@ pub enum Event {
     EventDetailsReady {
         key: String,
         event: Option<MessageEvent>,
+    },
+    AttachmentDownloadProgress {
+        key: String,
+        sent: u64,
+        total: Option<u64>,
     },
     AttachmentDownloaded {
         key: String,
@@ -1806,6 +1826,7 @@ pub struct Store {
     pub search_next_offset: Signal<Option<u32>>,
     pub search_generation: AtomicU64,
     pub attachment_progress: Signal<f32>,
+    pub attachment_downloads: Signal<std::collections::HashMap<String, Option<f32>>>,
     pub attachment_stage: Signal<AttachmentStage>,
     voice_pending: std::cell::RefCell<Option<String>>,
     seen_by_fetched: std::cell::RefCell<std::collections::HashSet<String>>,
@@ -2237,6 +2258,7 @@ impl Store {
             search_next_offset: signal(None),
             search_generation: AtomicU64::new(0),
             attachment_progress: signal(0.0),
+            attachment_downloads: signal(std::collections::HashMap::new()),
             attachment_stage: signal(AttachmentStage::Preparing),
             voice_pending: std::cell::RefCell::new(None),
             seen_by_fetched: std::cell::RefCell::new(std::collections::HashSet::new()),
@@ -7616,7 +7638,22 @@ async fn background(
                     let base2 = base.clone();
                     let tx2 = tx.clone();
                     spawn_detached(async move {
-                        match core.download_attachment(&attachment).await {
+                        let _ = tx2.send(Event::AttachmentDownloadProgress {
+                            key: key.clone(),
+                            sent: 0,
+                            total: None,
+                        });
+                        let progress = DownloadProgress {
+                            key: key.clone(),
+                            tx: tx2.clone(),
+                        };
+                        match core
+                            .download_attachment_with_progress(
+                                &attachment,
+                                Some(Box::new(progress)),
+                            )
+                            .await
+                        {
                             Ok(bytes) => {
                                 #[cfg(not(target_os = "android"))]
                                 let save_path = match &destination {

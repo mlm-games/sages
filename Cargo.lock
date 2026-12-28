@@ -6193,7 +6193,7 @@ dependencies = [
 [[package]]
 name = "matrix-rtc-matrix-sdk"
 version = "0.5.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=72efe84208af2a5b3381bd0ea1ef38e79f13d39b#72efe84208af2a5b3381bd0ea1ef38e79f13d39b"
+source = "git+https://github.com/mlm-games/sages-call?rev=fee8df5ee50e032ba41bd6180cbd98149b27c936#fee8df5ee50e032ba41bd6180cbd98149b27c936"
 dependencies = [
  "async-trait",
  "log",
@@ -6208,7 +6208,7 @@ dependencies = [
 [[package]]
 name = "matrix-rtc-media"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=72efe84208af2a5b3381bd0ea1ef38e79f13d39b#72efe84208af2a5b3381bd0ea1ef38e79f13d39b"
+source = "git+https://github.com/mlm-games/sages-call?rev=fee8df5ee50e032ba41bd6180cbd98149b27c936#fee8df5ee50e032ba41bd6180cbd98149b27c936"
 dependencies = [
  "matrix-rtc-call",
  "matrix-rtc-call-sdk",
@@ -6236,7 +6236,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "anymap3",
  "as_variant",
@@ -6294,7 +6294,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-base"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "as_variant",
  "async-trait",
@@ -6322,7 +6322,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-common"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "eyeball-im",
  "futures-core",
@@ -6345,7 +6345,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-crypto"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "aes 0.9.4",
  "as_variant",
@@ -6384,7 +6384,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-indexeddb"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -6417,7 +6417,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-qrcode"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "byteorder",
  "qrcode",
@@ -6429,7 +6429,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-search"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "aes 0.9.4",
  "ctr",
@@ -6448,7 +6448,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-sqlite"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "as_variant",
  "async-trait",
@@ -6476,7 +6476,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-store-encryption"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "base64 0.23.1",
  "blake3",
@@ -6498,7 +6498,7 @@ dependencies = [
 [[package]]
 name = "matrix-sdk-ui"
 version = "0.20.0"
-source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=03b8374000f92163a395fb3ccd643b1195802c7c#03b8374000f92163a395fb3ccd643b1195802c7c"
+source = "git+https://github.com/mlm-games/matrix-rust-sdk?rev=5a84238e95ebf80b698cfd11149f35fe6aee9571#5a84238e95ebf80b698cfd11149f35fe6aee9571"
 dependencies = [
  "as_variant",
  "async-rx",
@@ -10436,7 +10436,7 @@ dependencies = [
 [[package]]
 name = "sages-call"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=72efe84208af2a5b3381bd0ea1ef38e79f13d39b#72efe84208af2a5b3381bd0ea1ef38e79f13d39b"
+source = "git+https://github.com/mlm-games/sages-call?rev=fee8df5ee50e032ba41bd6180cbd98149b27c936#fee8df5ee50e032ba41bd6180cbd98149b27c936"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -10458,7 +10458,7 @@ dependencies = [
 [[package]]
 name = "sages-call-repose"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=72efe84208af2a5b3381bd0ea1ef38e79f13d39b#72efe84208af2a5b3381bd0ea1ef38e79f13d39b"
+source = "git+https://github.com/mlm-games/sages-call?rev=fee8df5ee50e032ba41bd6180cbd98149b27c936#fee8df5ee50e032ba41bd6180cbd98149b27c936"
 dependencies = [
  "anyhow",
  "bytemuck",

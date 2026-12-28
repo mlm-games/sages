@@ -1154,12 +1154,23 @@ pub(crate) fn process_events(
                 map.insert(key, event);
                 store.pinned_details.set(map);
             }
+            Event::AttachmentDownloadProgress { key, sent, total } => {
+                let fraction = total
+                    .filter(|total| *total > 0)
+                    .map(|total| (sent as f32 / total as f32).clamp(0.0, 1.0));
+                let mut downloads = store.attachment_downloads.get();
+                downloads.insert(key, fraction);
+                store.attachment_downloads.set(downloads);
+            }
             Event::AttachmentDownloaded {
                 key,
                 path,
                 destination,
             } => {
                 use crate::store::AttachmentDownload;
+                let mut downloads = store.attachment_downloads.get();
+                downloads.remove(&key);
+                store.attachment_downloads.set(downloads);
                 store.attachment_busy.set(None);
                 match destination {
                     #[cfg(not(target_os = "android"))]
@@ -1200,7 +1211,10 @@ pub(crate) fn process_events(
                     }
                 }
             }
-            Event::AttachmentDownloadFailed { .. } => {
+            Event::AttachmentDownloadFailed { key } => {
+                let mut downloads = store.attachment_downloads.get();
+                downloads.remove(&key);
+                store.attachment_downloads.set(downloads);
                 store.attachment_busy.set(None);
                 show_error(crate::l10n::text("download_failed"));
             }
