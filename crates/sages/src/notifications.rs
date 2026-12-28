@@ -867,12 +867,8 @@ impl Notifications {
             .ok()
             .flatten()
             .unwrap_or_default();
-        if !mode_allows(&mode, n.has_mention) {
-            log::info!(
-                "push notification dropped: room mode for {} mention={}",
-                n.room_id,
-                n.has_mention
-            );
+        if matches!(mode, FfiRoomNotificationMode::Mute) {
+            log::info!("push notification dropped: muted room {}", n.room_id);
             return;
         }
         if matches!(n.kind, Kind::Message | Kind::Reaction) {
@@ -992,19 +988,15 @@ impl Notifications {
                 );
                 return true;
             }
-            let mention = event.mentions_room
-                || me
-                    .as_deref()
-                    .is_some_and(|me| event.mentioned_user_ids.iter().any(|id| id == me));
             let mode = core
                 .room_notification_mode(room_id.to_owned())
                 .await
                 .ok()
                 .flatten()
                 .unwrap_or_default();
-            if !mode_allows(&mode, mention) {
+            if matches!(mode, FfiRoomNotificationMode::Mute) {
                 log::info!(
-                    "push fallback suppressed by room mode for {} event {}",
+                    "push fallback suppressed by muted room for {} event {}",
                     room_id,
                     event_id
                 );
