@@ -552,7 +552,7 @@ impl Notifications {
         let mut state = self.state();
         state.alerted.remove(room);
         state.pending.retain(|(id, _)| id != room);
-        let mut tags = Vec::new();
+        let mut tags = vec![room.to_owned()];
         state.posted.retain(|tag, _| {
             if tag.split('\u{1f}').next() != Some(room) {
                 return true;
@@ -684,8 +684,30 @@ impl Notifications {
         tx: &EventSender,
         push: Push,
     ) {
+        self.receive_with(self, session, guard, Some(tx), push);
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn receive_background(
+        self: &Arc<Self>,
+        session: &(String, Arc<CoreClient>),
+        guard: &SessionGuard,
+        push: Push,
+    ) {
+        self.receive_with(self, session, guard, None, push);
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    fn receive_with(
+        self: &Arc<Self>,
+        this: &Arc<Self>,
+        session: &(String, Arc<CoreClient>),
+        guard: &SessionGuard,
+        tx: Option<EventSender>,
+        push: Push,
+    ) {
         let (account, core) = session.clone();
-        let (guard, this, tx) = (guard.clone(), self.clone(), tx.clone());
+        let (guard, this, tx) = (guard.clone(), this.clone(), tx);
         match push {
             Push::Counts {
                 room,
@@ -734,7 +756,7 @@ impl Notifications {
                             sages_core::NotificationLookup::Suppressed => break,
                             sages_core::NotificationLookup::Retry => continue,
                             sages_core::NotificationLookup::Ready(n) => {
-                                this.enriched(&core, &account, &guard, &tx, n).await;
+                                this.enriched(&core, &account, &guard, tx.as_ref(), n).await;
                                 break;
                             }
                         }
@@ -752,7 +774,7 @@ impl Notifications {
         core: &CoreClient,
         account: &str,
         guard: &SessionGuard,
-        tx: &EventSender,
+        tx: Option<&EventSender>,
         n: sages_core::RenderedNotification,
     ) {
         use NotificationKind as Kind;
@@ -806,7 +828,10 @@ impl Notifications {
             if expiry <= store::now_ms() {
                 return;
             }
-            if matches!(n.kind, Kind::CallRing | Kind::CallInvite) && guard.is_current() {
+            if let Some(tx) = tx
+                && matches!(n.kind, Kind::CallRing | Kind::CallInvite)
+                && guard.is_current()
+            {
                 let _ = tx.send(Event::PushCall(
                     guard.clone(),
                     store::IncomingCall {

@@ -615,9 +615,7 @@ pub fn set_push_listeners(
     on_payload: impl Fn(String) + Send + Sync + 'static,
     on_endpoint: impl Fn(String) + Send + Sync + 'static,
 ) {
-    rlobkit_app_events::push::set_on_push_message(on_message);
-    rlobkit_app_events::push::set_on_push_payload_message(on_payload);
-    rlobkit_app_events::push::set_on_endpoint(on_endpoint);
+    crate::platform::android::set_push_listeners(on_message, on_payload, on_endpoint);
 }
 
 #[cfg(target_os = "linux")]

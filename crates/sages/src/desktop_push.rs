@@ -253,6 +253,7 @@ pub fn select(package: &str) -> bool {
         registration.distributor = Some(package.to_string());
         registration.save();
     }
+    ensure_worker(shared);
     send(WorkerCommand::Register);
     true
 }
@@ -295,11 +296,20 @@ fn ensure_worker(shared: &Arc<Shared>) {
     let (sender, receiver) = mpsc::channel();
     *worker = Some(sender);
     let shared = shared.clone();
+    let cleanup = shared.clone();
     if let Err(error) = std::thread::Builder::new()
         .name("unified-push".to_string())
-        .spawn(move || run_worker(shared, receiver))
+        .spawn(move || {
+            run_worker(shared, receiver);
+            cleanup
+                .worker
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take();
+        })
     {
         log::warn!("unified push worker could not start: {error}");
+        worker.take();
     }
 }
 

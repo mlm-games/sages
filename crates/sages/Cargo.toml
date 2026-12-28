@@ -72,7 +72,7 @@ categories = ["android.intent.category.DEFAULT", "android.intent.category.BROWSA
 data = [{ scheme = "sages", host = "room" }]
 
 [[package.metadata.android.application.service]]
-name = "rust.rlobkit.UnifiedPushReceiver"
+name = "org.mlm.sages.SagesPushService"
 exported = false
 
 [[package.metadata.android.application.receiver]]
@@ -206,7 +206,7 @@ foreground_service_type = "location"
 
 [features]
 default = []
-calls = ["dep:miniter-audio", "dep:sages-call", "dep:sages-call-repose"]
+calls = ["dep:miniter-audio", "dep:sages-call", "dep:sages-call-repose", "dep:libwebrtc", "dep:webrtc-sys", "dep:cxx"]
 map = ["dep:mln-rs", "dep:wgpu"]
 
 [dependencies]
@@ -261,6 +261,10 @@ tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
 
+[target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
+cxx = { version = "1", optional = true }
+webrtc-sys = { version = "=0.3.55", optional = true }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
 
@@ -276,7 +280,7 @@ rfd.workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"
 jni-webrtc = { package = "jni", version = "0.21" }
-libwebrtc = "=0.3.55"
+jni-min-helper = "0.4"
 mime_guess = "2"
 ndk-context = "0.1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
@@ -348,7 +352,8 @@ js-sys = "0.3"
 tokio = { version = "1", features = ["rt", "macros", "sync"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"] }
+libwebrtc = { version = "=0.3.55", optional = true, features = ["glib-main-loop"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
 notify-rust = { version = "4.19", features = ["images_no_default_features"] }

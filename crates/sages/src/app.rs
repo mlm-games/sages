@@ -1059,9 +1059,15 @@ pub(crate) fn process_events(
                     store.decline_incoming_call(room, call.event_id.clone());
                 }
             }
-            Event::PushEndpointReceived(endpoint) => {
+            Event::PushEndpointReceived(endpoint) =>
+            {
                 #[cfg(not(target_family = "wasm"))]
-                store.register_pusher(crate::notifications::Source::UnifiedPush(endpoint), false);
+                if !endpoint.is_empty() {
+                    store.register_pusher(
+                        crate::notifications::Source::UnifiedPush(endpoint),
+                        false,
+                    );
+                }
             }
             Event::RecordAudioPermissionReady(ok) => {
                 if ok {
@@ -2090,15 +2096,23 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     #[cfg(feature = "calls")]
     let content = match store.call.get() {
         Some(session) => {
+            let media_call = session.active.clone();
             let screen = sages_call_repose::room_call_screen(
                 session.active.handle.clone(),
                 sages_call_repose::CallPresentation {
                     title: &session.active.room_name,
                     local_preview: session.active.preview(),
-                    #[cfg(target_os = "android")]
-                    set_media: Some(Rc::new(crate::platform::call_media::set_media)),
-                    #[cfg(not(target_os = "android"))]
-                    set_media: None,
+                    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+                    share: session.active.share.as_ref().map(|share| share.controls()),
+                    #[cfg(not(any(
+                        target_os = "linux",
+                        target_os = "windows",
+                        target_os = "macos"
+                    )))]
+                    share: None,
+                    set_media: Some(Rc::new(move |source, enabled| {
+                        media_call.set_media(source, enabled)
+                    })),
                     audio_output: Some(session.active.audio_output()),
                     join: None,
                     invite_url: Some(format!(

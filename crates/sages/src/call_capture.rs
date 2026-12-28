@@ -27,10 +27,17 @@ use sages_call::{
     AudioSink, CallHandle, CaptureError, FrameSlot, PcmFrame, PixelFormat, Plane, Rotation,
     SinkFormat, VideoFrame,
 };
+use sages_call_repose::CallMedia;
+
+struct CaptureFlags {
+    stop: Arc<AtomicBool>,
+    microphone: AtomicBool,
+    camera: AtomicBool,
+}
 
 pub struct CallCapture {
     slot: FrameSlot,
-    stop: Arc<AtomicBool>,
+    flags: Arc<CaptureFlags>,
     _microphone: Option<cpal::Stream>,
 }
 
@@ -40,7 +47,15 @@ impl CallCapture {
     }
 
     pub fn stop(&self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.flags.stop.store(true, Ordering::Relaxed);
+    }
+
+    pub fn set_media(&self, source: CallMedia, enabled: bool) {
+        match source {
+            CallMedia::Microphone => self.flags.microphone.store(enabled, Ordering::Relaxed),
+            CallMedia::Camera => self.flags.camera.store(enabled, Ordering::Relaxed),
+            CallMedia::ScreenShare => {}
+        }
     }
 }
 
@@ -52,11 +67,15 @@ impl Drop for CallCapture {
 
 pub fn start(handle: CallHandle, with_camera: bool) -> Result<CallCapture, String> {
     let slot = FrameSlot::new();
-    let stop = Arc::new(AtomicBool::new(false));
+    let flags = Arc::new(CaptureFlags {
+        stop: Arc::new(AtomicBool::new(false)),
+        microphone: AtomicBool::new(true),
+        camera: AtomicBool::new(with_camera),
+    });
     if with_camera {
-        start_camera(handle.clone(), slot.clone(), stop.clone())?;
+        start_camera(handle.clone(), slot.clone(), flags.clone())?;
     }
-    let microphone = match start_microphone(handle, stop.clone()) {
+    let microphone = match start_microphone_gated(handle, &flags) {
         Ok(microphone) => Some(microphone),
         Err(error) => {
             log::warn!("call microphone unavailable: {error}");
@@ -66,12 +85,16 @@ pub fn start(handle: CallHandle, with_camera: bool) -> Result<CallCapture, Strin
 
     Ok(CallCapture {
         slot,
-        stop,
+        flags,
         _microphone: microphone,
     })
 }
 
-fn start_camera(handle: CallHandle, slot: FrameSlot, stop: Arc<AtomicBool>) -> Result<(), String> {
+fn start_camera(
+    handle: CallHandle,
+    slot: FrameSlot,
+    flags: Arc<CaptureFlags>,
+) -> Result<(), String> {
     std::thread::Builder::new()
         .name("sages-call-camera".into())
         .spawn(move || {
@@ -119,7 +142,11 @@ fn start_camera(handle: CallHandle, slot: FrameSlot, stop: Arc<AtomicBool>) -> R
                 log::warn!("call camera: cannot start stream: {error}");
                 return;
             }
-            while !stop.load(Ordering::Relaxed) {
+            while !flags.stop.load(Ordering::Relaxed) {
+                if !flags.camera.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(33));
+                    continue;
+                }
                 let frame = match camera.frame() {
                     Ok(frame) => frame,
                     Err(error) => {
@@ -217,6 +244,22 @@ pub(crate) fn start_microphone(
     handle: CallHandle,
     stop: Arc<AtomicBool>,
 ) -> Result<cpal::Stream, String> {
+    start_microphone_stream(handle, stop, None)
+}
+
+fn start_microphone_gated(
+    handle: CallHandle,
+    flags: &CaptureFlags,
+) -> Result<cpal::Stream, String> {
+    let stop = flags.stop.clone();
+    start_microphone_stream(handle, stop, Some(flags.clone()))
+}
+
+fn start_microphone_stream(
+    handle: CallHandle,
+    stop: Arc<AtomicBool>,
+    gate: Option<Arc<CaptureFlags>>,
+) -> Result<cpal::Stream, String> {
     let host = cpal::default_host();
     let device = host
         .default_input_device()
@@ -226,22 +269,44 @@ pub(crate) fn start_microphone(
         .map_err(|error| error.to_string())?;
     let rate = config.sample_rate();
     let channels = config.channels() as usize;
+    let push_f32 = {
+        let (handle, stop, gate) = (handle.clone(), stop.clone(), gate.clone());
+        move |data: &[f32], _| {
+            if stop.load(Ordering::Relaxed)
+                || gate
+                    .as_ref()
+                    .is_some_and(|gate| !gate.microphone.load(Ordering::Relaxed))
+            {
+                return;
+            }
+            let mono = mono_i16(data, channels);
+            push_audio(&handle, mono, rate, &stop);
+        }
+    };
+    let push_i16 = {
+        let (handle, stop, gate) = (handle.clone(), stop.clone(), gate.clone());
+        move |data: &[i16], _| {
+            if stop.load(Ordering::Relaxed)
+                || gate
+                    .as_ref()
+                    .is_some_and(|gate| !gate.microphone.load(Ordering::Relaxed))
+            {
+                return;
+            }
+            let mono = mono_i16(data, channels);
+            push_audio(&handle, mono, rate, &stop);
+        }
+    };
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream(
             config.into(),
-            move |data: &[f32], _| {
-                let mono = mono_i16(data, channels);
-                push_audio(&handle, mono, rate, &stop);
-            },
+            push_f32,
             |error| log::warn!("call microphone: {error}"),
             None,
         ),
         cpal::SampleFormat::I16 => device.build_input_stream(
             config.into(),
-            move |data: &[i16], _| {
-                let mono = mono_i16(data, channels);
-                push_audio(&handle, mono, rate, &stop);
-            },
+            push_i16,
             |error| log::warn!("call microphone: {error}"),
             None,
         ),

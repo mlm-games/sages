@@ -1482,6 +1482,8 @@ pub struct ActiveCall {
     pub room_name: String,
     pub voice_only: bool,
     runtime: tokio::runtime::Handle,
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    pub share: Option<crate::desktop_share::DesktopShare>,
     #[cfg(not(any(target_family = "wasm", target_os = "android")))]
     capture: Option<crate::call_capture::CallCapture>,
     #[cfg(target_os = "android")]
@@ -1498,6 +1500,32 @@ impl ActiveCall {
             list: Rc::new(move || list.outputs()),
             select: Rc::new(move |id| select.select_output(id)),
         }
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn set_media(&self, source: sages_call_repose::CallMedia, enabled: bool) {
+        crate::platform::call_media::set_media(source, enabled);
+    }
+
+    #[cfg(not(target_os = "android"))]
+    pub fn set_media(&self, source: sages_call_repose::CallMedia, enabled: bool) {
+        #[cfg(not(target_family = "wasm"))]
+        if let Some(capture) = &self.capture {
+            capture.set_media(source, enabled);
+        }
+        let handle = self.handle.clone();
+        self.runtime.spawn(async move {
+            let result = match source {
+                sages_call_repose::CallMedia::Microphone => {
+                    handle.set_microphone_enabled(enabled).await
+                }
+                sages_call_repose::CallMedia::Camera => handle.set_camera_enabled(enabled).await,
+                sages_call_repose::CallMedia::ScreenShare => return,
+            };
+            if let Err(error) = result {
+                log::warn!("call media control failed: {error}");
+            }
+        });
     }
 
     pub fn preview(&self) -> Option<std::rc::Rc<sages_call::FrameSlot>> {
@@ -5579,6 +5607,8 @@ async fn open_room_call(
         .inspect_err(|error| log::warn!("call capture: {error}"))
         .ok();
     Ok(ActiveCall {
+        #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+        share: crate::desktop_share::DesktopShare::new(handle.clone(), runtime.clone()),
         handle,
         room_id: room_id.to_owned(),
         room_name,

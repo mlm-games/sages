@@ -2,11 +2,18 @@
 
 mod accounts;
 mod app;
+#[cfg(target_os = "android")]
+mod background_push;
 #[cfg(feature = "calls")]
 mod call_capture;
 mod components;
 #[cfg(target_os = "linux")]
 mod desktop_push;
+#[cfg(all(
+    feature = "calls",
+    any(target_os = "linux", target_os = "windows", target_os = "macos")
+))]
+mod desktop_share;
 mod drafts;
 mod l10n;
 mod location;

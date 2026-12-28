@@ -2,7 +2,7 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     rc::Rc,
-    sync::{OnceLock, mpsc},
+    sync::{Arc, LazyLock, Mutex, OnceLock, mpsc},
 };
 
 use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
@@ -369,11 +369,9 @@ pub fn system_is_dark() -> bool {
 fn with_context<T>(
     task: impl for<'local> FnOnce(&mut jni::Env<'local>, JObject<'local>) -> jni::errors::Result<T>,
 ) -> jni::errors::Result<T> {
-    let context = ndk_context::android_context();
-    let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
-    vm.attach_current_thread_for_scope(|env| {
-        let application = unsafe { JObject::from_raw(env, context.context().cast()) };
-        let application = env.new_local_ref(&application)?;
+    jni_min_helper::jni_with_env(|env| {
+        let context = jni_min_helper::android_context();
+        let application = unsafe { JObject::from_raw(env, context.as_raw()) };
         task(env, application)
     })
 }
@@ -553,6 +551,83 @@ pub fn register_unified_push() {
 
 pub fn unified_push_endpoint() -> Option<String> {
     rlobkit_app_events::push::endpoint()
+}
+
+type PushCallback = Arc<dyn Fn() + Send + Sync>;
+type PayloadCallback = Arc<dyn Fn(String) + Send + Sync>;
+
+static PUSH_MESSAGE: LazyLock<Mutex<Option<PushCallback>>> = LazyLock::new(Default::default);
+static PUSH_PAYLOAD: LazyLock<Mutex<Option<PayloadCallback>>> = LazyLock::new(Default::default);
+static PUSH_ENDPOINT: LazyLock<Mutex<Option<PayloadCallback>>> = LazyLock::new(Default::default);
+
+pub fn set_push_listeners(
+    on_message: impl Fn() + Send + Sync + 'static,
+    on_payload: impl Fn(String) + Send + Sync + 'static,
+    on_endpoint: impl Fn(String) + Send + Sync + 'static,
+) {
+    *PUSH_MESSAGE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(on_message));
+    *PUSH_PAYLOAD.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(on_payload));
+    *PUSH_ENDPOINT.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(on_endpoint));
+}
+
+pub fn deliver_push_payload(raw: &str) -> bool {
+    let Some(callback) = PUSH_PAYLOAD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    else {
+        return false;
+    };
+    callback(raw.to_owned());
+    if let Some(message) = PUSH_MESSAGE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    {
+        message();
+    }
+    true
+}
+
+pub fn deliver_push_endpoint(endpoint: &str) -> bool {
+    let Some(callback) = PUSH_ENDPOINT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+    else {
+        return false;
+    };
+    callback(endpoint.to_owned());
+    true
+}
+
+pub fn initialize_background_context() -> bool {
+    if DATA_DIR.get().is_none() {
+        let dir = with_context(|env, application| {
+            let file = env
+                .call_method(
+                    &application,
+                    jni_str!("getFilesDir"),
+                    jni_sig!("()Ljava/io/File;"),
+                    &[],
+                )?
+                .l()?;
+            let path = env
+                .call_method(
+                    &file,
+                    jni_str!("getAbsolutePath"),
+                    jni_sig!("()Ljava/lang/String;"),
+                    &[],
+                )?
+                .l()?;
+            let path = unsafe { jni::objects::JString::from_raw(env, path.as_raw()) };
+            Ok(PathBuf::from(String::from(env.get_string(&path)?)))
+        });
+        if let Ok(dir) = dir {
+            let _ = DATA_DIR.set(dir);
+        }
+    }
+    DATA_DIR.get().is_some()
 }
 
 pub fn device_model() -> String {
