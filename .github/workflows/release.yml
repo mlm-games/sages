@@ -18,16 +18,6 @@ on:
           - patch
           - minor
           - major
-      android_api:
-        description: "Android SDK platform API"
-        required: false
-        default: "35.0"
-        type: string
-      android_build_tools:
-        description: "Android SDK build tools"
-        required: false
-        default: "35.0.0"
-        type: string
 
 concurrency:
   group: release-${{ github.ref }}
@@ -42,8 +32,8 @@ jobs:
       bin-name: "sages-desktop"
       bump-type: ${{ inputs.bump_type }}
       include-android: true
-      android-api: ${{ inputs.android_api }}
-      android-build-tools: ${{ inputs.android_build_tools }}
+      android-api: "35"
+      android-build-tools: "35.0.0"
       features: "calls"
       android-rapk-args: "-p sages"
       dispatch-on-release: '["aur-upload.yml", "snap-upload.yml"]'
