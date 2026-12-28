@@ -155,6 +155,9 @@ fn start_camera(
                         continue;
                     }
                 };
+                if flags.stop.load(Ordering::Relaxed) || !flags.camera.load(Ordering::Relaxed) {
+                    continue;
+                }
                 let width = frame.resolution().width();
                 let height = frame.resolution().height();
                 let converted = rgb_to_i420(frame.buffer(), width, height);
@@ -249,7 +252,7 @@ pub(crate) fn start_microphone(
 
 fn start_microphone_gated(
     handle: CallHandle,
-    flags: &CaptureFlags,
+    flags: &Arc<CaptureFlags>,
 ) -> Result<cpal::Stream, String> {
     let stop = flags.stop.clone();
     start_microphone_stream(handle, stop, Some(flags.clone()))
@@ -269,47 +272,45 @@ fn start_microphone_stream(
         .map_err(|error| error.to_string())?;
     let rate = config.sample_rate();
     let channels = config.channels() as usize;
-    let push_f32 = {
-        let (handle, stop, gate) = (handle.clone(), stop.clone(), gate.clone());
-        move |data: &[f32], _| {
-            if stop.load(Ordering::Relaxed)
-                || gate
-                    .as_ref()
-                    .is_some_and(|gate| !gate.microphone.load(Ordering::Relaxed))
-            {
-                return;
-            }
-            let mono = mono_i16(data, channels);
-            push_audio(&handle, mono, rate, &stop);
-        }
-    };
-    let push_i16 = {
-        let (handle, stop, gate) = (handle.clone(), stop.clone(), gate.clone());
-        move |data: &[i16], _| {
-            if stop.load(Ordering::Relaxed)
-                || gate
-                    .as_ref()
-                    .is_some_and(|gate| !gate.microphone.load(Ordering::Relaxed))
-            {
-                return;
-            }
-            let mono = mono_i16(data, channels);
-            push_audio(&handle, mono, rate, &stop);
-        }
-    };
     let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => device.build_input_stream(
-            config.into(),
-            push_f32,
-            |error| log::warn!("call microphone: {error}"),
-            None,
-        ),
-        cpal::SampleFormat::I16 => device.build_input_stream(
-            config.into(),
-            push_i16,
-            |error| log::warn!("call microphone: {error}"),
-            None,
-        ),
+        cpal::SampleFormat::F32 => {
+            let (handle, stop, gate) = (handle.clone(), stop.clone(), gate.clone());
+            device.build_input_stream(
+                config.into(),
+                move |data: &[f32], _| {
+                    if stop.load(Ordering::Relaxed)
+                        || gate
+                            .as_ref()
+                            .is_some_and(|gate| !gate.microphone.load(Ordering::Relaxed))
+                    {
+                        return;
+                    }
+                    let mono = mono_i16(data, channels);
+                    push_audio(&handle, mono, rate, &stop);
+                },
+                |error| log::warn!("call microphone: {error}"),
+                None,
+            )
+        }
+        cpal::SampleFormat::I16 => {
+            let (handle, stop, gate) = (handle.clone(), stop.clone(), gate.clone());
+            device.build_input_stream(
+                config.into(),
+                move |data: &[i16], _| {
+                    if stop.load(Ordering::Relaxed)
+                        || gate
+                            .as_ref()
+                            .is_some_and(|gate| !gate.microphone.load(Ordering::Relaxed))
+                    {
+                        return;
+                    }
+                    let mono = mono_i16(data, channels);
+                    push_audio(&handle, mono, rate, &stop);
+                },
+                |error| log::warn!("call microphone: {error}"),
+                None,
+            )
+        }
         other => return Err(format!("unsupported microphone format {other:?}")),
     }
     .map_err(|error| error.to_string())?;

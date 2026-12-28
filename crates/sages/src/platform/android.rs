@@ -5,7 +5,7 @@ use std::{
     sync::{Arc, LazyLock, Mutex, OnceLock, mpsc},
 };
 
-use jni::{JavaVM, jni_sig, jni_str, objects::JObject};
+use jni::{jni_sig, jni_str, objects::JObject};
 use repose_core::modifier::PaddingValues;
 use repose_core::prelude::*;
 use repose_core::render_context::RenderContext;
@@ -627,6 +627,7 @@ pub fn initialize_background_context() -> bool {
             let _ = DATA_DIR.set(dir);
         }
     }
+    let _ = with_context(rustls_platform_verifier::android::init_with_env);
     DATA_DIR.get().is_some()
 }
 

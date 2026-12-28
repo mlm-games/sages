@@ -99,7 +99,7 @@ impl Worker {
             ShareSourceKind::Screen(id) => (SourceType::Screen, Some(id)),
             ShareSourceKind::Window(id) => (SourceType::Window, Some(id)),
         };
-        let mut capturer = capturer(kind);
+        let mut capturer = new_capturer(kind);
         let device = capturer
             .as_ref()
             .ok_or("Screen capture is unavailable on this desktop.")?;
@@ -153,7 +153,7 @@ impl Worker {
     }
 }
 
-fn capturer(source_type: SourceType) -> UniquePtr<ffi::DesktopCapturer> {
+fn new_capturer(source_type: SourceType) -> UniquePtr<ffi::DesktopCapturer> {
     ffi::new_desktop_capturer(DesktopCapturerOptions {
         source_type,
         include_cursor: true,
@@ -173,7 +173,7 @@ fn sources() -> Vec<ShareSource> {
     let mut list = Vec::new();
     for source_type in [SourceType::Screen, SourceType::Window] {
         let screen = source_type == SourceType::Screen;
-        let device = capturer(source_type);
+        let device = new_capturer(source_type);
         if device.is_null() {
             continue;
         }

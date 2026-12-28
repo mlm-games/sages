@@ -684,7 +684,7 @@ impl Notifications {
         tx: &EventSender,
         push: Push,
     ) {
-        self.receive_with(self, session, guard, Some(tx), push);
+        self.receive_with(session, guard, Some(tx.clone()), push);
     }
 
     #[cfg(target_os = "android")]
@@ -694,20 +694,19 @@ impl Notifications {
         guard: &SessionGuard,
         push: Push,
     ) {
-        self.receive_with(self, session, guard, None, push);
+        self.receive_with(session, guard, None, push);
     }
 
     #[cfg(not(target_family = "wasm"))]
     fn receive_with(
         self: &Arc<Self>,
-        this: &Arc<Self>,
         session: &(String, Arc<CoreClient>),
         guard: &SessionGuard,
         tx: Option<EventSender>,
         push: Push,
     ) {
         let (account, core) = session.clone();
-        let (guard, this, tx) = (guard.clone(), this.clone(), tx);
+        let (guard, this, tx) = (guard.clone(), self.clone(), tx);
         match push {
             Push::Counts {
                 room,
