@@ -9693,9 +9693,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-app-events"
-version = "0.8.54"
+version = "0.8.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0be14dec18330939156a549fdc1840bd40457dd1f3b00060ddfbba7196cc7c8"
+checksum = "d0845ef6536c0b5fd6f028607506ebc74877bfef6a84088486132fd47512082f"
 dependencies = [
  "jni 0.22.4",
  "jni-min-helper",
@@ -9710,9 +9710,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-core"
-version = "0.8.54"
+version = "0.8.55"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ad704b9ebf5cc0ce5f0bd52cce89da3380be91c8f0e602c1eac6c6298bd9aa5f"
+checksum = "89ab11bdfad83040f05f9039442aba7901c49592855a7151acb3ff6559a49f35"
 dependencies = [
  "bytes",
  "dirs",
