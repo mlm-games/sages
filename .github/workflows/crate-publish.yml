@@ -13,11 +13,6 @@ on:
           - patch
           - minor
           - major
-      mark_prerelease:
-        description: "Mark as prerelease"
-        required: true
-        default: false
-        type: boolean
 
 concurrency:
   group: sages-crate-publish-${{ github.ref }}
