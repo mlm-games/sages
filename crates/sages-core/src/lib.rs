@@ -2094,7 +2094,7 @@ fn map_latest_event_from_content(
     let actor_name = profile_display_name(&sender, profile);
     let actor_is_me = !me.is_empty() && sender.as_str() == me;
     let sender_display_name = map_sender_profile(&sender, profile).0;
-    let thread_id = content.thread_root().map(ToString::to_string);
+    let thread_id = content.thread_root().map(|id| id.to_string());
 
     let event_type: String;
     let msgtype: Option<String>;
@@ -2456,7 +2456,7 @@ fn try_map_timeline_event(
 
     Some(LatestRoomEvent {
         event_id,
-        thread_id: ev.content().thread_root().map(ToString::to_string),
+        thread_id: ev.content().thread_root().map(|id| id.to_string()),
         sender,
         sender_display_name,
         body,
