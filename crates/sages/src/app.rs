@@ -296,9 +296,8 @@ pub(crate) fn process_events(
                 store.status.set(None);
                 store.adding_account.set(false);
                 store.reload_accounts();
-                if let Some(endpoint) = crate::platform::unified_push_endpoint() {
-                    dispatch_register_pusher(&store, &endpoint);
-                }
+                store.notifications.reset();
+                store.refresh_push(false);
                 let settings = store.settings.get();
                 let _ = store.commands.send(Command::SetAutoDownloadRules {
                     rules: crate::store::auto_download_rules(&settings),
@@ -466,64 +465,7 @@ pub(crate) fn process_events(
                         );
                     }
                 }
-                if !previous_rooms.is_empty() {
-                    let me = store.active_user_id();
-                    let active_room = store.active_room.get();
-                    for entry in &items {
-                        let increased = previous_rooms
-                            .iter()
-                            .find(|r| r.room_id == entry.room_id)
-                            .is_some_and(|previous| {
-                                entry.notifications > previous.notifications
-                                    || entry.mentions > previous.mentions
-                            });
-                        if !increased || active_room.as_deref() == Some(entry.room_id.as_str()) {
-                            continue;
-                        }
-                        let Some(latest) = &entry.latest_event else {
-                            continue;
-                        };
-                        if me.as_deref() == Some(latest.sender.as_str()) {
-                            continue;
-                        }
-                        let previous_mentions = previous_rooms
-                            .iter()
-                            .find(|r| r.room_id == entry.room_id)
-                            .map(|p| p.mentions)
-                            .unwrap_or(0);
-                        let latest_body = latest.body.as_deref().unwrap_or("");
-                        let is_mention = entry.mentions > previous_mentions
-                            || latest_body.contains("@room")
-                            || me
-                                .as_ref()
-                                .is_some_and(|me| latest_body.contains(me.as_str()));
-                        if !mode_allows(&entry.notification_mode, is_mention) {
-                            continue;
-                        }
-                        let title = if entry.name.trim().is_empty() {
-                            crate::components::format::format_display_name(&latest.sender)
-                        } else {
-                            entry.name.clone()
-                        };
-                        maybe_notify(
-                            &store,
-                            &title,
-                            latest.body.as_deref().unwrap_or(""),
-                            &entry.room_id,
-                            None,
-                        );
-                    }
-                }
-                for entry in &items {
-                    if entry.notifications == 0
-                        && previous_rooms.iter().any(|previous| {
-                            previous.room_id == entry.room_id && previous.notifications > 0
-                        })
-                        && store.active_room.get().as_deref() != Some(entry.room_id.as_str())
-                    {
-                        crate::platform::cancel_room_notifications(&entry.room_id);
-                    }
-                }
+                crate::notifications::rooms_changed(&store, &previous_rooms, &items);
                 store.rooms.set(Rc::new(items));
                 store.maybe_fetch_room_meta(&ids);
             }
@@ -589,68 +531,8 @@ pub(crate) fn process_events(
                             .timeline_loading
                             .set_neq(matches!(&diff, TimelineDiffKind::Clear));
                     }
-                    if store.app_in_background.get() {
-                        let me = store.active_user_id();
-                        let room_mode = store
-                            .rooms
-                            .get()
-                            .iter()
-                            .find(|r| r.room_id == room_id)
-                            .map(|r| r.notification_mode.clone())
-                            .unwrap_or_default();
-                        let visible_thread = match store.current_route() {
-                            Some(Route::Thread { root_event_id, .. }) => Some(root_event_id),
-                            _ => None,
-                        };
-                        for event in arrivals {
-                            if event.event_type != sages_core::EventType::Message
-                                || event.is_redacted
-                                || me.as_deref() == Some(event.sender.as_str())
-                            {
-                                continue;
-                            }
-                            if let Some(root_id) = &visible_thread
-                                && event.thread_root_event_id.as_deref() == Some(root_id.as_str())
-                            {
-                                continue;
-                            }
-                            if let (Some(root), Some(account)) =
-                                (&event.thread_root_event_id, store.active_account.get())
-                                && store
-                                    .settings
-                                    .get()
-                                    .thread_read_marks
-                                    .get(&crate::store::thread_read_key(&account, &room_id, root))
-                                    .is_some_and(|read| *read >= event.timestamp_ms)
-                            {
-                                continue;
-                            }
-                            let body = event.body.trim();
-                            if body.is_empty() {
-                                continue;
-                            }
-                            let is_mention = event.mentions_room
-                                || me.as_ref().is_some_and(|me| {
-                                    event.mentioned_user_ids.iter().any(|id| id == me)
-                                });
-                            if !mode_allows(&room_mode, is_mention) {
-                                continue;
-                            }
-                            let title = event
-                                .sender_display_name
-                                .clone()
-                                .filter(|name| !name.trim().is_empty())
-                                .unwrap_or_else(|| {
-                                    crate::components::format::format_display_name(&event.sender)
-                                });
-                            maybe_notify(
-                                &store,
-                                &title,
-                                body,
-                                &room_id,
-                                event.thread_root_event_id.as_deref(),
-                            );
-                        }
+                    for event in arrivals {
+                        crate::notifications::timeline_message(&store, event);
                     }
                     apply_timeline_diff(&store.messages, diff);
                     store.resolve_read_markers();
@@ -719,6 +601,7 @@ pub(crate) fn process_events(
                 }
             }
             Event::LoggedOut => {
+                store.notifications.reset();
                 clear_login_flow(&store);
                 store.reset_account_state();
                 store.total_unread.set(0);
@@ -1148,18 +1031,37 @@ pub(crate) fn process_events(
             Event::PushReceived => {
                 let _ = store.commands.send(Command::RefreshSync);
             }
-            Event::PushPayload(raw) => {
+            Event::PushPayload(raw, summary) => {
                 store.record_push_history(
                     if cfg!(target_os = "android") {
                         "Android"
+                    } else if cfg!(target_family = "wasm") {
+                        "Web"
                     } else {
                         "Desktop"
                     },
                     &raw,
+                    summary,
                 );
             }
+            Event::PushCall(guard, call) => {
+                if guard.is_current() {
+                    store.report_incoming_call(call);
+                }
+            }
+            Event::DeclineRinging(room) => {
+                if let Some(call) = store
+                    .incoming_calls
+                    .get()
+                    .iter()
+                    .find(|call| call.room_id == room)
+                {
+                    store.decline_incoming_call(room, call.event_id.clone());
+                }
+            }
             Event::PushEndpointReceived(endpoint) => {
-                dispatch_register_pusher(&store, &endpoint);
+                #[cfg(not(target_family = "wasm"))]
+                store.register_pusher(crate::notifications::Source::UnifiedPush(endpoint), false);
             }
             Event::RecordAudioPermissionReady(ok) => {
                 if ok {
@@ -1175,8 +1077,8 @@ pub(crate) fn process_events(
                 } else {
                     "notification_permission_denied"
                 }));
-                if ok && crate::platform::supports_unified_push() {
-                    crate::platform::register_unified_push();
+                if ok {
+                    store.refresh_push(false);
                 }
             }
             Event::TypingUsers { room_id, users } => {
@@ -1949,44 +1851,16 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             });
         }
     }
-    let push_registered = remember_state_with_key("unified-push-init", || false);
-    if !*push_registered.borrow()
-        && crate::platform::supports_unified_push()
-        && crate::platform::notifications_granted()
-    {
-        *push_registered.borrow_mut() = true;
-        crate::platform::register_unified_push();
-    }
     let notif_click_registered = remember_state_with_key("notif-click-handler", || false);
     if !*notif_click_registered.borrow() {
         *notif_click_registered.borrow_mut() = true;
-        #[cfg(target_family = "wasm")]
-        {
-            let click_store = store.clone();
-            crate::platform::set_notification_click_handler(move |tag| {
-                let (room, thread) = crate::store::split_notification_tag(&tag);
-                click_store.open_room(&room, None);
-                if let Some(thread) = thread {
-                    let name = click_store
-                        .rooms
-                        .get()
-                        .iter()
-                        .find(|entry| entry.room_id == room)
-                        .map(|entry| entry.name.clone())
-                        .unwrap_or_else(|| room.clone());
-                    click_store.open_thread(room, thread, name, None);
-                }
-            });
-        }
-        #[cfg(not(any(target_os = "android", target_family = "wasm")))]
+        #[cfg(not(target_os = "android"))]
         {
             let tx = store.commands.clone();
-            crate::platform::set_notification_click_handler(move |tag| {
-                let (room, thread) = crate::store::split_notification_tag(&tag);
-                let mut room_link = crate::matrix_links::RoomLink::room(room);
-                room_link.thread_id = thread;
-                let link = crate::matrix_links::MatrixLink::Room(room_link);
-                let _ = tx.send(Command::OpenMatrixLink(link));
+            crate::platform::set_notification_click_handler(move |url| {
+                if let Some(link) = crate::matrix_links::parse(&url) {
+                    let _ = tx.send(Command::OpenMatrixLink(link));
+                }
             });
         }
     }
@@ -1997,15 +1871,16 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
     if last_navigation_hidden.replace(hide_navigation_bar) != hide_navigation_bar {
         crate::platform::set_navigation_bar_hidden(hide_navigation_bar);
     }
-    let active_room_now = store.active_room.get().unwrap_or_default();
-    let last_clear_room = remember_state_with_key("notif-clear-room", String::new);
-    if last_clear_room.replace(active_room_now.clone()) != active_room_now
-        && !active_room_now.is_empty()
-        && !store.settings.get().notify_while_room_open
-    {
-        for tag in store.take_notification_tags_for_room(&active_room_now) {
-            crate::platform::cancel_room_notifications(&tag);
-        }
+    let visible = crate::notifications::visible_tag(&store);
+    store.notifications.set_visible(visible.clone());
+    #[cfg(target_family = "wasm")]
+    if !store.booting.get() {
+        crate::web_push::update_preferences(
+            &store.settings.get(),
+            store.active_user_id().as_deref(),
+            store.active_account.get().as_deref(),
+            visible.as_deref(),
+        );
     }
     let route = nav.last().cloned().unwrap_or(Route::Connect);
     let booting = store.booting.get() && nav.is_empty();
@@ -2278,20 +2153,25 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
 fn report_ringing(store: &Store, call: crate::store::IncomingCall) {
     let settings = store.settings.get();
     let show_screen = settings.show_incoming_call_screen;
-    let caller = call.caller_name.clone();
-    let room_name = call.room_name.clone();
-    let room_id = call.room_id.clone();
-    if !store.report_incoming_call(call) {
+    if !store.report_incoming_call(call.clone()) {
         return;
     }
-    if store.app_in_background.get() || !show_screen {
-        let target = if room_name.trim().is_empty() {
-            caller.clone()
-        } else {
-            room_name.clone()
-        };
-        let body = crate::l10n::text_with("notif_incoming_call_for", &[&target]);
-        maybe_notify(store, &caller, &body, &room_id, None);
+    if store.app_in_background.get() || !show_screen || !store.window_focused.get() {
+        store.notifications.sync(
+            store,
+            crate::notifications::Message {
+                room: &call.room_id,
+                thread: None,
+                event: &call.event_id,
+                timestamp: call.ts_ms,
+                sender_id: &call.caller_id,
+                sender: &call.caller_name,
+                room_name: &call.room_name,
+                dm: true,
+                noisy: true,
+                content: sages_core::NotificationContent::call(true),
+            },
+        );
     }
 }
 
@@ -2445,78 +2325,6 @@ fn incoming_call_screen(store: &Rc<Store>, call: crate::store::IncomingCall) -> 
         )
         .child(card),
     )
-}
-
-fn mode_allows(mode: &sages_core::FfiRoomNotificationMode, is_mention: bool) -> bool {
-    match mode {
-        sages_core::FfiRoomNotificationMode::AllMessages => true,
-        sages_core::FfiRoomNotificationMode::MentionsAndKeywordsOnly => is_mention,
-        sages_core::FfiRoomNotificationMode::Mute => false,
-    }
-}
-
-fn maybe_notify(store: &Store, title: &str, body: &str, room_id: &str, thread_root: Option<&str>) {
-    let settings = store.settings.get();
-    if !settings.notifications_enabled || !crate::platform::notifications_granted() {
-        return;
-    }
-    if !store.app_in_background.get()
-        && !settings.notify_while_room_open
-        && store.active_room.get().as_deref() == Some(room_id)
-    {
-        return;
-    }
-    let shown_body = if settings.notification_show_preview && !body.trim().is_empty() {
-        body.to_string()
-    } else {
-        crate::l10n::text("notif_new_message")
-    };
-    let number = if settings.show_total_unread_badge {
-        store.total_unread.get() as u32
-    } else {
-        0
-    };
-    let quiet = crate::settings::in_quiet_hours(&settings);
-    store.note_notification_tag(crate::store::notification_tag(room_id, thread_root));
-    let avatar = store.room_avatar_bytes(room_id);
-    crate::platform::notify_room(
-        title,
-        &shown_body,
-        room_id,
-        thread_root,
-        settings.notification_vibrate && !quiet,
-        settings.notification_sound && !quiet,
-        number,
-        avatar.as_deref(),
-    );
-}
-
-fn dispatch_register_pusher(store: &Store, endpoint: &str) {
-    let host = url::Url::parse(endpoint)
-        .ok()
-        .and_then(|url| url.host_str().map(str::to_owned));
-    log::info!("dispatching unified push endpoint registration host={host:?}");
-    #[cfg(target_family = "wasm")]
-    {
-        let Some((p256dh, auth)) = crate::platform::web_push_keys() else {
-            return;
-        };
-        let _ = store.commands.send(Command::RegisterWebPushPusher {
-            endpoint: endpoint.to_string(),
-            p256dh,
-            auth,
-            lang: crate::l10n::tag_for(store.settings.get().language),
-            profile_tag: store.active_user_id(),
-        });
-    }
-    #[cfg(not(target_family = "wasm"))]
-    let _ = store.commands.send(Command::RegisterPusher {
-        endpoint: endpoint.to_string(),
-        app_id: "org.mlm.sages".to_string(),
-        device_name: crate::platform::device_model(),
-        lang: crate::l10n::tag_for(store.settings.get().language),
-        profile_tag: store.active_user_id(),
-    });
 }
 
 fn session_expired_dialog(

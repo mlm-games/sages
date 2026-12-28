@@ -492,6 +492,30 @@ impl NotificationContent {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
+pub enum PushTarget {
+    UnifiedPush(String),
+    WebPush {
+        endpoint: String,
+        p256dh: String,
+        auth: String,
+        app_id: String,
+        route: WebPushRoute,
+    },
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum WebPushRoute {
+    Sygnal(String),
+    Homeserver { stable: bool },
+}
+
+pub enum NotificationLookup {
+    Ready(RenderedNotification),
+    Suppressed,
+    Retry,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct RenderedNotification {
     pub room_id: String,
@@ -777,6 +801,8 @@ pub struct MediaRetentionPolicyInfo {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LatestRoomEvent {
     pub event_id: String,
+    #[serde(default)]
+    pub thread_id: Option<String>,
     pub sender: String,
     #[serde(default)]
     pub sender_display_name: Option<String>,

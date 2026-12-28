@@ -44,7 +44,11 @@ pub fn parse(raw: &str) -> Option<MatrixLink> {
                 "id" => target = OwnedRoomOrAliasId::try_from(value.as_ref()).ok(),
                 "event" => event_id = OwnedEventId::try_from(value.as_ref()).ok(),
                 "via" => via.push(value.into_owned()),
-                "thread" => thread_id = Some(value.into_owned()),
+                "thread" => {
+                    thread_id = OwnedEventId::try_from(value.as_ref())
+                        .ok()
+                        .map(|id| id.to_string())
+                }
                 "join_call" => join_call = value == "1",
                 "voice_only" => voice_only = value == "1",
                 "incoming" => incoming = value == "1",

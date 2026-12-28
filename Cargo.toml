@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/sages",
     "crates/sages-core",
+    "crates/sretch",
     "crates/sages-protocol",
     "crates/sages-matrix",
     "crates/sages-nostr",
@@ -31,6 +32,7 @@ repose-text = { version = "0.39.86", features = ["emoji", "symbols-filled"] }
 repose-canvas = "0.39.86"
 repame-l10n = "0.3.50"
 sages-core = { path = "crates/sages-core" }
+sretch = { path = "crates/sretch" }
 sages-protocol = { path = "crates/sages-protocol" }
 sages-matrix = { path = "crates/sages-matrix" }
 sages-nostr = { path = "crates/sages-nostr" }

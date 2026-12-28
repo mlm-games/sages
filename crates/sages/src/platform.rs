@@ -582,11 +582,6 @@ pub fn register_unified_push() {
 ))]
 pub fn register_unified_push() {}
 
-#[cfg(target_family = "wasm")]
-pub fn register_unified_push() {
-    crate::web_push::register();
-}
-
 #[cfg(target_os = "linux")]
 pub fn unified_push_endpoint() -> Option<String> {
     crate::desktop_push::endpoint()
@@ -604,11 +599,6 @@ pub fn unified_push_endpoint() -> Option<String> {
 #[cfg(target_family = "wasm")]
 pub fn unified_push_endpoint() -> Option<String> {
     crate::web_push::endpoint()
-}
-
-#[cfg(target_family = "wasm")]
-pub fn web_push_keys() -> Option<(String, String)> {
-    crate::web_push::keys()
 }
 
 pub fn supports_unified_push() -> bool {
@@ -643,9 +633,9 @@ pub fn set_push_listeners(
 pub fn set_push_listeners(
     on_message: impl Fn() + 'static,
     on_payload: impl Fn(String) + 'static,
-    on_endpoint: impl Fn(String) + 'static,
+    _on_endpoint: impl Fn(String) + 'static,
 ) {
-    crate::web_push::set_listeners(on_message, on_payload, on_endpoint);
+    crate::web_push::set_listeners(on_message, on_payload);
 }
 
 #[cfg(all(
@@ -662,7 +652,12 @@ pub fn set_push_listeners(
 
 #[cfg(not(target_os = "android"))]
 pub fn device_model() -> String {
-    "Desktop".to_string()
+    if cfg!(target_family = "wasm") {
+        "Web"
+    } else {
+        std::env::consts::OS
+    }
+    .to_string()
 }
 
 #[cfg(not(target_os = "android"))]
@@ -675,79 +670,128 @@ static NOTIFICATION_CLICK: std::sync::OnceLock<
     std::sync::Mutex<Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>>,
 > = std::sync::OnceLock::new();
 
-/// Register what a desktop notification click should do with the room id.
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 pub fn set_notification_click_handler(handler: impl Fn(String) + Send + Sync + 'static) {
     let slot = NOTIFICATION_CLICK.get_or_init(|| std::sync::Mutex::new(None));
     *slot.lock().unwrap_or_else(|error| error.into_inner()) = Some(std::sync::Arc::new(handler));
 }
 
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-thread_local! {
-    /// One notification id per room tag, so a newer message replaces the
-    /// older notification instead of stacking a second one.
-    static NOTIFICATION_IDS: std::cell::RefCell<std::collections::HashMap<String, u32>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+#[cfg(target_os = "linux")]
+struct PostedNotification {
+    handle: std::sync::Arc<notify_rust::NotificationHandle>,
+    link: String,
 }
 
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-fn notification_id(tag: &str) -> u32 {
-    NOTIFICATION_IDS.with(|ids| {
-        let mut ids = ids.borrow_mut();
-        if let Some(id) = ids.get(tag) {
-            return *id;
-        }
-        let id = ids.len() as u32 + 1;
-        ids.insert(tag.to_owned(), id);
-        id
-    })
-}
+#[cfg(target_os = "linux")]
+static POSTED: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<String, PostedNotification>>,
+> = std::sync::LazyLock::new(Default::default);
 
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
-pub fn notify_room(
-    title: &str,
-    body: &str,
-    room_id: &str,
-    thread_root: Option<&str>,
-    vibrate: bool,
-    sound: bool,
-    _number: u32,
-    _avatar: Option<&[u8]>,
-) {
-    let room_id = crate::store::notification_tag(room_id, thread_root);
-    let room_id = room_id.as_str();
-    let mut notification = notify_rust::Notification::new();
-    notification.summary(title).body(body);
-    notification.id(notification_id(room_id));
-    if sound {
-        notification.sound_name("message-new-instant");
-    } else if vibrate {
-        #[cfg(all(unix, not(target_os = "macos")))]
-        notification.hint(notify_rust::Hint::Urgency(notify_rust::Urgency::Normal));
+#[cfg(target_os = "linux")]
+fn post_linux(mut notification: notify_rust::Notification, alert: crate::notifications::Alert<'_>) {
+    use std::sync::Arc;
+    let tag = crate::store::notification_tag(alert.room, alert.thread);
+    notification.action("default", &crate::l10n::text("notif_open"));
+    notification.hint(notify_rust::Hint::SuppressSound(!alert.sound));
+    if let Some(bytes) = alert.media.or(alert.avatar)
+        && let Some(image) = sretch::thumbnail(bytes, 256)
+        && let Ok(image) = notify_rust::Image::from_rgba(
+            image.width() as i32,
+            image.height() as i32,
+            image.into_raw(),
+        )
+    {
+        notification.image_data(image);
+    }
+    let mut posted = POSTED.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(previous) = posted.get(&tag) {
+        notification.id(previous.handle.id());
     }
     let Ok(handle) = notification.show() else {
         return;
     };
-    let handler = NOTIFICATION_CLICK.get().and_then(|slot| {
-        slot.lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .clone()
-    });
-    let Some(handler) = handler else {
+    if let Some(previous) = posted.get_mut(&tag)
+        && previous.handle.id() == handle.id()
+    {
+        previous.link = alert.link();
         return;
-    };
-    let room = room_id.to_owned();
+    }
+    let handle = Arc::new(handle);
+    posted.insert(
+        tag.clone(),
+        PostedNotification {
+            handle: handle.clone(),
+            link: alert.link(),
+        },
+    );
+    drop(posted);
     std::thread::spawn(move || {
-        let _ = handle.wait_for_response(move |response: &notify_rust::NotificationResponse| {
+        futures_lite::future::block_on(handle.wait_for_action_async(|response| {
+            let mut posted = POSTED.lock().unwrap_or_else(|e| e.into_inner());
+            if !posted
+                .get(&tag)
+                .is_some_and(|entry| Arc::ptr_eq(&entry.handle, &handle))
+            {
+                return;
+            }
+            let Some(entry) = posted.remove(&tag) else {
+                return;
+            };
+            drop(posted);
             if matches!(
                 response,
                 notify_rust::NotificationResponse::Default
                     | notify_rust::NotificationResponse::Action(_)
-            ) {
-                handler(room.clone());
+            ) && let Some(handler) = NOTIFICATION_CLICK
+                .get()
+                .and_then(|s| s.lock().ok()?.clone())
+            {
+                handler(entry.link);
             }
-        });
+        }));
     });
+}
+
+#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+pub fn notify_room(alert: crate::notifications::Alert<'_>) {
+    let mut notification = notify_rust::Notification::new();
+    notification.summary(alert.title).body(alert.body);
+    if alert.sound {
+        notification.sound_name("message-new-instant");
+    }
+    #[cfg(target_os = "linux")]
+    post_linux(notification, alert);
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::hash::{Hash, Hasher};
+        let mut id = std::collections::hash_map::DefaultHasher::new();
+        crate::store::notification_tag(alert.room, alert.thread).hash(&mut id);
+        notification.id(id.finish() as u32);
+        let Ok(handle) = notification.show() else {
+            return;
+        };
+        let handler = NOTIFICATION_CLICK.get().and_then(|slot| {
+            slot.lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone()
+        });
+        let Some(handler) = handler else {
+            return;
+        };
+        let room = alert.link();
+        std::thread::spawn(move || {
+            let _ =
+                handle.wait_for_response(move |response: &notify_rust::NotificationResponse| {
+                    if matches!(
+                        response,
+                        notify_rust::NotificationResponse::Default
+                            | notify_rust::NotificationResponse::Action(_)
+                    ) {
+                        handler(room.clone());
+                    }
+                });
+        });
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -759,38 +803,35 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// Register what a notification click should do with the room id. Called once
-/// from the app root.
 #[cfg(target_arch = "wasm32")]
 pub fn set_notification_click_handler(handler: impl Fn(String) + 'static) {
     NOTIFICATION_CLICK.with(|slot| *slot.borrow_mut() = Some(Box::new(handler)));
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn notify_room(
-    title: &str,
-    body: &str,
-    room_id: &str,
-    thread_root: Option<&str>,
-    _vibrate: bool,
-    _sound: bool,
-    _number: u32,
-    _avatar: Option<&[u8]>,
-) {
+pub fn notify_room(alert: crate::notifications::Alert<'_>) {
     use wasm_bindgen::JsCast;
 
     if web_sys::Notification::permission() != web_sys::NotificationPermission::Granted {
         return;
     }
-    let tag = crate::store::notification_tag(room_id, thread_root);
+    if crate::web_push::send(serde_json::json!({
+        "type":"SAGES_NOTIFY", "title":alert.title, "body":alert.body,
+        "room_id":alert.room, "thread_id":alert.thread, "event_id":alert.event,
+        "timestamp":alert.timestamp, "sound":alert.sound, "vibrate":alert.vibrate,
+        "call":alert.call,
+    })) {
+        return;
+    }
+    let tag = crate::store::notification_tag(alert.room, alert.thread);
     let room_id = tag.as_str();
     let options = web_sys::NotificationOptions::new();
-    options.set_body(body);
+    options.set_body(alert.body);
     options.set_tag(room_id);
-    let Ok(notification) = web_sys::Notification::new_with_options(title, &options) else {
+    let Ok(notification) = web_sys::Notification::new_with_options(alert.title, &options) else {
         return;
     };
-    let room = room_id.to_owned();
+    let room = alert.link();
     let click = wasm_bindgen::closure::Closure::once(move |_event: web_sys::Event| {
         if let Some(window) = web_sys::window() {
             let _ = window.focus();
@@ -809,11 +850,20 @@ pub fn notify_room(
     });
 }
 
-#[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
+#[cfg(target_os = "linux")]
+pub fn cancel_room_notifications(tag: &str) {
+    let entry = POSTED.lock().unwrap_or_else(|e| e.into_inner()).remove(tag);
+    if let Some(entry) = entry {
+        std::thread::spawn(move || futures_lite::future::block_on(entry.handle.close_async()));
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_arch = "wasm32")))]
 pub fn cancel_room_notifications(_room_id: &str) {}
 
 #[cfg(target_arch = "wasm32")]
 pub fn cancel_room_notifications(room_id: &str) {
+    crate::web_push::send(serde_json::json!({"type":"SAGES_CANCEL", "tag":room_id}));
     POSTED_NOTIFICATIONS.with(|posted| {
         if let Some(notification) = posted.borrow_mut().remove(room_id) {
             notification.close();

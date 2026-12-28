@@ -1,0 +1,916 @@
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
+
+use sages_core::{
+    AttachmentKind, CoreClient, FfiRoomNotificationMode, NotificationContent,
+    NotificationContentKind, NotificationKind, PushTarget, driver::SessionGuard,
+};
+use serde_json::Value;
+
+use crate::{
+    l10n, platform,
+    settings::Settings,
+    store::{self, DetachedHandle, Event, EventSender, Store, notification_tag, spawn_detached},
+};
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum Source {
+    #[cfg(not(target_family = "wasm"))]
+    UnifiedPush(String),
+    #[cfg(target_family = "wasm")]
+    Browser,
+}
+
+impl Source {
+    async fn target(
+        &self,
+        _core: &CoreClient,
+        _account: &str,
+        _guard: &SessionGuard,
+    ) -> Result<Option<PushTarget>, String> {
+        match self {
+            #[cfg(not(target_family = "wasm"))]
+            Self::UnifiedPush(endpoint) => Ok(Some(PushTarget::UnifiedPush(endpoint.clone()))),
+            #[cfg(target_family = "wasm")]
+            Self::Browser => crate::web_push::subscribe(_core, _account, _guard).await,
+        }
+    }
+}
+
+pub struct Registration {
+    guard: SessionGuard,
+    source: Source,
+    lang: String,
+    failed: Arc<AtomicBool>,
+    task: DetachedHandle,
+}
+
+impl Registration {
+    pub fn start(
+        slot: &mut Option<Self>,
+        session: &(String, Arc<CoreClient>),
+        guard: &SessionGuard,
+        source: Source,
+        lang: String,
+        force: bool,
+        tx: EventSender,
+    ) {
+        if let Some(current) = slot {
+            if current.guard.is_current()
+                && source == current.source
+                && current.lang == lang
+                && !current.failed.load(Ordering::Acquire)
+                && (!force || !current.task.is_finished())
+            {
+                return;
+            }
+            current.task.abort();
+        }
+        let failed = Arc::new(AtomicBool::new(false));
+        let task = {
+            let (account, core) = session.clone();
+            let (guard, source, lang, failed) =
+                (guard.clone(), source.clone(), lang.clone(), failed.clone());
+            spawn_detached(async move {
+                for delay in [0, 2, 10] {
+                    if delay > 0 {
+                        matrix_sdk::sleep::sleep(Duration::from_secs(delay)).await;
+                    }
+                    if !guard.is_current() {
+                        return;
+                    }
+                    let result = match source.target(&core, &account, &guard).await {
+                        Ok(Some(target)) if guard.is_current() => core
+                            .register_pusher(
+                                target,
+                                account.clone(),
+                                platform::device_model(),
+                                lang.clone(),
+                            )
+                            .await
+                            .map_err(|e| e.to_string()),
+                        Ok(_) => return,
+                        Err(e) => Err(e),
+                    };
+                    match result {
+                        Ok(()) => {
+                            log::info!("Matrix pusher registered");
+                            return;
+                        }
+                        Err(error) => {
+                            log::warn!("Matrix pusher registration failed: {error}");
+                            if delay == 10 && guard.is_current() {
+                                failed.store(true, Ordering::Release);
+                                let _ = tx.send(Event::SlashActionMessage(error));
+                            }
+                        }
+                    }
+                }
+            })
+        };
+        *slot = Some(Self {
+            guard: guard.clone(),
+            source,
+            lang,
+            failed,
+            task,
+        });
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Push {
+    Event(String, String),
+    Counts {
+        room: Option<String>,
+        unread: Option<u64>,
+        mentions: Option<u64>,
+    },
+    Activation(String, String),
+}
+
+pub fn parse(raw: &str) -> Vec<Push> {
+    let Ok(root) = serde_json::from_str::<Value>(raw) else {
+        return Vec::new();
+    };
+    let mut items = Vec::new();
+    for entry in root
+        .get("notification")
+        .into_iter()
+        .chain([&root])
+        .chain(
+            ["events", "notifications"]
+                .into_iter()
+                .filter_map(|k| root[k].as_array())
+                .flatten(),
+        )
+        .take(64)
+    {
+        let field = |k: &str| {
+            entry[k]
+                .as_str()
+                .filter(|v| !v.trim().is_empty())
+                .map(str::to_owned)
+        };
+        let room = field("room_id");
+        let item = if let (Some(id), Some(token)) = (field("app_id"), field("ack_token")) {
+            return vec![Push::Activation(id, token)];
+        } else if let Some(id) = field("event_id") {
+            let Some(room) = room else {
+                continue;
+            };
+            Push::Event(room, id)
+        } else if let Some(counts) = entry["counts"].as_object() {
+            let count = |k: &str| {
+                counts
+                    .get(k)
+                    .and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok()))
+            };
+            Push::Counts {
+                room,
+                unread: count("unread"),
+                mentions: count("mentions"),
+            }
+        } else {
+            continue;
+        };
+        if !items.contains(&item) {
+            items.push(item);
+        }
+    }
+    items
+}
+
+pub fn summary(pushes: &[Push]) -> String {
+    if pushes.is_empty() {
+        return "unparsed payload".to_owned();
+    }
+    pushes
+        .iter()
+        .map(|push| match push {
+            Push::Event(room, id) => format!("event {id} in {room}"),
+            Push::Counts {
+                room,
+                unread,
+                mentions,
+            } => format!(
+                "counts room={} unread={} mentions={}",
+                room.as_deref().unwrap_or("null"),
+                unread.map_or_else(|| "null".into(), |n| n.to_string()),
+                mentions.map_or_else(|| "null".into(), |n| n.to_string())
+            ),
+            Push::Activation(..) => "Web Push activation".to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+pub fn mode_allows(mode: &FfiRoomNotificationMode, mention: bool) -> bool {
+    match mode {
+        FfiRoomNotificationMode::AllMessages => true,
+        FfiRoomNotificationMode::MentionsAndKeywordsOnly => mention,
+        FfiRoomNotificationMode::Mute => false,
+    }
+}
+
+pub fn visible_tag(store: &Store) -> Option<String> {
+    if store.app_in_background.get()
+        || !store.window_focused.get()
+        || store.app_locked.get()
+        || store.settings.get().notify_while_room_open
+    {
+        return None;
+    }
+    #[cfg(target_family = "wasm")]
+    if web_sys::window()?.document()?.hidden() {
+        return None;
+    }
+    match store.current_route()? {
+        store::Route::Room { room_id, .. } => Some(room_id),
+        store::Route::Thread {
+            room_id,
+            root_event_id,
+            ..
+        } => Some(notification_tag(&room_id, Some(&root_event_id))),
+        _ => None,
+    }
+}
+
+fn message_content(
+    body: &str,
+    file: Option<&sages_core::AttachmentInfo>,
+    sticker: Option<&sages_core::StickerInfo>,
+) -> NotificationContent {
+    if let Some(file) = file {
+        NotificationContent::media(file, body.to_owned())
+    } else if let Some(sticker) = sticker {
+        NotificationContent::sticker(sticker)
+    } else {
+        NotificationContent::text(body.to_owned(), None)
+    }
+}
+
+pub fn rooms_changed(
+    store: &Store,
+    previous: &[sages_core::RoomListEntry],
+    rooms: &[sages_core::RoomListEntry],
+) {
+    if previous.is_empty() {
+        return;
+    }
+    let by_id = previous
+        .iter()
+        .map(|room| (room.room_id.as_str(), room))
+        .collect::<HashMap<_, _>>();
+    let settings = store.settings.get();
+    for room in rooms {
+        let old = by_id.get(room.room_id.as_str());
+        if room.notifications == 0
+            && room.mentions == 0
+            && old.is_some_and(|r| r.notifications > 0 || r.mentions > 0)
+        {
+            store.notifications.clear_room(&room.room_id);
+        }
+        let invite = room.is_invited && !old.is_some_and(|r| r.is_invited);
+        if invite && settings.block_invites {
+            continue;
+        }
+        if invite && settings.auto_join_invites {
+            let _ = store.commands.send(store::Command::AcceptInvite {
+                room_id: room.room_id.clone(),
+            });
+            continue;
+        }
+        let mention = room.mentions > old.map_or(0, |r| r.mentions);
+        if !invite && !mention && room.notifications <= old.map_or(0, |r| r.notifications) {
+            continue;
+        }
+        let Some(latest) = &room.latest_event else {
+            continue;
+        };
+        if latest.is_redacted
+            || !mode_allows(&room.notification_mode, mention)
+            || matches!(
+                latest.event_type.as_str(),
+                "m.rtc.notification" | "m.call.invite"
+            )
+            || (!invite && latest.event_type == "m.room.member")
+        {
+            continue;
+        }
+        let sender = latest
+            .sender_display_name
+            .clone()
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| crate::components::format::format_display_name(&latest.sender));
+        store.notifications.sync(
+            store,
+            Message {
+                room: &room.room_id,
+                thread: latest.thread_id.as_deref(),
+                event: &latest.event_id,
+                timestamp: latest.timestamp.max(0) as u64,
+                sender_id: &latest.sender,
+                sender: &sender,
+                room_name: &room.name,
+                dm: room.is_dm,
+                noisy: true,
+                content: if invite {
+                    NotificationContent::invite()
+                } else {
+                    message_content(
+                        latest.body.as_deref().unwrap_or(""),
+                        latest.attachment.as_ref(),
+                        latest.sticker.as_ref(),
+                    )
+                },
+            },
+        );
+    }
+}
+
+pub fn timeline_message(store: &Store, event: &sages_core::MessageEvent) {
+    use sages_core::EventType::*;
+    if event.is_redacted
+        || event.is_edited
+        || event.event_id.is_empty()
+        || !matches!(
+            event.event_type,
+            Message | Sticker | Poll | LiveLocation | Location | Emote
+        )
+        || event.timestamp_ms < store::now_ms().saturating_sub(60_000)
+    {
+        return;
+    }
+    let rooms = store.rooms.get();
+    let Some(room) = rooms.iter().find(|r| r.room_id == event.room_id) else {
+        return;
+    };
+    let mention = event.mentions_room
+        || store
+            .active_user_id()
+            .is_some_and(|me| event.mentioned_user_ids.contains(&me));
+    if !mode_allows(&room.notification_mode, mention) {
+        return;
+    }
+    let sender = event
+        .sender_display_name
+        .clone()
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| crate::components::format::format_display_name(&event.sender));
+    store.notifications.sync(
+        store,
+        self::Message {
+            room: &event.room_id,
+            thread: event.thread_root_event_id.as_deref(),
+            event: &event.event_id,
+            timestamp: event.timestamp_ms,
+            sender_id: &event.sender,
+            sender: &sender,
+            room_name: &room.name,
+            dm: room.is_dm,
+            noisy: true,
+            content: message_content(
+                &event.body,
+                event.attachment.as_ref(),
+                event.sticker.as_ref(),
+            ),
+        },
+    );
+}
+
+#[derive(Default)]
+struct State {
+    visible: Option<String>,
+    posted: HashMap<String, u64>,
+    alerted: HashSet<String>,
+    recent: VecDeque<(String, String, String, u64)>,
+    pending: HashSet<(String, String)>,
+}
+
+#[derive(Default)]
+pub struct Notifications(Mutex<State>);
+
+pub struct Message<'a> {
+    pub room: &'a str,
+    pub thread: Option<&'a str>,
+    pub event: &'a str,
+    pub timestamp: u64,
+    pub sender_id: &'a str,
+    pub sender: &'a str,
+    pub room_name: &'a str,
+    pub dm: bool,
+    pub noisy: bool,
+    pub content: NotificationContent,
+}
+
+pub struct Alert<'a> {
+    pub title: &'a str,
+    pub sender: &'a str,
+    pub body: &'a str,
+    pub room: &'a str,
+    pub thread: Option<&'a str>,
+    pub event: &'a str,
+    pub timestamp: u64,
+    pub vibrate: bool,
+    pub sound: bool,
+    pub number: u32,
+    pub avatar: Option<&'a [u8]>,
+    pub media: Option<&'a [u8]>,
+    pub call: bool,
+}
+
+impl Alert<'_> {
+    pub fn link(&self) -> String {
+        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
+        pairs.append_pair("id", self.room);
+        if self.event.starts_with('$') {
+            pairs.append_pair("event", self.event);
+        }
+        if let Some(thread) = self.thread {
+            pairs.append_pair("thread", thread);
+        }
+        format!("sages://room?{}", pairs.finish())
+    }
+}
+
+pub fn test(settings: &Settings) {
+    platform::notify_room(Alert {
+        title: "Sages",
+        sender: "Sages",
+        body: &l10n::text("test_notification_body"),
+        room: "__test__",
+        thread: None,
+        event: "",
+        timestamp: store::now_ms(),
+        sound: settings.notification_sound,
+        vibrate: settings.notification_vibrate,
+        number: 0,
+        avatar: None,
+        media: None,
+        call: false,
+    });
+}
+
+fn name(text: &str) -> String {
+    let text = text.trim();
+    if text.chars().nth(40).is_some() {
+        format!("{}…", text.chars().take(39).collect::<String>())
+    } else {
+        text.to_owned()
+    }
+}
+
+impl Message<'_> {
+    fn presentation(&self, preview: bool) -> (String, String, String) {
+        use NotificationContentKind as Kind;
+        let sender = name(self.sender);
+        let room = name(self.room_name);
+        let content = &self.content;
+        let title =
+            if self.dm || room.is_empty() || matches!(content.kind, Kind::Invite | Kind::Call) {
+                sender.clone()
+            } else {
+                room.clone()
+            };
+        let title = if title.is_empty() {
+            "Sages".into()
+        } else {
+            title
+        };
+        if !preview {
+            return (title.clone(), title, l10n::text("notif_new_message"));
+        }
+        let body = match content.kind {
+            Kind::Invite => l10n::text_with("notif_invited_you", &[&sender, &room]),
+            Kind::Call => l10n::text_with("notif_incoming_call_for", &[&room]),
+            Kind::Poll => content
+                .question
+                .clone()
+                .unwrap_or_else(|| l10n::text("notif_new_message")),
+            Kind::Location => l10n::text("location"),
+            Kind::Reaction => format!(
+                "{sender} {}",
+                content.reaction_key.as_deref().unwrap_or_default()
+            ),
+            Kind::Sticker => l10n::text("image"),
+            Kind::Media if content.body.trim().is_empty() => content
+                .file_name
+                .clone()
+                .filter(|n| !n.trim().is_empty())
+                .unwrap_or_else(|| {
+                    l10n::text(match content.attachment_kind {
+                        Some(AttachmentKind::Image) => "photo",
+                        Some(AttachmentKind::Video) => "video",
+                        Some(AttachmentKind::Audio) if content.is_voice == Some(true) => {
+                            "voice_message"
+                        }
+                        Some(AttachmentKind::Audio) => "audio_message",
+                        _ => "file",
+                    })
+                }),
+            _ if content.body.trim().is_empty() => l10n::text("notif_new_message"),
+            _ => content.body.trim().to_owned(),
+        };
+        let body = if !cfg!(target_os = "android")
+            && !sender.is_empty()
+            && title != sender
+            && !matches!(content.kind, Kind::Invite | Kind::Call | Kind::Reaction)
+        {
+            format!("{sender}: {body}")
+        } else {
+            body
+        };
+        (title, sender, body.chars().take(240).collect())
+    }
+}
+
+impl Notifications {
+    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    pub fn set_visible(&self, tag: Option<String>) {
+        let mut state = self.state();
+        if state.visible == tag {
+            return;
+        }
+        state.visible = tag.clone();
+        if let Some(tag) = tag {
+            state.posted.remove(&tag);
+            state.alerted.remove(&store::split_notification_tag(&tag).0);
+            drop(state);
+            platform::cancel_room_notifications(&tag);
+        }
+    }
+
+    pub fn clear_room(&self, room: &str) {
+        let mut state = self.state();
+        state.alerted.remove(room);
+        state.pending.retain(|(id, _)| id != room);
+        let mut tags = Vec::new();
+        state.posted.retain(|tag, _| {
+            if tag.split('\u{1f}').next() != Some(room) {
+                return true;
+            }
+            tags.push(tag.clone());
+            false
+        });
+        drop(state);
+        for tag in tags {
+            platform::cancel_room_notifications(&tag);
+        }
+    }
+
+    pub fn reset(&self) {
+        let old = std::mem::take(&mut *self.state());
+        for tag in old.posted.keys() {
+            platform::cancel_room_notifications(tag);
+        }
+    }
+
+    fn claim(&self, message: &Message<'_>, settings: &Settings) -> Option<bool> {
+        let tag = notification_tag(message.room, message.thread);
+        let mut state = self.state();
+        if state.recent.iter().any(|(room, id, sender, ts)| {
+            room == message.room
+                && if !id.is_empty() && !message.event.is_empty() {
+                    id == message.event
+                } else {
+                    sender == message.sender_id && *ts == message.timestamp
+                }
+        }) {
+            return None;
+        }
+        if state.recent.len() == 512 {
+            state.recent.pop_front();
+        }
+        state.recent.push_back((
+            message.room.to_owned(),
+            message.event.to_owned(),
+            message.sender_id.to_owned(),
+            message.timestamp,
+        ));
+        if (!settings.notify_while_room_open && state.visible.as_ref() == Some(&tag))
+            || state
+                .posted
+                .get(&tag)
+                .is_some_and(|ts| *ts > message.timestamp)
+        {
+            return None;
+        }
+        state.posted.insert(tag, message.timestamp);
+        let alert = message.noisy
+            && (settings.notification_sound || settings.notification_vibrate)
+            && !crate::settings::in_quiet_hours(settings)
+            && (!settings.notify_sound_once_per_room
+                || state.alerted.insert(message.room.to_owned()));
+        Some(alert)
+    }
+
+    fn post(
+        &self,
+        settings: &Settings,
+        account: &str,
+        message: Message<'_>,
+        number: u64,
+        avatar: Option<&[u8]>,
+        media: Option<&[u8]>,
+    ) {
+        if !settings.notifications_enabled || !platform::notifications_granted() {
+            return;
+        }
+        if let Some(root) = message.thread
+            && settings
+                .thread_read_marks
+                .get(&store::thread_read_key(account, message.room, root))
+                .is_some_and(|ts| *ts >= message.timestamp)
+        {
+            return;
+        }
+        let Some(alert) = self.claim(&message, settings) else {
+            return;
+        };
+        let (title, sender, body) = message.presentation(settings.notification_show_preview);
+        platform::notify_room(Alert {
+            title: &title,
+            sender: &sender,
+            body: &body,
+            room: message.room,
+            thread: message.thread,
+            event: message.event,
+            timestamp: message.timestamp,
+            vibrate: alert && settings.notification_vibrate,
+            sound: alert && settings.notification_sound,
+            number: if settings.show_total_unread_badge {
+                number.min(i32::MAX as u64) as u32
+            } else {
+                0
+            },
+            avatar,
+            media: media
+                .filter(|_| settings.notification_show_preview && settings.notification_show_media),
+            call: message.content.kind == NotificationContentKind::Call,
+        });
+    }
+
+    pub fn sync(&self, store: &Store, message: Message<'_>) {
+        let Some(account) = store.active_account.get() else {
+            return;
+        };
+        if store.active_user_id().as_deref() == Some(message.sender_id) {
+            return;
+        }
+        let avatar = store.room_avatar_bytes(message.room);
+        self.post(
+            &store.settings.get(),
+            &account,
+            message,
+            store.total_unread.get() as u64,
+            avatar.as_deref(),
+            None,
+        );
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn receive(
+        self: &Arc<Self>,
+        session: &(String, Arc<CoreClient>),
+        guard: &SessionGuard,
+        tx: &EventSender,
+        push: Push,
+    ) {
+        let (account, core) = session.clone();
+        let (guard, this, tx) = (guard.clone(), self.clone(), tx.clone());
+        match push {
+            Push::Counts {
+                room,
+                unread: Some(0),
+                mentions: None | Some(0),
+            } => {
+                if let Some(room) = room {
+                    self.clear_room(&room);
+                    return;
+                }
+                let rooms = self
+                    .state()
+                    .posted
+                    .keys()
+                    .map(|tag| store::split_notification_tag(tag).0)
+                    .collect::<HashSet<_>>();
+                spawn_detached(async move {
+                    for room in rooms {
+                        if let Ok(Some(stats)) = core.room_unread_stats(room.clone()).await
+                            && stats.notifications == 0
+                            && stats.mentions == 0
+                            && guard.is_current()
+                        {
+                            this.clear_room(&room);
+                        }
+                    }
+                });
+            }
+            Push::Event(room, id) => {
+                let key = (room, id);
+                {
+                    let mut state = self.state();
+                    if state.pending.len() >= 32 || !state.pending.insert(key.clone()) {
+                        return;
+                    }
+                }
+                spawn_detached(async move {
+                    for delay in [0, 1, 4] {
+                        if delay > 0 {
+                            matrix_sdk::sleep::sleep(Duration::from_secs(delay)).await;
+                        }
+                        if !guard.is_current() || !this.state().pending.contains(&key) {
+                            break;
+                        }
+                        match core.fetch_notification(&key.0, &key.1).await {
+                            sages_core::NotificationLookup::Suppressed => break,
+                            sages_core::NotificationLookup::Retry => continue,
+                            sages_core::NotificationLookup::Ready(n) => {
+                                this.enriched(&core, &account, &guard, &tx, n).await;
+                                break;
+                            }
+                        }
+                    }
+                    this.state().pending.remove(&key);
+                });
+            }
+            _ => {}
+        }
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    async fn enriched(
+        &self,
+        core: &CoreClient,
+        account: &str,
+        guard: &SessionGuard,
+        tx: &EventSender,
+        n: sages_core::RenderedNotification,
+    ) {
+        use NotificationKind as Kind;
+        if !guard.is_current()
+            || core.whoami().as_deref() == Some(&n.sender_user_id)
+            || matches!(n.kind, Kind::StateEvent)
+        {
+            return;
+        }
+        let settings = crate::settings_file::load_settings();
+        if matches!(n.kind, Kind::Invite) {
+            if settings.block_invites {
+                return;
+            }
+            if settings.auto_join_invites {
+                let _ = core.accept_invite(n.room_id).await;
+                return;
+            }
+        }
+        let call = matches!(n.kind, Kind::CallRing | Kind::CallInvite | Kind::CallNotify);
+        if !settings.notifications_enabled || call && !settings.call_notifications_enabled {
+            return;
+        }
+        let mode = core
+            .room_notification_mode(n.room_id.clone())
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        if !mode_allows(&mode, n.has_mention) {
+            return;
+        }
+        if matches!(n.kind, Kind::Message | Kind::Reaction) {
+            let read = match &n.thread_id {
+                Some(root) => {
+                    core.own_thread_last_read(n.room_id.clone(), root.clone())
+                        .await
+                }
+                None => core.own_last_read(n.room_id.clone()).await,
+            };
+            if read.event_id.as_ref() == Some(&n.event_id)
+                || read.ts_ms.is_some_and(|ts| n.ts_ms <= ts)
+            {
+                return;
+            }
+        }
+        if call {
+            let expiry = n
+                .expires_at_ms
+                .unwrap_or_else(|| n.ts_ms.saturating_add(store::INCOMING_CALL_TIMEOUT_MS));
+            if expiry <= store::now_ms() {
+                return;
+            }
+            if matches!(n.kind, Kind::CallRing | Kind::CallInvite) && guard.is_current() {
+                let _ = tx.send(Event::PushCall(
+                    guard.clone(),
+                    store::IncomingCall {
+                        room_id: n.room_id.clone(),
+                        event_id: n.event_id.clone(),
+                        room_name: n.room_name.clone(),
+                        caller_id: n.sender_user_id.clone(),
+                        caller_name: n.sender.clone(),
+                        caller_avatar_url: n.sender_avatar_url.clone(),
+                        expires_at_ms: expiry,
+                        ts_ms: n.ts_ms,
+                        is_voice_only: n.call_is_audio == Some(true),
+                    },
+                ));
+            }
+        }
+        let (avatar, media) = tokio::join!(
+            thumbnail(
+                core,
+                n.room_avatar_url
+                    .as_deref()
+                    .or(n.sender_avatar_url.as_deref()),
+                128
+            ),
+            preview(core, &n.content, &settings),
+        );
+        let number = core.total_unread_notifications().await;
+        if !guard.is_current()
+            || !self
+                .state()
+                .pending
+                .contains(&(n.room_id.clone(), n.event_id.clone()))
+        {
+            return;
+        }
+        self.post(
+            &crate::settings_file::load_settings(),
+            account,
+            Message {
+                room: &n.room_id,
+                event: &n.event_id,
+                timestamp: n.ts_ms,
+                thread: n.thread_id.as_deref(),
+                sender: &n.sender,
+                sender_id: &n.sender_user_id,
+                room_name: &n.room_name,
+                dm: n.is_dm,
+                noisy: n.is_noisy,
+                content: n.content,
+            },
+            number,
+            avatar.as_deref(),
+            media.as_deref(),
+        );
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn thumbnail(core: &CoreClient, url: Option<&str>, size: u32) -> Option<Vec<u8>> {
+    let url = url.filter(|u| u.starts_with("mxc://"))?;
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        core.media_thumbnail_bytes(url, size, size, false),
+    )
+    .await
+    .ok()?
+    .ok()
+    .filter(|bytes| !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024)
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn preview(core: &CoreClient, c: &NotificationContent, s: &Settings) -> Option<Vec<u8>> {
+    if !s.notification_show_preview
+        || !s.notification_show_media
+        || !matches!(
+            c.attachment_kind,
+            Some(AttachmentKind::Image | AttachmentKind::Video | AttachmentKind::Audio)
+        )
+        || c.is_voice == Some(true)
+    {
+        return None;
+    }
+    if let Some(file) = c.thumbnail_encrypted.as_ref().or_else(|| {
+        if c.attachment_kind == Some(AttachmentKind::Image)
+            && c.size_bytes.is_some_and(|n| n <= 4 * 1024 * 1024)
+        {
+            c.encrypted.as_ref()
+        } else {
+            None
+        }
+    }) {
+        return tokio::time::timeout(Duration::from_secs(2), core.encrypted_media_bytes(file))
+            .await
+            .ok()?
+            .ok()
+            .filter(|bytes| !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024);
+    }
+    if c.encrypted.is_some() {
+        return None;
+    }
+    thumbnail(
+        core,
+        c.thumbnail_mxc_uri.as_deref().or(c.mxc_uri.as_deref()),
+        512,
+    )
+    .await
+}

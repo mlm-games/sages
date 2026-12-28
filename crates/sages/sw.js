@@ -3,7 +3,56 @@
 const CACHE = "sages-assets-__SAGES_BUILD__";
 
 if (typeof window === "undefined") {
+  const scope = new URL(self.registration.scope);
+  const preferences = new URL("notification-settings", scope).href;
+  const visible = new Map();
+  const settingsCache = () => caches.open("sages-notifications");
+  const ownPage = (href) => {
+    const url = new URL(href);
+    return url.origin === scope.origin &&
+      (url.pathname === scope.pathname || url.pathname === scope.pathname + "index.html");
+  };
+  const windows = async () => (await self.clients.matchAll({ type: "window" }))
+    .filter((client) => ownPage(client.url));
+  let delivery = Promise.resolve();
+  function enqueue(event, work) {
+    const task = delivery.then(work);
+    delivery = task.catch((error) => console.warn("Sages notification failed", error.name));
+    event.waitUntil(task);
+  }
+  async function closeWhere(matches) {
+    for (const n of await self.registration.getNotifications()) {
+      if (matches(n)) n.close();
+    }
+  }
+  async function readPreferences() {
+    const response = await (await settingsCache()).match(preferences);
+    return response ? response.json() : { enabled: false, preview: false };
+  }
+  async function savePreferences(client, data) {
+    const { visible: tag, ...prefs } = data;
+    visible.set(client.id, tag);
+    const old = await readPreferences();
+    if (!prefs.enabled || old.account !== prefs.account || (old.preview && !prefs.preview)) {
+      await closeWhere(() => true);
+    }
+    if (JSON.stringify(prefs) !== JSON.stringify(old)) {
+      await (await settingsCache()).put(preferences, new Response(JSON.stringify(prefs)));
+    }
+  }
   self.addEventListener("message", (event) => {
+    if (!event.source || !ownPage(event.source.url)) return;
+    switch (event.data?.type) {
+      case "SAGES_PREFERENCES":
+        enqueue(event, () => savePreferences(event.source, event.data));
+        return;
+      case "SAGES_CANCEL":
+        enqueue(event, () => closeWhere((n) => n.tag === event.data.tag));
+        return;
+      case "SAGES_NOTIFY":
+        enqueue(event, async () => show(event.data, await readPreferences(), await windows(), true));
+        return;
+    }
     if (event.data && event.data.type === "SKIP_WAITING") {
       self.skipWaiting();
     }
@@ -34,71 +83,106 @@ if (typeof window === "undefined") {
         });
     }
   });
-  self.addEventListener("push", (event) => {
-    let payload = "";
-    try {
-      payload = event.data ? event.data.text() : "";
-    } catch (e) {
-      payload = "";
-    }
-    let data = {};
-    try {
-      data = payload ? JSON.parse(payload) : {};
-    } catch (e) {
-      data = {};
-    }
-    const notification = data.notification || {};
-    const title = notification.title || data.title || "Sages";
-    const body = notification.body || data.body || "";
-    const tag = notification.room_id || data.room_id || "sages";
-    const url = sagesUrl(notification.click_action || data.url);
-    event.waitUntil(
-      Promise.all([
-        self.registration.showNotification(title, {
-          body: body,
-          tag: tag,
-          data: { url: url },
-        }),
-        self.clients
-          .matchAll({ type: "window", includeUncontrolled: true })
-          .then((clients) => {
-            for (const client of clients) {
-              client.postMessage({ type: "SAGES_PUSH", payload: payload });
-            }
-          }),
-      ])
-    );
-  });
-
-  function sagesUrl(raw) {
-    try {
-      const url = new URL(raw || "./", self.location.href);
-      if (url.origin === self.location.origin) {
-        return url.href;
-      }
-    } catch (e) {}
-    return new URL("./", self.location.href).href;
+  const text = (value) => typeof value === "string" ? value.trim() : "";
+  function name(value) {
+    const chars = Array.from(text(value));
+    return chars.length <= 40 ? chars.join("") : chars.slice(0, 39).join("") + "…";
   }
+  function target(room, event, thread) {
+    if (!room.startsWith("!")) return scope.href;
+    const params = new URLSearchParams({ id: room });
+    if (event.startsWith("$")) params.set("event", event);
+    if (thread.startsWith("$")) params.set("thread", thread);
+    return scope.href + "#sages-room?" + params;
+  }
+  function quietHours(prefs) {
+    if (!prefs.quiet) return false;
+    const now = new Date();
+    const minute = now.getHours() * 60 + now.getMinutes();
+    return prefs.start <= prefs.end
+      ? minute >= prefs.start && minute < prefs.end
+      : minute >= prefs.start || minute < prefs.end;
+  }
+  async function show(data, prefs, clients, local = false) {
+    const room = text(data.room_id);
+    const event = text(data.event_id);
+    const test = local && room === "__test__";
+    if (!test && (!prefs.enabled || (data.sages_account && data.sages_account !== prefs.account))) return;
+    const counts = data.counts || data;
+    if (!event && !local && counts.unread != null) {
+      if (Number(counts.unread) === 0 && Number(counts.mentions ?? 0) === 0) {
+        await closeWhere((n) => !room || n.data?.room === room);
+      }
+      return;
+    }
+    if (!room || (!test && !room.startsWith("!")) || data.sender === prefs.user && data.sender) return;
+    const content = data.content || {};
+    const relation = content["m.relates_to"];
+    if (relation?.rel_type === "m.replace" || data.type === "m.room.redaction" || data.unsigned?.redacted_because) return;
+    const thread = text(data.thread_id) || (relation?.rel_type === "m.thread" ? text(relation.event_id) : "");
+    const tag = thread ? room + "\x1f" + thread : room;
+    if (!prefs.whileOpen && clients.some((c) => c.focused && c.visibilityState === "visible" && visible.get(c.id) === tag)) return;
+    const call = data.call || ["m.call.invite", "m.rtc.notification", "m.call.notify"].includes(data.type);
+    if (call && (!prefs.calls || (content.expiration_ts && content.expiration_ts <= Date.now()))) return;
+    const invite = data.type === "m.room.member" && (content.membership === "invite" || data.user_is_target);
+    const sender = name(data.sender_display_name || data.sender);
+    const roomName = name(data.room_name);
+    const title = name(data.title) || ((data.is_direct || call || invite) && sender) || roomName || sender || "Sages";
+    let body = text(data.body) || text(content.body);
+    if (invite) body = prefs.invite;
+    if (call && !local) body = prefs.call;
+    if (!local && body && sender && sender !== title && !data.title && !call && !invite) body = sender + ": " + body;
+    if (!test && (!prefs.preview || !body)) body = prefs.newMessage || "New message";
+    body = Array.from(body).slice(0, 240).join("");
+    const active = await self.registration.getNotifications();
+    const previous = active.find((n) => n.tag === tag);
+    const timestamp = Number(data.timestamp || data.origin_server_ts) || 0;
+    if (previous && !test && ((event && previous.data?.event === event) ||
+        (timestamp && timestamp < previous.data?.timestamp) ||
+        ((!event || !previous.data?.event) && previous.title === title && previous.body === body &&
+          Date.now() - previous.data?.received < 5000 && previous.data?.local !== local))) return;
+    const silent = quietHours(prefs) || (prefs.once && active.some((n) => n.data?.room === room)) ||
+      !(local ? data.sound : prefs.sound);
+    await self.registration.showNotification(title, {
+      body, tag, silent, renotify: !silent,
+      ...(!silent && (local ? data.vibrate : prefs.vibrate) ? { vibrate: [180] } : {}),
+      data: { room, event, thread, local, timestamp, received: Date.now(), url: target(room, event, thread) },
+    });
+  }
+
+  self.addEventListener("push", (event) => {
+    let root;
+    try { root = event.data?.json(); } catch { return; }
+    if (!root || typeof root !== "object") return;
+    enqueue(event, async () => {
+      const clients = await windows();
+      const prefs = await readPreferences();
+      const entries = [root.notification || root, ...["events", "notifications"]
+        .flatMap((k) => Array.isArray(root[k]) ? root[k] : [])].slice(0, 64);
+      const payload = JSON.stringify(root, (key, value) =>
+        ["devices", "auth", "pushkey", "cs"].includes(key) ? undefined : value);
+      for (const client of clients) client.postMessage({ type: "SAGES_PUSH", payload });
+      if (root.ack_token) return;
+      for (const item of entries) {
+        if (item && typeof item === "object") await show(item, prefs, clients);
+      }
+    });
+  });
 
   self.addEventListener("notificationclick", (event) => {
     event.notification.close();
     const data = event.notification.data || {};
-    const url = sagesUrl(data.url);
-    event.waitUntil(
-      self.clients
-        .matchAll({ type: "window", includeUncontrolled: true })
-        .then((clients) => {
-          for (const client of clients) {
-            if ("focus" in client) {
-              if ("navigate" in client) {
-                client.navigate(url);
-              }
-              return client.focus();
-            }
-          }
-          return self.clients.openWindow(url);
-        })
-    );
+    const url = target(text(data.room), text(data.event), text(data.thread));
+    event.waitUntil(windows().then(async (clients) => {
+      for (const client of clients) {
+        try {
+          const focused = await client.focus();
+          if (url !== scope.href) focused.postMessage({ type: "SAGES_OPEN", url });
+          return;
+        } catch {}
+      }
+      return self.clients.openWindow(url);
+    }));
   });
 
   self.addEventListener("install", () => self.skipWaiting());
@@ -209,7 +293,7 @@ if (typeof window === "undefined") {
     }
 
     event.respondWith(
-      caches.match(request).then((hit) => {
+      caches.match(request, { cacheName: CACHE }).then((hit) => {
         if (hit) {
           return hit;
         }
@@ -239,6 +323,12 @@ if (typeof window === "undefined") {
     };
     const scriptUrl = window.document.currentScript.src;
     const baseScope = new URL(".", scriptUrl).href;
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.source !== navigator.serviceWorker.controller || event.data?.type !== "SAGES_OPEN") return;
+      if (typeof event.data.url === "string" && event.data.url.startsWith(baseScope + "#sages-room?")) {
+        window.location.hash = new URL(event.data.url).hash;
+      }
+    });
     const watch = (registration, shouldReload) => {
       const onState = () => {
         if (registration.active && !reloaded) {

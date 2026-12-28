@@ -11,6 +11,7 @@ mod drafts;
 mod l10n;
 mod location;
 mod matrix_links;
+mod notifications;
 #[cfg(all(target_arch = "aarch64", target_os = "android"))]
 mod outline_atomics;
 mod platform;
@@ -113,7 +114,15 @@ pub fn wasm_start() -> Result<(), wasm_bindgen::JsValue> {
     platform::install_unload_flush();
     let store = initialize();
     repose_platform::web::run_web_app(
-        move |sched, rc| app::root_view(store.clone(), rc, sched.window_focused),
+        move |sched, rc| {
+            if matches!(store.nav.get().first(), Some(store::Route::Rooms))
+                && !store.adding_account.get()
+                && let Some(link) = web_push::take_link()
+            {
+                let _ = store.commands.send(store::Command::OpenMatrixLink(link));
+            }
+            app::root_view(store.clone(), rc, sched.window_focused)
+        },
         repose_platform::web::WebOptions::new(None),
     )
 }
@@ -137,16 +146,15 @@ fn initialize() -> std::rc::Rc<store::Store> {
     store::register_active_store(&store);
     #[cfg(not(target_family = "wasm"))]
     {
-        let commands = store.commands.clone();
+        let notifications = store.notifications.clone();
         let ui_events = store.ui_events.clone();
         repose_platform::add_lifecycle_listener(Box::new(move |state| {
             let at = repose_platform::lifecycle_transition()
                 .map(|(_, instant)| instant)
                 .unwrap_or_else(web_time::Instant::now);
-            let _ = commands.send(store::Command::SetAppBackgrounded(matches!(
-                state,
-                repose_platform::AppLifecycle::Background
-            )));
+            if matches!(state, repose_platform::AppLifecycle::Background) {
+                notifications.set_visible(None);
+            }
             let _ = ui_events.send(match state {
                 repose_platform::AppLifecycle::Foreground => store::Event::AppWentToForeground(at),
                 repose_platform::AppLifecycle::Background => store::Event::AppWentToBackground(at),

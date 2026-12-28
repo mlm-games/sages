@@ -2052,6 +2052,7 @@ pub(crate) async fn latest_room_event_for(
             inviter_profile,
         } => Some(LatestRoomEvent {
             event_id: "".to_owned(),
+            thread_id: None,
             sender_display_name: inviter
                 .as_ref()
                 .and_then(|u| map_sender_profile(u, &inviter_profile).0),
@@ -2093,6 +2094,7 @@ fn map_latest_event_from_content(
     let actor_name = profile_display_name(&sender, profile);
     let actor_is_me = !me.is_empty() && sender.as_str() == me;
     let sender_display_name = map_sender_profile(&sender, profile).0;
+    let thread_id = content.thread_root().map(ToString::to_string);
 
     let event_type: String;
     let msgtype: Option<String>;
@@ -2275,6 +2277,7 @@ fn map_latest_event_from_content(
 
     Some(LatestRoomEvent {
         event_id: "".to_owned(),
+        thread_id,
         sender: sender.to_string(),
         sender_display_name,
         body,
@@ -2453,6 +2456,7 @@ fn try_map_timeline_event(
 
     Some(LatestRoomEvent {
         event_id,
+        thread_id: ev.content().thread_root().map(ToString::to_string),
         sender,
         sender_display_name,
         body,

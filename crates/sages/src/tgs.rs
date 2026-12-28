@@ -3,7 +3,7 @@
 //! rasterlottie resolves expressions and clones the whole model per frame, so
 //! this must only ever run off the UI thread.
 
-use crate::store::DecodedAnimation;
+use sretch::DecodedAnimation;
 
 /// Cheap check for a TGS payload: gzip magic or a JSON object.
 pub(crate) fn is_tgs(bytes: &[u8]) -> bool {
@@ -56,7 +56,7 @@ pub(crate) fn tgs_json(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Rasterises a TGS into a short looping frame sequence, so animated stickers
 /// (reaction emojis included) play through the same player as GIF/WebP.
-pub(crate) fn tgs_animation(bytes: &[u8], max_side: u32) -> Option<crate::store::DecodedAnimation> {
+pub(crate) fn tgs_animation(bytes: &[u8], max_side: u32) -> Option<sretch::DecodedAnimation> {
     const MAX_FRAMES: usize = 24;
     let json = tgs_json(bytes)?;
     let text = std::str::from_utf8(&json).ok()?;
@@ -93,7 +93,7 @@ pub(crate) fn tgs_animation(bytes: &[u8], max_side: u32) -> Option<crate::store:
         size = (frame.width, frame.height);
         frames.push((frame.pixels, duration_ms));
     }
-    Some(crate::store::DecodedAnimation {
+    Some(sretch::DecodedAnimation {
         width: size.0,
         height: size.1,
         frames,

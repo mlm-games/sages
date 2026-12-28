@@ -38,6 +38,10 @@ jobs:
           tool: trunk
 
       - name: Build (Trunk)
+        env:
+          SAGES_WEB_PUSH_GATEWAY: ${{ vars.SAGES_WEB_PUSH_GATEWAY }}
+          SAGES_WEB_PUSH_APP_ID: ${{ vars.SAGES_WEB_PUSH_APP_ID }}
+          SAGES_WEB_PUSH_VAPID: ${{ vars.SAGES_WEB_PUSH_VAPID }}
         run: |
           PUBLIC_URL=""
           if [[ -z "$PUBLIC_URL" ]]; then

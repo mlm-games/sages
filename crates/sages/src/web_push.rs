@@ -1,168 +1,229 @@
-use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::cell::RefCell;
 
-use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{PushEncryptionKeyName, PushSubscriptionOptionsInit, ServiceWorkerRegistration};
+use ruma_common::serde::base64::{Base64, UrlSafe};
+use sages_core::{CoreClient, PushTarget, WebPushRoute, driver::SessionGuard};
+use serde_json::{Value, json};
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
+use wasm_bindgen_futures::JsFuture;
+use web_sys::{
+    PushEncryptionKeyName, PushSubscription, PushSubscriptionOptionsInit, ServiceWorkerRegistration,
+};
+
+use crate::{matrix_links, settings::Settings};
 
 thread_local! {
     static ENDPOINT: RefCell<Option<String>> = const { RefCell::new(None) };
-    static KEYS: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
-    static ON_MESSAGE: RefCell<Option<Rc<dyn Fn()>>> = const { RefCell::new(None) };
-    static ON_PAYLOAD: RefCell<Option<Rc<dyn Fn(String)>>> = const { RefCell::new(None) };
-    static ON_ENDPOINT: RefCell<Option<Rc<dyn Fn(String)>>> = const { RefCell::new(None) };
-    static LISTENING: Cell<bool> = const { Cell::new(false) };
-}
-
-pub fn set_listeners(
-    on_message: impl Fn() + 'static,
-    on_payload: impl Fn(String) + 'static,
-    on_endpoint: impl Fn(String) + 'static,
-) {
-    ON_MESSAGE.with(|slot| *slot.borrow_mut() = Some(Rc::new(on_message)));
-    ON_PAYLOAD.with(|slot| *slot.borrow_mut() = Some(Rc::new(on_payload)));
-    ON_ENDPOINT.with(|slot| *slot.borrow_mut() = Some(Rc::new(on_endpoint)));
+    static ACTIVATION: RefCell<Option<(String, bool, SessionGuard)>> = const { RefCell::new(None) };
+    static PREFERENCES: RefCell<Option<Value>> = const { RefCell::new(None) };
 }
 
 pub fn endpoint() -> Option<String> {
-    ENDPOINT.with(|slot| slot.borrow().clone())
+    ENDPOINT.with_borrow(Clone::clone)
 }
 
-pub fn keys() -> Option<(String, String)> {
-    KEYS.with(|slot| slot.borrow().clone())
+fn key(subscription: &PushSubscription, name: PushEncryptionKeyName) -> Option<String> {
+    let buffer = subscription.get_key(name).ok()??;
+    Some(Base64::<UrlSafe>::new(js_sys::Uint8Array::new(&buffer).to_vec()).encode())
 }
 
-fn subscription_key(
-    subscription: &web_sys::PushSubscription,
-    name: PushEncryptionKeyName,
-) -> Option<String> {
-    let buffer = subscription.get_key(name).ok().flatten()?;
-    let value: wasm_bindgen::JsValue = buffer.into();
-    Some(base64url(&js_sys::Uint8Array::new(&value).to_vec()))
-}
-
-fn base64url(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut encoded = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let b1 = chunk[0] as u32;
-        let b2 = chunk.get(1).copied().unwrap_or(0) as u32;
-        let b3 = chunk.get(2).copied().unwrap_or(0) as u32;
-        let triple = (b1 << 16) | (b2 << 8) | b3;
-        encoded.push(ALPHABET[(triple >> 18) as usize & 63] as char);
-        encoded.push(ALPHABET[(triple >> 12) as usize & 63] as char);
-        if chunk.len() > 1 {
-            encoded.push(ALPHABET[(triple >> 6) as usize & 63] as char);
-        }
-        if chunk.len() > 2 {
-            encoded.push(ALPHABET[triple as usize & 63] as char);
-        }
+fn gateway() -> Option<(String, String, String)> {
+    let url = url::Url::parse(option_env!("SAGES_WEB_PUSH_GATEWAY")?).ok()?;
+    let id = option_env!("SAGES_WEB_PUSH_APP_ID")?.trim();
+    let vapid = option_env!("SAGES_WEB_PUSH_VAPID")?.trim();
+    if url.scheme() != "https"
+        || url.password().is_some()
+        || !url.username().is_empty()
+        || id.is_empty()
+        || id.len() > 64
+        || vapid.is_empty()
+    {
+        return None;
     }
-    encoded
+    Some((url.into(), id.to_owned(), vapid.to_owned()))
 }
 
-/// Subscribe the open page to WebPush and report the endpoint to the pusher
-/// registration. The service worker shows the notifications.
-pub fn register() {
-    if web_sys::Notification::permission() != web_sys::NotificationPermission::Granted {
-        return;
+pub async fn subscribe(
+    core: &CoreClient,
+    account: &str,
+    guard: &SessionGuard,
+) -> Result<Option<PushTarget>, String> {
+    let capability = core.web_push_capability().await;
+    let (route, app_id, vapid) = if let Ok(Some((stable, key))) = capability {
+        let suffix = account.rsplit('_').next().unwrap_or(account);
+        (
+            WebPushRoute::Homeserver { stable },
+            format!("org.mlm.sages.web.{suffix}"),
+            key,
+        )
+    } else if let Some((url, id, key)) = gateway() {
+        (WebPushRoute::Sygnal(url), id, key)
+    } else {
+        capability.map_err(|e| e.to_string())?;
+        log::info!("Web Push unavailable for this homeserver; using sync notifications");
+        return Ok(None);
+    };
+    let public_key = Base64::<UrlSafe, [u8; 65]>::parse(vapid)
+        .map_err(|_| "invalid Web Push application key")?
+        .into_inner();
+    if public_key[0] != 4 || app_id.len() > 64 {
+        return Err("invalid Web Push configuration".into());
     }
+    let subscription = subscribe_to_worker(&public_key, guard)
+        .await
+        .map_err(|_| "browser refused Web Push subscription")?;
+    let endpoint = subscription.endpoint();
+    let p256dh = key(&subscription, PushEncryptionKeyName::P256dh).ok_or("missing pushkey")?;
+    let auth = key(&subscription, PushEncryptionKeyName::Auth).ok_or("missing auth key")?;
+    if !guard.is_current() || !endpoint.starts_with("https://") {
+        return Ok(None);
+    }
+    ENDPOINT.replace(Some(endpoint.clone()));
+    ACTIVATION.replace(match route {
+        WebPushRoute::Homeserver { stable } => Some((app_id.clone(), stable, guard.clone())),
+        _ => None,
+    });
+    Ok(Some(PushTarget::WebPush {
+        endpoint,
+        p256dh,
+        auth,
+        app_id,
+        route,
+    }))
+}
+
+async fn subscribe_to_worker(
+    key: &[u8],
+    guard: &SessionGuard,
+) -> Result<PushSubscription, JsValue> {
+    let container = web_sys::window()
+        .ok_or(JsValue::NULL)?
+        .navigator()
+        .service_worker();
+    let registration = JsFuture::from(container.ready()?)
+        .await?
+        .dyn_into::<ServiceWorkerRegistration>()?;
+    let manager = registration.push_manager()?;
+    let existing = JsFuture::from(manager.get_subscription()?).await?;
+    if !guard.is_current() {
+        return Err(JsValue::NULL);
+    }
+    if let Ok(previous) = existing.dyn_into::<PushSubscription>() {
+        if let Some(bound) = previous.options().application_server_key()? {
+            if js_sys::Uint8Array::new(&bound).to_vec() == key {
+                return Ok(previous);
+            }
+            let owners = crate::accounts::load_accounts(&crate::store::base_store_dir());
+            if owners.accounts.iter().filter(|a| a.token_valid).count() > 1 {
+                log::warn!(
+                    "Another account uses a different push server key; retaining the existing subscription"
+                );
+                return Err(JsValue::NULL);
+            }
+        }
+        JsFuture::from(previous.unsubscribe()?).await?;
+    }
+    let options = PushSubscriptionOptionsInit::new();
+    options.set_user_visible_only(true);
+    options.set_application_server_key_opt_u8_array(Some(&js_sys::Uint8Array::from(key)));
+    JsFuture::from(manager.subscribe_with_options(&options)?)
+        .await?
+        .dyn_into()
+}
+
+pub async fn acknowledge(core: &CoreClient, app_id: &str, token: &str) {
+    let stable = ACTIVATION.with_borrow(|slot| {
+        slot.as_ref()
+            .filter(|(id, _, guard)| id == app_id && guard.is_current())
+            .map(|(_, stable, _)| *stable)
+    });
+    if let Some(stable) = stable
+        && !token.is_empty()
+        && token.len() <= 255
+        && let Err(e) = core.acknowledge_push(stable, app_id, token).await
+    {
+        log::warn!("Web Push activation failed: {e}");
+    }
+}
+
+pub fn send(message: Value) -> bool {
+    let Some(controller) =
+        web_sys::window().and_then(|w| w.navigator().service_worker().controller())
+    else {
+        return false;
+    };
+    js_sys::JSON::parse(&message.to_string())
+        .and_then(|data| controller.post_message(&data))
+        .is_ok()
+}
+
+pub fn update_preferences(
+    settings: &Settings,
+    user: Option<&str>,
+    account: Option<&str>,
+    visible: Option<&str>,
+) {
+    let prefs = json!({
+        "type": "SAGES_PREFERENCES", "user": user, "account": account, "visible": visible,
+        "enabled": account.is_some() && settings.notifications_enabled,
+        "preview": settings.notification_show_preview, "sound": settings.notification_sound,
+        "vibrate": settings.notification_vibrate, "once": settings.notify_sound_once_per_room,
+        "whileOpen": settings.notify_while_room_open, "calls": settings.call_notifications_enabled,
+        "quiet": settings.quiet_hours_enabled, "start": settings.quiet_hours_start_minutes,
+        "end": settings.quiet_hours_end_minutes, "newMessage": crate::l10n::text("notif_new_message"),
+        "invite": crate::l10n::text("room_invite"), "call": crate::l10n::text("incoming_call"),
+    });
+    PREFERENCES.with_borrow_mut(|old| {
+        if old.as_ref() != Some(&prefs) && send(prefs.clone()) {
+            *old = Some(prefs);
+        }
+    });
+}
+
+pub fn set_listeners(on_message: impl Fn() + 'static, on_payload: impl Fn(String) + 'static) {
     let Some(window) = web_sys::window() else {
         return;
     };
     let container = window.navigator().service_worker();
-    listen_for_messages(&container);
-    let Ok(ready) = container.ready() else {
-        return;
-    };
-    spawn_local(async move {
-        let Ok(registration) = JsFuture::from(ready).await else {
-            return;
-        };
-        let Ok(registration) = registration.dyn_into::<ServiceWorkerRegistration>() else {
-            return;
-        };
-        let Ok(push_manager) = registration.push_manager() else {
-            return;
-        };
-        let existing = match push_manager.get_subscription() {
-            Ok(promise) => JsFuture::from(promise)
-                .await
-                .ok()
-                .and_then(|value| value.dyn_into::<web_sys::PushSubscription>().ok()),
-            Err(_) => None,
-        };
-        let subscription = match existing {
-            Some(subscription) => Some(subscription),
-            None => {
-                let options = PushSubscriptionOptionsInit::new();
-                options.set_user_visible_only(true);
-                match push_manager.subscribe_with_options(&options) {
-                    Ok(promise) => JsFuture::from(promise)
-                        .await
-                        .ok()
-                        .and_then(|value| value.dyn_into::<web_sys::PushSubscription>().ok()),
-                    Err(_) => None,
-                }
-            }
-        };
-        let Some(subscription) = subscription else {
-            return;
-        };
-        let endpoint = subscription.endpoint();
-        if endpoint.is_empty() {
-            return;
-        }
-        let p256dh = subscription_key(&subscription, PushEncryptionKeyName::P256dh);
-        let auth = subscription_key(&subscription, PushEncryptionKeyName::Auth);
-        let (Some(p256dh), Some(auth)) = (p256dh, auth) else {
-            return;
-        };
-        KEYS.with(|slot| *slot.borrow_mut() = Some((p256dh, auth)));
-        ENDPOINT.with(|slot| *slot.borrow_mut() = Some(endpoint.clone()));
-        let callback = ON_ENDPOINT.with(|slot| slot.borrow().clone());
-        if let Some(callback) = callback {
-            callback(endpoint);
-        }
-        repose_core::request_frame();
-    });
-}
-
-fn listen_for_messages(container: &web_sys::ServiceWorkerContainer) {
-    use wasm_bindgen::closure::Closure;
-    use wasm_bindgen::prelude::*;
-
-    if LISTENING.replace(true) {
-        return;
-    }
-
     let callback =
-        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(|event: web_sys::MessageEvent| {
+        Closure::<dyn FnMut(web_sys::MessageEvent)>::new(move |event: web_sys::MessageEvent| {
             let data = event.data();
-            let Some(kind) = js_sys::Reflect::get(&data, &JsValue::from_str("type"))
-                .ok()
-                .and_then(|value| value.as_string())
-            else {
-                return;
-            };
-            if kind != "SAGES_PUSH" {
-                return;
+            let field = |name: &str| js_sys::Reflect::get(&data, &name.into()).ok()?.as_string();
+            if field("type").as_deref() == Some("SAGES_PUSH") {
+                if let Some(raw) = field("payload") {
+                    on_payload(raw);
+                }
+                on_message();
+                repose_core::request_frame();
             }
-            let payload = js_sys::Reflect::get(&data, &JsValue::from_str("payload"))
-                .ok()
-                .and_then(|value| value.as_string())
-                .unwrap_or_default();
-            let payload_callback = ON_PAYLOAD.with(|slot| slot.borrow().clone());
-            if let Some(callback) = payload_callback {
-                callback(payload);
-            }
-            let message_callback = ON_MESSAGE.with(|slot| slot.borrow().clone());
-            if let Some(callback) = message_callback {
-                callback();
-            }
-            repose_core::request_frame();
         });
     let _ =
         container.add_event_listener_with_callback("message", callback.as_ref().unchecked_ref());
     callback.forget();
+    let refresh = Closure::<dyn FnMut()>::new(repose_core::request_frame);
+    for event in ["hashchange", "visibilitychange", "focus", "blur"] {
+        let _ = window.add_event_listener_with_callback(event, refresh.as_ref().unchecked_ref());
+    }
+    refresh.forget();
+}
+
+pub fn take_link() -> Option<matrix_links::MatrixLink> {
+    let window = web_sys::window()?;
+    let hash = window.location().hash().ok()?;
+    let params = hash.strip_prefix("#sages-room?")?;
+    let mut url = url::Url::parse("sages://room").ok()?;
+    for (k, v) in url::form_urlencoded::parse(params.as_bytes()) {
+        if matches!(k.as_ref(), "id" | "event" | "thread") {
+            url.query_pairs_mut().append_pair(&k, &v);
+        }
+    }
+    window
+        .history()
+        .ok()?
+        .replace_state_with_url(
+            &JsValue::NULL,
+            "",
+            Some(&window.location().pathname().ok()?),
+        )
+        .ok()?;
+    matrix_links::parse(url.as_str())
 }

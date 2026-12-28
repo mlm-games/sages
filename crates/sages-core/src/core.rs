@@ -1844,6 +1844,37 @@ impl CoreClient {
             .ffi()
     }
 
+    pub async fn mark_thread_read(
+        &self,
+        room_id: String,
+        root: String,
+        send_public_receipt: bool,
+    ) -> Result<(), FfiError> {
+        use matrix_sdk::ruma::{
+            api::{Direction, client::relations::get_relating_events_with_rel_type::v1},
+            events::relation::RelationType,
+        };
+        let mut request = v1::Request::new(
+            Self::parse_rid(&room_id)?,
+            Self::parse_eid(&root)?,
+            RelationType::Thread,
+        );
+        request.dir = Direction::Backward;
+        request.limit = Some(1u32.into());
+        let response = self.sdk.send(request).await.ffi()?;
+        let event = response
+            .chunk
+            .first()
+            .and_then(|raw| raw.deserialize().ok())
+            .ok_or_else(|| FfiError::Msg("no readable thread reply".into()))?;
+        let id = event.event_id().to_string();
+        if id == root {
+            return Err(FfiError::Msg("invalid thread reply".into()));
+        }
+        self.mark_thread_read_at(room_id, root, id, send_public_receipt)
+            .await
+    }
+
     pub async fn mark_thread_read_at(
         &self,
         room_id: String,
@@ -3438,15 +3469,7 @@ impl CoreClient {
             .map(|_| ())
     }
 
-    pub async fn register_http_pusher(
-        &self,
-        endpoint: String,
-        app_id: String,
-        device_name: String,
-        lang: String,
-        profile_tag: Option<String>,
-    ) -> Result<(), FfiError> {
-        use matrix_sdk::ruma::api::client::push::{PusherIds, PusherInit, PusherKind};
+    async fn unified_push_data(&self, endpoint: &str) -> matrix_sdk::ruma::push::HttpPusherData {
         use matrix_sdk::ruma::push::{HttpPusherData, PushFormat};
         async fn resolve_push_gateway(endpoint: &str) -> String {
             const DEFAULT_GATEWAY: &str =
@@ -3481,7 +3504,7 @@ impl CoreClient {
                 DEFAULT_GATEWAY.to_owned()
             }
         }
-        let gateway_url = resolve_push_gateway(&endpoint).await;
+        let gateway_url = resolve_push_gateway(endpoint).await;
         let client_secret = self
             .sdk
             .user_id()
@@ -3499,111 +3522,160 @@ impl CoreClient {
             "default_payload".to_owned(),
             serde_json::json!({ "cs": client_secret }).into(),
         );
+        http_data
+    }
+
+    pub async fn register_pusher(
+        &self,
+        target: crate::PushTarget,
+        account: String,
+        device_name: String,
+        lang: String,
+    ) -> Result<(), FfiError> {
+        use matrix_sdk::ruma::api::client::push::{PusherIds, PusherInit, PusherKind};
+        use matrix_sdk::ruma::push::HttpPusherData;
+
+        let (ids, kind) = match target {
+            crate::PushTarget::UnifiedPush(endpoint) => {
+                let data = self.unified_push_data(&endpoint).await;
+                (
+                    PusherIds::new(endpoint, "org.mlm.sages".to_owned()),
+                    PusherKind::Http(data),
+                )
+            }
+            crate::PushTarget::WebPush {
+                endpoint,
+                p256dh,
+                auth,
+                app_id,
+                route,
+            } => {
+                let kind = match route {
+                    crate::WebPushRoute::Sygnal(gateway) => {
+                        let mut data = HttpPusherData::new(gateway);
+                        data.data.insert("endpoint".into(), endpoint.into());
+                        data.data.insert("auth".into(), auth.into());
+                        data.data.insert("only_last_per_room".into(), true.into());
+                        data.data.insert(
+                            "default_payload".into(),
+                            serde_json::json!({"sages_account": account}),
+                        );
+                        PusherKind::Http(data)
+                    }
+                    crate::WebPushRoute::Homeserver { stable } => {
+                        let kind = if stable {
+                            "webpush"
+                        } else {
+                            "org.matrix.msc4174.webpush"
+                        };
+                        serde_json::from_value(serde_json::json!({
+                            "kind": kind, "data": { "url": endpoint, "auth": auth }
+                        }))
+                        .map_err(|e| FfiError::Msg(e.to_string()))?
+                    }
+                };
+                (PusherIds::new(p256dh, app_id), kind)
+            }
+        };
         let pusher = PusherInit {
-            ids: PusherIds::new(endpoint.clone(), app_id),
+            ids,
             app_display_name: "Sages".to_owned(),
-            kind: PusherKind::Http(http_data),
+            kind,
             lang,
             device_display_name: device_name,
-            profile_tag,
+            profile_tag: Some(account),
         };
         self.sdk.pusher().set(pusher.into(), true).await.ffi()
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub async fn web_push_capability(&self) -> Result<Option<(bool, String)>, FfiError> {
+        use matrix_sdk::ruma::api::client::discovery::get_capabilities::v3;
+        let caps = self.sdk.send(v3::Request::new()).await.ffi()?.capabilities;
+        for (stable, name) in [(true, "m.webpush"), (false, "org.matrix.msc4174.webpush")] {
+            if let Some(cap) = caps.get(name)
+                && cap["enabled"] == true
+                && let Some(key) = cap["vapid"].as_str()
+            {
+                return Ok(Some((stable, key.to_owned())));
+            }
+        }
+        Ok(None)
+    }
+
+    #[cfg(target_family = "wasm")]
+    pub async fn acknowledge_push(
+        &self,
+        stable: bool,
+        app_id: &str,
+        token: &str,
+    ) -> Result<(), FfiError> {
+        let access_token = self
+            .sdk
+            .access_token()
+            .ok_or_else(|| FfiError::Msg("not logged in".into()))?;
+        let version = if stable {
+            "v3"
+        } else {
+            "unstable/org.matrix.msc4174"
+        };
+        let endpoint = format!(
+            "{}/_matrix/client/{version}/pushers/ack",
+            self.sdk.homeserver().as_str().trim_end_matches('/')
+        );
+        reqwest::Client::new()
+            .post(endpoint)
+            .bearer_auth(access_token)
+            .json(&serde_json::json!({"app_id": app_id, "ack_token": token}))
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map(|_| ())
+            .map_err(|e| FfiError::Msg(e.to_string()))
     }
 
     pub async fn fetch_notification(
         &self,
         room_id: &str,
         event_id: &str,
-    ) -> Option<crate::types::RenderedNotification> {
+    ) -> crate::NotificationLookup {
+        use crate::NotificationLookup::{Ready, Retry, Suppressed};
         use matrix_sdk_ui::notification_client::{
             NotificationClient, NotificationProcessSetup, NotificationStatus,
         };
+        let (Ok(rid), Ok(eid)) = (
+            OwnedRoomId::try_from(room_id),
+            OwnedEventId::try_from(event_id),
+        ) else {
+            return Suppressed;
+        };
         self.ensure_sync_service().await;
-        let sync_service = self
+        let Some(sync_service) = self
             .sync_service
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .clone()?;
-        let rid = OwnedRoomId::try_from(room_id).ok()?;
-        let eid = OwnedEventId::try_from(event_id).ok()?;
-        let client = NotificationClient::new(
+            .clone()
+        else {
+            return Retry;
+        };
+        let Ok(client) = NotificationClient::new(
             self.sdk.clone(),
             NotificationProcessSetup::SingleProcess { sync_service },
         )
         .await
-        .ok()?;
-        let status = timeout_compat(Duration::from_secs(7), client.get_notification(&rid, &eid))
-            .await
-            .ok()?
-            .ok()?;
-        match status {
-            NotificationStatus::Event(item) => {
+        else {
+            return Retry;
+        };
+        match timeout_compat(Duration::from_secs(7), client.get_notification(&rid, &eid)).await {
+            Ok(Ok(NotificationStatus::Event(item))) => {
                 crate::map_notification_item_to_rendered(&rid, &eid, &item, None)
+                    .map_or(Suppressed, Ready)
             }
-            _ => None,
+            Ok(Ok(NotificationStatus::EventFilteredOut | NotificationStatus::EventRedacted)) => {
+                Suppressed
+            }
+            _ => Retry,
         }
-    }
-
-    pub async fn register_webpush_pusher(
-        &self,
-        endpoint: String,
-        p256dh: String,
-        auth: String,
-        app_id: String,
-        device_name: String,
-        lang: String,
-        profile_tag: Option<String>,
-    ) -> Result<(), FfiError> {
-        use http::{Method, Request, header};
-        use matrix_sdk::bytes::Bytes;
-        let access_token = self
-            .sdk
-            .access_token()
-            .ok_or_else(|| FfiError::Msg("not logged in".into()))?;
-        let homeserver = self.sdk.homeserver();
-        let gateway_host = self
-            .sdk
-            .user_id()
-            .map(|user_id| user_id.server_name().to_string())
-            .or_else(|| homeserver.host_str().map(str::to_owned))
-            .unwrap_or_default();
-        let gateway = format!("https://{gateway_host}/_matrix/push/v1/notify");
-        let set_url = format!(
-            "{}/_matrix/client/v3/pushers/set",
-            homeserver.as_str().trim_end_matches('/')
-        );
-        let mut data = serde_json::Map::new();
-        data.insert("url".into(), gateway.into());
-        data.insert("endpoint".into(), endpoint.into());
-        data.insert("auth".into(), auth.into());
-        data.insert("events_only".into(), true.into());
-        data.insert("only_last_per_room".into(), true.into());
-        let mut body = serde_json::Map::new();
-        body.insert("app_id".into(), app_id.into());
-        body.insert("pushkey".into(), p256dh.into());
-        body.insert("kind".into(), "http".into());
-        body.insert("app_display_name".into(), "Sages".into());
-        body.insert("device_display_name".into(), device_name.into());
-        body.insert("lang".into(), lang.into());
-        if let Some(tag) = profile_tag {
-            body.insert("profile_tag".into(), tag.into());
-        }
-        body.insert("data".into(), data.into());
-        let payload = serde_json::to_vec(&serde_json::Value::Object(body))
-            .map_err(|e| FfiError::Msg(e.to_string()))?;
-        let request = Request::builder()
-            .method(Method::POST)
-            .uri(set_url)
-            .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
-            .header(header::CONTENT_TYPE, "application/json")
-            .body(Bytes::from(payload))
-            .map_err(|e| FfiError::Msg(e.to_string()))?;
-        self.sdk
-            .http_client()
-            .send_raw(request, None)
-            .await
-            .map_err(|e| FfiError::Msg(e.to_string()))?;
-        Ok(())
     }
 
     pub async fn set_room_name(&self, room_id: String, name: String) -> Result<(), FfiError> {

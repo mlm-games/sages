@@ -42,6 +42,7 @@ use sages_core::{HomeserverLoginDetails, MessageEvent, MessageSendType, RoomList
 
 use crate::accounts::{self, StoredAccount};
 use crate::settings::Settings;
+use sretch::{DecodedAnimation, ImageCache, MAX_ANIMATION_BYTES, decode_animation};
 
 #[derive(Clone)]
 pub(crate) struct EventSender(Sender<Event>);
@@ -223,6 +224,7 @@ pub enum Command {
         attempt: u64,
         intent: sages_core::ElementCallIntent,
     },
+    DeclineRinging(String),
     DeclineCall {
         room_id: String,
         event_id: String,
@@ -452,7 +454,6 @@ pub enum Command {
         room_id: String,
         action: crate::components::slash_commands::SlashAction,
     },
-    SetAppBackgrounded(bool),
     SetPresence {
         state: crate::settings::PresenceMode,
         status_msg: Option<String>,
@@ -466,18 +467,9 @@ pub enum Command {
     PushPayload(String),
     PushEndpointReceived(String),
     RegisterPusher {
-        endpoint: String,
-        app_id: String,
-        device_name: String,
+        source: crate::notifications::Source,
         lang: String,
-        profile_tag: Option<String>,
-    },
-    RegisterWebPushPusher {
-        endpoint: String,
-        p256dh: String,
-        auth: String,
-        lang: String,
-        profile_tag: Option<String>,
+        force: bool,
     },
     PaginateBack {
         room_id: String,
@@ -865,8 +857,10 @@ pub enum Event {
     RecordAudioPermissionReady(bool),
     ScreenSecurityChanged(bool),
     PushReceived,
-    PushPayload(String),
+    PushPayload(String, String),
     PushEndpointReceived(String),
+    PushCall(SessionGuard, IncomingCall),
+    DeclineRinging(String),
     PinnedReady {
         room_id: String,
         ids: Vec<String>,
@@ -1317,20 +1311,6 @@ pub struct PushHistoryEntry {
     pub summary: String,
 }
 
-fn push_prim_str(value: &serde_json::Value) -> String {
-    match value {
-        serde_json::Value::String(s) => s.clone(),
-        serde_json::Value::Number(n) => n.to_string(),
-        serde_json::Value::Bool(b) => b.to_string(),
-        serde_json::Value::Null => "null".to_owned(),
-        _ => String::new(),
-    }
-}
-
-fn push_prim_int(value: &serde_json::Value) -> Option<i64> {
-    push_prim_str(value).parse::<i64>().ok()
-}
-
 /// The Android notification tag for a room or thread notification. Threads
 /// get their own tag so opening one does not clear the other.
 pub fn notification_tag(room_id: &str, thread_root: Option<&str>) -> String {
@@ -1373,380 +1353,6 @@ pub fn auto_download_rules(settings: &Settings) -> sages_core::MediaAutoDownload
         audio: auto_download_networks(&settings.auto_download_audio),
         video: auto_download_networks(&settings.auto_download_video),
         documents: auto_download_networks(&settings.auto_download_documents),
-    }
-}
-
-fn push_payload_events(raw: &str) -> Vec<(String, String)> {
-    fn push(events: &mut Vec<(String, String)>, room: Option<&str>, event: Option<&str>) {
-        let (Some(room), Some(event)) = (room, event) else {
-            return;
-        };
-        if room.is_empty() || event.is_empty() {
-            return;
-        }
-        let entry = (room.to_owned(), event.to_owned());
-        if !events.contains(&entry) {
-            events.push(entry);
-        }
-    }
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return Vec::new();
-    };
-    let Some(obj) = root.as_object() else {
-        return Vec::new();
-    };
-    let mut events: Vec<(String, String)> = Vec::new();
-    if let Some(notification) = obj.get("notification").and_then(|v| v.as_object()) {
-        push(
-            &mut events,
-            notification.get("room_id").and_then(|v| v.as_str()),
-            notification.get("event_id").and_then(|v| v.as_str()),
-        );
-    }
-    push(
-        &mut events,
-        obj.get("room_id").and_then(|v| v.as_str()),
-        obj.get("event_id").and_then(|v| v.as_str()),
-    );
-    for key in ["events", "notifications"] {
-        for item in obj
-            .get(key)
-            .and_then(|v| v.as_array())
-            .into_iter()
-            .flatten()
-        {
-            push(
-                &mut events,
-                item.get("room_id").and_then(|v| v.as_str()),
-                item.get("event_id").and_then(|v| v.as_str()),
-            );
-        }
-    }
-    events
-}
-
-/// Post a notification for a push that arrived while the UI is not rendering.
-/// The room tag makes a later UI notification replace this one.
-async fn post_push_notification(
-    core: &CoreClient,
-    account: &str,
-    room_id: String,
-    event_id: String,
-) -> bool {
-    let settings = crate::settings_file::load_settings();
-    if !settings.notifications_enabled {
-        return true;
-    }
-    if let Some(rendered) = core.fetch_notification(&room_id, &event_id).await {
-        if rendered.sender_user_id == account
-            || matches!(&rendered.kind, sages_core::NotificationKind::StateEvent)
-        {
-            return true;
-        }
-        let allowed = match core
-            .room_notification_mode(room_id.clone())
-            .await
-            .ok()
-            .flatten()
-        {
-            Some(sages_core::FfiRoomNotificationMode::AllMessages) => true,
-            Some(sages_core::FfiRoomNotificationMode::MentionsAndKeywordsOnly) => {
-                rendered.has_mention
-            }
-            Some(sages_core::FfiRoomNotificationMode::Mute) => false,
-            None => true,
-        };
-        if !allowed {
-            return true;
-        }
-        let receipt = core.own_last_read(room_id.clone()).await;
-        if receipt.ts_ms.is_some_and(|ts| rendered.ts_ms <= ts) {
-            return true;
-        }
-        let quiet = crate::settings::in_quiet_hours(&settings);
-        let title = if rendered.room_name.trim().is_empty() {
-            rendered.sender.clone()
-        } else {
-            rendered.room_name.clone()
-        };
-        let body = if settings.notification_show_preview && !rendered.content.body.trim().is_empty()
-        {
-            rendered.content.body.clone()
-        } else if settings.notification_show_preview
-            && let Some(name) = rendered.content.file_name.as_deref()
-            && !name.trim().is_empty()
-        {
-            name.to_owned()
-        } else {
-            crate::l10n::text("notif_new_message")
-        };
-        let avatar = push_avatar_bytes(core, rendered.room_avatar_url.as_deref()).await;
-        crate::platform::notify_room(
-            &title,
-            &body,
-            &rendered.room_id,
-            rendered.thread_id.as_deref(),
-            settings.notification_vibrate && !quiet,
-            settings.notification_sound && !quiet,
-            0,
-            avatar.as_deref(),
-        );
-        log::info!("push notification posted for {}", rendered.room_id);
-        return true;
-    }
-    let event = match core.event_details(room_id.clone(), event_id).await {
-        Ok(Some(event)) => event,
-        _ => {
-            log::warn!("push notification lookup failed for {room_id}; posting fallback");
-            let allowed = match core
-                .room_notification_mode(room_id.clone())
-                .await
-                .ok()
-                .flatten()
-            {
-                Some(sages_core::FfiRoomNotificationMode::Mute)
-                | Some(sages_core::FfiRoomNotificationMode::MentionsAndKeywordsOnly) => false,
-                _ => true,
-            };
-            if !allowed {
-                return true;
-            }
-            let quiet = crate::settings::in_quiet_hours(&settings);
-            let profile = core.room_profile(room_id.clone()).await.ok().flatten();
-            let room_name = profile
-                .as_ref()
-                .map(|profile| profile.name.clone())
-                .unwrap_or_default();
-            let avatar = push_avatar_bytes(
-                core,
-                profile
-                    .as_ref()
-                    .and_then(|profile| profile.avatar_url.as_deref()),
-            )
-            .await;
-            let title = if room_name.trim().is_empty() {
-                crate::l10n::text("notif_new_message")
-            } else {
-                room_name
-            };
-            crate::platform::notify_room(
-                &title,
-                &crate::l10n::text("notif_new_message"),
-                &room_id,
-                None,
-                settings.notification_vibrate && !quiet,
-                settings.notification_sound && !quiet,
-                0,
-                avatar.as_deref(),
-            );
-            return true;
-        }
-    };
-    if event.sender == account {
-        return true;
-    }
-    let is_mention = event.mentions_room || event.mentioned_user_ids.iter().any(|id| id == account);
-    let allowed = match core
-        .room_notification_mode(room_id.clone())
-        .await
-        .ok()
-        .flatten()
-    {
-        Some(sages_core::FfiRoomNotificationMode::AllMessages) => true,
-        Some(sages_core::FfiRoomNotificationMode::MentionsAndKeywordsOnly) => is_mention,
-        Some(sages_core::FfiRoomNotificationMode::Mute) => false,
-        None => true,
-    };
-    if !allowed {
-        return true;
-    }
-    let profile = core.room_profile(room_id.clone()).await.ok().flatten();
-    let room_name = profile
-        .as_ref()
-        .map(|profile| profile.name.clone())
-        .unwrap_or_default();
-    let avatar = push_avatar_bytes(
-        core,
-        profile
-            .as_ref()
-            .and_then(|profile| profile.avatar_url.as_deref()),
-    )
-    .await;
-    let title = if room_name.trim().is_empty() {
-        crate::components::format::format_display_name(&event.sender)
-    } else {
-        room_name
-    };
-    let body = if settings.notification_show_preview
-        && !event.is_redacted
-        && !event.body.trim().is_empty()
-    {
-        event.body.clone()
-    } else {
-        crate::l10n::text("notif_new_message")
-    };
-    let quiet = crate::settings::in_quiet_hours(&settings);
-    crate::platform::notify_room(
-        &title,
-        &body,
-        &event.room_id,
-        event.thread_root_event_id.as_deref(),
-        settings.notification_vibrate && !quiet,
-        settings.notification_sound && !quiet,
-        0,
-        avatar.as_deref(),
-    );
-    true
-}
-
-async fn push_avatar_bytes(core: &CoreClient, avatar_url: Option<&str>) -> Option<Vec<u8>> {
-    let url = avatar_url.filter(|url| url.starts_with("mxc://"))?;
-    let bytes = match core.media_thumbnail_bytes(url, 256, 256, false).await {
-        Ok(bytes) => Some(bytes),
-        Err(_) => core.media_bytes(url).await.ok(),
-    };
-    bytes.filter(|bytes| !bytes.is_empty() && bytes.len() <= 4 * 1024 * 1024)
-}
-
-fn post_push_fallback_payload(raw: &str) {
-    let settings = crate::settings_file::load_settings();
-    if !settings.notifications_enabled {
-        return;
-    }
-    let Ok(root) = serde_json::from_str::<serde_json::Value>(raw) else {
-        return;
-    };
-    let notification = root.get("notification").unwrap_or(&root);
-    let room_id = notification
-        .get("room_id")
-        .and_then(|v| v.as_str())
-        .or_else(|| root.get("room_id").and_then(|v| v.as_str()))
-        .unwrap_or_default();
-    if room_id.is_empty() {
-        return;
-    }
-    let room_name = notification
-        .get("room_name")
-        .and_then(|v| v.as_str())
-        .or_else(|| root.get("room_name").and_then(|v| v.as_str()))
-        .unwrap_or_default();
-    let sender = notification
-        .get("sender_display_name")
-        .and_then(|v| v.as_str())
-        .or_else(|| notification.get("sender").and_then(|v| v.as_str()))
-        .unwrap_or_default();
-    let body = notification
-        .get("content")
-        .and_then(|content| content.get("body"))
-        .and_then(|v| v.as_str())
-        .unwrap_or_default();
-    let quiet = crate::settings::in_quiet_hours(&settings);
-    let title = if !room_name.trim().is_empty() {
-        room_name.to_owned()
-    } else if !sender.trim().is_empty() {
-        sender.to_owned()
-    } else {
-        crate::l10n::text("notif_new_message")
-    };
-    let shown = if settings.notification_show_preview && !body.trim().is_empty() {
-        body.to_owned()
-    } else {
-        crate::l10n::text("notif_new_message")
-    };
-    crate::platform::notify_room(
-        &title,
-        &shown,
-        room_id,
-        None,
-        settings.notification_vibrate && !quiet,
-        settings.notification_sound && !quiet,
-        0,
-        None,
-    );
-    log::warn!("push notification posted from payload fallback for {room_id}");
-}
-
-fn summarize_push_payload(raw: &str) -> String {
-    #[derive(PartialEq)]
-    enum Parsed {
-        Event(String, String),
-        Counts(Option<String>, Option<i64>, Option<i64>, bool),
-    }
-    if raw.trim().is_empty() {
-        return "unparsed payload".to_owned();
-    }
-    let parsed: Vec<Parsed> = (|| {
-        let root = serde_json::from_str::<serde_json::Value>(raw).ok()?;
-        let obj = root.as_object()?;
-        if let Some(notif) = obj.get("notification").and_then(|v| v.as_object()) {
-            let eid = notif.get("event_id").map(push_prim_str).unwrap_or_default();
-            let rid = notif.get("room_id").map(push_prim_str).unwrap_or_default();
-            if !eid.is_empty() && !rid.is_empty() {
-                return Some(vec![Parsed::Event(rid, eid)]);
-            }
-            if eid.is_empty() {
-                let counts = notif.get("counts").and_then(|v| v.as_object());
-                let unread = counts.and_then(|c| c.get("unread")).and_then(push_prim_int);
-                let mentions = counts
-                    .and_then(|c| c.get("mentions"))
-                    .and_then(push_prim_int);
-                let room = if rid.is_empty() { None } else { Some(rid) };
-                return Some(vec![Parsed::Counts(
-                    room,
-                    unread,
-                    mentions,
-                    counts.is_some(),
-                )]);
-            }
-        }
-        let mut results: Vec<Parsed> = Vec::new();
-        if obj.contains_key("event_id") && obj.contains_key("room_id") {
-            let eid = obj.get("event_id").map(push_prim_str).unwrap_or_default();
-            let rid = obj.get("room_id").map(push_prim_str).unwrap_or_default();
-            if !eid.is_empty() && !rid.is_empty() {
-                results.push(Parsed::Event(rid, eid));
-            }
-        }
-        for key in ["events", "notifications"] {
-            if let Some(arr) = obj.get(key).and_then(|v| v.as_array()) {
-                for item in arr {
-                    let Some(item) = item.as_object() else {
-                        continue;
-                    };
-                    let eid = item.get("event_id").map(push_prim_str).unwrap_or_default();
-                    let rid = item.get("room_id").map(push_prim_str).unwrap_or_default();
-                    if !eid.is_empty() && !rid.is_empty() {
-                        results.push(Parsed::Event(rid, eid));
-                    }
-                }
-            }
-        }
-        let mut deduped: Vec<Parsed> = Vec::new();
-        for result in results {
-            if !deduped.contains(&result) {
-                deduped.push(result);
-            }
-        }
-        Some(deduped)
-    })()
-    .unwrap_or_default();
-    let summary = parsed
-        .iter()
-        .map(|entry| match entry {
-            Parsed::Event(rid, eid) => format!("event {eid} in {rid}"),
-            Parsed::Counts(room, unread, mentions, _) => format!(
-                "counts room={} unread={} mentions={}",
-                room.as_deref().unwrap_or("null"),
-                unread.map_or_else(|| "null".to_owned(), |v| v.to_string()),
-                mentions.map_or_else(|| "null".to_owned(), |v| v.to_string()),
-            ),
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-    if summary.trim().is_empty() {
-        "unparsed payload".to_owned()
-    } else {
-        summary
     }
 }
 
@@ -2179,7 +1785,7 @@ pub struct Store {
     animations: RefCell<HashMap<String, Rc<AnimatedImage>>>,
     image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
     image_failed: std::cell::RefCell<std::collections::HashMap<String, web_time::Instant>>,
-    posted_notification_tags: RefCell<std::collections::HashSet<String>>,
+    pub notifications: Arc<crate::notifications::Notifications>,
     probe_generation: Arc<AtomicU64>,
     thread_snapshot_cache: RefCell<
         Option<(
@@ -2235,82 +1841,11 @@ struct AnimatedImage {
 }
 
 const MAX_ANIMATED_IMAGES: usize = 8;
-const MAX_ANIMATION_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_ANIMATION_FRAMES: usize = 512;
-
-pub struct DecodedAnimation {
-    pub width: u32,
-    pub height: u32,
-    pub frames: Vec<(Vec<u8>, u32)>,
-}
+const IMAGE_DISK_CACHE_BYTES: u64 = 128 * 1024 * 1024;
 
 fn animation_bytes(animations: &HashMap<String, Rc<AnimatedImage>>) -> u64 {
     animations.values().map(|animation| animation.bytes).sum()
 }
-
-fn decode_animation(bytes: &[u8]) -> Option<DecodedAnimation> {
-    use image::{AnimationDecoder, ImageDecoder};
-    use std::io::Cursor;
-
-    let format = image::guess_format(bytes).ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_alloc = Some(MAX_ANIMATION_BYTES);
-    let ((width, height), decoded) = match format {
-        image::ImageFormat::Gif => {
-            let mut decoder = image::codecs::gif::GifDecoder::new(Cursor::new(bytes)).ok()?;
-            decoder.set_limits(limits).ok()?;
-            (decoder.dimensions(), decoder.into_frames())
-        }
-        image::ImageFormat::Png => {
-            let decoder =
-                image::codecs::png::PngDecoder::with_limits(Cursor::new(bytes), limits).ok()?;
-            if !decoder.is_apng().ok()? {
-                return None;
-            }
-            (decoder.dimensions(), decoder.apng().ok()?.into_frames())
-        }
-        image::ImageFormat::WebP => {
-            let decoder = image::codecs::webp::WebPDecoder::new(Cursor::new(bytes)).ok()?;
-            if !decoder.has_animation() {
-                return None;
-            }
-            (decoder.dimensions(), decoder.into_frames())
-        }
-        _ => return None,
-    };
-    let frame_bytes = (u64::from(width) * u64::from(height)).checked_mul(4)?;
-    let limit = MAX_ANIMATION_BYTES
-        .checked_div(frame_bytes)?
-        .min(MAX_ANIMATION_FRAMES as u64) as usize;
-    if limit < 2 {
-        return None;
-    }
-    let mut frames = Vec::new();
-    for frame in decoded.take(limit) {
-        let frame = frame.ok()?;
-        let (numer, denom) = frame.delay().numer_denom_ms();
-        let buffer = frame.into_buffer();
-        if buffer.dimensions() != (width, height) {
-            return None;
-        }
-        let delay_ms = if denom == 0 {
-            100
-        } else {
-            (numer / denom).clamp(10, 10_000)
-        };
-        frames.push((buffer.into_raw(), delay_ms));
-    }
-    if frames.len() < 2 {
-        return None;
-    }
-    Some(DecodedAnimation {
-        width,
-        height,
-        frames,
-    })
-}
-
-const IMAGE_DISK_CACHE_BYTES: u64 = 128 * 1024 * 1024;
 
 fn loaded_media(
     guard: SessionGuard,
@@ -2337,78 +1872,13 @@ fn loaded_media(
     } else {
         None
     };
-    let cursor = std::io::Cursor::new(&bytes);
-    let animated = tgs
-        || match image::guess_format(&bytes) {
-            Ok(image::ImageFormat::Gif) => true,
-            Ok(image::ImageFormat::Png) => {
-                let mut limits = image::Limits::default();
-                limits.max_alloc = Some(MAX_ANIMATION_BYTES);
-                image::codecs::png::PngDecoder::with_limits(cursor, limits)
-                    .and_then(|decoder| decoder.is_apng())
-                    .unwrap_or(false)
-            }
-            Ok(image::ImageFormat::WebP) => image::codecs::webp::WebPDecoder::new(cursor)
-                .is_ok_and(|decoder| decoder.has_animation()),
-            _ => false,
-        };
+    let animated = tgs || sretch::is_animated(&bytes);
     Event::ImageLoaded {
         guard: Some(guard),
         key,
         bytes,
         source: animated.then_some(source),
         raster,
-    }
-}
-
-fn image_cache_path(dir: &Path, key: &str) -> PathBuf {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in key.as_bytes() {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    dir.join(format!("{hash:016x}.img"))
-}
-
-fn read_cached_image(dir: &Path, key: &str) -> Option<Vec<u8>> {
-    use game_utils::storage::{FsStorage, Storage};
-    FsStorage.read(&image_cache_path(dir, key)).ok().flatten()
-}
-
-fn write_cached_image(dir: &Path, key: &str, bytes: &[u8]) {
-    use game_utils::storage::{FsStorage, Storage};
-    let _ = FsStorage.create_dir_all(dir);
-    if FsStorage.write(&image_cache_path(dir, key), bytes).is_err() {
-        return;
-    }
-    prune_image_cache(dir);
-}
-
-fn prune_image_cache(dir: &Path) {
-    use game_utils::storage::{FsStorage, Storage};
-    let Ok(entries) = FsStorage.read_dir(dir) else {
-        return;
-    };
-    let mut files: Vec<(u64, u64, PathBuf)> = entries
-        .into_iter()
-        .filter_map(|path| {
-            let len = FsStorage.metadata_len(&path)?;
-            let mtime = FsStorage.mtime_secs(&path).unwrap_or(0);
-            Some((mtime, len, path))
-        })
-        .collect();
-    let mut total: u64 = files.iter().map(|(_, len, _)| *len).sum();
-    if total <= IMAGE_DISK_CACHE_BYTES {
-        return;
-    }
-    files.sort_by_key(|(mtime, _, _)| *mtime);
-    for (_, len, path) in files {
-        if total <= IMAGE_DISK_CACHE_BYTES {
-            break;
-        }
-        if FsStorage.remove_file(&path).is_ok() {
-            total = total.saturating_sub(len);
-        }
     }
 }
 
@@ -2487,7 +1957,9 @@ impl Store {
         let data_dir = base_store_dir();
         let settings = crate::settings_file::load_settings();
         let probe_generation = Arc::new(AtomicU64::new(0));
+        let notifications = Arc::new(crate::notifications::Notifications::default());
         spawn_background(
+            notifications.clone(),
             cmd_rx,
             EventSender(evt_tx.clone()),
             probe_generation.clone(),
@@ -2757,7 +2229,7 @@ impl Store {
             animations: RefCell::new(HashMap::new()),
             image_pending: std::cell::RefCell::new(std::collections::HashSet::new()),
             image_failed: std::cell::RefCell::new(std::collections::HashMap::new()),
-            posted_notification_tags: RefCell::new(std::collections::HashSet::new()),
+            notifications,
             probe_generation,
         })
     }
@@ -2993,7 +2465,9 @@ impl Store {
             accounts::account_store_dir(&self.data_dir, &account_id).join("image_cache");
         for px in [256u32, 128, 512, 64, 96, 192, 384] {
             for key in [Self::image_key(&url, px), Self::file_image_key(&url, px)] {
-                if let Some(bytes) = read_cached_image(&cache_dir, &key) {
+                if let Some(bytes) =
+                    ImageCache::new(cache_dir.clone(), IMAGE_DISK_CACHE_BYTES).get(&key)
+                {
                     return Some(bytes);
                 }
             }
@@ -3384,25 +2858,34 @@ impl Store {
             .set(self.images_version.get().wrapping_add(1));
     }
 
-    pub fn note_notification_tag(&self, tag: String) {
-        self.posted_notification_tags.borrow_mut().insert(tag);
+    pub fn refresh_push(&self, force: bool) {
+        if !crate::platform::supports_unified_push()
+            || !crate::platform::notifications_granted()
+            || !self.settings.get().notifications_enabled
+            || self.active_account.get().is_none()
+        {
+            return;
+        }
+        #[cfg(not(target_family = "wasm"))]
+        {
+            crate::platform::register_unified_push();
+            if let Some(endpoint) = crate::platform::unified_push_endpoint() {
+                self.register_pusher(crate::notifications::Source::UnifiedPush(endpoint), force);
+            }
+        }
+        #[cfg(target_family = "wasm")]
+        self.register_pusher(crate::notifications::Source::Browser, force);
     }
 
-    pub fn take_notification_tags_for_room(&self, room_id: &str) -> Vec<String> {
-        let mut posted = self.posted_notification_tags.borrow_mut();
-        let matching: Vec<String> = posted
-            .iter()
-            .filter(|tag| {
-                tag.split_once('\u{1f}')
-                    .map_or(tag.as_str(), |(room, _)| room)
-                    == room_id
-            })
-            .cloned()
-            .collect();
-        for tag in &matching {
-            posted.remove(tag);
+    pub fn register_pusher(&self, source: crate::notifications::Source, force: bool) {
+        let settings = self.settings.get();
+        if settings.notifications_enabled && crate::platform::notifications_granted() {
+            let _ = self.commands.send(Command::RegisterPusher {
+                source,
+                force,
+                lang: crate::l10n::tag_for(settings.language),
+            });
         }
-        matching
     }
 
     fn lock_app(&self) {
@@ -3516,6 +2999,15 @@ impl Store {
             ));
         }
         let current = self.settings.get();
+        if before.notifications_enabled != current.notifications_enabled
+            || before.language != current.language
+        {
+            if current.notifications_enabled {
+                self.refresh_push(true);
+            } else {
+                self.notifications.reset();
+            }
+        }
         if before.auto_download_photos != current.auto_download_photos
             || before.auto_download_audio != current.auto_download_audio
             || before.auto_download_video != current.auto_download_video
@@ -4143,8 +3635,7 @@ impl Store {
         });
     }
 
-    pub fn record_push_history(&self, platform: &str, raw: &str) {
-        let summary = summarize_push_payload(raw);
+    pub fn record_push_history(&self, platform: &str, raw: &str, summary: String) {
         let mut entries = self.push_history.get();
         let id = entries.first().map(|entry| entry.id + 1).unwrap_or(1);
         let timestamp_ms = now_ms();
@@ -5341,6 +4832,7 @@ fn restore_default_homeserver(accounts_file: &accounts::AccountsFile) -> String 
 
 #[cfg(not(target_family = "wasm"))]
 fn spawn_background(
+    notifications: Arc<crate::notifications::Notifications>,
     rx: Receiver<Command>,
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
@@ -5357,18 +4849,31 @@ fn spawn_background(
                 return;
             }
         };
-        rt.block_on(background(rx, tx, probe_generation, cmd_tx_holder));
+        rt.block_on(background(
+            notifications,
+            rx,
+            tx,
+            probe_generation,
+            cmd_tx_holder,
+        ));
     });
 }
 
 #[cfg(target_family = "wasm")]
 fn spawn_background(
+    notifications: Arc<crate::notifications::Notifications>,
     rx: Receiver<Command>,
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
     cmd_tx_holder: Sender<Command>,
 ) {
-    wasm_bindgen_futures::spawn_local(background(rx, tx, probe_generation, cmd_tx_holder));
+    wasm_bindgen_futures::spawn_local(background(
+        notifications,
+        rx,
+        tx,
+        probe_generation,
+        cmd_tx_holder,
+    ));
 }
 
 fn start_forwarder<T>(
@@ -6379,6 +5884,7 @@ mod voice_stretch_tests {
 }
 
 async fn background(
+    notifications: Arc<crate::notifications::Notifications>,
     rx: Receiver<Command>,
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
@@ -6408,16 +5914,8 @@ async fn background(
     } else {
         0.0
     };
-    let mut app_backgrounded = false;
-    let (enrich_tx, enrich_rx) = std::sync::mpsc::channel::<(String, String, String)>();
-    let mut pending_enrich: Vec<(String, String, String)> = Vec::new();
-
+    let mut registration = None;
     loop {
-        while let Ok(item) = enrich_rx.try_recv() {
-            if !pending_enrich.contains(&item) && pending_enrich.len() < 32 {
-                pending_enrich.push(item);
-            }
-        }
         let cmd = loop {
             match rx.try_recv() {
                 Ok(cmd) => break Some(cmd),
@@ -6466,6 +5964,9 @@ async fn background(
                         let _ = tx.send(Event::CallEnded(attempt));
                     }
                 });
+            }
+            Command::DeclineRinging(room) => {
+                let _ = tx.send(Event::DeclineRinging(room));
             }
             Command::DeclineCall { room_id, event_id } => {
                 if let Some((_, core)) = &session {
@@ -7002,13 +6503,8 @@ async fn background(
                     let tx2 = tx.clone();
                     spawn_detached(async move {
                         let result = if let Some(root) = thread_root {
-                            core.mark_thread_read_at(
-                                room_id.clone(),
-                                root.clone(),
-                                root,
-                                send_public_receipt,
-                            )
-                            .await
+                            core.mark_thread_read(room_id.clone(), root, send_public_receipt)
+                                .await
                         } else {
                             core.mark_read(room_id.clone(), send_public_receipt).await
                         };
@@ -7210,22 +6706,6 @@ async fn background(
                     spawn_detached(async move {
                         sync_core.ensure_sync_active().await;
                     });
-                    for (account, room_id, event_id) in pending_enrich.drain(..) {
-                        let core = core.clone();
-                        let enrich_tx = enrich_tx.clone();
-                        spawn_detached(async move {
-                            if !post_push_notification(
-                                &core,
-                                &account,
-                                room_id.clone(),
-                                event_id.clone(),
-                            )
-                            .await
-                            {
-                                let _ = enrich_tx.send((account, room_id, event_id));
-                            }
-                        });
-                    }
                 }
             }
             Command::CheckRoomAlias { alias, generation } => {
@@ -7425,64 +6905,57 @@ async fn background(
                         if !guard.is_current() {
                             return;
                         }
-                        if let Some(bytes) = read_cached_image(&cache_dir, &key) {
-                            let _ = tx2.send(loaded_media(guard, key, source, bytes, animate));
-                            return;
-                        }
-                        let mut last_error = None;
-                        for attempt in 0..3u32 {
+                        let cache = ImageCache::new(cache_dir, IMAGE_DISK_CACHE_BYTES);
+                        for delay in [0, 500, 1500] {
+                            if delay > 0 {
+                                matrix_sdk::sleep::sleep(Duration::from_millis(delay)).await;
+                            }
                             if !guard.is_current() {
                                 return;
                             }
-                            if attempt > 0 {
-                                let delay = [500u64, 1500, 4000]
-                                    .get((attempt - 1) as usize)
-                                    .copied()
-                                    .unwrap_or(4000);
-                                matrix_sdk::sleep::sleep(Duration::from_millis(delay)).await;
-                            }
-                            let result = if let Some(encrypted) = &source.encrypted {
-                                core.encrypted_media_bytes(encrypted).await
-                            } else if source.as_file {
-                                core.media_bytes(&source.mxc).await
-                            } else {
-                                match core
-                                    .media_thumbnail_bytes(
-                                        &source.mxc,
-                                        source.max_px,
-                                        source.max_px,
-                                        false,
-                                    )
-                                    .await
-                                {
-                                    Ok(bytes) => Ok(bytes),
-                                    Err(_) => core.media_bytes(&source.mxc).await,
-                                }
-                            };
+                            let result = cache
+                                .load(&key, async {
+                                    if let Some(encrypted) = &source.encrypted {
+                                        core.encrypted_media_bytes(encrypted).await
+                                    } else if source.as_file {
+                                        core.media_bytes(&source.mxc).await
+                                    } else {
+                                        match core
+                                            .media_thumbnail_bytes(
+                                                &source.mxc,
+                                                source.max_px,
+                                                source.max_px,
+                                                false,
+                                            )
+                                            .await
+                                        {
+                                            Ok(bytes) => Ok(bytes),
+                                            Err(_) => core.media_bytes(&source.mxc).await,
+                                        }
+                                    }
+                                })
+                                .await;
                             match result {
                                 Ok(bytes) => {
-                                    write_cached_image(&cache_dir, &key, &bytes);
                                     let _ =
                                         tx2.send(loaded_media(guard, key, source, bytes, animate));
                                     return;
                                 }
-                                Err(e) => {
+                                Err(error) => {
                                     let not_found =
-                                        matches!(e, sages_core::FfiError::MediaNotFound);
-                                    last_error = Some((e, not_found));
-                                    if not_found {
-                                        break;
+                                        matches!(error, sages_core::FfiError::MediaNotFound);
+                                    if !not_found && delay < 1500 {
+                                        continue;
                                     }
+                                    log::warn!("image load failed for {key}: {error}");
+                                    let _ = tx2.send(Event::ImageFailed {
+                                        guard: Some(guard),
+                                        key,
+                                        not_found,
+                                    });
+                                    return;
                                 }
                             }
-                        }
-                        if let Some((e, not_found)) = last_error {
-                            log::warn!("image load failed for {key}: {e}");
-                            let _ = tx2.send(Event::ImageFailed {
-                                guard: Some(guard),
-                                key,
-                                not_found,
-                            });
                         }
                     });
                 } else {
@@ -7741,31 +7214,25 @@ async fn background(
                 let _ = tx.send(Event::PushReceived);
             }
             Command::PushPayload(raw) => {
-                let _ = tx.send(Event::PushPayload(raw.clone()));
-                let events = push_payload_events(&raw);
-                if app_backgrounded {
-                    if let Some((account, core)) = &session {
-                        let core = core.clone();
-                        let account = account.clone();
-                        for (room_id, event_id) in events {
-                            let core = core.clone();
-                            let account = account.clone();
-                            let enrich_tx = enrich_tx.clone();
-                            spawn_detached(async move {
-                                if !post_push_notification(
-                                    &core,
-                                    &account,
-                                    room_id.clone(),
-                                    event_id.clone(),
-                                )
-                                .await
-                                {
-                                    let _ = enrich_tx.send((account, room_id, event_id));
-                                }
-                            });
-                        }
-                    } else if !events.is_empty() {
-                        post_push_fallback_payload(&raw);
+                let pushes = crate::notifications::parse(&raw);
+                if let [crate::notifications::Push::Activation(app, token)] = pushes.as_slice() {
+                    #[cfg(target_family = "wasm")]
+                    if let Some((_, core)) = &session {
+                        let (core, app, token) = (core.clone(), app.clone(), token.clone());
+                        spawn_detached(async move {
+                            crate::web_push::acknowledge(&core, &app, &token).await
+                        });
+                    }
+                    continue;
+                }
+                let _ = tx.send(Event::PushPayload(
+                    raw,
+                    crate::notifications::summary(&pushes),
+                ));
+                #[cfg(not(target_family = "wasm"))]
+                if let (Some(session), Some(guard)) = (&session, &session_guard) {
+                    for push in pushes {
+                        notifications.receive(session, guard, &tx, push);
                     }
                 }
             }
@@ -7773,58 +7240,20 @@ async fn background(
                 let _ = tx.send(Event::PushEndpointReceived(endpoint));
             }
             Command::RegisterPusher {
-                endpoint,
-                app_id,
-                device_name,
+                source,
                 lang,
-                profile_tag,
+                force,
             } => {
-                if let Some((_, core)) = &session {
-                    let core = core.clone();
-                    let tx2 = tx.clone();
-                    spawn_detached(async move {
-                        match core
-                            .register_http_pusher(endpoint, app_id, device_name, lang, profile_tag)
-                            .await
-                        {
-                            Ok(()) => log::info!("matrix push gateway pusher registered"),
-                            Err(error) => {
-                                log::warn!("matrix pusher registration failed: {error}");
-                                let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
-                            }
-                        }
-                    });
-                } else {
-                    log::warn!("matrix pusher registration skipped: no active session");
-                }
-            }
-            Command::RegisterWebPushPusher {
-                endpoint,
-                p256dh,
-                auth,
-                lang,
-                profile_tag,
-            } => {
-                if let Some((_, core)) = &session {
-                    let core = core.clone();
-                    let tx2 = tx.clone();
-                    let device_name = crate::platform::device_model();
-                    spawn_detached(async move {
-                        if let Err(error) = core
-                            .register_webpush_pusher(
-                                endpoint,
-                                p256dh,
-                                auth,
-                                "org.matrix.webpush".to_string(),
-                                device_name,
-                                lang,
-                                profile_tag,
-                            )
-                            .await
-                        {
-                            let _ = tx2.send(Event::SlashActionMessage(format!("{error}")));
-                        }
-                    });
+                if let (Some(session), Some(guard)) = (&session, &session_guard) {
+                    crate::notifications::Registration::start(
+                        &mut registration,
+                        session,
+                        guard,
+                        source,
+                        lang,
+                        force,
+                        tx.clone(),
+                    );
                 }
             }
             Command::NotificationPermissionResult(ok) => {
@@ -7841,27 +7270,6 @@ async fn background(
                 live_min_distance_m = min_distance_m;
                 if let Some(coordinator) = &location_coordinator {
                     coordinator.set_min_distance(min_distance_m);
-                }
-            }
-            Command::SetAppBackgrounded(background) => {
-                app_backgrounded = background;
-                if !background && let Some((_, core)) = &session {
-                    for (account, room_id, event_id) in pending_enrich.drain(..) {
-                        let core = core.clone();
-                        let enrich_tx = enrich_tx.clone();
-                        spawn_detached(async move {
-                            if !post_push_notification(
-                                &core,
-                                &account,
-                                room_id.clone(),
-                                event_id.clone(),
-                            )
-                            .await
-                            {
-                                let _ = enrich_tx.send((account, room_id, event_id));
-                            }
-                        });
-                    }
                 }
             }
             Command::ResumeSending(guard) => {

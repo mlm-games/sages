@@ -131,17 +131,7 @@ fn preference(
             } else if row.action == Some("TestNotificationAction") {
                 let s = s.clone();
                 click = Some(Rc::new(move || {
-                    let settings = s.settings.get();
-                    crate::platform::notify_room(
-                        "Sages",
-                        &crate::l10n::text("test_notification_body"),
-                        "__test__",
-                        None,
-                        settings.notification_vibrate,
-                        settings.notification_sound,
-                        0,
-                        None,
-                    );
+                    crate::notifications::test(&s.settings.get());
                 }));
             } else if row.action == Some("RequestNotificationPermissionAction") {
                 let s = s.clone();
@@ -154,8 +144,9 @@ fn preference(
                     edit.distributor_state.show();
                 }));
             } else if row.action == Some("ReRegisterUnifiedPushAction") {
+                let s = s.clone();
                 click = Some(Rc::new(move || {
-                    crate::platform::register_unified_push();
+                    s.refresh_push(true);
                     crate::app::show_snackbar(crate::l10n::text("unified_push_reregistering"));
                 }));
             } else if row.action == Some("CopyUnifiedPushEndpointAction") {

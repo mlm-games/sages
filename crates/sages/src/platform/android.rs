@@ -217,8 +217,14 @@ pub fn set_send_read_receipts(value: bool) {
     SEND_READ_RECEIPTS.store(value, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn send_read_receipts() -> bool {
-    SEND_READ_RECEIPTS.load(std::sync::atomic::Ordering::Relaxed)
+fn send_read_receipts(room: &str) -> bool {
+    let file = crate::accounts::load_accounts(&data_dir());
+    file.accounts
+        .iter()
+        .find(|a| Some(&a.id) == file.active_id.as_ref())
+        .and_then(|a| a.room_privacy.get(room))
+        .and_then(|p| p.read_receipts)
+        .unwrap_or_else(|| SEND_READ_RECEIPTS.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 pub fn register_notification_actions(store: Rc<crate::store::Store>) {
@@ -230,14 +236,17 @@ pub fn register_notification_actions(store: Rc<crate::store::Store>) {
         match action {
             NotificationAction::MarkRead => {
                 let _ = commands.send(crate::store::Command::MarkRead {
+                    send_public_receipt: send_read_receipts(&room_id),
                     room_id,
                     thread_root,
-                    send_public_receipt: send_read_receipts(),
                 });
                 cancel_room_notifications(tag);
             }
             NotificationAction::Dismiss => cancel_room_notifications(tag),
-            NotificationAction::DeclineCall => {}
+            NotificationAction::DeclineCall => {
+                let _ = commands.send(crate::store::Command::DeclineRinging(room_id));
+                rlobkit_app_events::notifications::cancel_call(tag);
+            }
         }
     });
     let commands = store.commands.clone();
@@ -249,9 +258,9 @@ pub fn register_notification_actions(store: Rc<crate::store::Store>) {
             thread_root: thread_root.clone(),
         });
         let _ = commands.send(crate::store::Command::MarkRead {
+            send_public_receipt: send_read_receipts(&room_id),
             room_id,
             thread_root,
-            send_public_receipt: send_read_receipts(),
         });
         cancel_room_notifications(&tag);
     });
@@ -514,17 +523,25 @@ pub fn register_unified_push() {
         saved,
         distributors.iter().map(|(pkg, _)| pkg).collect::<Vec<_>>()
     );
-    if saved.is_none() {
+    if !saved
+        .as_ref()
+        .is_some_and(|saved| distributors.iter().any(|(pkg, _)| pkg == saved))
+    {
         let external: Vec<_> = distributors
             .iter()
             .filter(|(pkg, _)| pkg != "org.mlm.sages")
             .collect();
-        if external.len() == 1 {
-            select_unified_push_distributor(&external[0].0);
+        let selected = if external.len() == 1 {
+            select_unified_push_distributor(&external[0].0)
         } else if let Some((pkg, _)) = distributors.iter().find(|(pkg, _)| pkg == "org.mlm.sages") {
-            select_unified_push_distributor(pkg);
+            select_unified_push_distributor(pkg)
         } else if distributors.len() == 1 {
-            select_unified_push_distributor(&distributors[0].0);
+            select_unified_push_distributor(&distributors[0].0)
+        } else {
+            false
+        };
+        if selected || distributors.is_empty() {
+            return;
         }
     }
     rlobkit_app_events::push::register();
@@ -554,37 +571,43 @@ pub fn device_model() -> String {
 
 const BUBBLE_ACTIVITY_CLASS: &str = "rust.rlobkit.BubbleActivity";
 
-pub fn notify_room(
-    title: &str,
-    body: &str,
-    room_id: &str,
-    thread_root: Option<&str>,
-    vibrate: bool,
-    _sound: bool,
-    number: u32,
-    avatar: Option<&[u8]>,
-) {
-    let tag = crate::store::notification_tag(room_id, thread_root);
-    let deep_link = match thread_root {
-        Some(root) => format!("sages://room?id={room_id}&thread={root}"),
-        None => format!("https://matrix.to/#/{room_id}"),
-    };
-    rlobkit_app_events::notifications::post_room_conversation_with_icons(
-        title,
-        title,
-        body,
-        &tag,
-        &deep_link,
-        BUBBLE_ACTIVITY_CLASS,
-        vibrate,
-        number as i32,
-        avatar,
-        None,
-    );
+pub fn notify_room(alert: crate::notifications::Alert<'_>) {
+    use rlobkit_app_events::notifications as platform;
+    let tag = crate::store::notification_tag(alert.room, alert.thread);
+    let link = alert.link();
+    if alert.call {
+        platform::post_call(alert.title, alert.body, &tag, &link, alert.vibrate);
+    } else if let Some(image) = alert.media {
+        platform::post_conversation_with_image(
+            alert.title,
+            alert.sender,
+            alert.body,
+            &tag,
+            &link,
+            BUBBLE_ACTIVITY_CLASS,
+            alert.vibrate,
+            alert.number as i32,
+            image,
+        );
+    } else {
+        platform::post_room_conversation_with_icons(
+            alert.title,
+            alert.sender,
+            alert.body,
+            &tag,
+            &link,
+            BUBBLE_ACTIVITY_CLASS,
+            alert.vibrate,
+            alert.number as i32,
+            alert.avatar,
+            None,
+        );
+    }
 }
 
 pub fn cancel_room_notifications(room_id: &str) {
     rlobkit_app_events::notifications::cancel_room_keep_bubbled(room_id);
+    rlobkit_app_events::notifications::cancel_call(room_id);
 }
 
 pub fn set_navigation_bar_hidden(hide: bool) {
