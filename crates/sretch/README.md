@@ -24,4 +24,4 @@ if gate.begin("mxc://example.org/abc@256") {
 oldest entries by mtime when the byte cap is exceeded. `tgs` decodes gzipped Lottie
 stickers into a frame sequence; `rasterlottie` is CPU-heavy and should run off the UI thread.
 
-License: MIT OR Apache-2.0
+License: AGPL-3.0-only
