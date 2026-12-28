@@ -5,7 +5,7 @@ use std::{
 
 use jni::{
     EnvUnowned,
-    objects::{JByteArray, JClass, JString},
+    objects::{JByteArray, JClass, JObject, JString},
     sys::{jboolean, jbyteArray, jstring},
 };
 use sages_core::{PushTarget, driver::SessionGuard};
@@ -26,23 +26,15 @@ static ANDROID_CONTEXT_READY: AtomicBool = AtomicBool::new(false);
 static ANDROID_CONTEXT: Mutex<Option<jni::refs::Global<jni::objects::JObject<'static>>>> =
     Mutex::new(None);
 
-fn ensure_android_context(env: &mut jni::Env<'_>) -> jni::errors::Result<()> {
-    if ANDROID_CONTEXT_READY.load(Ordering::Acquire) {
+fn ensure_android_context(
+    env: &mut jni::Env<'_>,
+    context: &JObject<'_>,
+) -> jni::errors::Result<()> {
+    if ANDROID_CONTEXT_READY.load(Ordering::Acquire) || context.is_null() {
         return Ok(());
     }
     let vm = env.get_java_vm()?;
-    let thread = env
-        .call_static_method(
-            jni::jni_str!("android/app/ActivityThread"),
-            jni::jni_str!("currentApplication"),
-            jni::jni_sig!("()Landroid/app/Application;"),
-            &[],
-        )?
-        .l()?;
-    if thread.is_null() {
-        return Ok(());
-    }
-    let context = env.new_global_ref(thread)?;
+    let context = env.new_global_ref(context)?;
     let raw = context.as_raw();
     *ANDROID_CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(context);
     rlobkit_dialogs::init_with_android_context(vm.get_raw().cast(), raw.cast());
@@ -189,9 +181,10 @@ pub extern "system" fn Java_org_mlm_sages_BackgroundPush_nativeOnMessage(
     mut env: EnvUnowned<'_>,
     _class: JClass<'_>,
     message: jbyteArray,
+    context: JObject<'_>,
 ) -> jboolean {
     env.with_env(|env| -> jni::errors::Result<jboolean> {
-        if let Err(error) = ensure_android_context(env) {
+        if let Err(error) = ensure_android_context(env, &context) {
             log::warn!("Android push context unavailable: {error}");
         }
         let accepted = if message.is_null() {
@@ -211,9 +204,10 @@ pub extern "system" fn Java_org_mlm_sages_BackgroundPush_nativeOnEndpoint(
     mut env: EnvUnowned<'_>,
     _class: JClass<'_>,
     endpoint: jstring,
+    context: JObject<'_>,
 ) -> jboolean {
     env.with_env(|env| -> jni::errors::Result<jboolean> {
-        if let Err(error) = ensure_android_context(env) {
+        if let Err(error) = ensure_android_context(env, &context) {
             log::warn!("Android push context unavailable: {error}");
         }
         let accepted = if endpoint.is_null() {

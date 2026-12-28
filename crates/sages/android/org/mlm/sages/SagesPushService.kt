@@ -1,5 +1,6 @@
 package org.mlm.sages
 
+import android.content.Context
 import android.util.Log
 import org.unifiedpush.android.connector.FailedReason
 import org.unifiedpush.android.connector.PushService
@@ -13,7 +14,7 @@ class SagesPushService : PushService() {
         Log.i(TAG, "onMessage instance=$instance bytes=${message.content.size}")
         RlobKitMainActivity.ensureNativeLibrary(applicationContext)
         try {
-            BackgroundPush.onMessage(message.content)
+            BackgroundPush.onMessage(message.content, applicationContext)
         } catch (t: Throwable) {
             Log.w(TAG, "notification delivery failed", t)
         }
@@ -28,7 +29,7 @@ class SagesPushService : PushService() {
             Log.w(TAG, "saving endpoint failed", t)
         }
         try {
-            BackgroundPush.onEndpoint(endpoint.url)
+            BackgroundPush.onEndpoint(endpoint.url, applicationContext)
         } catch (t: Throwable) {
             Log.w(TAG, "endpoint registration failed", t)
         }
@@ -49,13 +50,14 @@ class SagesPushService : PushService() {
 
 object BackgroundPush {
     @JvmStatic
-    fun onMessage(message: ByteArray): Boolean = nativeOnMessage(message)
+    fun onMessage(message: ByteArray, context: Context): Boolean = nativeOnMessage(message, context)
 
     @JvmStatic
-    fun onEndpoint(endpoint: String): Boolean = nativeOnEndpoint(endpoint)
+    fun onEndpoint(endpoint: String, context: Context): Boolean = nativeOnEndpoint(endpoint, context)
 
     @JvmStatic
-    private external fun nativeOnMessage(message: ByteArray): Boolean
+    private external fun nativeOnMessage(message: ByteArray, context: Context): Boolean
+
     @JvmStatic
-    private external fun nativeOnEndpoint(endpoint: String): Boolean
+    private external fun nativeOnEndpoint(endpoint: String, context: Context): Boolean
 }
