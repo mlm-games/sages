@@ -3639,7 +3639,7 @@ impl CoreClient {
         room_id: &str,
         event_id: &str,
     ) -> crate::NotificationLookup {
-        use crate::NotificationLookup::{Ready, Retry, Suppressed};
+        use crate::NotificationLookup::{Filtered, Ready, Retry, Suppressed};
         use matrix_sdk_ui::notification_client::{
             NotificationClient, NotificationProcessSetup, NotificationStatus,
         };
@@ -3671,9 +3671,8 @@ impl CoreClient {
                 crate::map_notification_item_to_rendered(&rid, &eid, &item, None)
                     .map_or(Suppressed, Ready)
             }
-            Ok(Ok(NotificationStatus::EventFilteredOut | NotificationStatus::EventRedacted)) => {
-                Suppressed
-            }
+            Ok(Ok(NotificationStatus::EventFilteredOut)) => Filtered,
+            Ok(Ok(NotificationStatus::EventRedacted)) => Suppressed,
             _ => Retry,
         }
     }

@@ -512,6 +512,7 @@ pub enum WebPushRoute {
 
 pub enum NotificationLookup {
     Ready(RenderedNotification),
+    Filtered,
     Suppressed,
     Retry,
 }

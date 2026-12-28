@@ -621,7 +621,15 @@ impl Notifications {
         avatar: Option<&[u8]>,
         media: Option<&[u8]>,
     ) {
-        if !settings.notifications_enabled || !platform::notifications_granted() {
+        let granted = platform::notifications_granted();
+        if !settings.notifications_enabled || !granted {
+            log::info!(
+                "notification skipped for {} event {}: enabled={} granted={}",
+                message.room,
+                message.event,
+                settings.notifications_enabled,
+                granted
+            );
             return;
         }
         if let Some(root) = message.thread
@@ -630,9 +638,19 @@ impl Notifications {
                 .get(&store::thread_read_key(account, message.room, root))
                 .is_some_and(|ts| *ts >= message.timestamp)
         {
+            log::info!(
+                "notification skipped for {} event {}: thread read",
+                message.room,
+                message.event
+            );
             return;
         }
         let Some(alert) = self.claim(&message, settings) else {
+            log::info!(
+                "notification skipped for {} event {}: claimed elsewhere",
+                message.room,
+                message.event
+            );
             return;
         };
         let (title, sender, body) = message.presentation(settings.notification_show_preview);
@@ -656,6 +674,11 @@ impl Notifications {
                 .filter(|_| settings.notification_show_preview && settings.notification_show_media),
             call: message.content.kind == NotificationContentKind::Call,
         });
+        log::info!(
+            "notification posted for {} event {}",
+            message.room,
+            message.event
+        );
     }
 
     pub fn sync(&self, store: &Store, message: Message<'_>) {
@@ -744,6 +767,7 @@ impl Notifications {
                     }
                 }
                 spawn_detached(async move {
+                    let mut handled = false;
                     for delay in [0, 1, 4] {
                         if delay > 0 {
                             matrix_sdk::sleep::sleep(Duration::from_secs(delay)).await;
@@ -752,13 +776,38 @@ impl Notifications {
                             break;
                         }
                         match core.fetch_notification(&key.0, &key.1).await {
-                            sages_core::NotificationLookup::Suppressed => break,
+                            sages_core::NotificationLookup::Suppressed => {
+                                log::info!("push lookup suppressed {} event {}", key.0, key.1);
+                                handled = true;
+                                break;
+                            }
+                            sages_core::NotificationLookup::Filtered => {
+                                log::info!(
+                                    "push lookup filtered {} event {}; using fallback",
+                                    key.0,
+                                    key.1
+                                );
+                                handled = this
+                                    .push_fallback(&core, &account, &guard, &key.0, &key.1)
+                                    .await;
+                                break;
+                            }
                             sages_core::NotificationLookup::Retry => continue,
                             sages_core::NotificationLookup::Ready(n) => {
                                 this.enriched(&core, &account, &guard, tx.as_ref(), n).await;
+                                handled = true;
                                 break;
                             }
                         }
+                    }
+                    if !handled && guard.is_current() && this.state().pending.contains(&key) {
+                        log::info!(
+                            "push lookup failed {} event {}; using fallback",
+                            key.0,
+                            key.1
+                        );
+                        this.push_fallback(&core, &account, &guard, &key.0, &key.1)
+                            .await;
                     }
                     this.state().pending.remove(&key);
                 });
@@ -777,15 +826,26 @@ impl Notifications {
         n: sages_core::RenderedNotification,
     ) {
         use NotificationKind as Kind;
-        if !guard.is_current()
-            || core.whoami().as_deref() == Some(&n.sender_user_id)
-            || matches!(n.kind, Kind::StateEvent)
-        {
+        if !guard.is_current() {
+            log::info!(
+                "push notification dropped: session replaced for {}",
+                n.event_id
+            );
+            return;
+        }
+        let me = core.whoami();
+        if me.as_deref() == Some(&n.sender_user_id) {
+            log::info!("push notification dropped: own event {}", n.event_id);
+            return;
+        }
+        if matches!(n.kind, Kind::StateEvent) {
+            log::info!("push notification dropped: state event {}", n.event_id);
             return;
         }
         let settings = crate::settings_file::load_settings();
         if matches!(n.kind, Kind::Invite) {
             if settings.block_invites {
+                log::info!("push notification dropped: blocked invite {}", n.event_id);
                 return;
             }
             if settings.auto_join_invites {
@@ -795,6 +855,10 @@ impl Notifications {
         }
         let call = matches!(n.kind, Kind::CallRing | Kind::CallInvite | Kind::CallNotify);
         if !settings.notifications_enabled || call && !settings.call_notifications_enabled {
+            log::info!(
+                "push notification dropped: disabled in settings for {}",
+                n.event_id
+            );
             return;
         }
         let mode = core
@@ -804,6 +868,11 @@ impl Notifications {
             .flatten()
             .unwrap_or_default();
         if !mode_allows(&mode, n.has_mention) {
+            log::info!(
+                "push notification dropped: room mode for {} mention={}",
+                n.room_id,
+                n.has_mention
+            );
             return;
         }
         if matches!(n.kind, Kind::Message | Kind::Reaction) {
@@ -817,6 +886,7 @@ impl Notifications {
             if read.event_id.as_ref() == Some(&n.event_id)
                 || read.ts_ms.is_some_and(|ts| n.ts_ms <= ts)
             {
+                log::info!("push notification dropped: already read {}", n.event_id);
                 return;
             }
         }
@@ -825,6 +895,7 @@ impl Notifications {
                 .expires_at_ms
                 .unwrap_or_else(|| n.ts_ms.saturating_add(store::INCOMING_CALL_TIMEOUT_MS));
             if expiry <= store::now_ms() {
+                log::info!("push notification dropped: expired call {}", n.event_id);
                 return;
             }
             if let Some(tx) = tx
@@ -864,6 +935,10 @@ impl Notifications {
                 .pending
                 .contains(&(n.room_id.clone(), n.event_id.clone()))
         {
+            log::info!(
+                "push notification dropped: no longer pending {}",
+                n.event_id
+            );
             return;
         }
         self.post(
@@ -885,6 +960,123 @@ impl Notifications {
             avatar.as_deref(),
             media.as_deref(),
         );
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+impl Notifications {
+    async fn push_fallback(
+        &self,
+        core: &CoreClient,
+        account: &str,
+        guard: &SessionGuard,
+        room_id: &str,
+        event_id: &str,
+    ) -> bool {
+        let settings = crate::settings_file::load_settings();
+        if !settings.notifications_enabled {
+            return true;
+        }
+        let details = core
+            .event_details(room_id.to_owned(), event_id.to_owned())
+            .await
+            .ok()
+            .flatten();
+        let me = core.whoami();
+        if let Some(event) = &details {
+            if me.as_deref() == Some(event.sender.as_str()) || event.is_redacted {
+                log::info!(
+                    "push fallback suppressed for {} event {}",
+                    room_id,
+                    event_id
+                );
+                return true;
+            }
+            let mention = event.mentions_room
+                || me
+                    .as_deref()
+                    .is_some_and(|me| event.mentioned_user_ids.iter().any(|id| id == me));
+            let mode = core
+                .room_notification_mode(room_id.to_owned())
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+            if !mode_allows(&mode, mention) {
+                log::info!(
+                    "push fallback suppressed by room mode for {} event {}",
+                    room_id,
+                    event_id
+                );
+                return true;
+            }
+        } else if matches!(
+            core.room_notification_mode(room_id.to_owned())
+                .await
+                .ok()
+                .flatten(),
+            Some(FfiRoomNotificationMode::Mute)
+        ) {
+            log::info!(
+                "push fallback suppressed by mute for {} event {}",
+                room_id,
+                event_id
+            );
+            return true;
+        }
+        if !guard.is_current() {
+            return true;
+        }
+        let profile = core.room_profile(room_id.to_owned()).await.ok().flatten();
+        let room_name = profile
+            .as_ref()
+            .map(|profile| profile.name.clone())
+            .unwrap_or_default();
+        let avatar = thumbnail(
+            core,
+            profile
+                .as_ref()
+                .and_then(|profile| profile.avatar_url.as_deref()),
+            128,
+        )
+        .await;
+        let timestamp;
+        let sender;
+        let thread;
+        let content = if let Some(event) = &details {
+            timestamp = event.timestamp_ms;
+            sender = event
+                .sender_display_name
+                .clone()
+                .filter(|name| !name.trim().is_empty())
+                .unwrap_or_else(|| event.sender.clone());
+            thread = event.thread_root_event_id.clone();
+            message_content(
+                &event.body,
+                event.attachment.as_ref(),
+                event.sticker.as_ref(),
+            )
+        } else {
+            timestamp = store::now_ms();
+            sender = String::new();
+            thread = None;
+            NotificationContent::unknown()
+        };
+        let message = Message {
+            room: room_id,
+            thread: thread.as_deref(),
+            event: event_id,
+            timestamp,
+            sender_id: details.as_ref().map_or("", |event| event.sender.as_str()),
+            sender: &sender,
+            room_name: &room_name,
+            dm: profile.as_ref().is_some_and(|profile| profile.is_dm),
+            noisy: true,
+            content,
+        };
+        let number = core.total_unread_notifications().await;
+        self.post(&settings, account, message, number, avatar.as_deref(), None);
+        true
     }
 }
 
