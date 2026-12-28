@@ -2,8 +2,8 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
 use repose_core::prelude::*;
@@ -85,14 +85,22 @@ impl sages_core::ProgressObserver for UploadProgress {
 struct DownloadProgress {
     key: String,
     tx: EventSender,
+    last_percent: AtomicU8,
 }
 
 impl sages_core::ProgressObserver for DownloadProgress {
     fn on_progress(&self, sent: u64, total: Option<u64>) {
+        let Some(total) = total.filter(|total| *total > 0) else {
+            return;
+        };
+        let percent = ((sent.min(total) as u128 * 100) / total as u128) as u8;
+        if self.last_percent.swap(percent, Ordering::Relaxed) == percent {
+            return;
+        }
         let _ = self.tx.send(Event::AttachmentDownloadProgress {
             key: self.key.clone(),
             sent,
-            total,
+            total: Some(total),
         });
     }
 }
@@ -2740,6 +2748,8 @@ impl Store {
         self.verification.set(None);
         self.incoming_calls.set(Vec::new());
         self.live_sharing_rooms.set(Vec::new());
+        self.attachment_downloads
+            .set(std::collections::HashMap::new());
     }
 
     pub fn finish_image(&self, key: String) {
@@ -4723,8 +4733,14 @@ impl Store {
         self.voice_position.set(0);
     }
 
-    pub fn take_voice_pending(&self) -> Option<String> {
-        self.voice_pending.borrow_mut().take()
+    pub fn take_voice_pending_for(&self, key: &str) -> bool {
+        let mut pending = self.voice_pending.borrow_mut();
+        if pending.as_deref() == Some(key) {
+            *pending = None;
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -5919,6 +5935,8 @@ async fn background(
     } else {
         0.0
     };
+    let active_downloads: Arc<Mutex<HashMap<String, Vec<AttachmentDownload>>>> =
+        Arc::new(Mutex::new(HashMap::new()));
     let mut registration = None;
     loop {
         let cmd = loop {
@@ -7634,9 +7652,28 @@ async fn background(
                 destination,
             } => {
                 if let Some((_, core)) = &session {
+                    let first = {
+                        let mut active = active_downloads
+                            .lock()
+                            .unwrap_or_else(|error| error.into_inner());
+                        match active.get_mut(&key) {
+                            Some(queue) => {
+                                queue.push(destination.clone());
+                                false
+                            }
+                            None => {
+                                active.insert(key.clone(), Vec::new());
+                                true
+                            }
+                        }
+                    };
+                    if !first {
+                        continue;
+                    }
                     let core = core.clone();
                     let base2 = base.clone();
                     let tx2 = tx.clone();
+                    let active_downloads = Arc::clone(&active_downloads);
                     spawn_detached(async move {
                         let _ = tx2.send(Event::AttachmentDownloadProgress {
                             key: key.clone(),
@@ -7646,82 +7683,98 @@ async fn background(
                         let progress = DownloadProgress {
                             key: key.clone(),
                             tx: tx2.clone(),
+                            last_percent: AtomicU8::new(u8::MAX),
                         };
-                        match core
-                            .download_attachment_with_progress(
-                                &attachment,
-                                Some(Box::new(progress)),
-                            )
-                            .await
-                        {
-                            Ok(bytes) => {
-                                #[cfg(not(target_os = "android"))]
-                                let save_path = match &destination {
-                                    AttachmentDownload::Save(path) => Some(path),
-                                    _ => None,
+                        let outcome: Result<PathBuf, ()> = async {
+                            let bytes = match core
+                                .download_attachment_with_progress(
+                                    &attachment,
+                                    Some(Box::new(progress)),
+                                )
+                                .await
+                            {
+                                Ok(bytes) => bytes,
+                                Err(error) => {
+                                    log::warn!("attachment download failed: {error}");
+                                    return Err(());
+                                }
+                            };
+                            #[cfg(not(target_os = "android"))]
+                            let save_path = match &destination {
+                                AttachmentDownload::Save(path) => Some(path),
+                                _ => None,
+                            };
+                            #[cfg(target_os = "android")]
+                            let save_path: Option<&PathBuf> = None;
+                            if let Some(path) = save_path {
+                                #[cfg(not(target_family = "wasm"))]
+                                if let Err(error) = tokio::fs::write(path, &bytes).await {
+                                    log::warn!("attachment save failed: {error}");
+                                    return Err(());
+                                }
+                                #[cfg(target_family = "wasm")]
+                                if let Err(error) = std::fs::write(path, &bytes) {
+                                    log::warn!("attachment save failed: {error}");
+                                    return Err(());
+                                }
+                                return Ok(path.clone());
+                            }
+                            let dir = base2.join("cache").join("attachments");
+                            #[cfg(not(target_family = "wasm"))]
+                            if let Err(error) = tokio::fs::create_dir_all(&dir).await {
+                                log::warn!("attachment cache directory failed: {error}");
+                                return Err(());
+                            }
+                            #[cfg(target_family = "wasm")]
+                            if let Err(error) = std::fs::create_dir_all(&dir) {
+                                log::warn!("attachment cache directory failed: {error}");
+                                return Err(());
+                            }
+                            let extension = attachment_extension(&attachment);
+                            let path =
+                                dir.join(format!("{}.{}", sanitize_filename(&key), extension));
+                            if !path.exists() {
+                                #[cfg(not(target_family = "wasm"))]
+                                if let Err(error) = tokio::fs::write(&path, &bytes).await {
+                                    log::warn!("attachment cache write failed: {error}");
+                                    return Err(());
+                                }
+                                #[cfg(target_family = "wasm")]
+                                if let Err(error) = std::fs::write(&path, &bytes) {
+                                    log::warn!("attachment cache write failed: {error}");
+                                    return Err(());
+                                }
+                            }
+                            Ok(path)
+                        }
+                        .await;
+                        match outcome {
+                            Ok(path) => {
+                                let queued = {
+                                    let mut active = active_downloads
+                                        .lock()
+                                        .unwrap_or_else(|error| error.into_inner());
+                                    active.remove(&key).unwrap_or_default()
                                 };
-                                #[cfg(target_os = "android")]
-                                let save_path: Option<&PathBuf> = None;
-                                let path = if let Some(path) = save_path {
-                                    #[cfg(not(target_family = "wasm"))]
-                                    if let Err(error) = tokio::fs::write(path, &bytes).await {
-                                        log::warn!("attachment save failed: {error}");
-                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
-                                        return;
-                                    }
-                                    #[cfg(target_family = "wasm")]
-                                    if let Err(error) = std::fs::write(path, &bytes) {
-                                        log::warn!("attachment save failed: {error}");
-                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
-                                        return;
-                                    }
-                                    path.clone()
-                                } else {
-                                    let dir = base2.join("cache").join("attachments");
-                                    #[cfg(not(target_family = "wasm"))]
-                                    if let Err(error) = tokio::fs::create_dir_all(&dir).await {
-                                        log::warn!("attachment cache directory failed: {error}");
-                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
-                                        return;
-                                    }
-                                    #[cfg(target_family = "wasm")]
-                                    if let Err(error) = std::fs::create_dir_all(&dir) {
-                                        log::warn!("attachment cache directory failed: {error}");
-                                        let _ = tx2.send(Event::AttachmentDownloadFailed { key });
-                                        return;
-                                    }
-                                    let extension = attachment_extension(&attachment);
-                                    let path = dir.join(format!(
-                                        "{}.{}",
-                                        sanitize_filename(&key),
-                                        extension
-                                    ));
-                                    if !path.exists() {
-                                        #[cfg(not(target_family = "wasm"))]
-                                        if let Err(error) = tokio::fs::write(&path, &bytes).await {
-                                            log::warn!("attachment cache write failed: {error}");
-                                            let _ =
-                                                tx2.send(Event::AttachmentDownloadFailed { key });
-                                            return;
-                                        }
-                                        #[cfg(target_family = "wasm")]
-                                        if let Err(error) = std::fs::write(&path, &bytes) {
-                                            log::warn!("attachment cache write failed: {error}");
-                                            let _ =
-                                                tx2.send(Event::AttachmentDownloadFailed { key });
-                                            return;
-                                        }
-                                    }
-                                    path
-                                };
+                                let path = path.to_string_lossy().into_owned();
                                 let _ = tx2.send(Event::AttachmentDownloaded {
-                                    key,
-                                    path: path.to_string_lossy().into_owned(),
+                                    key: key.clone(),
+                                    path: path.clone(),
                                     destination,
                                 });
+                                for destination in queued {
+                                    let _ = tx2.send(Event::AttachmentDownloaded {
+                                        key: key.clone(),
+                                        path: path.clone(),
+                                        destination,
+                                    });
+                                }
                             }
-                            Err(e) => {
-                                log::warn!("attachment download failed: {e}");
+                            Err(()) => {
+                                let mut active = active_downloads
+                                    .lock()
+                                    .unwrap_or_else(|error| error.into_inner());
+                                active.remove(&key);
                                 let _ = tx2.send(Event::AttachmentDownloadFailed { key });
                             }
                         }

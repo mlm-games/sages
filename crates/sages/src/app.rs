@@ -1171,7 +1171,6 @@ pub(crate) fn process_events(
                 let mut downloads = store.attachment_downloads.get();
                 downloads.remove(&key);
                 store.attachment_downloads.set(downloads);
-                store.attachment_busy.set(None);
                 match destination {
                     #[cfg(not(target_os = "android"))]
                     AttachmentDownload::Open => {
@@ -1200,7 +1199,7 @@ pub(crate) fn process_events(
                         crate::platform::open_file(std::path::Path::new(&path), &mime);
                     }
                     AttachmentDownload::PlayVoice => {
-                        if store.take_voice_pending().as_deref() == Some(key.as_str()) {
+                        if store.take_voice_pending_for(&key) {
                             let speed = store.voice_speed_for(&key);
                             let _ = store.commands.send(crate::store::Command::PlayVoice {
                                 event_id: key,
@@ -1215,7 +1214,6 @@ pub(crate) fn process_events(
                 let mut downloads = store.attachment_downloads.get();
                 downloads.remove(&key);
                 store.attachment_downloads.set(downloads);
-                store.attachment_busy.set(None);
                 show_error(crate::l10n::text("download_failed"));
             }
             Event::VoiceTick {
