@@ -3,10 +3,10 @@
 //! rasterlottie resolves expressions and clones the whole model per frame, so
 //! this must only ever run off the UI thread.
 
-use sretch::DecodedAnimation;
+use crate::DecodedAnimation;
 
 /// Cheap check for a TGS payload: gzip magic or a JSON object.
-pub(crate) fn is_tgs(bytes: &[u8]) -> bool {
+pub fn is_tgs(bytes: &[u8]) -> bool {
     bytes.starts_with(&[0x1f, 0x8b])
         || bytes
             .iter()
@@ -16,7 +16,7 @@ pub(crate) fn is_tgs(bytes: &[u8]) -> bool {
 
 /// Decode a TGS for the UI: an animation when motion is allowed, otherwise
 /// (or on failure) a static raster.
-pub(crate) fn prepare(
+pub fn prepare(
     bytes: &[u8],
     max_side: u32,
     animate: bool,
@@ -30,7 +30,7 @@ pub(crate) fn prepare(
     (None, tgs_raster(bytes))
 }
 
-pub(crate) fn tgs_json(bytes: &[u8]) -> Option<Vec<u8>> {
+pub fn tgs_json(bytes: &[u8]) -> Option<Vec<u8>> {
     if bytes.len() > 8 * 1024 * 1024 {
         return None;
     }
@@ -56,7 +56,7 @@ pub(crate) fn tgs_json(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// Rasterises a TGS into a short looping frame sequence, so animated stickers
 /// (reaction emojis included) play through the same player as GIF/WebP.
-pub(crate) fn tgs_animation(bytes: &[u8], max_side: u32) -> Option<sretch::DecodedAnimation> {
+pub fn tgs_animation(bytes: &[u8], max_side: u32) -> Option<DecodedAnimation> {
     const MAX_FRAMES: usize = 24;
     let json = tgs_json(bytes)?;
     let text = std::str::from_utf8(&json).ok()?;
@@ -93,14 +93,14 @@ pub(crate) fn tgs_animation(bytes: &[u8], max_side: u32) -> Option<sretch::Decod
         size = (frame.width, frame.height);
         frames.push((frame.pixels, duration_ms));
     }
-    Some(sretch::DecodedAnimation {
+    Some(DecodedAnimation {
         width: size.0,
         height: size.1,
         frames,
     })
 }
 
-pub(crate) fn tgs_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+pub fn tgs_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let json = tgs_json(bytes)?;
     let text = std::str::from_utf8(&json).ok()?;
     let animation = rasterlottie::Animation::from_json_str(text).ok()?;
@@ -140,4 +140,18 @@ pub(crate) fn tgs_raster(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
         return None;
     }
     Some((frame.width, frame.height, frame.pixels))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_tgs() {
+        assert!(is_tgs(&[0x1f, 0x8b, 0x08]));
+        assert!(is_tgs(b"  {\"v\":\"5.7.4\"}"));
+        assert!(!is_tgs(b"GIF89a"));
+        assert!(tgs_json(b"{}").is_some());
+        assert!(tgs_json(b"plain").is_none());
+    }
 }

@@ -1,11 +1,18 @@
 [package]
 name = "sretch"
-version = "0.1.0"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
-license.workspace = true
+license = "MIT OR Apache-2.0"
 repository.workspace = true
+readme = "README.md"
+description = "Image cache, thumbnail and animation decoding, and request policy for Matrix-style media loaders"
+keywords = ["image", "cache", "animation", "lottie", "tgs"]
+categories = ["multimedia::images", "caching"]
 
 [dependencies]
 game-utils = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+rasterlottie = { version = "0.3", default-features = false }
+web-time = "1"

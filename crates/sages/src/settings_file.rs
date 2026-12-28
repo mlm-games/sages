@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use game_utils::storage::{FsStorage, Storage};
+use game_utils::save_store::SaveStore;
 
 use crate::settings::Settings;
 
@@ -12,25 +12,28 @@ pub fn load_settings() -> Settings {
     load_settings_from(&settings_path())
 }
 
-fn bak_path(path: &Path) -> PathBuf {
-    let mut s = path.as_os_str().to_owned();
-    s.push(".bak");
-    PathBuf::from(s)
+fn store_for(path: &Path) -> SaveStore {
+    let dir = path.parent().unwrap_or_else(|| Path::new("."));
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "settings.json".to_owned());
+    SaveStore::new(dir, name)
+        .with_validator(|bytes| serde_json::from_slice::<Settings>(bytes).is_ok())
 }
 
 pub fn load_settings_from(path: &Path) -> Settings {
-    if let Ok(Some(bytes)) = FsStorage.read(path)
-        && let Ok(s) = serde_json::from_slice::<Settings>(&bytes)
-    {
-        return s;
-    }
-    if let Ok(Some(bytes)) = FsStorage.read(&bak_path(path))
-        && let Ok(s) = serde_json::from_slice::<Settings>(&bytes)
-    {
+    let result = store_for(path).load(
+        &|bytes| serde_json::from_slice::<Settings>(bytes).is_ok(),
+        &[],
+    );
+    if result.recovered_from.is_some() {
         log::warn!("settings.json corrupt; recovered from backup");
-        return s;
     }
-    Settings::default()
+    result
+        .data
+        .and_then(|bytes| serde_json::from_slice::<Settings>(&bytes).ok())
+        .unwrap_or_default()
 }
 
 pub fn save_settings(settings: &Settings) {
@@ -41,23 +44,7 @@ pub fn save_settings_to(path: &Path, settings: &Settings) {
     let Ok(json) = serde_json::to_string_pretty(settings) else {
         return;
     };
-    if let Some(parent) = path.parent() {
-        let _ = FsStorage.create_dir_all(parent);
-    }
-    if FsStorage.exists(path) {
-        let primary_is_valid = FsStorage
-            .read(path)
-            .ok()
-            .flatten()
-            .is_some_and(|bytes| serde_json::from_slice::<Settings>(&bytes).is_ok());
-        if primary_is_valid {
-            let _ = FsStorage.copy(path, &bak_path(path));
-        }
-    }
-    let tmp = path.with_extension("json.tmp");
-    if FsStorage.write(&tmp, json.as_bytes()).is_ok() {
-        let _ = FsStorage.rename(&tmp, path);
-    } else {
-        let _ = FsStorage.write(path, json.as_bytes());
+    if let Err(error) = store_for(path).write(json.as_bytes()) {
+        log::warn!("failed to save settings: {error}");
     }
 }

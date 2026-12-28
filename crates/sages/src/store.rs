@@ -42,7 +42,11 @@ use sages_core::{HomeserverLoginDetails, MessageEvent, MessageSendType, RoomList
 
 use crate::accounts::{self, StoredAccount};
 use crate::settings::Settings;
-use sretch::{DecodedAnimation, ImageCache, MAX_ANIMATION_BYTES, decode_animation};
+use sretch::loader::{
+    Decoded, IMAGE_DISK_CACHE_BYTES, MAX_ANIMATED_IMAGES, RETRY_DELAYS_MS, RequestGate,
+    thumbnail_png,
+};
+use sretch::{DecodedAnimation, ImageCache, MAX_ANIMATION_BYTES};
 
 #[derive(Clone)]
 pub(crate) struct EventSender(Sender<Event>);
@@ -1783,8 +1787,7 @@ pub struct Store {
     image_access: std::cell::Cell<u64>,
     images_version: Signal<u64>,
     animations: RefCell<HashMap<String, Rc<AnimatedImage>>>,
-    image_pending: std::cell::RefCell<std::collections::HashSet<String>>,
-    image_failed: std::cell::RefCell<std::collections::HashMap<String, web_time::Instant>>,
+    image_gate: RequestGate,
     pub notifications: Arc<crate::notifications::Notifications>,
     probe_generation: Arc<AtomicU64>,
     thread_snapshot_cache: RefCell<
@@ -1840,9 +1843,6 @@ struct AnimatedImage {
     bytes: u64,
 }
 
-const MAX_ANIMATED_IMAGES: usize = 8;
-const IMAGE_DISK_CACHE_BYTES: u64 = 128 * 1024 * 1024;
-
 fn animation_bytes(animations: &HashMap<String, Rc<AnimatedImage>>) -> u64 {
     animations.values().map(|animation| animation.bytes).sum()
 }
@@ -1854,31 +1854,23 @@ fn loaded_media(
     bytes: Vec<u8>,
     animate: bool,
 ) -> Event {
-    let tgs = crate::tgs::is_tgs(&bytes);
-    if animate {
-        let animation = if tgs {
-            crate::tgs::tgs_animation(&bytes, source.max_px)
-        } else {
-            decode_animation(&bytes)
-        };
-        return Event::AnimationLoaded {
+    match sretch::loader::decode(&bytes, source.max_px, animate) {
+        Decoded::Animation(animation) => Event::AnimationLoaded {
             guard,
             key,
             animation,
-        };
-    }
-    let raster = if tgs {
-        crate::tgs::tgs_raster(&bytes)
-    } else {
-        None
-    };
-    let animated = tgs || sretch::is_animated(&bytes);
-    Event::ImageLoaded {
-        guard: Some(guard),
-        key,
-        bytes,
-        source: animated.then_some(source),
-        raster,
+        },
+        Decoded::Still {
+            bytes,
+            raster,
+            animated,
+        } => Event::ImageLoaded {
+            guard: Some(guard),
+            key,
+            bytes,
+            source: animated.then_some(source),
+            raster,
+        },
     }
 }
 
@@ -2227,8 +2219,7 @@ impl Store {
             thread_snapshot_cache: RefCell::new(None),
             images_version: signal(0),
             animations: RefCell::new(HashMap::new()),
-            image_pending: std::cell::RefCell::new(std::collections::HashSet::new()),
-            image_failed: std::cell::RefCell::new(std::collections::HashMap::new()),
+            image_gate: RequestGate::new(),
             notifications,
             probe_generation,
         })
@@ -2487,7 +2478,7 @@ impl Store {
     }
 
     pub fn image_loading(&self, key: &str) -> bool {
-        self.image_pending.borrow().contains(key)
+        self.image_gate.is_pending(key)
     }
 
     pub fn animated_image_handle(&self, key: &str) -> Option<ImageHandle> {
@@ -2532,7 +2523,7 @@ impl Store {
             return Some(handle);
         }
         let source = source.clone();
-        if self.image_failed_until(key).is_none() && !self.image_pending.borrow().contains(key) {
+        if self.image_gate.begin(key) {
             self.load_image(key.to_owned(), source, true);
         }
         Some(handle)
@@ -2579,10 +2570,7 @@ impl Store {
         } else {
             Self::image_key(mxc, max_px)
         };
-        if self.images.borrow().contains_key(&key)
-            || self.image_pending.borrow().contains(&key)
-            || self.image_failed_until(&key).is_some()
-        {
+        if self.images.borrow().contains_key(&key) || !self.image_gate.begin(&key) {
             return;
         }
         self.load_image(
@@ -2598,16 +2586,13 @@ impl Store {
     }
 
     fn load_image(&self, key: String, source: ImageSource, animate: bool) {
-        if !self.image_pending.borrow_mut().insert(key.clone()) {
-            return;
-        }
         let sent = self.commands.send(Command::LoadImage {
             key: key.clone(),
             source,
             animate,
         });
         if sent.is_err() {
-            self.image_pending.borrow_mut().remove(&key);
+            self.image_gate.succeed(&key);
         }
     }
 
@@ -2679,8 +2664,7 @@ impl Store {
     pub fn clear_images(&self) {
         self.animations.borrow_mut().clear();
         self.images.borrow_mut().clear();
-        self.image_pending.borrow_mut().clear();
-        self.image_failed.borrow_mut().clear();
+        self.image_gate.clear();
         self.images_version.set(self.images_version.get() + 1);
     }
 
@@ -2708,39 +2692,12 @@ impl Store {
         self.live_sharing_rooms.set(Vec::new());
     }
 
-    fn image_failed_until(&self, key: &str) -> Option<web_time::Instant> {
-        let mut failed = self.image_failed.borrow_mut();
-        match failed.get(key).copied() {
-            Some(retry_at) if retry_at > web_time::Instant::now() => Some(retry_at),
-            Some(_) => {
-                failed.remove(key);
-                None
-            }
-            None => None,
-        }
-    }
-
-    fn remember_failed_image(&self, key: String, ttl: Duration) {
-        let mut failed = self.image_failed.borrow_mut();
-        failed.insert(key, web_time::Instant::now() + ttl);
-        if failed.len() > 256
-            && let Some(oldest) = failed
-                .iter()
-                .min_by_key(|(_, retry_at)| **retry_at)
-                .map(|(key, _)| key.clone())
-        {
-            failed.remove(&oldest);
-        }
-    }
-
     pub fn finish_image(&self, key: String) {
-        self.image_pending.borrow_mut().remove(&key);
-        self.remember_failed_image(key, Duration::from_secs(15 * 60));
+        self.image_gate.fail(&key, Duration::from_secs(15 * 60));
     }
 
     pub fn finish_image_transient(&self, key: String) {
-        self.image_pending.borrow_mut().remove(&key);
-        self.remember_failed_image(key, Duration::from_secs(30));
+        self.image_gate.fail(&key, Duration::from_secs(30));
     }
 
     pub fn image_loaded(
@@ -2749,8 +2706,7 @@ impl Store {
         image: repose_core::ImageHandleGuard,
         source: Option<ImageSource>,
     ) {
-        self.image_pending.borrow_mut().remove(&key);
-        self.image_failed.borrow_mut().remove(&key);
+        self.image_gate.succeed(&key);
         self.animations.borrow_mut().remove(&key);
         let tick = self.image_access.get().wrapping_add(1);
         self.image_access.set(tick);
@@ -2786,7 +2742,7 @@ impl Store {
         render: &RenderContext,
         decoded: Option<DecodedAnimation>,
     ) {
-        self.image_pending.borrow_mut().remove(key);
+        self.image_gate.succeed(key);
         let Some(decoded) = decoded else {
             if let Some(cached) = self.images.borrow_mut().get_mut(key) {
                 cached.source = None;
@@ -3230,10 +3186,7 @@ impl Store {
         if !attachment.as_sticker
             && (attachment.mime.starts_with("image/") || attachment.mime.starts_with("video/"))
             && self.image_handle(&attachment.preview_key).is_none()
-            && self
-                .image_pending
-                .borrow_mut()
-                .insert(attachment.preview_key.clone())
+            && self.image_gate.begin_local(&attachment.preview_key)
         {
             let _ = self.commands.send(Command::LocalThumbnail {
                 key: attachment.preview_key.clone(),
@@ -6846,7 +6799,7 @@ async fn background(
                 tokio::task::spawn_blocking(move || {
                     let event = match local_thumbnail(&path.to_string_lossy()) {
                         Some(bytes) => {
-                            let raster = crate::tgs::prepare(&bytes, 256, false).1;
+                            let raster = sretch::tgs::prepare(&bytes, 256, false).1;
                             Event::ImageLoaded {
                                 guard,
                                 key,
@@ -6871,7 +6824,7 @@ async fn background(
                             .and_then(thumbnail_png)
                         {
                             Some(bytes) => {
-                                let raster = crate::tgs::prepare(&bytes, 256, false).1;
+                                let raster = sretch::tgs::prepare(&bytes, 256, false).1;
                                 Event::ImageLoaded {
                                     guard,
                                     key,
@@ -6906,7 +6859,7 @@ async fn background(
                             return;
                         }
                         let cache = ImageCache::new(cache_dir, IMAGE_DISK_CACHE_BYTES);
-                        for delay in [0, 500, 1500] {
+                        for delay in RETRY_DELAYS_MS {
                             if delay > 0 {
                                 matrix_sdk::sleep::sleep(Duration::from_millis(delay)).await;
                             }
@@ -9482,13 +9435,6 @@ pub(crate) fn mime_from_extension(path: &Path) -> String {
         _ => "application/octet-stream",
     }
     .to_string()
-}
-
-fn thumbnail_png(image: image::DynamicImage) -> Option<Vec<u8>> {
-    let tile = image.resize_to_fill(160, 160, image::imageops::FilterType::Triangle);
-    let mut encoded = std::io::Cursor::new(Vec::new());
-    tile.write_to(&mut encoded, image::ImageFormat::Png).ok()?;
-    Some(encoded.into_inner())
 }
 
 #[cfg(not(target_family = "wasm"))]

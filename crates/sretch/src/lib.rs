@@ -2,6 +2,9 @@ use std::{io::Cursor, path::PathBuf};
 
 use game_utils::storage::{FsStorage, Storage};
 
+pub mod loader;
+pub mod tgs;
+
 pub struct ImageCache {
     dir: PathBuf,
     capacity: u64,
