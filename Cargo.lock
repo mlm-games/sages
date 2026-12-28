@@ -10278,7 +10278,6 @@ dependencies = [
  "crossbeam-channel",
  "dirs",
  "ego-tree",
- "flate2",
  "futures-lite",
  "futures-util",
  "game-utils",
@@ -10302,7 +10301,6 @@ dependencies = [
  "open",
  "pollster 1.0.3",
  "pulldown-cmark",
- "rasterlottie",
  "regex",
  "repame-l10n",
  "repose-canvas",
@@ -11122,10 +11120,13 @@ dependencies = [
 
 [[package]]
 name = "sretch"
-version = "0.1.0"
+version = "0.3.14"
 dependencies = [
+ "flate2",
  "game-utils",
  "image",
+ "rasterlottie",
+ "web-time",
 ]
 
 [[package]]
