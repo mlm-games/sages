@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, LazyLock, Mutex, atomic::AtomicU64},
+    sync::{Arc, LazyLock, Mutex, atomic::AtomicBool, atomic::AtomicU64, atomic::Ordering},
     time::Duration,
 };
 
@@ -22,6 +22,33 @@ enum Task {
 type BackgroundSender = UnboundedSender<Task>;
 
 static WORKER: LazyLock<Mutex<Option<BackgroundSender>>> = LazyLock::new(Default::default);
+static ANDROID_CONTEXT_READY: AtomicBool = AtomicBool::new(false);
+static ANDROID_CONTEXT: Mutex<Option<jni::refs::Global<jni::objects::JObject<'static>>>> =
+    Mutex::new(None);
+
+fn ensure_android_context(env: &mut jni::Env<'_>) -> jni::errors::Result<()> {
+    if ANDROID_CONTEXT_READY.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let vm = env.get_java_vm()?;
+    let thread = env
+        .call_static_method(
+            jni::jni_str!("android/app/ActivityThread"),
+            jni::jni_str!("currentApplication"),
+            jni::jni_sig!("()Landroid/app/Application;"),
+            &[],
+        )?
+        .l()?;
+    if thread.is_null() {
+        return Ok(());
+    }
+    let context = env.new_global_ref(thread)?;
+    let raw = context.as_raw();
+    *ANDROID_CONTEXT.lock().unwrap_or_else(|e| e.into_inner()) = Some(context);
+    rlobkit_dialogs::init_with_android_context(vm.get_raw().cast(), raw.cast());
+    ANDROID_CONTEXT_READY.store(true, Ordering::Release);
+    Ok(())
+}
 
 fn enqueue(task: Task) -> bool {
     let mut slot = WORKER.lock().unwrap_or_else(|e| e.into_inner());
@@ -164,6 +191,9 @@ pub extern "system" fn Java_org_mlm_sages_BackgroundPush_nativeOnMessage(
     message: jbyteArray,
 ) -> jboolean {
     env.with_env(|env| -> jni::errors::Result<jboolean> {
+        if let Err(error) = ensure_android_context(env) {
+            log::warn!("Android push context unavailable: {error}");
+        }
         let accepted = if message.is_null() {
             false
         } else {
@@ -183,6 +213,9 @@ pub extern "system" fn Java_org_mlm_sages_BackgroundPush_nativeOnEndpoint(
     endpoint: jstring,
 ) -> jboolean {
     env.with_env(|env| -> jni::errors::Result<jboolean> {
+        if let Err(error) = ensure_android_context(env) {
+            log::warn!("Android push context unavailable: {error}");
+        }
         let accepted = if endpoint.is_null() {
             false
         } else {
