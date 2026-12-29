@@ -1,3 +1,8 @@
+## v0.3.17
+
+- No user-facing changes were mentioned since previous release
+
+
 ## v0.3.16
 
 - Revert "chore: pin android sdk in ci"
