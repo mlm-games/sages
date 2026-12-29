@@ -126,7 +126,11 @@ impl Default for TracingConfiguration {
         Self {
             log_level: LogLevel::Info,
             trace_log_packs: Vec::new(),
-            extra_targets: vec!["sages".to_owned()],
+            extra_targets: vec![
+                "sages".to_owned(),
+                "rlobkit_app_events".to_owned(),
+                "rlobkit_dialogs".to_owned(),
+            ],
         }
     }
 }
@@ -197,7 +201,8 @@ fn init_logging_once(config: &TracingConfiguration) {
             .unwrap_or_else(|_| "sages-core=info".parse().unwrap());
         let _ = handle.reload(filter);
     }
-    info!(filter = filter_string.as_str(), "logging initialised");
+    static LOGGED: std::sync::Once = std::sync::Once::new();
+    LOGGED.call_once(|| info!(filter = filter_string.as_str(), "logging initialised"));
 }
 
 pub fn init_tracing() {

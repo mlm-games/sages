@@ -26,6 +26,10 @@ static ANDROID_CONTEXT_READY: AtomicBool = AtomicBool::new(false);
 static ANDROID_CONTEXT: Mutex<Option<jni::refs::Global<jni::objects::JObject<'static>>>> =
     Mutex::new(None);
 
+pub(crate) fn mark_android_context_ready() {
+    ANDROID_CONTEXT_READY.store(true, Ordering::Release);
+}
+
 fn ensure_android_context(
     env: &mut jni::Env<'_>,
     context: &JObject<'_>,

@@ -149,6 +149,7 @@ pub fn initialize_android(app: &AndroidApp) -> Result<(), Box<dyn std::error::Er
         .ok_or_else(|| std::io::Error::other("Android app data directory is unavailable"))?;
     let _ = DATA_DIR.set(dir);
     rlobkit_dialogs::init();
+    crate::background_push::mark_android_context_ready();
     #[cfg(feature = "map")]
     let _ = with_context(|env, context| {
         let _ = unsafe {
@@ -647,8 +648,41 @@ pub fn device_model() -> String {
 
 const BUBBLE_ACTIVITY_CLASS: &str = "rust.rlobkit.BubbleActivity";
 
+fn use_app_class_loader() {
+    let result = jni_min_helper::jni_with_env(|env| {
+        let context = env.new_local_ref(jni_min_helper::android_context())?;
+        let loader = env
+            .call_method(
+                context,
+                jni_str!("getClassLoader"),
+                jni_sig!("()Ljava/lang/ClassLoader;"),
+                &[],
+            )?
+            .l()?;
+        let thread = env
+            .call_static_method(
+                jni_str!("java/lang/Thread"),
+                jni_str!("currentThread"),
+                jni_sig!("()Ljava/lang/Thread;"),
+                &[],
+            )?
+            .l()?;
+        env.call_method(
+            &thread,
+            jni_str!("setContextClassLoader"),
+            jni_sig!("(Ljava/lang/ClassLoader;)V"),
+            &[(&loader).into()],
+        )?;
+        Ok(())
+    });
+    if let Err(error) = result {
+        log::warn!("Android app class loader unavailable: {error}");
+    }
+}
+
 pub fn notify_room(alert: crate::notifications::Alert<'_>) {
     use rlobkit_app_events::notifications as platform;
+    use_app_class_loader();
     let tag = crate::store::notification_tag(alert.room, alert.thread);
     let link = alert.link();
     if alert.call {
