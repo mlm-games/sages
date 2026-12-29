@@ -1,3 +1,9 @@
+## v0.3.16
+
+- Revert "chore: pin android sdk in ci"
+- Revert "chore: simplify ci workflow"
+
+
 ## v0.3.15
 
 - No user-facing changes were mentioned since previous release
