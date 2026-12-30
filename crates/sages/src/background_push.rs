@@ -333,10 +333,12 @@ pub extern "system" fn JNI_OnLoad(
             jni_min_helper::try_init_ndk_context(env, jni::objects::JObject::null())
         });
     }
-    register_background_actions(
-        None,
-        crate::settings_file::load_settings().send_read_receipts,
-    );
+    let send_receipts = if crate::platform::ensure_data_dir() {
+        crate::settings_file::load_settings().send_read_receipts
+    } else {
+        false
+    };
+    register_background_actions(None, send_receipts);
     jni::sys::JNI_VERSION_1_6
 }
 

@@ -602,7 +602,7 @@ pub fn deliver_push_endpoint(endpoint: &str) -> bool {
     true
 }
 
-pub fn initialize_background_context() -> bool {
+pub fn ensure_data_dir() -> bool {
     if DATA_DIR.get().is_none() {
         let dir = with_context(|env, application| {
             let file = env
@@ -628,8 +628,15 @@ pub fn initialize_background_context() -> bool {
             let _ = DATA_DIR.set(dir);
         }
     }
-    let _ = with_context(rustls_platform_verifier::android::init_with_env);
     DATA_DIR.get().is_some()
+}
+
+pub fn initialize_background_context() -> bool {
+    if !ensure_data_dir() {
+        return false;
+    }
+    let _ = with_context(rustls_platform_verifier::android::init_with_env);
+    true
 }
 
 pub fn device_model() -> String {
