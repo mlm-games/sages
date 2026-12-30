@@ -7,6 +7,24 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
 
 #[derive(Clone, Copy)]
+std::thread_local! {
+    static ACTIVE: std::cell::RefCell<Option<std::rc::Rc<AppTray>>> = const {
+        std::cell::RefCell::new(None)
+    };
+}
+
+pub fn set_active(tray: Option<std::rc::Rc<AppTray>>) {
+    ACTIVE.with(|slot| *slot.borrow_mut() = tray);
+}
+
+pub fn refresh_hidden(unread: u64) {
+    ACTIVE.with(|slot| {
+        if let Some(tray) = slot.borrow().as_ref() {
+            tray.set_unread(unread);
+        }
+    });
+}
+
 pub enum TrayCommand {
     ToggleWindow,
     Quit,
