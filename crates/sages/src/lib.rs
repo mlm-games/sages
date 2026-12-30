@@ -57,7 +57,8 @@ pub fn desktop_main() {
         let (command_tx, command_rx) = std::sync::mpsc::channel();
         let tray = settings
             .enable_tray
-            .then(|| std::sync::Arc::new(std::sync::Mutex::new(tray::AppTray::new(command_tx))));
+            .then(|| std::rc::Rc::new(tray::AppTray::new(command_tx)));
+        tray::set_active(tray.clone());
         if tray.is_some() {
             let start_hidden = settings.start_in_tray && pending_link.borrow().is_none();
             repose_platform::set_close_to_tray(true);

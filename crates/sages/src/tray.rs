@@ -6,7 +6,6 @@ use std::sync::{
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
 
-#[derive(Clone, Copy)]
 std::thread_local! {
     static ACTIVE: std::cell::RefCell<Option<std::rc::Rc<AppTray>>> = const {
         std::cell::RefCell::new(None)
@@ -25,6 +24,7 @@ pub fn refresh_hidden(unread: u64) {
     });
 }
 
+#[derive(Clone, Copy)]
 pub enum TrayCommand {
     ToggleWindow,
     Quit,
