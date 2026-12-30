@@ -146,6 +146,8 @@ async fn run(mut receiver: UnboundedReceiver<Task>) {
         return;
     }
     let session = (active, open.core);
+    #[cfg(target_os = "android")]
+    register_background_actions(session.1.clone(), settings.send_read_receipts);
     let guard = SessionGuard::new(Arc::new(AtomicU64::new(1)), 1);
     let notifications = Arc::new(Notifications::default());
     let language = crate::l10n::tag_for(settings.language);
@@ -178,6 +180,91 @@ async fn run(mut receiver: UnboundedReceiver<Task>) {
             _ => break,
         }
     }
+}
+
+#[cfg(target_os = "android")]
+fn spawn_action<F>(task: F)
+where
+    F: std::future::Future<Output = ()> + Send + 'static,
+{
+    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+        handle.spawn(task);
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("sages-bg-action".into())
+        .spawn(move || {
+            if let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                runtime.block_on(task);
+            }
+        });
+}
+
+#[cfg(target_os = "android")]
+fn register_background_actions(core: Arc<sages_core::CoreClient>, send_receipts: bool) {
+    use rlobkit_app_events::notifications::{
+        NotificationAction, set_on_notification_action, set_on_notification_reply,
+    };
+
+    let action_core = core.clone();
+    set_on_notification_action(move |tag, action| {
+        let (room_id, thread_root) = crate::store::split_notification_tag(tag);
+        let core = action_core.clone();
+        match action {
+            NotificationAction::MarkRead => {
+                let cancel_room = room_id.clone();
+                spawn_action(async move {
+                    let result = if let Some(root) = thread_root {
+                        core.mark_thread_read(room_id, root, send_receipts).await
+                    } else {
+                        core.mark_room_seen_latest(room_id, send_receipts)
+                            .await
+                            .map(|_| ())
+                    };
+                    if let Err(error) = result {
+                        log::warn!("background mark read failed: {error}");
+                    }
+                });
+                crate::platform::cancel_room_notifications(&cancel_room);
+            }
+            NotificationAction::Dismiss => crate::platform::cancel_room_notifications(&room_id),
+            NotificationAction::DeclineCall => {
+                rlobkit_app_events::notifications::cancel_call(&room_id);
+            }
+        }
+    });
+
+    set_on_notification_reply(move |tag, text| {
+        let (room_id, thread_root) = crate::store::split_notification_tag(&tag);
+        let core = core.clone();
+        let cancel_room = room_id.clone();
+        spawn_action(async move {
+            let result = if let Some(root) = thread_root.clone() {
+                core.send_thread_text(room_id.clone(), root, text, None, None, None)
+                    .await
+            } else {
+                core.send_message(room_id.clone(), text, None).await
+            };
+            if let Err(error) = result {
+                log::warn!("background notification reply failed: {error}");
+                return;
+            }
+            let read = if let Some(root) = thread_root {
+                core.mark_thread_read(room_id, root, send_receipts).await
+            } else {
+                core.mark_room_seen_latest(room_id, send_receipts)
+                    .await
+                    .map(|_| ())
+            };
+            if let Err(error) = read {
+                log::warn!("background reply mark read failed: {error}");
+            }
+        });
+        crate::platform::cancel_room_notifications(&cancel_room);
+    });
 }
 
 #[unsafe(no_mangle)]

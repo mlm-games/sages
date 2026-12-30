@@ -6,7 +6,7 @@ use jni::{
 use log::Level;
 use ndk::asset::AssetManager;
 use std::{
-    ffi::{c_void, CStr, CString},
+    ffi::{CStr, CString, c_void},
     fs::File,
     io::{BufRead as _, BufReader},
     os::fd::{FromRawFd as _, RawFd},
@@ -14,7 +14,7 @@ use std::{
 };
 
 use crate::{
-    main_callbacks::MainCallbacks, util::android_log, OnCreateState, ANDROID_ACTIVITY_TAG,
+    ANDROID_ACTIVITY_TAG, OnCreateState, main_callbacks::MainCallbacks, util::android_log,
 };
 
 fn forward_stdio_to_logcat() -> std::thread::JoinHandle<std::io::Result<()>> {
@@ -142,11 +142,7 @@ fn lookup_self_symbol(symbol: &CStr) -> Option<*mut c_void> {
             );
         }
 
-        if sym.is_null() {
-            None
-        } else {
-            Some(sym)
-        }
+        if sym.is_null() { None } else { Some(sym) }
     }
 }
 
@@ -277,12 +273,26 @@ pub(crate) fn init_android_main_thread(
                 get_application(env, jni_activity).expect("Failed to get Application instance");
             let app_asset_manager =
                 get_assets(env, &application).expect("Failed to get AssetManager");
-            let app_global = env
-                .new_global_ref(application)
-                .expect("Failed to create global ref for Application");
-            // Make sure we don't delete the global reference via Drop
-            let app_global = app_global.into_raw();
-            ndk_context::initialize_android_context(vm.get_raw().cast(), app_global.cast());
+            if std::panic::catch_unwind(|| ndk_context::android_context()).is_err() {
+                let app_global = env
+                    .new_global_ref(application)
+                    .expect("Failed to create global ref for Application");
+                let initialized = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| unsafe {
+                    ndk_context::initialize_android_context(
+                        vm.get_raw().cast(),
+                        app_global.as_raw().cast(),
+                    );
+                }))
+                .is_ok();
+                if initialized {
+                    // Make sure we don't delete the global reference via Drop
+                    let _ = app_global.into_raw();
+                } else {
+                    log::warn!(
+                        "ndk_context was already initialized by another component; using existing context"
+                    );
+                }
+            }
 
             let asset_manager_global = env
                 .new_global_ref(app_asset_manager)
