@@ -259,6 +259,58 @@ pub fn rooms_changed(
     previous: &[sages_core::RoomListEntry],
     rooms: &[sages_core::RoomListEntry],
 ) {
+    rooms_changed_with(
+        &store.notifications,
+        &store.settings.get(),
+        previous,
+        rooms,
+        |room_id| {
+            let _ = store.commands.send(store::Command::AcceptInvite {
+                room_id: room_id.to_owned(),
+            });
+        },
+        |message| store.notifications.sync(store, message),
+    );
+}
+
+pub fn rooms_changed_background(
+    notifications: &Arc<Notifications>,
+    core: &CoreClient,
+    account: &str,
+    previous: &[sages_core::RoomListEntry],
+    rooms: &[sages_core::RoomListEntry],
+) {
+    let settings = crate::settings_file::load_settings();
+    let number = 0;
+    rooms_changed_with(
+        notifications,
+        &settings,
+        previous,
+        rooms,
+        |room_id| {
+            let core = core.clone();
+            let room_id = room_id.to_owned();
+            spawn_detached(async move {
+                let _ = core.accept_invite(room_id).await;
+            });
+        },
+        |message| {
+            if core.whoami().as_deref() == Some(message.sender_id) {
+                return;
+            }
+            notifications.post(&settings, account, message, number, None, None);
+        },
+    );
+}
+
+fn rooms_changed_with(
+    notifications: &Notifications,
+    settings: &Settings,
+    previous: &[sages_core::RoomListEntry],
+    rooms: &[sages_core::RoomListEntry],
+    mut accept_invite: impl FnMut(&str),
+    mut present: impl FnMut(Message<'_>),
+) {
     if previous.is_empty() {
         return;
     }
@@ -266,23 +318,20 @@ pub fn rooms_changed(
         .iter()
         .map(|room| (room.room_id.as_str(), room))
         .collect::<HashMap<_, _>>();
-    let settings = store.settings.get();
     for room in rooms {
         let old = by_id.get(room.room_id.as_str());
         if room.notifications == 0
             && room.mentions == 0
             && old.is_some_and(|r| r.notifications > 0 || r.mentions > 0)
         {
-            store.notifications.clear_room(&room.room_id);
+            notifications.clear_room(&room.room_id);
         }
         let invite = room.is_invited && !old.is_some_and(|r| r.is_invited);
         if invite && settings.block_invites {
             continue;
         }
         if invite && settings.auto_join_invites {
-            let _ = store.commands.send(store::Command::AcceptInvite {
-                room_id: room.room_id.clone(),
-            });
+            accept_invite(&room.room_id);
             continue;
         }
         let mention = room.mentions > old.map_or(0, |r| r.mentions);
@@ -307,29 +356,26 @@ pub fn rooms_changed(
             .clone()
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| crate::components::format::format_display_name(&latest.sender));
-        store.notifications.sync(
-            store,
-            Message {
-                room: &room.room_id,
-                thread: latest.thread_id.as_deref(),
-                event: &latest.event_id,
-                timestamp: latest.timestamp.max(0) as u64,
-                sender_id: &latest.sender,
-                sender: &sender,
-                room_name: &room.name,
-                dm: room.is_dm,
-                noisy: true,
-                content: if invite {
-                    NotificationContent::invite()
-                } else {
-                    message_content(
-                        latest.body.as_deref().unwrap_or(""),
-                        latest.attachment.as_ref(),
-                        latest.sticker.as_ref(),
-                    )
-                },
+        present(Message {
+            room: &room.room_id,
+            thread: latest.thread_id.as_deref(),
+            event: &latest.event_id,
+            timestamp: latest.timestamp.max(0) as u64,
+            sender_id: &latest.sender,
+            sender: &sender,
+            room_name: &room.name,
+            dm: room.is_dm,
+            noisy: true,
+            content: if invite {
+                NotificationContent::invite()
+            } else {
+                message_content(
+                    latest.body.as_deref().unwrap_or(""),
+                    latest.attachment.as_ref(),
+                    latest.sticker.as_ref(),
+                )
             },
-        );
+        });
     }
 }
 

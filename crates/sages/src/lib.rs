@@ -57,16 +57,23 @@ pub fn desktop_main() {
         let (command_tx, command_rx) = std::sync::mpsc::channel();
         let tray = settings
             .enable_tray
-            .then(|| std::rc::Rc::new(tray::AppTray::new(command_tx)));
+            .then(|| std::sync::Arc::new(std::sync::Mutex::new(tray::AppTray::new(command_tx))));
         if tray.is_some() {
             let start_hidden = settings.start_in_tray && pending_link.borrow().is_none();
             repose_platform::set_close_to_tray(true);
+            let unread = store.unread_total.clone();
+            let tray_tick = tray.clone();
             let command_rx = std::sync::Arc::new(std::sync::Mutex::new(command_rx));
             repose_platform::set_about_to_wait_callback(Box::new(move || {
                 static FIRST_FRAME: std::sync::atomic::AtomicBool =
                     std::sync::atomic::AtomicBool::new(true);
                 if start_hidden && FIRST_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     repose_platform::hide_app_window();
+                }
+                if let Ok(tray) = tray_tick.lock()
+                    && !repose_platform::window_is_visible()
+                {
+                    tray.set_unread(unread.load(std::sync::atomic::Ordering::Relaxed));
                 }
                 let Ok(receiver) = command_rx.lock() else {
                     return;
@@ -97,7 +104,7 @@ pub fn desktop_main() {
                 log::info!("received desktop Matrix link");
                 let _ = store2.commands.send(store::Command::OpenMatrixLink(link));
             }
-            if let Some(tray) = &tray_view {
+            if let Some(tray) = tray_view.as_ref().and_then(|tray| tray.lock().ok()) {
                 tray.set_unread(store.total_unread.get());
             }
             app::root_view(store.clone(), rc, sched.window_focused)

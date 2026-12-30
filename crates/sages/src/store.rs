@@ -1714,6 +1714,7 @@ pub struct Store {
     pub scheduled_server: Signal<Vec<crate::components::scheduled::Entry>>,
     pub scheduled_revision: std::cell::Cell<u64>,
     pub total_unread: Signal<u64>,
+    pub unread_total: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub typing_users: Signal<Vec<String>>,
     pub live_location: Signal<Vec<sages_core::LiveLocationShareInfo>>,
     pub live_sharing_rooms: Signal<Vec<String>>,
@@ -2141,6 +2142,7 @@ impl Store {
             scheduled_server: signal(Vec::new()),
             scheduled_revision: std::cell::Cell::new(0),
             total_unread: signal(0),
+            unread_total: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             typing_users: signal(Vec::new()),
             live_location: signal(Vec::new()),
             live_sharing_rooms: signal(Vec::new()),
@@ -4939,7 +4941,13 @@ fn begin_session(generation: &Arc<AtomicU64>) -> SessionGuard {
     SessionGuard::new(generation.clone(), id)
 }
 
-fn start_sync_state(core: &Arc<CoreClient>, tx: &EventSender, guard: SessionGuard) {
+fn start_sync_state(
+    core: &Arc<CoreClient>,
+    tx: &EventSender,
+    guard: SessionGuard,
+    unread_total: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+) {
+    let unread_total = unread_total.clone();
     let inbox = VerificationInbox(tx.clone(), guard.clone());
     let client = core.clone();
     spawn_detached(async move { client.start_verification_inbox(&inbox).await });
@@ -4959,7 +4967,10 @@ fn start_sync_state(core: &Arc<CoreClient>, tx: &EventSender, guard: SessionGuar
         |upd| match upd {
             SyncStateUpdate::State(state) => Event::SyncStateChanged(state),
             SyncStateUpdate::SendingPaused(guard) => Event::SendingPaused(guard),
-            SyncStateUpdate::TotalUnread(count) => Event::TotalUnread(count),
+            SyncStateUpdate::TotalUnread(count) => {
+                unread_total.store(count, std::sync::atomic::Ordering::Relaxed);
+                Event::TotalUnread(count)
+            }
             SyncStateUpdate::InvitesBlocked(blocked) => Event::InvitesBlocked(blocked),
             SyncStateUpdate::MediaPreviews(mode) => Event::MediaPreviews(mode),
             SyncStateUpdate::ImagePacksChanged => Event::ImagePacksChanged,
@@ -4971,9 +4982,11 @@ fn start_sync_state(core: &Arc<CoreClient>, tx: &EventSender, guard: SessionGuar
 
 fn start_room_list(
     core: &Arc<CoreClient>,
+    account: String,
     store_dir: PathBuf,
     tx: &EventSender,
     guard: SessionGuard,
+    notifications: &Arc<crate::notifications::Notifications>,
 ) {
     let (upd_tx, upd_rx) = crossbeam_channel::unbounded::<RoomListUpdate>();
     let core2 = core.clone();
@@ -4981,12 +4994,32 @@ fn start_room_list(
     spawn_detached(async move {
         run_room_list(core2, store_dir, upd_tx, spawn_guard).await;
     });
+    let previous: std::sync::Arc<std::sync::Mutex<Vec<sages_core::RoomListEntry>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let notify = notifications.clone();
+    let notify_core = core.clone();
     start_forwarder(
         upd_rx,
-        |upd| match upd {
-            RoomListUpdate::Cached(items) => Event::RoomsCached(items),
-            RoomListUpdate::Reset(items) => Event::RoomsReset(items),
-            RoomListUpdate::Error(msg) => Event::RoomListFailed(msg),
+        move |upd| {
+            let reset = matches!(upd, RoomListUpdate::Reset(_));
+            let items = match upd {
+                RoomListUpdate::Cached(items) | RoomListUpdate::Reset(items) => items,
+                RoomListUpdate::Error(msg) => return Event::RoomListFailed(msg),
+            };
+            let mut prev = previous.lock().unwrap_or_else(|e| e.into_inner());
+            crate::notifications::rooms_changed_background(
+                &notify,
+                &notify_core,
+                &account,
+                &prev,
+                &items,
+            );
+            *prev = items.clone();
+            if reset {
+                Event::RoomsReset(items)
+            } else {
+                Event::RoomsCached(items)
+            }
         },
         tx.clone(),
         guard,
@@ -5183,8 +5216,15 @@ fn finish_login_account(
         user_id: user_id.clone(),
         restored: false,
     });
-    start_sync_state(core, tx, guard.clone());
-    start_room_list(core, store_dir.to_path_buf(), tx, guard.clone());
+    start_sync_state(core, tx, guard.clone(), unread_total);
+    start_room_list(
+        core,
+        active.clone(),
+        store_dir.to_path_buf(),
+        tx,
+        guard.clone(),
+        notifications,
+    );
     spawn_server_scheduled(account_id.to_owned(), core.clone(), guard.clone(), 0, tx);
     let c = core.clone();
     spawn_detached(async move { c.ensure_sync_active().await });
@@ -5239,6 +5279,8 @@ async fn restore_active(
     tx: &EventSender,
     generation: &Arc<AtomicU64>,
     report_expired: bool,
+    unread_total: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+    notifications: &Arc<crate::notifications::Notifications>,
 ) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
     #[cfg(target_family = "wasm")]
     if let Some(callback) = crate::platform::take_oauth_callback()
@@ -5334,8 +5376,15 @@ async fn restore_active(
                         user_id,
                         restored: true,
                     });
-                    start_sync_state(&core, tx, guard.clone());
-                    start_room_list(&core, store_dir, tx, guard.clone());
+                    start_sync_state(&core, tx, guard.clone(), unread_total);
+                    start_room_list(
+                        &core,
+                        active.clone(),
+                        store_dir,
+                        tx,
+                        guard.clone(),
+                        notifications,
+                    );
                     spawn_server_scheduled(active.clone(), core.clone(), guard.clone(), 0, tx);
                     let sync_core = core.clone();
                     spawn_detached(async move {
@@ -5913,7 +5962,15 @@ async fn background(
 ) {
     let base = base_store_dir();
     let session_generation = Arc::new(AtomicU64::new(0));
-    let restored = restore_active(&base, &tx, &session_generation, false).await;
+    let restored = restore_active(
+        &base,
+        &tx,
+        &session_generation,
+        false,
+        &unread_total,
+        &notifications,
+    )
+    .await;
     if restored.is_none() {
         let _ = tx.send(Event::SignInRequired);
     }
@@ -9326,7 +9383,15 @@ async fn background(
                 if file.accounts.iter().any(|a| a.id == account_id) {
                     file.active_id = Some(account_id.clone());
                     accounts::save_accounts(&base, &file);
-                    let restored = restore_active(&base, &tx, &session_generation, true).await;
+                    let restored = restore_active(
+                        &base,
+                        &tx,
+                        &session_generation,
+                        true,
+                        &unread_total,
+                        &notifications,
+                    )
+                    .await;
                     session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
                     let switched_user_id = accounts::load_accounts(&base)
                         .accounts
@@ -9370,7 +9435,15 @@ async fn background(
                 accounts::save_accounts(&base, &file);
                 let _ = remove_account_data(&base, &account_id);
                 if was_active {
-                    let restored = restore_active(&base, &tx, &session_generation, false).await;
+                    let restored = restore_active(
+                        &base,
+                        &tx,
+                        &session_generation,
+                        false,
+                        &unread_total,
+                        &notifications,
+                    )
+                    .await;
                     session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
                     session = restored.map(|(id, core, _)| (id, core));
                     if session.is_none() {

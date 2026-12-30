@@ -1,4 +1,7 @@
-use std::{cell::Cell, sync::mpsc};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    mpsc,
+};
 
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, TrayIconBuilder, TrayIconEvent};
@@ -15,12 +18,12 @@ const QUIT_ID: &str = "quit";
 pub struct AppTray {
     icon: tray_icon::TrayIcon,
     base: Vec<u8>,
-    shown: Cell<u64>,
+    shown: AtomicU64,
 }
 
 impl AppTray {
     pub fn set_unread(&self, count: u64) {
-        if self.shown.replace(count) == count {
+        if self.shown.swap(count, Ordering::Relaxed) == count {
             return;
         }
         let _ = self.icon.set_icon(Some(create_icon(&self.base, count)));
@@ -73,7 +76,7 @@ impl AppTray {
         Self {
             icon,
             base,
-            shown: Cell::new(0),
+            shown: AtomicU64::new(0),
         }
     }
 }
