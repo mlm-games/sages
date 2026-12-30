@@ -147,7 +147,7 @@ async fn run(mut receiver: UnboundedReceiver<Task>) {
     }
     let session = (active, open.core);
     #[cfg(target_os = "android")]
-    register_background_actions(session.1.clone(), settings.send_read_receipts);
+    register_background_actions(Some(session.1.clone()), settings.send_read_receipts);
     let guard = SessionGuard::new(Arc::new(AtomicU64::new(1)), 1);
     let notifications = Arc::new(Notifications::default());
     let language = crate::l10n::tag_for(settings.language);
@@ -204,7 +204,54 @@ where
 }
 
 #[cfg(target_os = "android")]
-fn register_background_actions(core: Arc<sages_core::CoreClient>, send_receipts: bool) {
+static FALLBACK_CORE: tokio::sync::OnceCell<Arc<sages_core::CoreClient>> =
+    tokio::sync::OnceCell::const_new();
+
+#[cfg(target_os = "android")]
+async fn ensure_action_core(
+    core: Option<Arc<sages_core::CoreClient>>,
+) -> Option<Arc<sages_core::CoreClient>> {
+    if let Some(core) = core {
+        return Some(core);
+    }
+    FALLBACK_CORE
+        .get_or_try_init(|| async {
+            let base = crate::store::base_store_dir();
+            let accounts = crate::accounts::load_accounts(&base);
+            let active = accounts
+                .active_id
+                .clone()
+                .ok_or_else(|| log::warn!("notification action: no active account"))?;
+            let stored = accounts
+                .accounts
+                .iter()
+                .find(|account| account.id == active)
+                .ok_or_else(|| log::warn!("notification action: account not found"))?;
+            let open = sages_core::open_account(
+                &stored.homeserver,
+                base.to_string_lossy().as_ref(),
+                Some(&active),
+                None,
+                Some(stored.share_history_on_invite),
+            )
+            .await
+            .map_err(|error| log::warn!("notification action account open failed: {error}"))?;
+            if !matches!(
+                sages_core::restore_session(&open.core, &open.store_dir).await,
+                sages_core::RestoreOutcome::Restored { .. }
+            ) {
+                log::warn!("notification action: session not restorable");
+                return Err(());
+            }
+            Ok(open.core)
+        })
+        .await
+        .ok()
+        .cloned()
+}
+
+#[cfg(target_os = "android")]
+fn register_background_actions(core: Option<Arc<sages_core::CoreClient>>, send_receipts: bool) {
     use rlobkit_app_events::notifications::{
         NotificationAction, set_on_notification_action, set_on_notification_reply,
     };
@@ -217,6 +264,9 @@ fn register_background_actions(core: Arc<sages_core::CoreClient>, send_receipts:
             NotificationAction::MarkRead => {
                 let cancel_room = room_id.clone();
                 spawn_action(async move {
+                    let Some(core) = ensure_action_core(core).await else {
+                        return;
+                    };
                     let result = if let Some(root) = thread_root {
                         core.mark_thread_read(room_id, root, send_receipts).await
                     } else {
@@ -242,6 +292,9 @@ fn register_background_actions(core: Arc<sages_core::CoreClient>, send_receipts:
         let core = core.clone();
         let cancel_room = room_id.clone();
         spawn_action(async move {
+            let Some(core) = ensure_action_core(core).await else {
+                return;
+            };
             let result = if let Some(root) = thread_root.clone() {
                 core.send_thread_text(room_id.clone(), root, text, None, None, None)
                     .await
@@ -265,6 +318,28 @@ fn register_background_actions(core: Arc<sages_core::CoreClient>, send_receipts:
         });
         crate::platform::cancel_room_notifications(&cancel_room);
     });
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(
+    vm: *mut jni::sys::JavaVM,
+    _reserved: *mut std::ffi::c_void,
+) -> jni::sys::jint {
+    sages_core::init_tracing();
+    unsafe {
+        if let Ok(java_vm) = jni::JavaVM::from_raw(vm)
+            && let Ok(mut guard) = java_vm.attach_current_thread()
+        {
+            let context = jni::objects::JObject::null();
+            let _ = unsafe { jni_min_helper::try_init_ndk_context(&mut guard, context) };
+        }
+    }
+    register_background_actions(
+        None,
+        crate::settings_file::load_settings().send_read_receipts,
+    );
+    jni::sys::JNI_VERSION_1_6
 }
 
 #[unsafe(no_mangle)]
