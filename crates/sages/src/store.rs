@@ -2010,6 +2010,7 @@ impl Store {
         let notifications = Arc::new(crate::notifications::Notifications::default());
         spawn_background(
             notifications.clone(),
+            unread_total.clone(),
             cmd_rx,
             EventSender(evt_tx.clone()),
             probe_generation.clone(),
@@ -4854,6 +4855,7 @@ fn restore_default_homeserver(accounts_file: &accounts::AccountsFile) -> String 
 #[cfg(not(target_family = "wasm"))]
 fn spawn_background(
     notifications: Arc<crate::notifications::Notifications>,
+    unread_total: Arc<std::sync::atomic::AtomicU64>,
     rx: Receiver<Command>,
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
@@ -4872,6 +4874,7 @@ fn spawn_background(
         };
         rt.block_on(background(
             notifications,
+            unread_total,
             rx,
             tx,
             probe_generation,
@@ -4883,6 +4886,7 @@ fn spawn_background(
 #[cfg(target_family = "wasm")]
 fn spawn_background(
     notifications: Arc<crate::notifications::Notifications>,
+    unread_total: Arc<std::sync::atomic::AtomicU64>,
     rx: Receiver<Command>,
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
@@ -4890,6 +4894,7 @@ fn spawn_background(
 ) {
     wasm_bindgen_futures::spawn_local(background(
         notifications,
+        unread_total,
         rx,
         tx,
         probe_generation,
@@ -5221,7 +5226,7 @@ fn finish_login_account(
     start_sync_state(core, tx, guard.clone(), unread_total);
     start_room_list(
         core,
-        active.clone(),
+        account_id.to_owned(),
         store_dir.to_path_buf(),
         tx,
         guard.clone(),
@@ -5442,6 +5447,8 @@ async fn login_password(
     base: &Path,
     tx: &EventSender,
     generation: &Arc<AtomicU64>,
+    unread_total: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+    notifications: &Arc<crate::notifications::Notifications>,
 ) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
     let account_id = accounts::new_account_id();
     let (core, store_dir) = match open_core(&homeserver, base, Some(&account_id)).await {
@@ -5973,6 +5980,7 @@ mod voice_stretch_tests {
 
 async fn background(
     notifications: Arc<crate::notifications::Notifications>,
+    unread_total: Arc<std::sync::atomic::AtomicU64>,
     rx: Receiver<Command>,
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
@@ -6332,6 +6340,8 @@ async fn background(
                     &base,
                     &tx,
                     &session_generation,
+                    &unread_total,
+                    &notifications,
                 )
                 .await;
                 if let Some((id, core, guard)) = result {
