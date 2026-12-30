@@ -2008,6 +2008,7 @@ impl Store {
         let settings = crate::settings_file::load_settings();
         let probe_generation = Arc::new(AtomicU64::new(0));
         let notifications = Arc::new(crate::notifications::Notifications::default());
+        let unread_total = Arc::new(AtomicU64::new(0));
         spawn_background(
             notifications.clone(),
             unread_total.clone(),
@@ -2143,7 +2144,7 @@ impl Store {
             scheduled_server: signal(Vec::new()),
             scheduled_revision: std::cell::Cell::new(0),
             total_unread: signal(0),
-            unread_total: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            unread_total: unread_total.clone(),
             typing_users: signal(Vec::new()),
             live_location: signal(Vec::new()),
             live_sharing_rooms: signal(Vec::new()),
@@ -6427,6 +6428,8 @@ async fn background(
                                 let cmd_tx_qr = cmd_tx_holder.clone();
                                 let qr_done =
                                     std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+                                let unread_total_qr = unread_total.clone();
+                                let notifications_qr = notifications.clone();
                                 #[cfg(not(target_family = "wasm"))]
                                 let qr_done_native = qr_done.clone();
                                 #[cfg(not(target_family = "wasm"))]
@@ -6465,8 +6468,8 @@ async fn background(
                                                     &store_dir2,
                                                     &tx2,
                                                     &session_generation_qr,
-                                                    &unread_total,
-                                                    &notifications,
+                                                    &unread_total_qr,
+                                                    &notifications_qr,
                                                 );
                                                 qr_done_native.store(true, Ordering::SeqCst);
                                                 let _ = cmd_tx_qr.send(Command::SessionReady {
@@ -6529,8 +6532,8 @@ async fn background(
                                                             &store_dir2,
                                                             &tx2,
                                                             &session_generation_qr,
-                                                            &unread_total,
-                                                            &notifications,
+                                                            &unread_total_qr,
+                                                            &notifications_qr,
                                                         );
                                                         qr_done_wasm.store(true, Ordering::SeqCst);
                                                         let _ =

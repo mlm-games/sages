@@ -70,7 +70,7 @@ pub fn desktop_main() {
                 if start_hidden && FIRST_FRAME.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     repose_platform::hide_app_window();
                 }
-                if let Ok(tray) = tray_tick.lock()
+                if let Some(tray) = tray_tick.as_ref().and_then(|tray| tray.lock().ok())
                     && !repose_platform::window_is_visible()
                 {
                     tray.set_unread(unread.load(std::sync::atomic::Ordering::Relaxed));
