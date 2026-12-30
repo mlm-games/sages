@@ -287,13 +287,7 @@ pub fn rooms_changed_background(
         &settings,
         previous,
         rooms,
-        |room_id| {
-            let core = core.clone();
-            let room_id = room_id.to_owned();
-            spawn_detached(async move {
-                let _ = core.accept_invite(room_id).await;
-            });
-        },
+        |_| {},
         |message| {
             if core.whoami().as_deref() == Some(message.sender_id) {
                 return;
