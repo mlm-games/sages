@@ -275,7 +275,7 @@ pub fn rooms_changed(
 
 pub fn rooms_changed_background(
     notifications: &Arc<Notifications>,
-    core: &CoreClient,
+    core: &Arc<CoreClient>,
     account: &str,
     previous: &[sages_core::RoomListEntry],
     rooms: &[sages_core::RoomListEntry],

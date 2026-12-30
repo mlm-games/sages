@@ -4964,7 +4964,7 @@ fn start_sync_state(
     });
     start_forwarder(
         upd_rx,
-        |upd| match upd {
+        move |upd| match upd {
             SyncStateUpdate::State(state) => Event::SyncStateChanged(state),
             SyncStateUpdate::SendingPaused(guard) => Event::SendingPaused(guard),
             SyncStateUpdate::TotalUnread(count) => {
@@ -5172,6 +5172,8 @@ fn finish_login_account(
     store_dir: &Path,
     tx: &EventSender,
     generation: &Arc<AtomicU64>,
+    unread_total: &std::sync::Arc<std::sync::atomic::AtomicU64>,
+    notifications: &Arc<crate::notifications::Notifications>,
 ) -> (Arc<CoreClient>, SessionGuard) {
     let user_id = core
         .sdk
@@ -5298,8 +5300,16 @@ async fn restore_active(
             .is_ok()
         {
             sages_core::post_login_setup(&core, &store_dir).await;
-            let (core, guard) =
-                finish_login_account(base, &account_id, &core, &store_dir, tx, generation);
+            let (core, guard) = finish_login_account(
+                base,
+                &account_id,
+                &core,
+                &store_dir,
+                tx,
+                generation,
+                unread_total,
+                notifications,
+            );
             return Some((account_id, core, guard));
         }
         log::warn!("stored OAuth callback could not be adopted; continuing with saved sessions");
@@ -5460,8 +5470,16 @@ async fn login_password(
     match result {
         Ok(()) => {
             sages_core::post_login_setup(&core, &store_dir).await;
-            let (core, guard) =
-                finish_login_account(base, &account_id, &core, &store_dir, tx, generation);
+            let (core, guard) = finish_login_account(
+                base,
+                &account_id,
+                &core,
+                &store_dir,
+                tx,
+                generation,
+                unread_total,
+                notifications,
+            );
             Some((account_id, core, guard))
         }
         Err(e) => {
@@ -6367,6 +6385,8 @@ async fn background(
                             &store_dir,
                             &tx,
                             &session_generation,
+                            &unread_total,
+                            &notifications,
                         );
                         session_guard = Some(guard);
                         session = Some((id, core));
@@ -6435,6 +6455,8 @@ async fn background(
                                                     &store_dir2,
                                                     &tx2,
                                                     &session_generation_qr,
+                                                    &unread_total,
+                                                    &notifications,
                                                 );
                                                 qr_done_native.store(true, Ordering::SeqCst);
                                                 let _ = cmd_tx_qr.send(Command::SessionReady {
@@ -6497,6 +6519,8 @@ async fn background(
                                                             &store_dir2,
                                                             &tx2,
                                                             &session_generation_qr,
+                                                            &unread_total,
+                                                            &notifications,
                                                         );
                                                         qr_done_wasm.store(true, Ordering::SeqCst);
                                                         let _ =
