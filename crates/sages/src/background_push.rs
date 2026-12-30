@@ -328,9 +328,8 @@ pub extern "system" fn JNI_OnLoad(
 ) -> jni::sys::jint {
     sages_core::init_tracing();
     unsafe {
-        if let Ok(java_vm) = jni::JavaVM::from_raw(vm)
-            && let Ok(mut guard) = java_vm.attach_current_thread()
-        {
+        let java_vm = jni::JavaVM::from_raw(vm);
+        if let Ok(mut guard) = java_vm.attach_current_thread() {
             let context = jni::objects::JObject::null();
             let _ = unsafe { jni_min_helper::try_init_ndk_context(&mut guard, context) };
         }
