@@ -1331,7 +1331,13 @@ fn mention_chip_factory(
     })
 }
 
-fn bubble_body(store: &Rc<Store>, event: &MessageEvent, container: Color, content: Color) -> View {
+fn bubble_body(
+    store: &Rc<Store>,
+    event: &MessageEvent,
+    container: Color,
+    content: Color,
+    available: f32,
+) -> View {
     let event = display_event(event);
     let font_size = store.settings.get().font_size;
     let chip = mention_chip_factory(
@@ -1346,11 +1352,11 @@ fn bubble_body(store: &Rc<Store>, event: &MessageEvent, container: Color, conten
     }
     if event.body.encode_utf16().take(1201).count() <= 1200 && event.body.matches('\n').count() < 16
     {
-        return body;
+        return body.max_width(Dp(available));
     }
     let open_store = store.clone();
     let event_id = event.event_id.clone();
-    Column(Modifier::new()).child((
+    Column(Modifier::new().max_width(Dp(available))).child((
         body.max_lines(12).overflow_ellipsize(),
         Box(Modifier::new().padding_values(repose_core::PaddingValues {
             top: theme::spacing::XS,
@@ -1406,7 +1412,8 @@ pub fn full_message_overlay(store: Rc<Store>) -> View {
         store.settings.get().font_size,
         Some(chip),
     )
-    .selectable(|_| {});
+    .selectable(|_| {})
+    .max_width(Dp((pane_width(&store) - 24.0).max(0.0)));
     let insets = repose_core::locals::window_insets();
     Dialog(
         state,
@@ -1628,7 +1635,13 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         ));
     } else if has_standalone_body {
         bubble_children.push(content_and_time(
-            bubble_body(&store, event, container, content),
+            bubble_body(
+                &store,
+                event,
+                container,
+                content,
+                bubble_available_width(&store, args),
+            ),
             time_and_status(event, content, is_mine, args.is_pinned, args.use_24_hour),
             inline_timestamp(
                 &store,
@@ -1642,7 +1655,13 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
         && !event.body.trim().is_empty()
     {
         bubble_children.push(content_and_time(
-            bubble_body(&store, event, container, content),
+            bubble_body(
+                &store,
+                event,
+                container,
+                content,
+                bubble_available_width(&store, args),
+            ),
             time_and_status(event, content, is_mine, args.is_pinned, args.use_24_hour),
             inline_timestamp(
                 &store,
@@ -1688,13 +1707,9 @@ pub fn message_bubble(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs)
     let badge_width = thread_badge_width(args);
     let bubble = Box(Modifier::new()
         .min_width(Dp::ZERO)
-        .then(if badge_width > 0.0 {
-            Modifier::new().max_width(Dp(
-                ((pane_width(&store) - 24.0) * 0.9 - badge_width).max(0.0)
-            ))
-        } else {
-            Modifier::new()
-        })
+        .max_width(Dp(
+            ((pane_width(&store) - 24.0) * 0.9 - badge_width).max(0.0)
+        ))
         .background(container)
         .clip_rounded_radii(bubble_radii(is_mine, args.grouped_prev, args.grouped_next))
         .padding(theme::spacing::MD)
