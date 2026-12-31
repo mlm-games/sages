@@ -991,7 +991,6 @@ impl Notifications {
                 core.get_user_profile(me.to_owned())
                     .await
                     .ok()
-                    .flatten()
                     .and_then(|profile| profile.display_name)
                     .unwrap_or_else(|| crate::components::format::format_display_name(me)),
             )
@@ -1121,7 +1120,6 @@ impl Notifications {
                 core.get_user_profile(me.to_owned())
                     .await
                     .ok()
-                    .flatten()
                     .and_then(|profile| profile.display_name)
                     .unwrap_or_else(|| crate::components::format::format_display_name(me)),
             )
