@@ -12,14 +12,14 @@ import rust.rlobkit.UnifiedPushBridge
 class SagesPushService : PushService() {
     override fun onMessage(message: PushMessage, instance: String) {
         Log.i(TAG, "onMessage instance=$instance bytes=${message.content.size}")
-        val held = FetchPushForegroundServiceManager.acquire(applicationContext)
+        val held = FetchPushForegroundService.acquire(applicationContext)
         try {
             RlobKitMainActivity.ensureNativeLibrary(applicationContext)
             BackgroundPush.onMessage(message.content, applicationContext)
         } catch (t: Throwable) {
             Log.w(TAG, "notification delivery failed", t)
         } finally {
-            if (held) FetchPushForegroundServiceManager.releaseAfterWork(applicationContext)
+            if (held) FetchPushForegroundService.releaseAfterWork(applicationContext)
         }
     }
 
