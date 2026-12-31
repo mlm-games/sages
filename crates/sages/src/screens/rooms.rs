@@ -219,7 +219,7 @@ fn chip_counts(
         .iter()
         .filter(|r| !r.is_invited)
         .filter(|r| parent_spaces.get(&r.room_id).is_some_and(|p| !p.is_empty()))
-        .filter(|r| has_unread(r, include_silent))
+        .filter(|r| has_unread(r, false))
         .count() as u64;
     (chat, favourites, groups, dms, spaces)
 }
