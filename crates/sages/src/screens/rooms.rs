@@ -197,6 +197,7 @@ fn chip_counts(
     settings: &crate::settings::Settings,
 ) -> (u64, u64, u64, u64, u64) {
     let include_silent = settings.include_silent_unread_in_filter;
+    let include_silent_spaces = settings.include_silent_unread_in_spaces_badge;
     let exclude_low = settings.exclude_low_priority_from_unread_badge;
     let hide_space_rooms = settings.hide_space_rooms_in_room_list;
     let chip_rooms: Vec<&RoomListEntry> = rooms
@@ -219,7 +220,7 @@ fn chip_counts(
         .iter()
         .filter(|r| !r.is_invited)
         .filter(|r| parent_spaces.get(&r.room_id).is_some_and(|p| !p.is_empty()))
-        .filter(|r| has_unread(r, false))
+        .filter(|r| has_unread(r, include_silent_spaces))
         .count() as u64;
     (chat, favourites, groups, dms, spaces)
 }

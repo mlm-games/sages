@@ -1282,6 +1282,8 @@
         "setting_hide_window_decoration_description": "Draw the window without a title bar. Requires a restart",
         "setting_include_silent_unread_in_filter": "Include silent unread in filter",
         "setting_include_silent_unread_in_filter_description": "When on, the unread filter shows rooms with any unread messages (notifications first). When off, only rooms with notifications are shown.",
+        "setting_include_silent_unread_in_spaces_badge": "Include silent unread in Spaces badge",
+        "setting_include_silent_unread_in_spaces_badge_description": "Count muted or silent unread rooms toward the Spaces badge",
         "setting_language": "Language",
         "setting_language_description": "Application language",
         "setting_language_options.0": "System",
