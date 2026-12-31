@@ -357,6 +357,7 @@ fn rooms_changed_with(
             timestamp: latest.timestamp.max(0) as u64,
             sender_id: &latest.sender,
             sender: &sender,
+            self_name: None,
             room_name: &room.name,
             dm: room.is_dm,
             noisy: true,
@@ -411,6 +412,7 @@ pub fn timeline_message(store: &Store, event: &sages_core::MessageEvent) {
             timestamp: event.timestamp_ms,
             sender_id: &event.sender,
             sender: &sender,
+            self_name: None,
             room_name: &room.name,
             dm: room.is_dm,
             noisy: true,
@@ -442,6 +444,7 @@ pub struct Message<'a> {
     pub timestamp: u64,
     pub sender_id: &'a str,
     pub sender: &'a str,
+    pub self_name: Option<&'a str>,
     pub room_name: &'a str,
     pub dm: bool,
     pub noisy: bool,
@@ -461,6 +464,8 @@ pub struct Alert<'a> {
     pub number: u32,
     pub avatar: Option<&'a [u8]>,
     pub media: Option<&'a [u8]>,
+    pub self_name: Option<&'a str>,
+    pub group_conversation: bool,
     pub call: bool,
 }
 
@@ -492,6 +497,8 @@ pub fn test(settings: &Settings) {
         number: 0,
         avatar: None,
         media: None,
+        self_name: None,
+        group_conversation: true,
         call: false,
     });
 }
@@ -712,6 +719,8 @@ impl Notifications {
             avatar,
             media: media
                 .filter(|_| settings.notification_show_preview && settings.notification_show_media),
+            self_name: message.self_name,
+            group_conversation: !message.dm,
             call: message.content.kind == NotificationContentKind::Call,
         });
         log::info!(
@@ -977,6 +986,14 @@ impl Notifications {
             );
             return;
         }
+        let self_name = me.as_deref().map(|me| {
+            core.get_user_profile(me.to_owned())
+                .await
+                .ok()
+                .flatten()
+                .and_then(|profile| profile.display_name)
+                .unwrap_or_else(|| crate::components::format::format_display_name(me))
+        });
         self.post(
             &crate::settings_file::load_settings(),
             account,
@@ -987,6 +1004,7 @@ impl Notifications {
                 thread: n.thread_id.as_deref(),
                 sender: &n.sender,
                 sender_id: &n.sender_user_id,
+                self_name: self_name.as_deref(),
                 room_name: &n.room_name,
                 dm: n.is_dm,
                 noisy: n.is_noisy,
@@ -1094,6 +1112,14 @@ impl Notifications {
             thread = None;
             NotificationContent::unknown()
         };
+        let self_name = me.as_deref().map(|me| {
+            core.get_user_profile(me.to_owned())
+                .await
+                .ok()
+                .flatten()
+                .and_then(|profile| profile.display_name)
+                .unwrap_or_else(|| crate::components::format::format_display_name(me))
+        });
         let message = Message {
             room: room_id,
             thread: thread.as_deref(),
@@ -1101,6 +1127,7 @@ impl Notifications {
             timestamp,
             sender_id: details.as_ref().map_or("", |event| event.sender.as_str()),
             sender: &sender,
+            self_name: self_name.as_deref(),
             room_name: &room_name,
             dm: profile.as_ref().is_some_and(|profile| profile.is_dm),
             noisy: true,

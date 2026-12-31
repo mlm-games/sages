@@ -707,7 +707,7 @@ pub fn notify_room(alert: crate::notifications::Alert<'_>) {
             image,
         );
     } else {
-        platform::post_room_conversation_with_icons(
+        platform::post_room_conversation_with_identity(
             alert.title,
             alert.sender,
             alert.body,
@@ -718,6 +718,8 @@ pub fn notify_room(alert: crate::notifications::Alert<'_>) {
             alert.number as i32,
             alert.avatar,
             None,
+            alert.self_name,
+            alert.group_conversation,
         );
     }
 }
