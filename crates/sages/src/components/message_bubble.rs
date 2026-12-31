@@ -600,7 +600,13 @@ fn caption_view(store: &Rc<Store>, event: &MessageEvent, args: &BubbleArgs) -> V
         args.use_24_hour,
     );
     content_and_time(
-        bubble_body(store, event, container, content),
+        bubble_body(
+            store,
+            event,
+            container,
+            content,
+            bubble_available_width(store, args),
+        ),
         timestamp,
         inline_timestamp(
             store,
@@ -1352,7 +1358,7 @@ fn bubble_body(
     }
     if event.body.encode_utf16().take(1201).count() <= 1200 && event.body.matches('\n').count() < 16
     {
-        return body.max_width(Dp(available));
+        return body.modifier(Modifier::new().max_width(Dp(available)));
     }
     let open_store = store.clone();
     let event_id = event.event_id.clone();
@@ -1413,7 +1419,7 @@ pub fn full_message_overlay(store: Rc<Store>) -> View {
         Some(chip),
     )
     .selectable(|_| {})
-    .max_width(Dp((pane_width(&store) - 24.0).max(0.0)));
+    .modifier(Modifier::new().max_width(Dp((pane_width(&store) - 24.0).max(0.0))));
     let insets = repose_core::locals::window_insets();
     Dialog(
         state,
