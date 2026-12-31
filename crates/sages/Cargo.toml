@@ -31,7 +31,7 @@ android_libs = [
 ]
 
 [package.metadata.android.sdk]
-version_code = 16777888
+version_code = 16777898
 min_sdk_version = 26
 target_sdk_version = 37
 
