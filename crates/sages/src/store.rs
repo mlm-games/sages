@@ -7558,7 +7558,7 @@ async fn background(
                 }
             }
             Command::LoadMoreRooms => {
-                let _ = ROOM_LIST_PAGINATION.load_more_pages(3);
+                let _ = ROOM_LIST_PAGINATION.request_pages(3);
             }
             Command::PaginateBack { room_id } => {
                 if let Some((_, core)) = &session {

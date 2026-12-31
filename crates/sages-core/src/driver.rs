@@ -13,7 +13,7 @@ use crossbeam_channel::Sender;
 use futures_util::StreamExt;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk_ui::eyeball_im::Vector;
-use matrix_sdk_ui::room_list_service::{RoomListDynamicEntriesController, RoomListItem, filters};
+use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
 use tracing::{info, warn};
 
 use crate::CoreClient;
@@ -31,33 +31,28 @@ pub enum RoomListUpdate {
 
 #[derive(Clone, Default)]
 pub struct RoomListPagination {
-    inner: Arc<Mutex<(u64, Option<RoomListDynamicEntriesController>)>>,
+    tx: Arc<Mutex<(u64, Option<tokio::sync::mpsc::UnboundedSender<usize>>)>>,
     next_token: Arc<AtomicU64>,
 }
 
 impl RoomListPagination {
-    pub fn set_controller(&self, controller: RoomListDynamicEntriesController) -> u64 {
+    pub fn channel(&self) -> (u64, tokio::sync::mpsc::UnboundedReceiver<usize>) {
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let token = self.next_token.fetch_add(1, Ordering::Relaxed) + 1;
-        *self.inner.lock().unwrap_or_else(|error| error.into_inner()) = (token, Some(controller));
-        token
+        *self.tx.lock().unwrap_or_else(|error| error.into_inner()) = (token, Some(tx));
+        (token, rx)
     }
 
     pub fn clear_if_token(&self, token: u64) {
-        let mut guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let mut guard = self.tx.lock().unwrap_or_else(|error| error.into_inner());
         if guard.0 == token {
             guard.1 = None;
         }
     }
 
-    pub fn load_more_pages(&self, pages: usize) -> bool {
-        let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
-        let Some(controller) = guard.1.as_ref() else {
-            return false;
-        };
-        for _ in 0..pages {
-            controller.add_one_page();
-        }
-        true
+    pub fn request_pages(&self, pages: usize) -> bool {
+        let guard = self.tx.lock().unwrap_or_else(|error| error.into_inner());
+        guard.1.as_ref().is_some_and(|tx| tx.send(pages).is_ok())
     }
 }
 
@@ -165,20 +160,32 @@ async fn run_room_list_once(
     let (stream, controller) = all.entries_with_dynamic_adapters(20);
     tokio::pin!(stream);
     controller.set_filter(Box::new(filters::new_filter_non_left()));
-    let token = pagination.set_controller(controller);
+    let (token, mut page_rx) = pagination.channel();
     let _pagination_guard = PaginationTokenGuard(pagination, token);
-    pagination.load_more_pages(3);
+    for _ in 0..3 {
+        controller.add_one_page();
+    }
     let mut items = Vector::<RoomListItem>::new();
-    while let Some(diffs) = stream.next().await {
+    loop {
         if !guard.is_current() {
             return;
         }
-        if CoreClient::apply_vector_diff(&mut items, diffs) {
-            let snapshot = core.build_room_list_snapshot(&items).await;
-            let _ = platform::write_room_list_cache(&store_dir, &snapshot).await;
-            if tx.send(RoomListUpdate::Reset(snapshot)).is_err() {
-                return;
+        tokio::select! {
+            Some(pages) = page_rx.recv() => {
+                for _ in 0..pages.min(6) {
+                    controller.add_one_page();
+                }
             }
+            Some(diffs) = stream.next() => {
+                if CoreClient::apply_vector_diff(&mut items, diffs) {
+                    let snapshot = core.build_room_list_snapshot(&items).await;
+                    let _ = platform::write_room_list_cache(&store_dir, &snapshot).await;
+                    if tx.send(RoomListUpdate::Reset(snapshot)).is_err() {
+                        return;
+                    }
+                }
+            }
+            else => break,
         }
     }
 }
