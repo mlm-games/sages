@@ -720,7 +720,9 @@ impl Notifications {
             media: media
                 .filter(|_| settings.notification_show_preview && settings.notification_show_media),
             self_name: message.self_name,
-            group_conversation: !message.dm,
+            group_conversation: !message.dm
+                && !message.room_name.trim().is_empty()
+                && !message.sender.trim().is_empty(),
             call: message.content.kind == NotificationContentKind::Call,
         });
         log::info!(
