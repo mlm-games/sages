@@ -4905,7 +4905,8 @@ fn spawn_background(
 
 fn start_forwarder<T>(
     rx: Receiver<T>,
-    map: impl Fn(T) -> Event + Send + 'static,
+    #[cfg(not(target_family = "wasm"))] map: impl Fn(T) -> Event + Send + 'static,
+    #[cfg(target_family = "wasm")] map: impl Fn(T) -> Event + 'static,
     tx: EventSender,
     guard: SessionGuard,
 ) where
