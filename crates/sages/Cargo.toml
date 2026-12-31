@@ -1,6 +1,6 @@
 [package]
 name = "sages"
-version = "0.3.25"
+version = "0.3.15"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -31,7 +31,7 @@ android_libs = [
 ]
 
 [package.metadata.android.sdk]
-version_code = 16777988
+version_code = 16777888
 min_sdk_version = 26
 target_sdk_version = 37
 
@@ -128,6 +128,9 @@ name = "android.permission.BLUETOOTH_CONNECT"
 name = "android.permission.FOREGROUND_SERVICE"
 
 [[package.metadata.android.uses_permission]]
+name = "android.permission.FOREGROUND_SERVICE_SHORT_SERVICE"
+
+[[package.metadata.android.uses_permission]]
 name = "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
 
 [[package.metadata.android.uses_permission]]
@@ -188,6 +191,11 @@ enabled = false
 exported = true
 icon = "@mipmap/ic_launcher_amber"
 round_icon = "@mipmap/ic_launcher_amber"
+
+[[package.metadata.android.application.service]]
+name = "org.mlm.sages.FetchPushForegroundService"
+exported = false
+foreground_service_type = "shortService"
 
 [[package.metadata.android.application.service]]
 name = "org.mlm.sages.CallProjectionService"
