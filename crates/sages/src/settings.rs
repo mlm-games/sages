@@ -2405,7 +2405,9 @@ impl Settings {
             "reduce_motion" => Some(self.reduce_motion),
             "auto_back_pagination" => Some(self.auto_back_pagination),
             "include_silent_unread_in_filter" => Some(self.include_silent_unread_in_filter),
-            "include_silent_unread_in_spaces_badge" => Some(self.include_silent_unread_in_spaces_badge),
+            "include_silent_unread_in_spaces_badge" => {
+                Some(self.include_silent_unread_in_spaces_badge)
+            }
             "show_room_list_heroes" => Some(self.show_room_list_heroes),
             "show_space_badge_in_room_list" => Some(self.show_space_badge_in_room_list),
             "hide_space_rooms_in_room_list" => Some(self.hide_space_rooms_in_room_list),
