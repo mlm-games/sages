@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
 use repose_core::prelude::*;
@@ -14,8 +14,9 @@ use web_time::{Duration, Instant};
 
 use repose_core::{ImageHandle, RenderContext};
 use sages_core::driver::{
-    LiveLocationUpdate, RoomListUpdate, SessionGuard, SyncStateUpdate, TimelineUpdate,
-    TypingUpdate, run_room_list, run_sync_state, run_thread_timeline, run_timeline, run_typing,
+    LiveLocationUpdate, RoomListPagination, RoomListUpdate, SessionGuard, SyncStateUpdate,
+    TimelineUpdate, TypingUpdate, run_room_list, run_sync_state, run_thread_timeline, run_timeline,
+    run_typing,
 };
 pub(crate) use sages_core::task_spawn::DetachedHandle;
 
@@ -50,6 +51,9 @@ use sretch::{DecodedAnimation, ImageCache, MAX_ANIMATION_BYTES};
 
 #[derive(Clone)]
 pub(crate) struct EventSender(Sender<Event>);
+
+static ROOM_LIST_PAGINATION: LazyLock<RoomListPagination> =
+    LazyLock::new(RoomListPagination::default);
 
 impl EventSender {
     pub(crate) fn send(&self, event: Event) -> Result<(), crossbeam_channel::SendError<Event>> {
@@ -501,6 +505,7 @@ pub enum Command {
     PaginateBack {
         room_id: String,
     },
+    LoadMoreRooms,
     SeenBy {
         room_id: String,
         event_id: String,
@@ -4999,7 +5004,7 @@ fn start_room_list(
     let core2 = core.clone();
     let spawn_guard = guard.clone();
     spawn_detached(async move {
-        run_room_list(core2, store_dir, upd_tx, spawn_guard).await;
+        run_room_list(core2, store_dir, upd_tx, spawn_guard, &ROOM_LIST_PAGINATION).await;
     });
     let previous: std::sync::Arc<std::sync::Mutex<Vec<sages_core::RoomListEntry>>> =
         std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -7551,6 +7556,9 @@ async fn background(
                         }
                     });
                 }
+            }
+            Command::LoadMoreRooms => {
+                let _ = ROOM_LIST_PAGINATION.load_more_pages(3);
             }
             Command::PaginateBack { room_id } => {
                 if let Some((_, core)) = &session {

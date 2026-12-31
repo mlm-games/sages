@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -481,6 +482,18 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
 
     let scroll = remember_with_key("rooms-list", LazyColumnState::new);
     let scroll_visible = scroll.visible_range_signal();
+
+    let pagination_triggered =
+        remember_with_key("rooms:pagination-triggered", || Cell::new(0usize));
+    let node_count = nodes.len();
+    let (_, visible_end) = scroll_visible.get();
+    if node_count > 0
+        && visible_end.saturating_add(60) >= node_count
+        && pagination_triggered.get() != node_count
+    {
+        pagination_triggered.set(node_count);
+        let _ = store.commands.send(Command::LoadMoreRooms);
+    }
 
     let top_bar = if selection_mode {
         selection_top_bar(store.clone(), selected.len(), selectable_ids)

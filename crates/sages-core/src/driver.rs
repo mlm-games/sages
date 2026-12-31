@@ -3,14 +3,17 @@
 //! The Repose app owns the receivers; the core owns the SDK subscriptions.
 //! Nothing crosses an FFI boundary anymore.
 
-use std::sync::Arc;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicU64, Ordering},
+};
 use web_time::Duration;
 
 use crossbeam_channel::Sender;
 use futures_util::StreamExt;
 use matrix_sdk::ruma::OwnedRoomId;
 use matrix_sdk_ui::eyeball_im::Vector;
-use matrix_sdk_ui::room_list_service::{RoomListItem, filters};
+use matrix_sdk_ui::room_list_service::{RoomListDynamicEntriesController, RoomListItem, filters};
 use tracing::{info, warn};
 
 use crate::CoreClient;
@@ -24,6 +27,46 @@ pub enum RoomListUpdate {
     Cached(Vec<RoomListEntry>),
     Reset(Vec<RoomListEntry>),
     Error(String),
+}
+
+#[derive(Clone, Default)]
+pub struct RoomListPagination {
+    inner: Arc<Mutex<(u64, Option<RoomListDynamicEntriesController>)>>,
+    next_token: Arc<AtomicU64>,
+}
+
+impl RoomListPagination {
+    pub fn set_controller(&self, controller: RoomListDynamicEntriesController) -> u64 {
+        let token = self.next_token.fetch_add(1, Ordering::Relaxed) + 1;
+        *self.inner.lock().unwrap_or_else(|error| error.into_inner()) = (token, Some(controller));
+        token
+    }
+
+    pub fn clear_if_token(&self, token: u64) {
+        let mut guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        if guard.0 == token {
+            guard.1 = None;
+        }
+    }
+
+    pub fn load_more_pages(&self, pages: usize) -> bool {
+        let guard = self.inner.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(controller) = guard.1.as_ref() else {
+            return false;
+        };
+        for _ in 0..pages {
+            controller.add_one_page();
+        }
+        true
+    }
+}
+
+struct PaginationTokenGuard<'a>(&'a RoomListPagination, u64);
+
+impl Drop for PaginationTokenGuard<'_> {
+    fn drop(&mut self) {
+        self.0.clear_if_token(self.1);
+    }
 }
 
 /// Invalidates all drivers of a previous session; checked before forwarding
@@ -60,6 +103,7 @@ pub async fn run_room_list(
     store_dir: std::path::PathBuf,
     tx: Sender<RoomListUpdate>,
     guard: SessionGuard,
+    pagination: &RoomListPagination,
 ) {
     let mut attempt = 0u32;
     loop {
@@ -72,6 +116,7 @@ pub async fn run_room_list(
             tx.clone(),
             guard.clone(),
             attempt == 0,
+            pagination,
         )
         .await;
         if !guard.is_current() {
@@ -88,6 +133,7 @@ async fn run_room_list_once(
     tx: Sender<RoomListUpdate>,
     guard: SessionGuard,
     send_cached: bool,
+    pagination: &RoomListPagination,
 ) {
     if send_cached {
         let cached = platform::load_room_list_cache(&store_dir).await;
@@ -116,9 +162,12 @@ async fn run_room_list_once(
         let _ = tx.send(RoomListUpdate::Error("room list unavailable".into()));
         return;
     };
-    let (stream, controller) = all.entries_with_dynamic_adapters(50);
+    let (stream, controller) = all.entries_with_dynamic_adapters(20);
     tokio::pin!(stream);
     controller.set_filter(Box::new(filters::new_filter_non_left()));
+    let token = pagination.set_controller(controller);
+    let _pagination_guard = PaginationTokenGuard(pagination, token);
+    pagination.load_more_pages(3);
     let mut items = Vector::<RoomListItem>::new();
     while let Some(diffs) = stream.next().await {
         if !guard.is_current() {
