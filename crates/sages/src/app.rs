@@ -2192,6 +2192,7 @@ fn report_ringing(store: &Store, call: crate::store::IncomingCall) {
                 timestamp: call.ts_ms,
                 sender_id: &call.caller_id,
                 sender: &call.caller_name,
+                self_name: None,
                 room_name: &call.room_name,
                 dm: true,
                 noisy: true,
