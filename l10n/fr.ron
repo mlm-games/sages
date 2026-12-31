@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Dessiner la fenêtre sans barre de titre. Nécessite un redémarrage",
         "setting_include_silent_unread_in_filter": "Inclure les non lus silencieux dans le filtre",
         "setting_include_silent_unread_in_filter_description": "Lorsque cette option est activée, les messages non lus le filtre affiche les salles avec des messages non lus (les notifications en premier). Lorsqu'elle est désactivée, seules les salles avec notifications sont affichées.",
+        "setting_include_silent_unread_in_spaces_badge": "Inclure les non lus silencieux dans le badge Espaces",
+        "setting_include_silent_unread_in_spaces_badge_description": "Compter les salons mis en sourdine ou les messages non lus silencieux dans le badge Espaces",
         "setting_language": "Langue",
         "setting_language_description": "Langue de l’application",
         "setting_language_options.0": "Système",

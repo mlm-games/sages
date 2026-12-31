@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Fenster ohne Titelleiste zeichnen. Erfordert Neustart",
         "setting_include_silent_unread_in_filter": "Stille Ungelesene in den Filter aufnehmen",
         "setting_include_silent_unread_in_filter_description": "Wenn aktiviert, zeigt der Ungelesene-Filter Räume mit ungelesenen Nachrichten zuerst mit Benachrichtigungen an; wenn deaktiviert, werden nur Räume mit Benachrichtigungen angezeigt.",
+        "setting_include_silent_unread_in_spaces_badge": "Stille Ungelesene ins Abzeichen der Bereiche aufnehmen",
+        "setting_include_silent_unread_in_spaces_badge_description": "Stummgeschaltete oder stille Räume mit ungelesenen Nachrichten zum Abzeichen der Bereiche zählen",
         "setting_language": "Sprache",
         "setting_language_description": "Anwendungssprache",
         "setting_language_options.0": "System",

@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "タイトルバーなしでウィンドウを描画。要再起動",
         "setting_include_silent_unread_in_filter": "サイレント未読をフィルターに含める",
         "setting_include_silent_unread_in_filter_description": "_オンの場合、未読フィルターには未読メッセージのあるルームが表示されます (通知が最初)。オフの場合、通知のあるルームのみが表示されます。",
+        "setting_include_silent_unread_in_spaces_badge": "サイレント未読をスペースのバッジに含める",
+        "setting_include_silent_unread_in_spaces_badge_description": "ミュートまたはサイレントの未読があるルームをスペースのバッジに数える",
         "setting_language": "言語",
         "setting_language_description": "アプリの言語",
         "setting_language_options.0": "システム",

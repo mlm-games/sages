@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "ציור החלון ללא שורת כותרת. דורש הפעלה מחדש",
         "setting_include_silent_unread_in_filter": "הצגת שליטה שקטה במסנן",
         "setting_include_silent_unread_in_filter_description": "כשהאפשרות פעילה, מסנן שליטה שקטה מציג חדרים עם הודעות שלא נקראו (קודם התראות); כשהיא כבויה, מוצגים רק חדרים עם התראות.",
+        "setting_include_silent_unread_in_spaces_badge": "הכללת שליטה שקטה בתג של רווחים",
+        "setting_include_silent_unread_in_spaces_badge_description": "לספור חדרים מושתקים או שקטים עם הודעות שלא נקראו בתג של הרווחים",
         "setting_language": "שפה",
         "setting_language_description": "שפת היישום",
         "setting_language_options.0": "מערכת",

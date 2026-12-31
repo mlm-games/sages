@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Piirrä ikkuna ilman otsikkopalkkia. Vaatii uudelleenkäynnistyksen",
         "setting_include_silent_unread_in_filter": "Sisällytä hiljainen lukematon suodattimeen",
         "setting_include_silent_unread_in_filter_description": "Kun se on päällä, lukematon suodatin näyttää huoneet, joissa on lukemattomia viestejä (ilmoitukset ensin). Kun se ei ole käytössä, vain huoneet, joissa on ilmoituksia, näytetään.",
+        "setting_include_silent_unread_in_spaces_badge": "Sisällytä hiljainen lukematon Tilojen merkkiin",
+        "setting_include_silent_unread_in_spaces_badge_description": "Laske mykistetyt tai hiljaiset huoneet, joissa on lukemattomia viestejä, Tilojen merkkiin",
         "setting_language": "Kieli",
         "setting_language_description": "Sovelluksen kieli",
         "setting_language_options.0": "Järjestelmä",

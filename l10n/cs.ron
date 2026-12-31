@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Vykreslit okno bez titulkového pruhu. Vyžaduje restart",
         "setting_include_silent_unread_in_filter": "Zahrnout tiché nepřečtené do filtru",
         "setting_include_silent_unread_in_filter_description": "Při zapnutí zobrazuje filtr nepřečtených místností všechny nepřečtené zprávy (nejprve upozornění). Když je vypnuto, zobrazují se pouze místnosti s oznámeními.",
+        "setting_include_silent_unread_in_spaces_badge": "Zahrnout tiché nepřečtené do odznaku Prostorů",
+        "setting_include_silent_unread_in_spaces_badge_description": "Počítat ztlumené nebo tiché nepřečtené místnosti do odznaku Prostorů",
         "setting_language": "Jazyk",
         "setting_language_description": "Jazyk aplikace",
         "setting_language_options.0": "Systém",

@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Desenhar a janela sem barra de título. Requer reinício",
         "setting_include_silent_unread_in_filter": "Incluir não lidas silenciosas no filtro",
         "setting_include_silent_unread_in_filter_description": "Quando ativado, o filtro de não lidas mostra salas com mensagens não lidas (notificações primeiro). Quando desativado, apenas salas com notificações são mostradas.",
+        "setting_include_silent_unread_in_spaces_badge": "Incluir não lidas silenciosas no distintivo de Espaços",
+        "setting_include_silent_unread_in_spaces_badge_description": "Contar salas silenciadas ou com mensagens não lidas silenciosas no distintivo de Espaços",
         "setting_language": "Idioma",
         "setting_language_description": "Idioma do aplicativo",
         "setting_language_options.0": "Sistema",

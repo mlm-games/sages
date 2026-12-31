@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "ترسیم پنجره بدون نوار عنوان. نیازمند راه‌اندازی مجدد",
         "setting_include_silent_unread_in_filter": "شامل خوانده‌نشده‌های خاموش در فیلتر",
         "setting_include_silent_unread_in_filter_description": "وقتی فعال است، فیلتر خوانده‌نشده اتاق‌های دارای هر پیام خوانده‌نشده را نشان می‌دهد (اعلان‌ها اول). وقتی خاموش است، فقط اتاق‌های دارای اعلان نمایش داده می‌شوند.",
+        "setting_include_silent_unread_in_spaces_badge": "شامل خوانده‌نشده‌های خاموش در نشان فضاها",
+        "setting_include_silent_unread_in_spaces_badge_description": "شمارش اتاق‌های بی‌صدا یا خاموش با پیام‌های خوانده‌نشده در نشان فضاها",
         "setting_language": "زبان",
         "setting_language_description": "زبان برنامه",
         "setting_language_options.0": "سیستم",

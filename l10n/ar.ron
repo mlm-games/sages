@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "رسم النافذة بدون شريط العنوان. يتطلب إعادة التشغيل",
         "setting_include_silent_unread_in_filter": "تضمين صامت غير مقروء في عامل التصفية",
         "setting_include_silent_unread_in_filter_description": "عند التشغيل، يعرض عامل التصفية غير المقروء الغرف التي تحتوي على أي رسائل غير مقروءة (الإشعارات أولاً). عند إيقاف التشغيل، يتم عرض الغرف التي تحتوي على إشعارات فقط.",
+        "setting_include_silent_unread_in_spaces_badge": "تضمين صامت غير مقروء في شارة المساحات",
+        "setting_include_silent_unread_in_spaces_badge_description": "احسب الغرف المكتومة أو غير المقروءة الصامتة ضمن شارة المساحات",
         "setting_language": "اللغة",
         "setting_language_description": "لغة التطبيق",
         "setting_language_options.0": "النظام",

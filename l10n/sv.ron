@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Rita fönstret utan titellist. Kräver omstart",
         "setting_include_silent_unread_in_filter": "Inkludera tysta olästa i filtret",
         "setting_include_silent_unread_in_filter_description": "När det är aktiverat visar det olästa filtret rum med eventuella olästa meddelanden (aviseringar först). När den är avstängd visas endast rum med aviseringar.",
+        "setting_include_silent_unread_in_spaces_badge": "Inkludera tysta olästa i Utrymmen-märket",
+        "setting_include_silent_unread_in_spaces_badge_description": "Räkna tystade eller tysta rum med olästa meddelanden i Utrymmen-märket",
         "setting_language": "Språk",
         "setting_language_description": "Appens språk",
         "setting_language_options.0": "System",

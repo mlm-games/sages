@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "無標題列繪製視窗。需要重新啟動",
         "setting_include_silent_unread_in_filter": "在篩選器中包含靜默未讀",
         "setting_include_silent_unread_in_filter_description": "啟用後，未讀篩選器會顯示有未讀訊息的聊天室（優先顯示通知）；停用時只顯示有通知的聊天室。",
+        "setting_include_silent_unread_in_spaces_badge": "在空間角標中包含靜默未讀",
+        "setting_include_silent_unread_in_spaces_badge_description": "將已靜音或有靜默未讀訊息的房間計入空間角標",
         "setting_language": "語言",
         "setting_language_description": "應用程式語言",
         "setting_language_options.0": "系統",

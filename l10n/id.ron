@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Gambar jendela tanpa bilah judul. Perlu mulai ulang",
         "setting_include_silent_unread_in_filter": "Sertakan belum dibaca yang senyap dalam filter",
         "setting_include_silent_unread_in_filter_description": "Saat aktif, filter belum dibaca menampilkan ruangan dengan pesan yang belum dibaca (pemberitahuan terlebih dahulu). Saat nonaktif, hanya ruangan dengan notifikasi yang ditampilkan.",
+        "setting_include_silent_unread_in_spaces_badge": "Sertakan belum dibaca yang senyap di lencana Ruang Lingkup",
+        "setting_include_silent_unread_in_spaces_badge_description": "Hitung ruang yang dibisukan atau belum dibaca secara senyap ke dalam lencana Ruang Lingkup",
         "setting_language": "Bahasa",
         "setting_language_description": "Bahasa aplikasi",
         "setting_language_options.0": "Sistem",

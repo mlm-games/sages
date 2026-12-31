@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Vẽ cửa sổ không có thanh tiêu đề. Cần khởi động lại",
         "setting_include_silent_unread_in_filter": "Bao gồm tin nhắn chưa đọc im lặng trong bộ lọc",
         "setting_include_silent_unread_in_filter_description": "Khi bật, bộ lọc chưa đọc hiển thị các phòng có tin nhắn chưa đọc (thông báo trước); khi tắt, chỉ hiển thị phòng có thông báo.",
+        "setting_include_silent_unread_in_spaces_badge": "Bao gồm tin nhắn chưa đọc im lặng trong huy hiệu Không gian",
+        "setting_include_silent_unread_in_spaces_badge_description": "Tính cả phòng đã tắt thông báo hoặc có tin nhắn chưa đọc im lặng vào huy hiệu Không gian",
         "setting_language": "Ngôn ngữ",
         "setting_language_description": "Ngôn ngữ ứng dụng",
         "setting_language_options.0": "Hệ thống",

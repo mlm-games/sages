@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Малювати вікно без заголовка. Потрібен перезапуск",
         "setting_include_silent_unread_in_filter": "Включати тихі непрочитані до фільтра",
         "setting_include_silent_unread_in_filter_description": "Якщо ввімкнено, фільтр непрочитаних показує кімнати з будь-якими непрочитаними повідомленнями (спершу зі сповіщеннями); якщо вимкнено, лише кімнати зі сповіщеннями.",
+        "setting_include_silent_unread_in_spaces_badge": "Включати тихі непрочитані до значка Просторів",
+        "setting_include_silent_unread_in_spaces_badge_description": "Враховувати вимкнені або тихі кімнати з непрочитаними повідомленнями у значку Просторів",
         "setting_language": "Мова",
         "setting_language_description": "Мова застосунку",
         "setting_language_options.0": "Система",

@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "无标题栏绘制窗口。需要重启",
         "setting_include_silent_unread_in_filter": "在筛选器中包含静默未读",
         "setting_include_silent_unread_in_filter_description": "启用后，未读筛选器会显示有未读消息的房间（优先显示通知）；停用时只显示有通知的房间。",
+        "setting_include_silent_unread_in_spaces_badge": "在空间角标中包含静默未读",
+        "setting_include_silent_unread_in_spaces_badge_description": "将已静音或有静默未读消息的房间计入空间角标",
         "setting_language": "语言",
         "setting_language_description": "应用语言",
         "setting_language_options.0": "系统",

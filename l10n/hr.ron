@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Crtaj prozor bez naslovne trake. Zahtijeva ponovno pokretanje",
         "setting_include_silent_unread_in_filter": "Uključi tiho nepročitano u filtar",
         "setting_include_silent_unread_in_filter_description": "Kada je uključeno, filtar nepročitanih prikazuje sobe s nepročitanim porukama (prvo obavijesti). Kada je isključeno, prikazuju se samo sobe s obavijestima.",
+        "setting_include_silent_unread_in_spaces_badge": "Uključi tiho nepročitano u značku Prostora",
+        "setting_include_silent_unread_in_spaces_badge_description": "Brojati utišane ili tihe sobe s nepročitanim porukama u značku Prostora",
         "setting_language": "Jezik",
         "setting_language_description": "Jezik aplikacije",
         "setting_language_options.0": "Sustav",

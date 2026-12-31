@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Pencereyi başlıksız çiz. Yeniden başlatma gerekir",
         "setting_include_silent_unread_in_filter": "Sessiz okunmamışları filtreye dahil et",
         "setting_include_silent_unread_in_filter_description": "Açık olduğunda, okunmamış filtre okunmamış mesajların bulunduğu odaları gösterir (önce bildirimler). Kapalıyken yalnızca bildirim içeren odalar gösterilir.",
+        "setting_include_silent_unread_in_spaces_badge": "Sessiz okunmamışları Alanlar rozetine dahil et",
+        "setting_include_silent_unread_in_spaces_badge_description": "Sessize alınmış veya sessiz okunmamış mesajları olan odaları Alanlar rozetine dahil et",
         "setting_language": "Dil",
         "setting_language_description": "Uygulama dili",
         "setting_language_options.0": "Sistem",

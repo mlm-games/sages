@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Ablak rajzolása címsor nélkül. Újraindítást igényel",
         "setting_include_silent_unread_in_filter": "Csendes olvasatlanok belevétele a szűrőbe",
         "setting_include_silent_unread_in_filter_description": "Ha be van kapcsolva, az olvasatlan szűrő megjeleníti az olvasatlan üzenetekkel rendelkező szobákat (először az értesítéseket). Ha ki van kapcsolva, csak az értesítésekkel rendelkező szobák jelennek meg.",
+        "setting_include_silent_unread_in_spaces_badge": "Csendes olvasatlanok belevétele a Terek jelvényébe",
+        "setting_include_silent_unread_in_spaces_badge_description": "A némított vagy csendes, olvasatlan üzeneteket tartalmazó szobák beleszámítása a Terek jelvényébe",
         "setting_language": "Nyelv",
         "setting_language_description": "Alkalmazás nyelve",
         "setting_language_options.0": "Rendszer",

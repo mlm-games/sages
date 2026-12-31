@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Disegna la finestra senza barra del titolo. Richiede un riavvio",
         "setting_include_silent_unread_in_filter": "Includi i non letti silenziosi nel filtro",
         "setting_include_silent_unread_in_filter_description": "Se attivo, il filtro non letti mostra le stanze con qualsiasi messaggio non letto (prima le notifiche); se disattivato mostra solo le stanze con notifiche.",
+        "setting_include_silent_unread_in_spaces_badge": "Includi i non letti silenziosi nel badge Spazi",
+        "setting_include_silent_unread_in_spaces_badge_description": "Conta le stanze silenziate o con messaggi non letti silenziosi nel badge Spazi",
         "setting_language": "Lingua",
         "setting_language_description": "Lingua dell’app",
         "setting_language_options.0": "Sistema",

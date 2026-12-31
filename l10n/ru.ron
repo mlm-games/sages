@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Рисовать окно без заголовка. Требуется перезапуск",
         "setting_include_silent_unread_in_filter": "Включать тихие непрочитанные в фильтр",
         "setting_include_silent_unread_in_filter_description": "Если включено, фильтр непрочитанных показывает комнаты с любыми непрочитанными сообщениями (сначала с уведомлениями); если выключено, только комнаты с уведомлениями.",
+        "setting_include_silent_unread_in_spaces_badge": "Включать тихие непрочитанные в значок Пространств",
+        "setting_include_silent_unread_in_spaces_badge_description": "Учитывать отключённые или тихие комнаты с непрочитанными сообщениями в значке Пространств",
         "setting_language": "Язык",
         "setting_language_description": "Язык приложения",
         "setting_language_options.0": "Система",

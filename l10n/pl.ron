@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Rysuj okno bez paska tytułu. Wymaga restartu",
         "setting_include_silent_unread_in_filter": "Uwzględnij ciche nieprzeczytane w filtrze",
         "setting_include_silent_unread_in_filter_description": "Po włączeniu filtr nieprzeczytanych pokazuje pokoje z każdą nieprzeczytaną wiadomością (najpierw powiadomienia); po wyłączeniu pokazuje tylko pokoje z powiadomieniami.",
+        "setting_include_silent_unread_in_spaces_badge": "Uwzględnij ciche nieprzeczytane w odznaku Przestrzeni",
+        "setting_include_silent_unread_in_spaces_badge_description": "Liczyć wyciszone lub ciche pokoje z nieprzeczytanymi wiadomościami w odznaku Przestrzeni",
         "setting_language": "Język",
         "setting_language_description": "Język aplikacji",
         "setting_language_options.0": "System",

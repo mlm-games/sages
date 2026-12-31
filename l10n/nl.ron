@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "Venster zonder titelbalk tekenen. Vereist herstart",
         "setting_include_silent_unread_in_filter": "Stille ongelezen berichten opnemen in filter",
         "setting_include_silent_unread_in_filter_description": "Als het ongelezen filter is ingeschakeld, worden kamers met ongelezen berichten weergegeven (meldingen eerst). Als deze optie is uitgeschakeld, worden alleen kamers met meldingen weergegeven.",
+        "setting_include_silent_unread_in_spaces_badge": "Stille ongelezen berichten opnemen in het Spaties-badge",
+        "setting_include_silent_unread_in_spaces_badge_description": "Gedempte of stille ruimtes met ongelezen berichten meetellen in het Spaties-badge",
         "setting_language": "Taal",
         "setting_language_description": "App-taal",
         "setting_language_options.0": "Systeem",

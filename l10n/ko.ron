@@ -1064,6 +1064,8 @@
         "setting_hide_window_decoration_description": "제목 표시줄 없이 창 그리기. 다시 시작 필요",
         "setting_include_silent_unread_in_filter": "조용한 읽지 않음을 필터에 포함",
         "setting_include_silent_unread_in_filter_description": "언제 설정하면 읽지 않은 필터가 읽지 않은 메시지가 있는 방을 표시합니다(알림이 먼저 표시됨). 꺼져 있으면 알림이 있는 방만 표시됩니다.",
+        "setting_include_silent_unread_in_spaces_badge": "조용한 읽지 않음을 스페이스 배지에 포함",
+        "setting_include_silent_unread_in_spaces_badge_description": "음소거 또는 조용한 읽지 않은 메시지가 있는 방을 스페이스 배지에 포함해 계산",
         "setting_language": "언어",
         "setting_language_description": "앱 언어",
         "setting_language_options.0": "시스템",
