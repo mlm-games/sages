@@ -100,7 +100,7 @@ impl AppTray {
 }
 
 fn base_rgba() -> Vec<u8> {
-    let bytes = include_bytes!("../../../packaging/icon.png");
+    let bytes = include_bytes!("../assets/tray_icon.png");
     image::load_from_memory(bytes)
         .expect("tray icon is a valid image")
         .resize_exact(64, 64, image::imageops::FilterType::Lanczos3)
