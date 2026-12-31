@@ -28,7 +28,7 @@ class FetchPushForegroundService : Service() {
         }
         val notification = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Syncing messages")
-            .setSmallIcon(R.drawable.ic_notif_status_bar)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
             .build()
         try {
