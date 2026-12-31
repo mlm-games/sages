@@ -17,8 +17,7 @@ use sages_core::{
 
 use crate::components::avatar::avatar;
 use crate::components::core::{
-    download_overlay, fading_image, ripple_clickable, secondary_click, silent_unread_dot,
-    unread_badge_count,
+    download_overlay, ripple_clickable, secondary_click, silent_unread_dot, unread_badge_count,
 };
 use crate::components::format;
 use crate::components::message::{body_text_with_chip, bubble_radii, redacted_body};
@@ -142,7 +141,7 @@ pub(crate) fn reply_preview_visual(
         } else {
             repose_core::ImageFit::Cover
         };
-        fading_image(Modifier::new().fill_max_size(), handle).image_fit(fit)
+        Image(Modifier::new().fill_max_size(), handle).image_fit(fit)
     } else if let Some(icon) = reply_preview_icon(kind) {
         Box(Modifier::new()
             .fill_max_size()
@@ -476,8 +475,7 @@ fn media_tile(
     let mut tile_children: Vec<View> = Vec::new();
     if let Some(handle) = handle {
         tile_children.push(
-            fading_image(Modifier::new().fill_max_size(), handle)
-                .image_fit(repose_core::ImageFit::Cover),
+            Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Cover),
         );
     } else if !preview_blocked {
         tile_children.push(
@@ -1242,7 +1240,7 @@ fn link_preview_card(store: &Store, preview: &LinkPreview, image_blocked: bool) 
                     .size(Dp(56.0), Dp(56.0))
                     .clip_rounded(theme::spacing::SM))
                 .child(
-                    fading_image(Modifier::new().fill_max_size(), handle)
+                    Image(Modifier::new().fill_max_size(), handle)
                         .image_fit(repose_core::ImageFit::Cover),
                 ),
             );
@@ -1901,8 +1899,9 @@ pub fn sticker_message(store: Rc<Store>, event: &MessageEvent, args: &BubbleArgs
         .height(Dp(tile_h))
         .on_click(move || open()))
     .child(match sticker_handle {
-        Some(handle) => fading_image(Modifier::new().fill_max_size(), handle)
-            .image_fit(repose_core::ImageFit::Contain),
+        Some(handle) => {
+            Image(Modifier::new().fill_max_size(), handle).image_fit(repose_core::ImageFit::Contain)
+        }
         None => Box(Modifier::new()
             .size(Dp(avail_w.min(200.0)), Dp(avail_w.min(200.0)))
             .background(th.surface_variant.with_alpha_f32(0.3))
