@@ -50,7 +50,7 @@ jobs:
         run: |
           mkdir -p packaging/snap/snap/gui
           cp packaging/org.mlm.sages.desktop packaging/snap/snap/gui/
-          cp packaging/icon.png packaging/snap/snap/gui/icon.png
+          cp packaging/icon.svg packaging/snap/snap/gui/icon.svg
           sed -i "s/version: '.*'/version: '${{ inputs.version_name }}'/" packaging/snap/snapcraft.yaml
 
       - name: Build snap

@@ -7,7 +7,7 @@ description: |
   It supports encrypted rooms, threads, spaces, media, calls and live location.
 grade: stable
 confinement: strict
-icon: snap/gui/icon.png
+icon: snap/gui/icon.svg
 title: Sages
 license: AGPL-3.0-only
 platforms:

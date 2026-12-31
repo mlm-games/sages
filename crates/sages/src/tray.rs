@@ -123,16 +123,16 @@ fn create_icon(base: &[u8], count: u64) -> Icon {
 }
 
 fn draw_badge(rgba: &mut [u8], text: &str) {
-    let center_x = 47.0_f32;
+    let center_x = 46.0_f32;
     let center_y = 46.0_f32;
     for y in 0..64 {
         for x in 0..64 {
             let distance = ((x as f32 - center_x).powi(2) + (y as f32 - center_y).powi(2)).sqrt();
-            if distance > 17.0 {
+            if distance > 20.0 {
                 continue;
             }
             let pixel = (y * 64 + x) * 4;
-            let color = if distance > 15.0 {
+            let color = if distance > 18.0 {
                 [24, 24, 27, 255]
             } else {
                 [220, 38, 38, 255]
@@ -140,9 +140,9 @@ fn draw_badge(rgba: &mut [u8], text: &str) {
             rgba[pixel..pixel + 4].copy_from_slice(&color);
         }
     }
-    let width = text.len() * 6 + text.len().saturating_sub(1) * 2;
-    let start_x = 47 - width / 2;
-    let start_y = 41;
+    let width = text.len() * 9 + text.len().saturating_sub(1) * 3;
+    let start_x = 46 - width / 2;
+    let start_y = 38;
     for (index, ch) in text.chars().enumerate() {
         let glyph = digit(ch);
         for (row, bits) in glyph.iter().enumerate() {
@@ -150,10 +150,13 @@ fn draw_badge(rgba: &mut [u8], text: &str) {
                 if bit != b'1' {
                     continue;
                 }
-                for dy in 0..2 {
-                    for dx in 0..2 {
-                        let px = start_x + index * 8 + column * 2 + dx;
-                        let py = start_y + row * 2 + dy;
+                for dy in 0..3 {
+                    for dx in 0..3 {
+                        let px = start_x + index * 12 + column * 3 + dx;
+                        let py = start_y + row * 3 + dy;
+                        if px < 0 || px >= 64 || py < 0 || py >= 64 {
+                            continue;
+                        }
                         let pixel = (py * 64 + px) * 4;
                         rgba[pixel..pixel + 4].copy_from_slice(&[255, 255, 255, 255]);
                     }
