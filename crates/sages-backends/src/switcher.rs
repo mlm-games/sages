@@ -88,15 +88,20 @@ impl BackendSwitcher {
         store_dir: &Path,
     ) -> Result<SwitchOutcome, ProtocolError> {
         if let Some(active) = self.sessions.get(account_id) {
-            let generation = self.focus(account_id);
+            let account_id = active.account_id.clone();
+            let user_id = active.user_id.clone();
+            let protocol = active.protocol.clone();
+            let backend = active.backend.clone();
+            let capabilities = active.capabilities;
+            let generation = self.focus(&account_id);
             return Ok(SwitchOutcome {
-                account_id: active.account_id.clone(),
-                user_id: active.user_id.clone(),
-                protocol: active.protocol.clone(),
-                backend: active.backend.clone(),
-                events: active.backend.subscribe(),
+                account_id,
+                user_id,
+                protocol,
+                events: backend.subscribe(),
                 generation,
-                capabilities: active.capabilities,
+                capabilities,
+                backend,
             });
         }
         let factory = self.registry.factory(protocol.clone())?;
