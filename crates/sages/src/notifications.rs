@@ -974,7 +974,8 @@ impl Notifications {
                 n.room_avatar_url
                     .as_deref()
                     .or(n.sender_avatar_url.as_deref()),
-                128
+                128,
+                false,
             ),
             preview(core, &n.content, &settings),
         );
@@ -1199,7 +1200,10 @@ async fn preview(core: &CoreClient, c: &NotificationContent, s: &Settings) -> Op
     if c.encrypted.is_some() {
         return None;
     }
-    let animated = c.mime.as_deref() == Some("image/gif");
+    let animated = matches!(
+        c.mime.as_deref(),
+        Some("image/gif" | "image/webp" | "image/apng")
+    );
     let url = if animated {
         c.mxc_uri.as_deref()
     } else {

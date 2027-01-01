@@ -3,6 +3,8 @@ use std::{io::Cursor, path::PathBuf};
 use game_utils::storage::{FsStorage, Storage};
 
 pub mod loader;
+#[cfg(feature = "repose")]
+pub mod repose;
 pub mod tgs;
 
 pub struct ImageCache {

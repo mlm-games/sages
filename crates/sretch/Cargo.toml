@@ -10,7 +10,12 @@ description = "Image cache, thumbnail and animation decoding, and request policy
 keywords = ["image", "cache", "animation", "lottie", "tgs"]
 categories = ["multimedia::images", "caching"]
 
+[features]
+repose = ["dep:repose-core", "dep:repose-ui"]
+
 [dependencies]
+repose-core = { workspace = true, optional = true }
+repose-ui = { workspace = true, optional = true }
 game-utils = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
