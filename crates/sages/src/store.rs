@@ -2918,9 +2918,10 @@ impl Store {
         thread: Option<&str>,
     ) -> Option<crate::notification_key::NotificationKey> {
         let account = self.active_account.get()?;
+        let protocol = self.protocol_for_account(&account);
         Some(crate::notification_key::NotificationKey::new(
             account,
-            self.protocol_for_account(&account),
+            protocol,
             room,
             thread.map(str::to_owned),
         ))

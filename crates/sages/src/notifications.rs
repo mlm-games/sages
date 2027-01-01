@@ -880,8 +880,8 @@ impl Notifications {
                     .state()
                     .posted
                     .keys()
-                    .filter_map(store::split_notification_tag)
-                    .filter(|tag| tag.account == account)
+                    .filter_map(|tag| store::split_notification_tag(tag))
+                    .filter(|key| key.account == account)
                     .map(|tag| tag.room)
                     .collect::<HashSet<_>>();
                 spawn_detached(async move {
