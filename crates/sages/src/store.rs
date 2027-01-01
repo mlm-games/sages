@@ -9995,7 +9995,7 @@ async fn background(
                             room_privacy: std::collections::HashMap::new(),
                             token_valid: true,
                         });
-                        file.active_id = Some(account_id);
+                        file.active_id = Some(account_id.clone());
                         accounts::save_accounts(&base, &file);
                         sdk_generation.fetch_add(1, Ordering::SeqCst);
                         let _ = tx.send(Event::AccountFocused {
