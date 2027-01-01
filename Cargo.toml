@@ -9,6 +9,7 @@ members = [
     "crates/sages-nostr",
     "crates/sages-irc",
     "crates/sages-backends",
+    "crates/sages-sdk",
 ]
 exclude = [
     "crates/sages-chatmail",
@@ -39,6 +40,7 @@ sages-matrix = { path = "crates/sages-matrix" }
 sages-nostr = { path = "crates/sages-nostr" }
 sages-irc = { path = "crates/sages-irc" }
 sages-backends = { path = "crates/sages-backends" }
+sages-sdk = { path = "crates/sages-sdk" }
 sages-call = { git = "https://github.com/mlm-games/sages-call", rev = "0157e5cd8f4059d851d1654482c6b72407651009", features = [
     "fake",
     "matrixrtc",

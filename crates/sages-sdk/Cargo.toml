@@ -1,0 +1,18 @@
+[package]
+name = "sages-sdk"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Protocol-agnostic SDK facade for Sages"
+
+[dependencies]
+sages-protocol.workspace = true
+sages-backends.workspace = true
+async-stream.workspace = true
+futures-core.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio.workspace = true

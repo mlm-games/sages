@@ -14,7 +14,6 @@ use tokio::sync::oneshot;
 use web_time::{Duration, Instant};
 
 use repose_core::{ImageHandle, RenderContext};
-use sages_backends::BackendSwitcher;
 use sages_core::driver::{
     LiveLocationUpdate, RoomListPagination, RoomListUpdate, SessionGuard, SyncStateUpdate,
     TimelineUpdate, TypingUpdate, run_room_list, run_sync_state, run_thread_timeline, run_timeline,
@@ -22,6 +21,7 @@ use sages_core::driver::{
 };
 pub(crate) use sages_core::task_spawn::DetachedHandle;
 use sages_protocol::ProtocolKind;
+use sages_sdk::{SagesSdk, SdkAccount, SdkEvent};
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn spawn_detached<F>(fut: F) -> DetachedHandle
@@ -4981,15 +4981,20 @@ fn spawn_background(
     ));
 }
 
-fn drain_protocol_events(events: &mut Option<sages_protocol::EventStream>, tx: &EventSender) {
-    let Some(stream) = events.as_mut() else {
+fn drain_protocol_events(sdk: &mut SagesSdk, tx: &EventSender) {
+    let Some(stream) = sdk.events_mut() else {
         return;
     };
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     loop {
         match stream.as_mut().poll_next(&mut cx) {
-            std::task::Poll::Ready(Some(sages_protocol::BackendEvent::Error(message))) => {
+            std::task::Poll::Ready(Some(SdkEvent::Error { message, .. })) => {
                 let _ = tx.send(Event::RoomActionFailed(message));
+            }
+            std::task::Poll::Ready(Some(SdkEvent::Disconnected { reason, .. })) => {
+                if let Some(reason) = reason {
+                    let _ = tx.send(Event::RoomActionFailed(reason));
+                }
             }
             std::task::Poll::Ready(Some(_)) => {}
             std::task::Poll::Ready(None) | std::task::Poll::Pending => break,
@@ -6088,8 +6093,7 @@ async fn background(
 ) {
     let base = base_store_dir();
     let session_generation = Arc::new(AtomicU64::new(0));
-    let mut protocol_switcher = BackendSwitcher::new();
-    let mut protocol_events: Option<sages_protocol::EventStream> = None;
+    let mut sdk = SagesSdk::new();
     let restored = restore_active(
         &base,
         &tx,
@@ -6108,16 +6112,18 @@ async fn background(
             .filter(|a| a.protocol != ProtocolKind::Matrix && a.token_valid);
         if let Some(account) = protocol_account {
             let dir = accounts::account_store_dir(&base, &account.id);
-            match protocol_switcher
-                .switch_to(&account.id, account.protocol.clone(), &dir)
-                .await
-            {
-                Ok(outcome) => {
-                    protocol_events = Some(outcome.events);
+            sdk.register_account(SdkAccount {
+                id: account.id.clone(),
+                protocol: account.protocol.clone(),
+                user_id: account.user_id.clone(),
+                store_dir: dir,
+            });
+            match sdk.switch_to(&account.id).await {
+                Ok(session) => {
                     let _ = tx.send(Event::ProtocolSessionActive {
-                        user_id: outcome.user_id,
-                        protocol: outcome.protocol,
-                        capabilities: outcome.capabilities,
+                        user_id: session.account.user_id.clone(),
+                        protocol: session.account.protocol.clone(),
+                        capabilities: session.capabilities,
                     });
                 }
                 Err(_) => {
@@ -6160,7 +6166,7 @@ async fn background(
             }
         };
         let Some(cmd) = cmd else { break };
-        drain_protocol_events(&mut protocol_events, &tx);
+        drain_protocol_events(&mut sdk, &tx);
         match cmd {
             #[cfg(feature = "calls")]
             Command::StartCall {
@@ -9554,9 +9560,9 @@ async fn background(
             }
             Command::SwitchAccount { account_id } => {
                 if session.as_ref().is_some_and(|(id, _)| id == &account_id)
-                    || protocol_switcher
-                        .active()
-                        .is_some_and(|active| active.account_id == account_id)
+                    || sdk
+                        .session()
+                        .is_some_and(|active| active.account.id == account_id)
                 {
                     continue;
                 }
@@ -9567,17 +9573,19 @@ async fn background(
                 if let Some(protocol) = target.as_ref().map(|a| a.protocol.clone())
                     && protocol != ProtocolKind::Matrix
                 {
-                    let store_dir = accounts::account_store_dir(&base, &account_id);
-                    match protocol_switcher
-                        .switch_to(&account_id, protocol, &store_dir)
-                        .await
-                    {
-                        Ok(outcome) => {
-                            protocol_events = Some(outcome.events);
+                    let account = target.expect("checked above");
+                    sdk.register_account(SdkAccount {
+                        id: account.id.clone(),
+                        protocol,
+                        user_id: account.user_id.clone(),
+                        store_dir: accounts::account_store_dir(&base, &account.id),
+                    });
+                    match sdk.switch_to(&account.id).await {
+                        Ok(session) => {
                             let _ = tx.send(Event::ProtocolSessionActive {
-                                user_id: outcome.user_id,
-                                protocol: outcome.protocol,
-                                capabilities: outcome.capabilities,
+                                user_id: session.account.user_id.clone(),
+                                protocol: session.account.protocol.clone(),
+                                capabilities: session.capabilities,
                             });
                         }
                         Err(error) => {
@@ -9586,9 +9594,8 @@ async fn background(
                     }
                     continue;
                 }
-                if protocol_switcher.active().is_some() {
-                    protocol_switcher.disconnect().await;
-                    protocol_events = None;
+                if sdk.session().is_some() {
+                    sdk.disconnect().await;
                 }
                 let target_valid = target.is_some_and(|a| a.token_valid);
                 if !target_valid {
@@ -9636,12 +9643,11 @@ async fn background(
             }
             Command::RemoveAccount { account_id } => {
                 let was_active = session.as_ref().is_some_and(|(id, _)| id == &account_id);
-                let protocol_was_active = protocol_switcher
-                    .active()
-                    .is_some_and(|active| active.account_id == account_id);
+                let protocol_was_active = sdk
+                    .session()
+                    .is_some_and(|active| active.account.id == account_id);
                 if protocol_was_active {
-                    protocol_switcher.disconnect().await;
-                    protocol_events = None;
+                    sdk.disconnect().await;
                 }
                 if was_active {
                     session_generation.fetch_add(1, Ordering::SeqCst);
@@ -9692,12 +9698,11 @@ async fn background(
             }
             Command::SignInAgain { account_id } => {
                 let was_active = session.as_ref().is_some_and(|(id, _)| id == &account_id);
-                if protocol_switcher
-                    .active()
-                    .is_some_and(|active| active.account_id == account_id)
+                if sdk
+                    .session()
+                    .is_some_and(|active| active.account.id == account_id)
                 {
-                    protocol_switcher.disconnect().await;
-                    protocol_events = None;
+                    sdk.disconnect().await;
                     let _ = tx.send(Event::LoggedOut);
                 }
                 if was_active {
@@ -9721,9 +9726,8 @@ async fn background(
                 }
             }
             Command::Logout => {
-                if protocol_switcher.active().is_some() {
-                    protocol_switcher.disconnect().await;
-                    protocol_events = None;
+                if sdk.session().is_some() {
+                    sdk.disconnect().await;
                 }
                 session_guard = None;
                 session_generation.fetch_add(1, Ordering::SeqCst);

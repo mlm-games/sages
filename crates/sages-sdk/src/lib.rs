@@ -1,0 +1,705 @@
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use async_stream::stream;
+use futures_core::Stream;
+use sages_backends::{BackendRegistry, BackendSwitcher, SwitchOutcome};
+use sages_protocol::{
+    Attachment, BackendEvent, BackendFactory, BackendRef, Capabilities, Chat, ChatBackend,
+    Credentials, Device, Encryption, EventStream, MediaRef, MediaTransfer, Message, Moderation,
+    Presence, PresenceApi, Profile, ProtocolError, ProtocolKind, Reactions, Recipients,
+    SearchChats, SendMessage, Spaces, Status, Threads, TimelineDiff, TrustState,
+};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SdkAccount {
+    pub id: String,
+    pub protocol: ProtocolKind,
+    pub user_id: String,
+    pub store_dir: PathBuf,
+}
+
+pub type SdkEventStream = Pin<Box<dyn Stream<Item = SdkEvent> + Send>>;
+
+#[derive(Clone, Debug)]
+pub enum SdkEvent {
+    Connected {
+        account_id: String,
+        user_id: String,
+    },
+    Disconnected {
+        account_id: String,
+        reason: Option<String>,
+    },
+    ChatsChanged {
+        account_id: String,
+        chats: Vec<Chat>,
+    },
+    ChatChanged {
+        account_id: String,
+        chat: Chat,
+    },
+    Timeline {
+        account_id: String,
+        chat_id: String,
+        diff: TimelineDiff,
+    },
+    Typing {
+        account_id: String,
+        chat_id: String,
+        users: Vec<String>,
+    },
+    Receipt {
+        account_id: String,
+        chat_id: String,
+        message_id: String,
+    },
+    Presence {
+        account_id: String,
+        user_id: String,
+        presence: Presence,
+    },
+    Sent {
+        account_id: String,
+        txn_id: String,
+        message: Message,
+    },
+    Failed {
+        account_id: String,
+        txn_id: String,
+        error: String,
+    },
+    Error {
+        account_id: String,
+        message: String,
+    },
+}
+
+fn map_event(account_id: &str, event: BackendEvent) -> SdkEvent {
+    match event {
+        BackendEvent::Connected(account) => SdkEvent::Connected {
+            account_id: account_id.to_owned(),
+            user_id: account.user_id,
+        },
+        BackendEvent::Disconnected { reason } => SdkEvent::Disconnected {
+            account_id: account_id.to_owned(),
+            reason,
+        },
+        BackendEvent::ChatsChanged(chats) => SdkEvent::ChatsChanged {
+            account_id: account_id.to_owned(),
+            chats,
+        },
+        BackendEvent::ChatChanged(chat) => SdkEvent::ChatChanged {
+            account_id: account_id.to_owned(),
+            chat,
+        },
+        BackendEvent::Timeline { chat_id, diff } => SdkEvent::Timeline {
+            account_id: account_id.to_owned(),
+            chat_id,
+            diff,
+        },
+        BackendEvent::Typing { chat_id, users } => SdkEvent::Typing {
+            account_id: account_id.to_owned(),
+            chat_id,
+            users,
+        },
+        BackendEvent::Receipt {
+            chat_id,
+            message_id,
+        } => SdkEvent::Receipt {
+            account_id: account_id.to_owned(),
+            chat_id,
+            message_id,
+        },
+        BackendEvent::Presence { user_id, presence } => SdkEvent::Presence {
+            account_id: account_id.to_owned(),
+            user_id,
+            presence,
+        },
+        BackendEvent::Sent { txn_id, message } => SdkEvent::Sent {
+            account_id: account_id.to_owned(),
+            txn_id,
+            message,
+        },
+        BackendEvent::Failed { txn_id, error } => SdkEvent::Failed {
+            account_id: account_id.to_owned(),
+            txn_id,
+            error,
+        },
+        BackendEvent::Error(message) => SdkEvent::Error {
+            account_id: account_id.to_owned(),
+            message,
+        },
+    }
+}
+
+fn guarded_events(
+    account_id: &str,
+    generation: Arc<AtomicU64>,
+    expected: u64,
+    mut events: EventStream,
+) -> SdkEventStream {
+    let account_id = account_id.to_owned();
+    Box::pin(stream! {
+        while generation.load(Ordering::SeqCst) == expected {
+            let Some(event) = std::future::poll_fn(|cx| events.as_mut().poll_next(cx)).await else {
+                break;
+            };
+            if generation.load(Ordering::SeqCst) != expected {
+                break;
+            }
+            yield map_event(&account_id, event);
+        }
+    })
+}
+
+pub struct SdkSession {
+    pub account: SdkAccount,
+    pub capabilities: Capabilities,
+    pub generation: u64,
+    pub events: SdkEventStream,
+    backend: BackendRef,
+}
+
+impl SdkSession {
+    fn from_outcome(
+        account: SdkAccount,
+        outcome: SwitchOutcome,
+        generation: Arc<AtomicU64>,
+    ) -> Self {
+        let current = outcome.generation;
+        let events = guarded_events(&account.id, generation, current, outcome.events);
+        Self {
+            account,
+            capabilities: outcome.capabilities,
+            generation: current,
+            events,
+            backend: outcome.backend,
+        }
+    }
+
+    pub fn backend(&self) -> &BackendRef {
+        &self.backend
+    }
+
+    fn require(&self, supported: bool, feature: &str) -> Result<(), ProtocolError> {
+        if supported {
+            Ok(())
+        } else {
+            Err(ProtocolError::unsupported(feature))
+        }
+    }
+
+    fn extension<T: 'static>(&self, feature: &str) -> Result<&T, ProtocolError> {
+        self.backend
+            .as_any()
+            .downcast_ref::<T>()
+            .ok_or_else(|| ProtocolError::unsupported(feature))
+    }
+
+    pub async fn chats(&self) -> Result<Vec<Chat>, ProtocolError> {
+        self.backend.chats().await
+    }
+
+    pub async fn chat(&self, chat_id: &str) -> Result<Chat, ProtocolError> {
+        self.backend.chat(chat_id).await
+    }
+
+    pub async fn messages(
+        &self,
+        chat_id: &str,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<Message>, ProtocolError> {
+        self.backend.messages(chat_id, before, limit).await
+    }
+
+    pub async fn send(&self, message: SendMessage) -> Result<(), ProtocolError> {
+        self.backend.send(message).await
+    }
+
+    pub async fn edit(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        body: &str,
+    ) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.edits, "editing")?;
+        self.backend.edit(chat_id, message_id, body).await
+    }
+
+    pub async fn redact(&self, chat_id: &str, message_id: &str) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.redaction, "redaction")?;
+        self.backend.redact(chat_id, message_id).await
+    }
+
+    pub async fn mark_read(&self, chat_id: &str, message_id: &str) -> Result<(), ProtocolError> {
+        self.backend.mark_read(chat_id, message_id).await
+    }
+
+    pub async fn set_typing(&self, chat_id: &str, typing: bool) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.typing, "typing")?;
+        self.backend.set_typing(chat_id, typing).await
+    }
+
+    pub async fn profile(&self, user_id: &str) -> Result<Profile, ProtocolError> {
+        self.backend.profile(user_id).await
+    }
+
+    pub async fn react(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        key: &str,
+    ) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.reactions, "reactions")?;
+        self.extension::<Reactions>("reactions")?
+            .react(chat_id, message_id, key)
+            .await
+    }
+
+    pub async fn remove_reaction(
+        &self,
+        chat_id: &str,
+        message_id: &str,
+        key: &str,
+    ) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.reactions, "reactions")?;
+        self.extension::<Reactions>("reactions")?
+            .remove_reaction(chat_id, message_id, key)
+            .await
+    }
+
+    pub async fn upload(&self, path: &str, mime: Option<&str>) -> Result<MediaRef, ProtocolError> {
+        self.require(self.capabilities.media_upload, "media upload")?;
+        self.extension::<MediaTransfer>("media upload")?
+            .upload(path, mime)
+            .await
+    }
+
+    pub async fn download(&self, media: &MediaRef, path: &str) -> Result<(), ProtocolError> {
+        self.extension::<MediaTransfer>("media transfer")?
+            .download(media, path)
+            .await
+    }
+
+    pub async fn search_users(&self, query: &str) -> Result<Vec<Profile>, ProtocolError> {
+        self.require(self.capabilities.search, "search")?;
+        self.extension::<SearchChats>("search")?
+            .search_users(query)
+            .await
+    }
+
+    pub async fn search_messages(
+        &self,
+        chat_id: &str,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<Message>, ProtocolError> {
+        self.require(self.capabilities.search, "search")?;
+        self.extension::<SearchChats>("search")?
+            .search_messages(chat_id, query, limit)
+            .await
+    }
+
+    pub async fn create_chat(
+        &self,
+        users: &[String],
+        name: Option<&str>,
+    ) -> Result<Chat, ProtocolError> {
+        self.extension::<Recipients>("recipient management")?
+            .create_chat(users, name)
+            .await
+    }
+
+    pub async fn invite(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        self.extension::<Recipients>("recipient management")?
+            .invite(chat_id, user_id)
+            .await
+    }
+
+    pub async fn join(&self, chat_id: &str) -> Result<Chat, ProtocolError> {
+        self.extension::<Recipients>("recipient management")?
+            .join(chat_id)
+            .await
+    }
+
+    pub async fn leave(&self, chat_id: &str) -> Result<(), ProtocolError> {
+        self.extension::<Recipients>("recipient management")?
+            .leave(chat_id)
+            .await
+    }
+
+    pub async fn kick(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.moderation, "moderation")?;
+        self.extension::<Moderation>("moderation")?
+            .kick(chat_id, user_id)
+            .await
+    }
+
+    pub async fn ban(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.moderation, "moderation")?;
+        self.extension::<Moderation>("moderation")?
+            .ban(chat_id, user_id)
+            .await
+    }
+
+    pub async fn unban(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.moderation, "moderation")?;
+        self.extension::<Moderation>("moderation")?
+            .unban(chat_id, user_id)
+            .await
+    }
+
+    pub async fn set_presence(&self, presence: Presence) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.presence, "presence")?;
+        self.extension::<PresenceApi>("presence")?
+            .set_presence(presence)
+            .await
+    }
+
+    pub async fn set_status(&self, status: Option<Status>) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.presence, "presence")?;
+        self.extension::<PresenceApi>("presence")?
+            .set_status(status)
+            .await
+    }
+
+    pub async fn thread_messages(
+        &self,
+        chat_id: &str,
+        root: &str,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<Message>, ProtocolError> {
+        self.require(self.capabilities.threads, "threads")?;
+        self.extension::<Threads>("threads")?
+            .thread_messages(chat_id, root, before, limit)
+            .await
+    }
+
+    pub async fn send_thread(&self, message: SendMessage) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.threads, "threads")?;
+        self.extension::<Threads>("threads")?
+            .send_thread(message)
+            .await
+    }
+
+    pub async fn trust(&self, user_id: &str) -> Result<TrustState, ProtocolError> {
+        self.require(self.capabilities.encryption, "encryption")?;
+        self.extension::<Encryption>("encryption")?
+            .trust(user_id)
+            .await
+    }
+
+    pub async fn devices(&self) -> Result<Vec<Device>, ProtocolError> {
+        self.require(self.capabilities.encryption, "encryption")?;
+        self.extension::<Encryption>("encryption")?.devices().await
+    }
+
+    pub async fn spaces(&self) -> Result<Vec<Chat>, ProtocolError> {
+        self.require(self.capabilities.spaces, "spaces")?;
+        self.extension::<Spaces>("spaces")?.spaces().await
+    }
+
+    pub async fn add_to_space(&self, space_id: &str, chat_id: &str) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.spaces, "spaces")?;
+        self.extension::<Spaces>("spaces")?
+            .add_to_space(space_id, chat_id)
+            .await
+    }
+
+    pub async fn remove_from_space(
+        &self,
+        space_id: &str,
+        chat_id: &str,
+    ) -> Result<(), ProtocolError> {
+        self.require(self.capabilities.spaces, "spaces")?;
+        self.extension::<Spaces>("spaces")?
+            .remove_from_space(space_id, chat_id)
+            .await
+    }
+}
+
+/// Single entry point for protocol-agnostic sessions.
+///
+/// The SDK owns the registry, registered accounts and at most one active
+/// session. Every switch bumps the generation that guards the emitted event
+/// stream, so stale backend events never reach the UI.
+pub struct SagesSdk {
+    switcher: BackendSwitcher,
+    accounts: HashMap<String, SdkAccount>,
+    current: Option<SdkSession>,
+}
+
+impl SagesSdk {
+    pub fn new() -> Self {
+        Self::with_registry(BackendRegistry::new())
+    }
+
+    pub fn with_registry(registry: BackendRegistry) -> Self {
+        Self {
+            switcher: BackendSwitcher::with_registry(registry),
+            accounts: HashMap::new(),
+            current: None,
+        }
+    }
+
+    pub fn registry(&self) -> &BackendRegistry {
+        self.switcher.registry()
+    }
+
+    pub fn register_account(&mut self, account: SdkAccount) {
+        self.accounts.insert(account.id.clone(), account);
+    }
+
+    pub fn account(&self, id: &str) -> Option<&SdkAccount> {
+        self.accounts.get(id)
+    }
+
+    pub fn session(&self) -> Option<&SdkSession> {
+        self.current.as_ref()
+    }
+
+    pub fn capabilities(&self) -> Capabilities {
+        self.current
+            .as_ref()
+            .map(|session| session.capabilities)
+            .unwrap_or_default()
+    }
+
+    pub fn events_mut(&mut self) -> Option<&mut SdkEventStream> {
+        self.current.as_mut().map(|session| &mut session.events)
+    }
+
+    pub async fn switch_to(&mut self, account_id: &str) -> Result<&SdkSession, ProtocolError> {
+        let account = self
+            .accounts
+            .get(account_id)
+            .cloned()
+            .ok_or_else(|| ProtocolError::NotFound(format!("unknown account {account_id}")))?;
+        let generation = self.switcher.generation_handle();
+        let outcome = self
+            .switcher
+            .switch_to(&account.id, account.protocol.clone(), &account.store_dir)
+            .await?;
+        self.current = Some(SdkSession::from_outcome(account, outcome, generation));
+        Ok(self.current.as_ref().expect("session just set"))
+    }
+
+    pub async fn login(
+        &mut self,
+        account: SdkAccount,
+        credentials: Credentials,
+    ) -> Result<&SdkSession, ProtocolError> {
+        let generation = self.switcher.generation_handle();
+        let outcome = self
+            .switcher
+            .login(
+                &account.id,
+                account.protocol.clone(),
+                credentials,
+                &account.store_dir,
+            )
+            .await?;
+        self.accounts.insert(account.id.clone(), account.clone());
+        self.current = Some(SdkSession::from_outcome(account, outcome, generation));
+        Ok(self.current.as_ref().expect("session just set"))
+    }
+
+    pub async fn disconnect(&mut self) {
+        self.switcher.disconnect().await;
+        self.current = None;
+    }
+}
+
+impl Default for SagesSdk {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub mod conformance {
+    use sages_protocol::{
+        BackendRef, Capabilities, Encryption, MediaTransfer, Moderation, PresenceApi, Reactions,
+        SearchChats, Spaces, Threads,
+    };
+
+    /// Checks that advertised capabilities are backed by the matching trait
+    /// implementation. Backends call this from their test suites.
+    pub fn assert_capability_contract(backend: &BackendRef) -> Result<(), String> {
+        let caps: Capabilities = backend.capabilities();
+        let any = backend.as_any();
+        let checks: &[(bool, &str, bool)] = &[
+            (caps.reactions, "reactions", any.is::<Reactions>()),
+            (caps.media_upload, "media upload", any.is::<MediaTransfer>()),
+            (caps.search, "search", any.is::<SearchChats>()),
+            (caps.moderation, "moderation", any.is::<Moderation>()),
+            (caps.spaces, "spaces", any.is::<Spaces>()),
+            (caps.encryption, "encryption", any.is::<Encryption>()),
+            (caps.presence, "presence", any.is::<PresenceApi>()),
+            (caps.threads, "threads", any.is::<Threads>()),
+        ];
+        for &(advertised, feature, implemented) in checks {
+            if advertised && !implemented {
+                return Err(format!(
+                    "advertises {feature} without implementing its trait"
+                ));
+            }
+        }
+        if backend.account().protocol != backend.protocol() {
+            return Err("account protocol does not match backend protocol".to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use async_trait::async_trait;
+    use sages_protocol::{Account, LoginOptions, Session, impl_backend_any};
+
+    struct MockBackend {
+        capabilities: Capabilities,
+    }
+
+    #[async_trait]
+    impl ChatBackend for MockBackend {
+        impl_backend_any!(MockBackend);
+
+        fn protocol(&self) -> ProtocolKind {
+            ProtocolKind::Irc
+        }
+
+        fn account(&self) -> &Account {
+            unreachable!("mock account is not read in SDK tests")
+        }
+
+        fn capabilities(&self) -> Capabilities {
+            self.capabilities
+        }
+
+        fn subscribe(&self) -> EventStream {
+            Box::pin(stream! {
+                yield BackendEvent::Error("stale".to_owned());
+            })
+        }
+
+        async fn chats(&self) -> Result<Vec<Chat>, ProtocolError> {
+            Ok(Vec::new())
+        }
+
+        async fn chat(&self, _: &str) -> Result<Chat, ProtocolError> {
+            Err(ProtocolError::NotFound("mock".to_owned()))
+        }
+
+        async fn messages(
+            &self,
+            _: &str,
+            _: Option<&str>,
+            _: u32,
+        ) -> Result<Vec<Message>, ProtocolError> {
+            Ok(Vec::new())
+        }
+
+        async fn send(&self, _: SendMessage) -> Result<(), ProtocolError> {
+            Ok(())
+        }
+
+        async fn mark_read(&self, _: &str, _: &str) -> Result<(), ProtocolError> {
+            Ok(())
+        }
+
+        async fn set_typing(&self, _: &str, _: bool) -> Result<(), ProtocolError> {
+            Ok(())
+        }
+
+        async fn profile(&self, _: &str) -> Result<Profile, ProtocolError> {
+            Err(ProtocolError::NotFound("mock".to_owned()))
+        }
+    }
+
+    struct MockFactory {
+        capabilities: Capabilities,
+    }
+
+    #[async_trait]
+    impl BackendFactory for MockFactory {
+        fn protocol(&self) -> ProtocolKind {
+            ProtocolKind::Irc
+        }
+
+        async fn probe(&self, _: &str) -> Result<LoginOptions, ProtocolError> {
+            Ok(LoginOptions::default())
+        }
+
+        async fn login(
+            &self,
+            _: Credentials,
+            _: &std::path::Path,
+        ) -> Result<BackendRef, ProtocolError> {
+            Ok(Arc::new(MockBackend {
+                capabilities: self.capabilities,
+            }))
+        }
+
+        async fn restore(&self, _: &std::path::Path) -> Result<BackendRef, ProtocolError> {
+            Ok(Arc::new(MockBackend {
+                capabilities: self.capabilities,
+            }))
+        }
+
+        fn stored_session(&self, store_dir: &std::path::Path) -> Option<Session> {
+            store_dir.join("session").exists().then(|| Session {
+                protocol: ProtocolKind::Irc,
+                user_id: "irc:user".to_owned(),
+                display_name: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn sdk_gates_capabilities_and_invalidates_old_events() {
+        let dir = std::env::temp_dir().join(format!("sages-sdk-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("session"), b"ok").unwrap();
+
+        let mut registry = BackendRegistry::new();
+        registry.register(Arc::new(MockFactory {
+            capabilities: Capabilities {
+                reactions: false,
+                edits: false,
+                ..Capabilities::default()
+            },
+        }));
+        let mut sdk = SagesSdk::with_registry(registry);
+        sdk.register_account(SdkAccount {
+            id: "a".to_owned(),
+            protocol: ProtocolKind::Irc,
+            user_id: "irc:user".to_owned(),
+            store_dir: dir.clone(),
+        });
+        let session = sdk.switch_to("a").await.unwrap();
+        let first_generation = session.generation;
+        assert!(conformance::assert_capability_contract(session.backend()).is_ok());
+        assert!(matches!(
+            session.edit("c", "m", "new").await,
+            Err(ProtocolError::Unsupported(_))
+        ));
+        assert!(matches!(
+            session.react("c", "m", "+").await,
+            Err(ProtocolError::Unsupported(_))
+        ));
+        drop(session);
+
+        sdk.disconnect().await;
+        assert!(sdk.session().is_none());
+        let session = sdk.switch_to("a").await.unwrap();
+        assert_ne!(session.generation, first_generation);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

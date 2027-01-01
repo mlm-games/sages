@@ -34,7 +34,7 @@ pub struct SwitchOutcome {
 /// bumps the generation; consumers drop events whose generation is stale.
 pub struct BackendSwitcher {
     registry: BackendRegistry,
-    generation: AtomicU64,
+    generation: Arc<AtomicU64>,
     active: Option<ActiveProtocolSession>,
 }
 
@@ -46,13 +46,17 @@ impl BackendSwitcher {
     pub fn with_registry(registry: BackendRegistry) -> Self {
         Self {
             registry,
-            generation: AtomicU64::new(0),
+            generation: Arc::new(AtomicU64::new(0)),
             active: None,
         }
     }
 
     pub fn registry(&self) -> &BackendRegistry {
         &self.registry
+    }
+
+    pub fn generation_handle(&self) -> Arc<AtomicU64> {
+        self.generation.clone()
     }
 
     pub fn is_current(&self, generation: u64) -> bool {
