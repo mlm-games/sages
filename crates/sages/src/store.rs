@@ -157,6 +157,7 @@ pub enum Route {
         room_id: String,
         event_ids: Vec<String>,
     },
+    ShareReceiver,
     JoinRoom(crate::matrix_links::RoomLink),
     Settings,
     About,
@@ -1748,7 +1749,9 @@ pub struct Store {
     pub active_room_name: Signal<String>,
     pub unread_retention_epoch: Signal<u64>,
     pub message_text: Signal<String>,
-    pub pending_share: Signal<Option<crate::platform::SharedIntent>>,
+    pub share_text: Signal<String>,
+    pub share_query: Signal<String>,
+    pub share_selected_ids: Signal<Vec<String>>,
     room_drafts: RefCell<HashMap<String, String>>,
     draft_save: repose_core::timer::Debouncer,
     composer_backup: RefCell<String>,
@@ -2178,7 +2181,9 @@ impl Store {
             active_room_name: signal(String::new()),
             unread_retention_epoch: signal(0),
             message_text: signal(String::new()),
-            pending_share: signal(None),
+            share_text: signal(String::new()),
+            share_query: signal(String::new()),
+            share_selected_ids: signal(Vec::new()),
             room_drafts: RefCell::new(drafts),
             draft_save: repose_core::timer::Debouncer::new(Duration::from_secs(1)),
             composer_backup: RefCell::new(String::new()),
@@ -2832,7 +2837,7 @@ impl Store {
         self.reset_read_markers();
         self.reset_scheduling();
         self.clear_images();
-        self.pending_share.set(None);
+        self.clear_share();
         self.total_unread.set(0);
         self.bookmarks.set(Vec::new());
         self.pack_revision
@@ -3974,6 +3979,7 @@ impl Store {
             match stack.pop() {
                 Some(Route::Room { .. }) => self.persist_room_drafts(),
                 Some(Route::Thread { .. }) => self.close_thread(),
+                Some(Route::ShareReceiver) => self.clear_share(),
                 Some(Route::Connect) => {
                     if self.browser_login_cancel.borrow().is_some() {
                         self.cancel_browser_login();
@@ -4426,60 +4432,24 @@ impl Store {
         self.open_room_named(room_id, &name, event_id);
     }
 
-    /// Content shared from another app: composer now, or on the next room.
-    pub fn receive_shared(&self, shared: crate::platform::SharedIntent) {
-        let in_room = matches!(
-            self.current_route(),
-            Some(Route::Room { room_id, .. }) if Some(&room_id) == self.active_room.peek().as_ref()
-        );
-        if in_room {
-            self.apply_shared(shared);
-            return;
-        }
-        // Queue it, merging with anything already waiting: one `Option` would
-        // silently drop an earlier share.
-        let current = self
-            .pending_share
-            .peek()
-            .unwrap_or(crate::platform::SharedIntent {
-                text: None,
-                files: Vec::new(),
-            });
-        let text = match (current.text, shared.text) {
-            (Some(existing), Some(next)) => Some(format!("{existing}\n{next}")),
-            (existing, next) => next.or(existing),
-        };
-        let mut files = current.files;
-        files.extend(shared.files);
-        self.pending_share
-            .set(Some(crate::platform::SharedIntent { text, files }));
+    pub fn clear_share(&self) {
+        self.share_text.set(String::new());
+        self.share_query.set(String::new());
+        self.share_selected_ids.set(Vec::new());
+        self.attachments.set(Vec::new());
+        self.attachment_busy.set(None);
     }
 
-    fn apply_shared(&self, shared: crate::platform::SharedIntent) {
+    /// Content shared from another app opens the full share receiver screen.
+    pub fn receive_shared(&self, shared: crate::platform::SharedIntent) {
         if let Some(text) = shared.text.filter(|text| !text.trim().is_empty()) {
-            if self.editing.get().is_some() || self.scheduled_edit.get().is_some() {
-                // The composer holds an edit buffer; put the share in the draft.
-                if let Some(room) = self.active_room.get() {
-                    let draft = self.room_draft(&room);
-                    let next = if draft.trim().is_empty() {
-                        text
-                    } else {
-                        format!("{draft}\n{text}")
-                    };
-                    self.save_room_draft(&room, &next);
-                }
+            let current = self.share_text.get();
+            let next = if current.trim().is_empty() {
+                text
             } else {
-                let current = self.message_text.get();
-                let next = if current.trim().is_empty() {
-                    text
-                } else {
-                    format!("{current}\n{text}")
-                };
-                self.message_text.set(next.clone());
-                if let Some(room) = self.active_room.get() {
-                    self.save_room_draft(&room, &next);
-                }
-            }
+                format!("{current}\n{text}")
+            };
+            self.share_text.set(next);
         }
         for file in shared.files {
             let dir = self.data_dir.join("shared");
@@ -4509,6 +4479,14 @@ impl Store {
                 }
                 self.add_attachment(attachment);
             }
+        }
+        let mut stack = self.nav.get();
+        if !stack
+            .iter()
+            .any(|route| matches!(route, Route::ShareReceiver))
+        {
+            stack.push(Route::ShareReceiver);
+            self.nav.set(stack);
         }
     }
 
@@ -4563,10 +4541,6 @@ impl Store {
         self.last_read
             .set(self.local_reads.borrow().get(room_id).cloned());
         crate::components::scheduled::resume_edit(self, room_id);
-        if let Some(shared) = self.pending_share.get() {
-            self.pending_share.set(None);
-            self.apply_shared(shared);
-        }
         let route = Route::Room {
             room_id: room_id.to_string(),
             name: name.to_owned(),

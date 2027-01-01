@@ -294,7 +294,7 @@ fn attachment_progress(store: Rc<Store>) -> View {
     )
 }
 
-fn attachment_tray(store: Rc<Store>) -> View {
+pub(crate) fn attachment_tray(store: Rc<Store>) -> View {
     let key = "composer:attachment-tray";
     let shown = remember_with_key(key, || RefCell::new(None::<View>));
     let attachments = store.attachments.get();

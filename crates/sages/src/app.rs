@@ -25,8 +25,8 @@ use crate::accounts::StoredAccount;
 use crate::screens::{
     about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
     join_room, media_cache, media_gallery, message_menu, notification_rules, quick_reactions,
-    room_info, rooms, search, security, settings, space_detail, space_settings, spaces, thread,
-    timeline, wallpaper,
+    room_info, rooms, search, security, settings, share_receiver, space_detail, space_settings,
+    spaces, thread, timeline, wallpaper,
 };
 use crate::store::{Command, CredentialPurpose, Event, QrPhase, Route, Store};
 
@@ -1934,6 +1934,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             Route::RoomWallpaper { room_id } => format!("room-wallpaper:{room_id}"),
             Route::ImagePackEditor { room_id } => format!("image-pack:{room_id}"),
             Route::ForwardPicker { room_id, .. } => format!("forward:{room_id}"),
+            Route::ShareReceiver => "share".to_owned(),
             Route::JoinRoom(_) => "join-room".to_owned(),
             other => format!("{other:?}"),
         }
@@ -2615,6 +2616,7 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
         Route::ForwardPicker { room_id, event_ids } => {
             forward_picker::forward_picker_screen(store, room_id.clone(), event_ids.clone())
         }
+        Route::ShareReceiver => share_receiver::share_receiver_screen(store),
         Route::MediaCache => media_cache::media_cache_screen(store),
         Route::MediaGallery { room_id } => {
             media_gallery::media_gallery_screen(store, room_id.clone())

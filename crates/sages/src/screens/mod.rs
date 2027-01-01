@@ -18,6 +18,7 @@ pub mod rooms;
 pub mod search;
 pub mod security;
 pub mod settings;
+pub mod share_receiver;
 pub mod space_detail;
 pub mod space_settings;
 pub mod spaces;
