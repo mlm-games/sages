@@ -126,7 +126,7 @@ impl ZoomCell {
         self.clamp_offset();
     }
 
-    fn toggle(&self) {
+    fn double_tap_toggle(&self, tap: Vec2) {
         let scale = self.scale.get();
         let target = if scale < 1.75 {
             2.0
@@ -139,13 +139,50 @@ impl ZoomCell {
             self.reset();
             return;
         }
+        let bounds = self.bounds.get();
+        let center = Vec2 {
+            x: bounds.x / 2.0,
+            y: bounds.y / 2.0,
+        };
         let offset = self.offset.get();
+        let factor = 1.0 - target / scale;
         self.offset.set(Vec2 {
-            x: offset.x * (1.0 - target / scale),
-            y: offset.y * (1.0 - target / scale),
+            x: offset.x + (tap.x - center.x - offset.x) * factor,
+            y: offset.y + (tap.y - center.y - offset.y) * factor,
         });
         self.scale.set(target);
         self.clamp_offset();
+    }
+
+    fn step_zoom(&self, delta: f32) {
+        let target = (self.scale.get() + delta).clamp(ZOOM_MIN, ZOOM_MAX);
+        if target <= ZOOM_MIN * 1.01 {
+            self.reset();
+            return;
+        }
+        self.scale.set(target);
+        self.clamp_offset();
+    }
+
+    fn pan_step(&self) -> Vec2 {
+        let bounds = self.bounds.get();
+        Vec2 {
+            x: bounds.x * 0.25,
+            y: bounds.y * 0.25,
+        }
+    }
+
+    fn pan_by(&self, delta: Vec2) -> bool {
+        if !self.zoomed() {
+            return false;
+        }
+        let offset = self.offset.get();
+        self.offset.set(Vec2 {
+            x: offset.x + delta.x,
+            y: offset.y + delta.y,
+        });
+        self.clamp_offset();
+        self.offset.get() != offset
     }
 }
 
@@ -452,6 +489,9 @@ fn image_page(
     let pressed = remember_with_key(format!("viewer:pressed:{}", event.item_id), || {
         Cell::new(false)
     });
+    let last_tap = remember_with_key(format!("viewer:tap:{}", event.item_id), || {
+        Cell::new(Vec2::ZERO)
+    });
     let slop = Dp(8.0).to_px().0;
     let finish_drag = {
         let zoom = zoom.clone();
@@ -564,7 +604,11 @@ fn image_page(
             })
             .on_pointer_up({
                 let finish_drag = finish_drag.clone();
-                move |_ev| finish_drag(true)
+                let last_tap = last_tap.clone();
+                move |ev| {
+                    last_tap.set(ev.position);
+                    finish_drag(true);
+                }
             })
             .on_pointer_cancel({
                 let finish_drag = finish_drag.clone();
@@ -573,8 +617,9 @@ fn image_page(
             .on_double_click({
                 let zoom = zoom.clone();
                 let scope = scope.clone();
+                let last_tap = last_tap.clone();
                 move || {
-                    zoom.toggle();
+                    zoom.double_tap_toggle(last_tap.get());
                     repose_core::scope_cache::mark_scope_dirty(&scope);
                 }
             })
@@ -670,11 +715,87 @@ pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
         }
     };
     let current_zoom = zoom_for(&event.item_id);
+    let focus = remember_with_key("viewer:focus", repose_core::runtime::FocusRequester::new);
+    let focus_once = remember_with_key("viewer:focus-once", || RefCell::new(None::<String>));
+    if let Some(id) = &open {
+        if focus_once.borrow().as_ref() != Some(id) {
+            if focus.try_request_focus() {
+                *focus_once.borrow_mut() = Some(id.clone());
+            } else {
+                repose_core::request_frame();
+            }
+        }
+    } else {
+        focus_once.borrow_mut().take();
+    }
+    let scope = repose_core::scope_cache::current_scope_key().unwrap_or_default();
+    let key_store = store.clone();
+    let key_pager = pager.clone();
+    let key_zoom = current_zoom.clone();
+    let key_scope = scope.clone();
+    let key_handler = move |event: repose_core::input::KeyEvent| -> bool {
+        use repose_core::input::{Key, KeyEventType};
+        if event.event_type != KeyEventType::Down {
+            return false;
+        }
+        if event.key == Key::Escape {
+            key_store.viewer_event_id.set(None);
+            return true;
+        }
+        if event.is_ctrl_pressed() || event.is_meta_pressed() || event.is_alt_pressed() {
+            return false;
+        }
+        let step = key_zoom.pan_step();
+        let consumed = match event.key {
+            Key::Character('+' | '=') | Key::Numpad('+') => {
+                key_zoom.step_zoom(0.25);
+                true
+            }
+            Key::Character('-') | Key::Numpad('-') => {
+                key_zoom.step_zoom(-0.25);
+                true
+            }
+            Key::Enter | Key::NumpadEnter => {
+                key_zoom.double_tap_toggle(Vec2 {
+                    x: key_zoom.bounds.get().x / 2.0,
+                    y: key_zoom.bounds.get().y / 2.0,
+                });
+                true
+            }
+            Key::ArrowLeft => {
+                if !key_zoom.pan_by(Vec2 { x: step.x, y: 0.0 }) {
+                    key_pager.scroll_to_page(displayed.saturating_sub(1));
+                }
+                true
+            }
+            Key::ArrowRight => {
+                if !key_zoom.pan_by(Vec2 { x: -step.x, y: 0.0 }) {
+                    key_pager.scroll_to_page((displayed + 1).min(total.saturating_sub(1)));
+                }
+                true
+            }
+            Key::ArrowUp => key_zoom.pan_by(Vec2 { x: 0.0, y: step.y }),
+            Key::ArrowDown => key_zoom.pan_by(Vec2 { x: 0.0, y: -step.y }),
+            _ => false,
+        };
+        if consumed {
+            repose_core::scope_cache::mark_scope_dirty(&key_scope);
+        }
+        consumed
+    };
     let chrome_spec = AnimationSpec::tween(
         web_time::Duration::from_millis(300),
         repose_core::animation::Easing::FastOutSlowIn,
     );
-    ZStack(Modifier::new().fill_max_size().background(Color::BLACK)).child((
+    ZStack(
+        Modifier::new()
+            .fill_max_size()
+            .background(Color::BLACK)
+            .focusable()
+            .focus_requester(focus)
+            .on_preview_key_event(key_handler),
+    )
+    .child((
         HorizontalPager(
             "viewer",
             pager.clone(),

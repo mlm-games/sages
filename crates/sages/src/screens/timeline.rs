@@ -411,6 +411,7 @@ pub(super) fn message_row(
 
     let open_store = store.clone();
     let attachment = m.attachment.clone();
+    let has_sticker = m.sticker.is_some();
     let open_item_id = m.item_id.clone();
     let on_open_attachment: Rc<dyn Fn()> = Rc::new(move || {
         if let Some(att) = attachment.clone() {
@@ -423,6 +424,8 @@ pub(super) fn message_row(
                     attachment: att,
                 });
             }
+        } else if has_sticker {
+            open_store.viewer_event_id.set(Some(open_item_id.clone()));
         }
     });
 
