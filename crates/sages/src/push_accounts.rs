@@ -157,18 +157,15 @@ pub(crate) async fn register_endpoint(
     language: String,
     device: String,
 ) {
+    let endpoint = endpoint.to_owned();
     for session in sessions {
         let core = session.core.clone();
         let account = session.id.clone();
+        let endpoint = endpoint.clone();
         let (language, device) = (language.clone(), device.clone());
         crate::store::spawn_detached(async move {
             if let Err(error) = core
-                .register_pusher(
-                    PushTarget::UnifiedPush(endpoint.to_owned()),
-                    account,
-                    device,
-                    language,
-                )
+                .register_pusher(PushTarget::UnifiedPush(endpoint), account, device, language)
                 .await
             {
                 log::warn!("background push endpoint registration failed: {error}");
