@@ -4,8 +4,8 @@ use std::sync::OnceLock;
 
 use repose_core::animation::{AnimationSpec, Easing, reduce_motion};
 use repose_core::prelude::*;
-use repose_ui::anim::animate_f32_from;
 use repose_ui::Image;
+use repose_ui::anim::animate_f32_from;
 use web_time::Duration;
 
 pub const DEFAULT_CROSSFADE_MILLIS: u32 = 100;
