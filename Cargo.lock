@@ -10348,7 +10348,7 @@ dependencies = [
 
 [[package]]
 name = "sages"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "chrono",
  "clipawl",
@@ -10426,7 +10426,7 @@ dependencies = [
 
 [[package]]
 name = "sages-backends"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "sages-irc",
  "sages-matrix",
@@ -10480,7 +10480,7 @@ dependencies = [
 
 [[package]]
 name = "sages-core"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "async-stream",
  "blake3",
@@ -10521,7 +10521,7 @@ dependencies = [
 
 [[package]]
 name = "sages-irc"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10543,7 +10543,7 @@ dependencies = [
 
 [[package]]
 name = "sages-matrix"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10556,7 +10556,7 @@ dependencies = [
 
 [[package]]
 name = "sages-nostr"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10571,7 +10571,7 @@ dependencies = [
 
 [[package]]
 name = "sages-protocol"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "async-trait",
  "futures-core",
@@ -11204,7 +11204,7 @@ dependencies = [
 
 [[package]]
 name = "sretch"
-version = "0.3.34"
+version = "0.3.35"
 dependencies = [
  "flate2",
  "game-utils",
