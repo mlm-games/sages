@@ -63,7 +63,7 @@ fn owner<'a>(
     )>,
     others: &'a [AccountSession],
 ) -> Option<(
-    &'a str,
+    String,
     Arc<sages_core::CoreClient>,
     SessionGuard,
     Arc<Notifications>,
