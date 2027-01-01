@@ -1110,6 +1110,7 @@ mod tests {
         assert_eq!(messages[1].formatted_body.as_deref(), Some("<p>rich</p>"));
 
         backend.disconnect().await.unwrap();
+        drop(_stream);
         drop(backend);
         let restored = ChatmailBackend::restore(dir.path()).await.unwrap();
         assert_eq!(restored.chats().await.unwrap().len(), 1);
