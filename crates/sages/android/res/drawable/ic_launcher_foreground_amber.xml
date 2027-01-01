@@ -61,6 +61,10 @@
         android:strokeColor="#ffe0b2"
         android:fillAlpha="0.8"
         android:strokeLineCap="round"/>
+    <group
+        android:pivotX="64"
+        android:pivotY="64"
+        android:rotation="180">
     <path
         android:pathData="M84.2,75.66L84.2,75.66A20.3,23.32 120,0 1,53.85 81.58L53.85,81.58A20.3,23.32 120,0 1,43.8 52.34L43.8,52.34A20.3,23.32 120,0 1,74.15 46.42L74.15,46.42A20.3,23.32 120,0 1,84.2 75.66z"
         android:strokeLineJoin="round"
@@ -89,5 +93,6 @@
         android:fillColor="#00000000"
         android:strokeColor="#ffe0b2"
         android:strokeLineCap="round"/>
+    </group>
   </group>
 </vector>
