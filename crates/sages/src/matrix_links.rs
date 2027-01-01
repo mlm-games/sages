@@ -78,7 +78,11 @@ pub fn parse(raw: &str) -> Option<MatrixLink> {
         }
         let raw_target = raw_target?;
         if account.is_none() && protocol.is_none() {
-            target = Some(OwnedRoomOrAliasId::try_from(raw_target.as_str()).ok()?.to_string());
+            target = Some(
+                OwnedRoomOrAliasId::try_from(raw_target.as_str())
+                    .ok()?
+                    .to_string(),
+            );
         } else if protocol.as_ref().is_none_or(|p| *p == ProtocolKind::Matrix) {
             target = OwnedRoomOrAliasId::try_from(raw_target.as_str())
                 .ok()

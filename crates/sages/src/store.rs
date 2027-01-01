@@ -1180,7 +1180,10 @@ pub struct AttachmentUi {
 #[derive(Clone)]
 pub enum AttachmentDownload {
     PlayVoice,
-    Share { mime: String, filename: String },
+    Share {
+        mime: String,
+        filename: String,
+    },
     OpenFile(String),
     #[cfg(not(target_os = "android"))]
     Open,
@@ -2623,9 +2626,7 @@ impl Store {
             .collect();
         let still_ringing = kept.iter().any(|call| call.room_id == room_id);
         self.incoming_calls.set(kept);
-        if !still_ringing
-            && let Some(key) = self.notification_key(room_id, None)
-        {
+        if !still_ringing && let Some(key) = self.notification_key(room_id, None) {
             crate::platform::cancel_room_notifications(&key.tag());
         }
     }
@@ -2911,7 +2912,11 @@ impl Store {
             .unwrap_or(ProtocolKind::Matrix)
     }
 
-    pub fn notification_key(&self, room: &str, thread: Option<&str>) -> Option<crate::notification_key::NotificationKey> {
+    pub fn notification_key(
+        &self,
+        room: &str,
+        thread: Option<&str>,
+    ) -> Option<crate::notification_key::NotificationKey> {
         let account = self.active_account.get()?;
         Some(crate::notification_key::NotificationKey::new(
             account,

@@ -246,9 +246,9 @@ pub fn visible_tag(store: &Store) -> Option<String> {
         return None;
     }
     match store.current_route()? {
-        store::Route::Room { room_id, .. } => store
-            .notification_key(&room_id, None)
-            .map(|key| key.tag()),
+        store::Route::Room { room_id, .. } => {
+            store.notification_key(&room_id, None).map(|key| key.tag())
+        }
         store::Route::Thread {
             room_id,
             root_event_id,
@@ -1070,10 +1070,11 @@ impl Notifications {
         );
         let number = core.total_unread_notifications().await;
         if !guard.is_current()
-            || !self
-                .state()
-                .pending
-                .contains(&(account.to_owned(), n.room_id.clone(), n.event_id.clone()))
+            || !self.state().pending.contains(&(
+                account.to_owned(),
+                n.room_id.clone(),
+                n.event_id.clone(),
+            ))
         {
             log::info!(
                 "push notification dropped: no longer pending {}",

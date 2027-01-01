@@ -53,11 +53,7 @@ pub(crate) async fn restore(
     sessions
 }
 
-pub(crate) fn dispatch(
-    raw: &str,
-    primary: Option<&AccountSession>,
-    others: &[AccountSession],
-) {
+pub(crate) fn dispatch(raw: &str, primary: Option<&AccountSession>, others: &[AccountSession]) {
     for (owner, push) in crate::notifications::parse_with_owner(raw) {
         let Some(session) = owner.as_deref().and_then(|id| {
             if primary.is_some_and(|p| p.id == id) {

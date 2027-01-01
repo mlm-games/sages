@@ -1846,7 +1846,7 @@ fn media_of(
                 matrix_sdk::ruma::events::room::message::MessageType::File(_) => MediaKind::File,
                 _ => MediaKind::Other,
             };
-            let attachment = extract_attachment(msgtype, &message.as_original()?.content.body)?;
+            let attachment = extract_attachment(msgtype, message.as_original()?.content.body())?;
             let mut uris = vec![attachment.mxc_uri];
             uris.extend(attachment.thumbnail_mxc_uri);
             Some((kind, uris))
@@ -3594,8 +3594,7 @@ fn classify_notification_content(
             };
             let is_reply = is_reply_content(&orig.content);
 
-            if let Some(attachment) =
-                extract_attachment(&orig.content.msgtype, &orig.content.body)
+            if let Some(attachment) = extract_attachment(&orig.content.msgtype, orig.content.body())
             {
                 let is_voice = attachment.is_voice.unwrap_or(false)
                     || matches!(

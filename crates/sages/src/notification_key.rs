@@ -80,7 +80,8 @@ impl NotificationKey {
     }
 
     pub fn tag(&self) -> String {
-        let protocol = serde_json::to_string(&self.protocol).unwrap_or_else(|_| "\"Matrix\"".into());
+        let protocol =
+            serde_json::to_string(&self.protocol).unwrap_or_else(|_| "\"Matrix\"".into());
         format!(
             "{}\u{1f}{}\u{1f}{}\u{1f}{}",
             protocol,

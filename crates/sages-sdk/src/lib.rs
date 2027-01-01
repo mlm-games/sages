@@ -560,8 +560,10 @@ impl SagesSdk {
             .await?;
         let id = account.id.clone();
         self.accounts.insert(id.clone(), account.clone());
-        self.sessions
-            .insert(id.clone(), SdkSession::from_outcome(account, outcome, generation));
+        self.sessions.insert(
+            id.clone(),
+            SdkSession::from_outcome(account, outcome, generation),
+        );
         self.foreground = Some(id.clone());
         Ok(self.sessions.get(&id).expect("session just set"))
     }

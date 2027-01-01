@@ -312,9 +312,9 @@ pub fn external_surface_root(
             {
                 store.focus_account(
                     account,
-                    link.protocol.clone().unwrap_or_else(|| {
-                        crate::notification_key::protocol_for(account)
-                    }),
+                    link.protocol
+                        .clone()
+                        .unwrap_or_else(|| crate::notification_key::protocol_for(account)),
                     None,
                     None,
                     false,

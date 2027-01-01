@@ -1269,10 +1269,7 @@ pub(crate) fn process_events(
                     persist_default,
                 );
                 if persist_default {
-                    show_snackbar(crate::l10n::text_with(
-                        "switched_to_account",
-                        &[&user_id],
-                    ));
+                    show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]));
                 }
             }
             Event::SdkChatsReady { generation, chats } => {
