@@ -218,12 +218,12 @@ pub fn set_send_read_receipts(value: bool) {
     SEND_READ_RECEIPTS.store(value, std::sync::atomic::Ordering::Relaxed);
 }
 
-fn send_read_receipts(room: &str) -> bool {
+fn send_read_receipts(key: &crate::notification_key::NotificationKey) -> bool {
     let file = crate::accounts::load_accounts(&data_dir());
     file.accounts
         .iter()
-        .find(|a| Some(&a.id) == file.active_id.as_ref())
-        .and_then(|a| a.room_privacy.get(room))
+        .find(|a| a.id == key.account)
+        .and_then(|a| a.room_privacy.get(&key.room))
         .and_then(|p| p.read_receipts)
         .unwrap_or_else(|| SEND_READ_RECEIPTS.load(std::sync::atomic::Ordering::Relaxed))
 }
@@ -233,56 +233,67 @@ pub fn register_notification_actions(store: Rc<crate::store::Store>) {
     set_send_read_receipts(store.settings.get().send_read_receipts);
     let commands = store.commands.clone();
     rlobkit_app_events::notifications::set_on_notification_action(move |tag, action| {
-        let (room_id, thread_root) = crate::store::split_notification_tag(tag);
+        let Some(key) = crate::store::split_notification_tag(tag) else {
+            log::warn!("notification action with unparseable tag");
+            return;
+        };
         match action {
             NotificationAction::MarkRead => {
                 let _ = commands.send(crate::store::Command::MarkRead {
-                    send_public_receipt: send_read_receipts(&room_id),
-                    room_id,
-                    thread_root,
+                    send_public_receipt: send_read_receipts(&key),
+                    room_id: key.room.clone(),
+                    thread_root: key.thread.clone(),
+                    account: Some(key.account.clone()),
                 });
-                cancel_room_notifications(tag);
+                cancel_room_notifications(&key.room_key().tag());
             }
-            NotificationAction::Dismiss => cancel_room_notifications(tag),
+            NotificationAction::Dismiss => cancel_room_notifications(&key.room_key().tag()),
             NotificationAction::DeclineCall => {
-                let _ = commands.send(crate::store::Command::DeclineRinging(room_id));
-                rlobkit_app_events::notifications::cancel_call(tag);
+                let _ = commands.send(crate::store::Command::DeclineRinging {
+                    room_id: key.room.clone(),
+                    account: Some(key.account.clone()),
+                });
+                rlobkit_app_events::notifications::cancel_call(&key.room_key().tag());
             }
         }
     });
     let commands = store.commands.clone();
     rlobkit_app_events::notifications::set_on_notification_reply(move |tag, text| {
-        let (room_id, thread_root) = crate::store::split_notification_tag(&tag);
+        let Some(key) = crate::store::split_notification_tag(&tag) else {
+            log::warn!("notification reply with unparseable tag");
+            return;
+        };
         let _ = commands.send(crate::store::Command::SendMessage {
-            room_id: room_id.clone(),
+            room_id: key.room.clone(),
             body: text,
-            thread_root: thread_root.clone(),
+            thread_root: key.thread.clone(),
+            account: Some(key.account.clone()),
         });
         let _ = commands.send(crate::store::Command::MarkRead {
-            send_public_receipt: send_read_receipts(&room_id),
-            room_id,
-            thread_root,
+            send_public_receipt: send_read_receipts(&key),
+            room_id: key.room.clone(),
+            thread_root: key.thread.clone(),
+            account: Some(key.account.clone()),
         });
-        cancel_room_notifications(&tag);
+        cancel_room_notifications(&key.room_key().tag());
     });
 }
 
-pub fn bubble_room_id(intent: &str) -> Option<String> {
+pub fn bubble_link(intent: &str) -> Option<crate::notification_key::NotificationLink> {
+    if let Some(link) = crate::notification_key::NotificationKey::parse_link(intent) {
+        return Some(link);
+    }
     let url = url::Url::parse(intent).ok()?;
-    let raw = if url.scheme() == "sages" {
-        url.query_pairs()
-            .find(|(key, _)| key == "id")
-            .map(|(_, value)| value.into_owned())?
-    } else {
-        let fragment = url.fragment()?;
-        fragment
-            .trim_start_matches('/')
-            .split('/')
-            .next()?
-            .to_owned()
-    };
-    let decoded = percent_decode(&raw);
-    decoded.starts_with('!').then_some(decoded)
+    let fragment = url.fragment()?;
+    let raw = fragment.trim_start_matches('/').split('/').next()?;
+    let decoded = percent_decode(raw);
+    (!decoded.is_empty()).then_some(crate::notification_key::NotificationLink {
+        account: None,
+        protocol: None,
+        room: decoded,
+        event: None,
+        thread: None,
+    })
 }
 
 pub fn external_surface_root(
@@ -295,10 +306,32 @@ pub fn external_surface_root(
         });
         crate::app::process_events(store.clone(), context, &paused);
         let intent = rlobkit_app_events::bubble::bubble_intent_data();
-        if let Some(room_id) = bubble_room_id(&intent)
-            && store.active_room.get().as_deref() != Some(room_id.as_str())
-        {
-            store.open_room(&room_id, None);
+        if let Some(link) = bubble_link(&intent) {
+            if let Some(account) = link.account.as_deref()
+                && store.active_account.get().as_deref() != Some(account)
+            {
+                store.focus_account(
+                    account,
+                    link.protocol.clone().unwrap_or_else(|| {
+                        crate::notification_key::protocol_for(account)
+                    }),
+                    None,
+                    None,
+                    false,
+                );
+                let _ = store.commands.send(crate::store::Command::SwitchAccount {
+                    account_id: account.to_owned(),
+                    persist_default: false,
+                    route: Some(crate::store::Route::Room {
+                        room_id: link.room.clone(),
+                        name: link.room.clone(),
+                        event_id: link.event.clone(),
+                    }),
+                });
+            }
+            if store.active_room.get().as_deref() != Some(link.room.as_str()) {
+                store.open_room(&link.room, link.event.clone());
+            }
         }
         let content = crate::screens::timeline::timeline_screen(store.clone());
         crate::app::themed(|| crate::platform::layout(content, false), &store)
@@ -716,7 +749,7 @@ fn save_notification_media(bytes: &[u8], mime: &str) -> Option<String> {
 pub fn notify_room(alert: crate::notifications::Alert<'_>) {
     use rlobkit_app_events::notifications as platform;
     use_app_class_loader();
-    let tag = crate::store::notification_tag(alert.room, alert.thread);
+    let tag = alert.tag();
     let link = alert.link();
     if alert.call {
         platform::post_call_with_options(
@@ -754,9 +787,9 @@ pub fn notify_room(alert: crate::notifications::Alert<'_>) {
     }
 }
 
-pub fn cancel_room_notifications(room_id: &str) {
-    rlobkit_app_events::notifications::cancel_room_keep_bubbled(room_id);
-    rlobkit_app_events::notifications::cancel_call(room_id);
+pub fn cancel_room_notifications(tag: &str) {
+    rlobkit_app_events::notifications::cancel_room_keep_bubbled(tag);
+    rlobkit_app_events::notifications::cancel_call(tag);
 }
 
 pub fn set_navigation_bar_hidden(hide: bool) {
@@ -776,15 +809,14 @@ pub fn home_screen_shortcut_supported() -> bool {
 
 pub fn add_home_screen_shortcut(
     label: &str,
-    room_id: &str,
+    key: &crate::notification_key::NotificationKey,
     avatar: Option<&[u8]>,
 ) -> Result<(), String> {
-    let mut url = url::Url::parse("sages://room").map_err(|_| String::new())?;
-    url.query_pairs_mut().append_pair("id", room_id);
+    let tag = key.room_key().tag();
     if rlobkit_app_events::notifications::pin_shortcut_with_icon(
-        room_id,
+        &tag,
         label,
-        url.as_str(),
+        &key.link(None),
         MAIN_ACTIVITY_CLASS,
         avatar,
     ) {
@@ -798,17 +830,22 @@ pub fn can_bubble() -> bool {
     rlobkit_app_events::notifications::can_bubble()
 }
 
-pub fn open_room_in_bubble(title: &str, room_id: &str, avatar: Option<&[u8]>) -> bool {
+pub fn open_room_in_bubble(
+    title: &str,
+    key: &crate::notification_key::NotificationKey,
+    avatar: Option<&[u8]>,
+) -> bool {
     if !can_bubble() {
         return false;
     }
-    let deep_link = format!("https://matrix.to/#/{room_id}");
+    let tag = key.room_key().tag();
+    let link = key.link(None);
     rlobkit_app_events::notifications::post_room_conversation_with_icons(
         title,
         title,
         "",
-        room_id,
-        &deep_link,
+        &tag,
+        &link,
         BUBBLE_ACTIVITY_CLASS,
         false,
         0,
@@ -1000,7 +1037,7 @@ pub fn open_url(url: &str) -> std::io::Result<()> {
     .map_err(std::io::Error::other)
 }
 
-pub fn share_file(path: &Path, mime: &str, subject: &str) {
+pub fn share_file(path: &Path, mime: &str, subject: &str, _filename: Option<&str>) {
     let _ = with_context(|env, _ctx| {
         let path_str = env.new_string(path.to_string_lossy().as_ref())?;
         let mime_str = env.new_string(mime)?;

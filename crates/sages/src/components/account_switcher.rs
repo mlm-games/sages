@@ -92,6 +92,8 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             select_store.account_switcher_open.set(false);
             let _ = select_store.commands.send(Command::SwitchAccount {
                 account_id: account_id.clone(),
+                persist_default: true,
+                route: None,
             });
         });
         let colors = if account.token_valid {

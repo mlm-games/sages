@@ -177,6 +177,17 @@ pub enum BrowserLogin {
     OAuth,
 }
 
+#[derive(Clone, Default)]
+struct AccountUiSnapshot {
+    nav: Vec<Route>,
+    active_room: Option<String>,
+    active_room_name: String,
+    thread_root_id: Option<String>,
+    message_text: String,
+    reply_to: Option<MessageEvent>,
+    editing: Option<MessageEvent>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum AliasCheckState {
     Unknown,
@@ -263,7 +274,10 @@ pub enum Command {
         attempt: u64,
         intent: sages_core::ElementCallIntent,
     },
-    DeclineRinging(String),
+    DeclineRinging {
+        room_id: String,
+        account: Option<String>,
+    },
     DeclineCall {
         room_id: String,
         event_id: String,
@@ -345,6 +359,7 @@ pub enum Command {
         room_id: String,
         body: String,
         thread_root: Option<String>,
+        account: Option<String>,
     },
     LocalThumbnail {
         key: String,
@@ -360,6 +375,7 @@ pub enum Command {
         room_id: String,
         thread_root: Option<String>,
         send_public_receipt: bool,
+        account: Option<String>,
     },
     MarkReadAt {
         room_id: String,
@@ -407,6 +423,8 @@ pub enum Command {
     ResumeSending(SessionGuard),
     SwitchAccount {
         account_id: String,
+        persist_default: bool,
+        route: Option<Route>,
     },
     SdkChats,
     SdkMessages {
@@ -938,13 +956,13 @@ pub enum Event {
         favourite: bool,
     },
     PollEnded,
-    AccountSwitched {
-        user_id: String,
-    },
-    ProtocolSessionActive {
+    AccountFocused {
+        account_id: String,
         user_id: String,
         protocol: ProtocolKind,
-        capabilities: Capabilities,
+        capabilities: Option<Capabilities>,
+        route: Option<Route>,
+        persist_default: bool,
     },
     SdkChatsReady {
         generation: u64,
@@ -1162,7 +1180,7 @@ pub struct AttachmentUi {
 #[derive(Clone)]
 pub enum AttachmentDownload {
     PlayVoice,
-    Share(String),
+    Share { mime: String, filename: String },
     OpenFile(String),
     #[cfg(not(target_os = "android"))]
     Open,
@@ -1197,16 +1215,34 @@ impl AttachmentDownload {
 
     #[cfg(target_os = "android")]
     fn export(attachment: &sages_core::AttachmentInfo) -> Self {
-        let name = attachment.file_name.clone().unwrap_or_else(|| {
-            let stem = match attachment.kind {
-                sages_core::AttachmentKind::Image => "image",
-                sages_core::AttachmentKind::Video => "video",
-                sages_core::AttachmentKind::Audio => "audio",
-                sages_core::AttachmentKind::File => "file",
-            };
-            format!("{stem}.{}", attachment_extension(attachment))
-        });
-        Self::Export(name)
+        Self::Export(attachment_save_name(attachment))
+    }
+
+    pub fn share(attachment: &sages_core::AttachmentInfo) -> Self {
+        Self::Share {
+            mime: attachment.mime.clone().unwrap_or_default(),
+            filename: attachment_save_name(attachment),
+        }
+    }
+}
+
+pub fn attachment_save_name(attachment: &sages_core::AttachmentInfo) -> String {
+    let extension = attachment_extension(attachment);
+    let stem = match attachment.kind {
+        sages_core::AttachmentKind::Image => "image",
+        sages_core::AttachmentKind::Video => "video",
+        sages_core::AttachmentKind::Audio => "audio",
+        sages_core::AttachmentKind::File => "file",
+    };
+    match attachment
+        .file_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+    {
+        Some(name) if name.rsplit_once('.').is_some() => name.to_owned(),
+        Some(name) => format!("{name}.{extension}"),
+        None => format!("{stem}.{extension}"),
     }
 }
 
@@ -1385,20 +1421,8 @@ pub struct PushHistoryEntry {
     pub summary: String,
 }
 
-/// The Android notification tag for a room or thread notification. Threads
-/// get their own tag so opening one does not clear the other.
-pub fn notification_tag(room_id: &str, thread_root: Option<&str>) -> String {
-    match thread_root {
-        Some(root) => format!("{room_id}\u{1f}{root}"),
-        None => room_id.to_owned(),
-    }
-}
-
-pub fn split_notification_tag(tag: &str) -> (String, Option<String>) {
-    match tag.split_once('\u{1f}') {
-        Some((room, thread)) => (room.to_owned(), Some(thread.to_owned())),
-        None => (tag.to_owned(), None),
-    }
+pub fn split_notification_tag(tag: &str) -> Option<crate::notification_key::NotificationKey> {
+    crate::notification_key::NotificationKey::parse_tag(tag)
 }
 
 pub fn auto_download_network() -> (bool, bool) {
@@ -1721,6 +1745,7 @@ pub struct Store {
     pub(crate) ui_events: EventSender,
     pub events: Receiver<Event>,
     pub nav: Signal<Vec<Route>>,
+    account_ui: RefCell<HashMap<String, AccountUiSnapshot>>,
     /// True while a saved session is being restored at cold start; the root
     /// shows the splash gate instead of the login (Connect) route.
     pub booting: Signal<bool>,
@@ -2158,6 +2183,7 @@ impl Store {
             ui_events: EventSender(evt_tx),
             events: evt_rx,
             nav: signal(Vec::new()),
+            account_ui: RefCell::new(HashMap::new()),
             booting: signal(booting),
             settings: signal(settings.clone()),
             homeserver: signal(restore_default_homeserver(&accounts_file)),
@@ -2582,7 +2608,9 @@ impl Store {
         let (kept, expired): (Vec<IncomingCall>, Vec<IncomingCall>) =
             calls.into_iter().partition(|c| c.expires_at_ms > now);
         for call in &expired {
-            crate::platform::cancel_room_notifications(&call.room_id);
+            if let Some(key) = self.notification_key(&call.room_id, None) {
+                crate::platform::cancel_room_notifications(&key.tag());
+            }
         }
         self.incoming_calls.set(kept);
     }
@@ -2595,8 +2623,10 @@ impl Store {
             .collect();
         let still_ringing = kept.iter().any(|call| call.room_id == room_id);
         self.incoming_calls.set(kept);
-        if !still_ringing {
-            crate::platform::cancel_room_notifications(room_id);
+        if !still_ringing
+            && let Some(key) = self.notification_key(room_id, None)
+        {
+            crate::platform::cancel_room_notifications(&key.tag());
         }
     }
 
@@ -2870,6 +2900,98 @@ impl Store {
         self.images.borrow_mut().clear();
         self.image_gate.clear();
         self.images_version.set(self.images_version.get() + 1);
+    }
+
+    pub fn protocol_for_account(&self, account: &str) -> ProtocolKind {
+        self.accounts
+            .get()
+            .iter()
+            .find(|a| a.id == account)
+            .map(|a| a.protocol.clone())
+            .unwrap_or(ProtocolKind::Matrix)
+    }
+
+    pub fn notification_key(&self, room: &str, thread: Option<&str>) -> Option<crate::notification_key::NotificationKey> {
+        let account = self.active_account.get()?;
+        Some(crate::notification_key::NotificationKey::new(
+            account,
+            self.protocol_for_account(&account),
+            room,
+            thread.map(str::to_owned),
+        ))
+    }
+
+    pub fn save_account_ui(&self, account: &str) {
+        self.account_ui.borrow_mut().insert(
+            account.to_owned(),
+            AccountUiSnapshot {
+                nav: self.nav.get(),
+                active_room: self.active_room.get(),
+                active_room_name: self.active_room_name.get(),
+                thread_root_id: self.thread_root_id.get(),
+                message_text: self.message_text.get(),
+                reply_to: self.reply_to.get(),
+                editing: self.editing.get(),
+            },
+        );
+    }
+
+    pub fn focus_account(
+        &self,
+        account: &str,
+        protocol: ProtocolKind,
+        capabilities: Option<Capabilities>,
+        route: Option<Route>,
+        persist_default: bool,
+    ) {
+        let previous = self.active_account.get();
+        if let Some(previous) = previous.as_deref()
+            && previous != account
+        {
+            self.save_account_ui(previous);
+        }
+        self.sdk_capabilities.set(capabilities.unwrap_or_default());
+        if capabilities.is_none() {
+            self.sdk_chats.set(Vec::new());
+            self.sdk_messages.set(Vec::new());
+            self.sdk_active_chat.set(None);
+        }
+        let snapshot = self.account_ui.borrow().get(account).cloned();
+        match snapshot {
+            Some(saved) => {
+                self.nav.set(saved.nav);
+                self.active_room.set(saved.active_room);
+                self.active_room_name.set(saved.active_room_name);
+                self.thread_root_id.set(saved.thread_root_id);
+                self.message_text.set(saved.message_text);
+                self.reply_to.set(saved.reply_to);
+                self.editing.set(saved.editing);
+            }
+            None => {
+                self.nav.set(vec![if protocol == ProtocolKind::Matrix {
+                    Route::Rooms
+                } else {
+                    Route::Protocol
+                }]);
+                self.active_room.set(None);
+                self.active_room_name.set(String::new());
+                self.thread_root_id.set(None);
+                self.message_text.set(String::new());
+                self.reply_to.set(None);
+                self.editing.set(None);
+            }
+        }
+        self.active_account.set(Some(account.to_owned()));
+        if let Some(route) = route {
+            self.push_route(route);
+        }
+        if persist_default {
+            let mut file = crate::accounts::load_accounts(&self.data_dir);
+            if file.active_id.as_deref() != Some(account) {
+                file.active_id = Some(account.to_owned());
+                crate::accounts::save_accounts(&self.data_dir, &file);
+            }
+        }
     }
 
     pub fn reset_account_state(&self) {
@@ -4739,6 +4861,7 @@ impl Store {
             room_id: room_id.to_owned(),
             thread_root: None,
             send_public_receipt: self.send_receipt_setting(room_id),
+            account: None,
         });
     }
 
@@ -5445,6 +5568,8 @@ async fn restore_active(
     report_expired: bool,
     unread_total: &std::sync::Arc<std::sync::atomic::AtomicU64>,
     notifications: &Arc<crate::notifications::Notifications>,
+    preferred_id: Option<&str>,
+    update_default: bool,
 ) -> Option<(String, Arc<CoreClient>, SessionGuard)> {
     #[cfg(target_family = "wasm")]
     if let Some(callback) = crate::platform::take_oauth_callback()
@@ -5479,29 +5604,36 @@ async fn restore_active(
     accounts::migrate_legacy(base);
     accounts::adopt_orphan_sessions(base);
     let file = accounts::load_accounts(base);
-    let active = {
-        let stored_active = file
-            .active_id
-            .as_ref()
-            .and_then(|id| file.accounts.iter().find(|a| &a.id == id));
-        match stored_active {
-            Some(account) if account.token_valid => Some(account.id.clone()),
-            Some(_) => file
-                .accounts
-                .iter()
-                .find(|a| a.token_valid && Some(&a.id) != file.active_id.as_ref())
-                .map(|a| a.id.clone()),
-            None => file
-                .accounts
-                .iter()
-                .find(|a| a.token_valid)
-                .map(|a| a.id.clone())
-                .or_else(|| file.accounts.first().map(|a| a.id.clone())),
+    let active = match preferred_id {
+        Some(id) => file
+            .accounts
+            .iter()
+            .find(|a| a.id == id && a.token_valid)
+            .map(|a| a.id.clone()),
+        None => {
+            let stored_active = file
+                .active_id
+                .as_ref()
+                .and_then(|id| file.accounts.iter().find(|a| &a.id == id));
+            match stored_active {
+                Some(account) if account.token_valid => Some(account.id.clone()),
+                Some(_) => file
+                    .accounts
+                    .iter()
+                    .find(|a| a.token_valid && Some(&a.id) != file.active_id.as_ref())
+                    .map(|a| a.id.clone()),
+                None => file
+                    .accounts
+                    .iter()
+                    .find(|a| a.token_valid)
+                    .map(|a| a.id.clone())
+                    .or_else(|| file.accounts.first().map(|a| a.id.clone())),
+            }
         }
     }?;
     let file = {
         let mut file = file;
-        if file.active_id.as_deref() != Some(active.as_str()) {
+        if update_default && file.active_id.as_deref() != Some(active.as_str()) {
             file.active_id = Some(active.clone());
             accounts::save_accounts(base, &file);
         }
@@ -6157,6 +6289,8 @@ async fn background(
         false,
         &unread_total,
         &notifications,
+        None,
+        true,
     )
     .await;
     if restored.is_none() {
@@ -6177,10 +6311,13 @@ async fn background(
             match sdk.switch_to(&account.id).await {
                 Ok(session) => {
                     sdk_generation.fetch_add(1, Ordering::SeqCst);
-                    let _ = tx.send(Event::ProtocolSessionActive {
+                    let _ = tx.send(Event::AccountFocused {
+                        account_id: account.id.clone(),
                         user_id: session.account.user_id.clone(),
                         protocol: session.account.protocol.clone(),
-                        capabilities: session.capabilities,
+                        capabilities: Some(session.capabilities),
+                        route: None,
+                        persist_default: true,
                     });
                     let _ = cmd_tx_holder.send(Command::SdkChats);
                 }
@@ -6280,8 +6417,17 @@ async fn background(
                     }
                 });
             }
-            Command::DeclineRinging(room) => {
-                let _ = tx.send(Event::DeclineRinging(room));
+            Command::DeclineRinging { room_id, account } => {
+                if let Some(account) = account
+                    && session.as_ref().is_some_and(|(id, _)| id != &account)
+                {
+                    let _ = cmd_tx_holder.send(Command::SwitchAccount {
+                        account_id: account,
+                        persist_default: false,
+                        route: None,
+                    });
+                }
+                let _ = tx.send(Event::DeclineRinging(room_id));
             }
             Command::DeclineCall { room_id, event_id } => {
                 if let Some((_, core)) = &session {
@@ -6298,6 +6444,37 @@ async fn background(
             }
             Command::OpenMatrixLink(link) => {
                 use crate::matrix_links::{MatrixLink, RoomLink};
+                if let Some(account_id) = link.account().map(str::to_owned) {
+                    let current = session
+                        .as_ref()
+                        .map(|(id, _)| id.clone())
+                        .or_else(|| sdk.session().map(|s| s.account.id.clone()));
+                    if current.as_deref() != Some(&account_id) {
+                        let route = match &link {
+                            MatrixLink::Room(room) => Some(if let Some(thread) = &room.thread_id {
+                                Route::Thread {
+                                    room_id: room.target.clone(),
+                                    root_event_id: thread.clone(),
+                                    room_name: room.target.clone(),
+                                    focused_event_id: room.event_id.clone(),
+                                }
+                            } else {
+                                Route::Room {
+                                    room_id: room.target.clone(),
+                                    name: room.target.clone(),
+                                    event_id: room.event_id.clone(),
+                                }
+                            }),
+                            MatrixLink::User(_) => None,
+                        };
+                        let _ = cmd_tx_holder.send(Command::SwitchAccount {
+                            account_id,
+                            persist_default: false,
+                            route,
+                        });
+                        continue;
+                    }
+                }
                 if let (Some((_, core)), Some(guard)) = (&session, &session_guard) {
                     let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
                     spawn_detached(async move {
@@ -6822,7 +6999,18 @@ async fn background(
                 room_id,
                 thread_root,
                 send_public_receipt,
+                account,
             } => {
+                if let Some(account) = account
+                    && session.as_ref().is_some_and(|(id, _)| id != &account)
+                {
+                    let _ = cmd_tx_holder.send(Command::SwitchAccount {
+                        account_id: account,
+                        persist_default: false,
+                        route: None,
+                    });
+                    continue;
+                }
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
@@ -7295,7 +7483,18 @@ async fn background(
                 room_id,
                 body,
                 thread_root,
+                account,
             } => {
+                if let Some(account) = account
+                    && session.as_ref().is_some_and(|(id, _)| id != &account)
+                {
+                    let _ = cmd_tx_holder.send(Command::SwitchAccount {
+                        account_id: account,
+                        persist_default: false,
+                        route: None,
+                    });
+                    continue;
+                }
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     spawn_detached(async move {
@@ -7558,7 +7757,15 @@ async fn background(
                 ));
                 #[cfg(not(target_family = "wasm"))]
                 if let (Some((active_id, core)), Some(guard)) = (&session, &session_guard) {
-                    for push in pushes {
+                    let owned = crate::notifications::parse_with_owner(&raw_others);
+                    let active_id = active_id.clone();
+                    let foreground = owned
+                        .iter()
+                        .filter(|(owner, _)| {
+                            owner.as_deref().is_none_or(|id| id == active_id.as_str())
+                        })
+                        .map(|(_, push)| push.clone());
+                    for push in foreground {
                         notifications.receive(&(active_id.clone(), core.clone()), guard, &tx, push);
                     }
                     let base_others = base.clone();
@@ -9616,14 +9823,11 @@ async fn background(
                     live_min_distance_m,
                 );
             }
-            Command::SwitchAccount { account_id } => {
-                if session.as_ref().is_some_and(|(id, _)| id == &account_id)
-                    || sdk
-                        .session()
-                        .is_some_and(|active| active.account.id == account_id)
-                {
-                    continue;
-                }
+            Command::SwitchAccount {
+                account_id,
+                persist_default,
+                route,
+            } => {
                 let target = accounts::load_accounts(&base)
                     .accounts
                     .into_iter()
@@ -9631,6 +9835,22 @@ async fn background(
                 if let Some(protocol) = target.as_ref().map(|a| a.protocol.clone())
                     && protocol != ProtocolKind::Matrix
                 {
+                    let already_active = sdk
+                        .session()
+                        .is_some_and(|active| active.account.id == account_id);
+                    if already_active {
+                        if let Some(account) = target {
+                            let _ = tx.send(Event::AccountFocused {
+                                account_id: account.id,
+                                user_id: account.user_id,
+                                protocol,
+                                capabilities: sdk.capabilities().into(),
+                                route,
+                                persist_default,
+                            });
+                        }
+                        continue;
+                    }
                     let account = target.expect("checked above");
                     sdk.register_account(SdkAccount {
                         id: account.id.clone(),
@@ -9639,12 +9859,15 @@ async fn background(
                         store_dir: accounts::account_store_dir(&base, &account.id),
                     });
                     match sdk.switch_to(&account.id).await {
-                        Ok(session) => {
+                        Ok(active) => {
                             sdk_generation.fetch_add(1, Ordering::SeqCst);
-                            let _ = tx.send(Event::ProtocolSessionActive {
-                                user_id: session.account.user_id.clone(),
-                                protocol: session.account.protocol.clone(),
-                                capabilities: session.capabilities,
+                            let _ = tx.send(Event::AccountFocused {
+                                account_id: account.id.clone(),
+                                user_id: active.account.user_id.clone(),
+                                protocol: active.account.protocol.clone(),
+                                capabilities: Some(active.capabilities),
+                                route,
+                                persist_default,
                             });
                             let _ = cmd_tx_holder.send(Command::SdkChats);
                         }
@@ -9654,11 +9877,24 @@ async fn background(
                     }
                     continue;
                 }
+                if session.as_ref().is_some_and(|(id, _)| id == &account_id) {
+                    if let Some(account) = target {
+                        let _ = tx.send(Event::AccountFocused {
+                            account_id: account.id,
+                            user_id: account.user_id,
+                            protocol: account.protocol,
+                            capabilities: None,
+                            route,
+                            persist_default,
+                        });
+                    }
+                    continue;
+                }
                 if sdk.session().is_some() {
                     sdk_generation.fetch_add(1, Ordering::SeqCst);
                     sdk.disconnect().await;
                 }
-                let target_valid = target.is_some_and(|a| a.token_valid);
+                let target_valid = target.as_ref().is_some_and(|a| a.token_valid);
                 if !target_valid {
                     let _ = tx.send(Event::SessionExpired { account_id });
                     continue;
@@ -9675,31 +9911,30 @@ async fn background(
                     }
                 }
                 session_generation.fetch_add(1, Ordering::SeqCst);
-                let mut file = accounts::load_accounts(&base);
-                if file.accounts.iter().any(|a| a.id == account_id) {
-                    file.active_id = Some(account_id.clone());
-                    accounts::save_accounts(&base, &file);
-                    let restored = restore_active(
-                        &base,
-                        &tx,
-                        &session_generation,
-                        true,
-                        &unread_total,
-                        &notifications,
-                    )
-                    .await;
-                    session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
-                    let switched_user_id = accounts::load_accounts(&base)
-                        .accounts
-                        .iter()
-                        .find(|a| a.id == account_id)
-                        .map(|a| a.user_id.clone());
-                    session = restored.map(|(id, core, _)| (id, core));
-                    if session.is_none() {
-                        let _ = tx.send(Event::LoggedOut);
-                    } else if let Some(user_id) = switched_user_id {
-                        let _ = tx.send(Event::AccountSwitched { user_id });
-                    }
+                let restored = restore_active(
+                    &base,
+                    &tx,
+                    &session_generation,
+                    true,
+                    &unread_total,
+                    &notifications,
+                    Some(&account_id),
+                    persist_default,
+                )
+                .await;
+                session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
+                session = restored.map(|(id, core, _)| (id, core));
+                if session.is_none() {
+                    let _ = tx.send(Event::LoggedOut);
+                } else if let Some(account) = target {
+                    let _ = tx.send(Event::AccountFocused {
+                        account_id: account.id,
+                        user_id: account.user_id,
+                        protocol: account.protocol,
+                        capabilities: None,
+                        route,
+                        persist_default,
+                    });
                 }
             }
             Command::SdkChats => {
@@ -9786,6 +10021,8 @@ async fn background(
                         false,
                         &unread_total,
                         &notifications,
+                        None,
+                        true,
                     )
                     .await;
                     session_guard = restored.as_ref().map(|(_, _, g)| g.clone());

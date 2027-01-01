@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -27,15 +28,17 @@ pub struct SwitchOutcome {
     pub capabilities: Capabilities,
 }
 
-/// Owns at most one live protocol-agnostic backend session.
+/// Owns a live protocol-agnostic backend session per restored account.
 ///
-/// A switch resolves and restores the target before disconnecting the current
-/// session, so a failed restore leaves the active session intact. Every switch
-/// bumps the generation; consumers drop events whose generation is stale.
+/// A switch resolves and restores the target before changing the foreground
+/// pointer, so a failed restore leaves the foreground session intact. Other
+/// restored accounts stay connected. Every switch bumps the generation;
+/// consumers drop events whose generation is stale.
 pub struct BackendSwitcher {
     registry: BackendRegistry,
     generation: Arc<AtomicU64>,
-    active: Option<ActiveProtocolSession>,
+    sessions: HashMap<String, ActiveProtocolSession>,
+    foreground: Option<String>,
 }
 
 impl BackendSwitcher {
@@ -47,7 +50,8 @@ impl BackendSwitcher {
         Self {
             registry,
             generation: Arc::new(AtomicU64::new(0)),
-            active: None,
+            sessions: HashMap::new(),
+            foreground: None,
         }
     }
 
@@ -64,11 +68,17 @@ impl BackendSwitcher {
     }
 
     pub fn active(&self) -> Option<&ActiveProtocolSession> {
-        self.active.as_ref()
+        self.foreground
+            .as_deref()
+            .and_then(|id| self.sessions.get(id))
+    }
+
+    pub fn session(&self, account_id: &str) -> Option<&ActiveProtocolSession> {
+        self.sessions.get(account_id)
     }
 
     pub fn capabilities(&self) -> Option<Capabilities> {
-        self.active.as_ref().map(|session| session.capabilities)
+        self.active().map(|session| session.capabilities)
     }
 
     pub async fn switch_to(
@@ -77,6 +87,18 @@ impl BackendSwitcher {
         protocol: ProtocolKind,
         store_dir: &Path,
     ) -> Result<SwitchOutcome, ProtocolError> {
+        if let Some(active) = self.sessions.get(account_id) {
+            let generation = self.focus(account_id);
+            return Ok(SwitchOutcome {
+                account_id: active.account_id.clone(),
+                user_id: active.user_id.clone(),
+                protocol: active.protocol.clone(),
+                backend: active.backend.clone(),
+                events: active.backend.subscribe(),
+                generation,
+                capabilities: active.capabilities,
+            });
+        }
         let factory = self.registry.factory(protocol.clone())?;
         let session = factory.stored_session(store_dir).ok_or_else(|| {
             ProtocolError::Auth(format!("no stored {protocol:?} session for {account_id}"))
@@ -85,14 +107,12 @@ impl BackendSwitcher {
         backend.connect().await?;
         let events = backend.subscribe();
         let user_id = session.user_id;
-        let generation = self
-            .replace(
-                account_id,
-                user_id.clone(),
-                protocol.clone(),
-                backend.clone(),
-            )
-            .await;
+        let generation = self.register(
+            account_id,
+            user_id.clone(),
+            protocol.clone(),
+            backend.clone(),
+        );
         Ok(SwitchOutcome {
             account_id: account_id.to_owned(),
             user_id,
@@ -116,14 +136,12 @@ impl BackendSwitcher {
         backend.connect().await?;
         let events = backend.subscribe();
         let user_id = backend.account().user_id.clone();
-        let generation = self
-            .replace(
-                account_id,
-                user_id.clone(),
-                protocol.clone(),
-                backend.clone(),
-            )
-            .await;
+        let generation = self.register(
+            account_id,
+            user_id.clone(),
+            protocol.clone(),
+            backend.clone(),
+        );
         Ok(SwitchOutcome {
             account_id: account_id.to_owned(),
             user_id,
@@ -137,12 +155,22 @@ impl BackendSwitcher {
 
     pub async fn disconnect(&mut self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
-        if let Some(old) = self.active.take() {
-            let _ = old.backend.disconnect().await;
+        self.foreground = None;
+        for (_, session) in self.sessions.drain() {
+            let _ = session.backend.disconnect().await;
         }
     }
 
-    async fn replace(
+    fn focus(&mut self, account_id: &str) -> u64 {
+        self.foreground = Some(account_id.to_owned());
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
+        if let Some(session) = self.sessions.get_mut(account_id) {
+            session.generation = generation;
+        }
+        generation
+    }
+
+    fn register(
         &mut self,
         account_id: &str,
         user_id: String,
@@ -151,17 +179,18 @@ impl BackendSwitcher {
     ) -> u64 {
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let capabilities = backend.capabilities();
-        if let Some(old) = self.active.take() {
-            let _ = old.backend.disconnect().await;
-        }
-        self.active = Some(ActiveProtocolSession {
-            account_id: account_id.to_owned(),
-            user_id,
-            protocol,
-            backend,
-            generation,
-            capabilities,
-        });
+        self.sessions.insert(
+            account_id.to_owned(),
+            ActiveProtocolSession {
+                account_id: account_id.to_owned(),
+                user_id,
+                protocol,
+                backend,
+                generation,
+                capabilities,
+            },
+        );
+        self.foreground = Some(account_id.to_owned());
         generation
     }
 }
@@ -317,7 +346,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn switching_invalidates_old_generation_and_disconnects_old_backend() {
+    async fn switching_keeps_other_sessions_alive_and_invalidates_old_generation() {
         let first_metrics = Arc::new(MockMetrics::default());
         let second_metrics = Arc::new(MockMetrics::default());
         let mut registry = BackendRegistry::new();
@@ -359,9 +388,10 @@ mod tests {
             .unwrap();
         assert!(switcher.is_current(second.generation));
         assert!(!switcher.is_current(first.generation));
-        assert_eq!(first_metrics.disconnects.load(Ordering::SeqCst), 1);
+        assert_eq!(first_metrics.disconnects.load(Ordering::SeqCst), 0);
         assert_eq!(second_metrics.restores.load(Ordering::SeqCst), 1);
         assert!(switcher.capabilities().unwrap().reactions);
+        assert!(switcher.session("a").is_some());
 
         assert!(matches!(
             switcher.switch_to("c", ProtocolKind::Irc, &empty_dir).await,
@@ -372,6 +402,7 @@ mod tests {
 
         switcher.disconnect().await;
         assert!(!switcher.is_current(second.generation));
+        assert_eq!(first_metrics.disconnects.load(Ordering::SeqCst), 1);
         assert_eq!(second_metrics.disconnects.load(Ordering::SeqCst), 1);
         let _ = std::fs::remove_dir_all(dir);
     }

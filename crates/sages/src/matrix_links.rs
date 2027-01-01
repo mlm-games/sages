@@ -1,3 +1,5 @@
+use sages_protocol::ProtocolKind;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct RoomLink {
     pub target: String,
@@ -7,6 +9,8 @@ pub struct RoomLink {
     pub join_call: bool,
     pub voice_only: bool,
     pub incoming: bool,
+    pub account: Option<String>,
+    pub protocol: Option<ProtocolKind>,
 }
 
 impl RoomLink {
@@ -18,9 +22,19 @@ impl RoomLink {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
 pub enum MatrixLink {
     Room(RoomLink),
     User(String),
+}
+
+impl MatrixLink {
+    pub fn account(&self) -> Option<&str> {
+        match self {
+            Self::Room(link) => link.account.as_deref(),
+            Self::User(_) => None,
+        }
+    }
 }
 
 pub fn parse(raw: &str) -> Option<MatrixLink> {
@@ -33,15 +47,22 @@ pub fn parse(raw: &str) -> Option<MatrixLink> {
             return None;
         }
         let mut target = None;
+        let mut raw_target = None;
         let mut event_id = None;
         let mut via = Vec::new();
         let mut thread_id = None;
         let mut join_call = false;
         let mut voice_only = false;
         let mut incoming = false;
+        let mut account = None;
+        let mut protocol = None;
         for (key, value) in url.query_pairs() {
             match key.as_ref() {
-                "id" => target = OwnedRoomOrAliasId::try_from(value.as_ref()).ok(),
+                "id" => {
+                    raw_target = Some(value.into_owned());
+                }
+                "account" => account = Some(value.into_owned()),
+                "protocol" => protocol = serde_json::from_str(value.as_ref()).ok(),
                 "event" => event_id = OwnedEventId::try_from(value.as_ref()).ok(),
                 "via" => via.push(value.into_owned()),
                 "thread" => {
@@ -55,14 +76,24 @@ pub fn parse(raw: &str) -> Option<MatrixLink> {
                 _ => {}
             }
         }
+        let raw_target = raw_target?;
+        if account.is_none() && protocol.is_none() {
+            target = Some(OwnedRoomOrAliasId::try_from(raw_target.as_str()).ok()?.to_string());
+        } else if protocol.as_ref().is_none_or(|p| *p == ProtocolKind::Matrix) {
+            target = OwnedRoomOrAliasId::try_from(raw_target.as_str())
+                .ok()
+                .map(|id| id.to_string());
+        }
         return Some(MatrixLink::Room(RoomLink {
-            target: target?.to_string(),
+            target: target.unwrap_or(raw_target),
             event_id: event_id.map(|id| id.to_string()),
             via,
             thread_id,
             join_call,
             voice_only,
             incoming,
+            account,
+            protocol,
         }));
     }
 

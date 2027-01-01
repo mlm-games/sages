@@ -270,13 +270,12 @@ fn top_chrome(event: &MessageEvent, store: Rc<Store>) -> View {
             .unwrap_or_else(|| "application/octet-stream".to_owned());
         let share_store = store.clone();
         let share = attachment.clone();
-        let share_mime = mime.clone();
         actions.push(
             icon_button(Symbols::share, move || {
                 let _ = share_store.commands.send(Command::DownloadAttachment {
                     key: share.mxc_uri.clone(),
                     attachment: share.clone(),
-                    destination: crate::store::AttachmentDownload::Share(share_mime.clone()),
+                    destination: crate::store::AttachmentDownload::share(&share),
                 });
             })
             .semantics(Semantics::new(Role::Button).with_label(crate::l10n::text("share"))),

@@ -113,7 +113,7 @@ async fn run(mut receiver: UnboundedReceiver<Task>) {
         return;
     }
     #[cfg(target_os = "android")]
-    register_background_actions(Some(sessions[0].core.clone()), settings.send_read_receipts);
+    register_background_actions(settings.send_read_receipts);
     let language = crate::l10n::tag_for(settings.language);
     let device = crate::platform::device_model();
     loop {
@@ -157,67 +157,58 @@ where
 }
 
 #[cfg(target_os = "android")]
-static FALLBACK_CORE: tokio::sync::OnceCell<Arc<sages_core::CoreClient>> =
-    tokio::sync::OnceCell::const_new();
-
-#[cfg(target_os = "android")]
-async fn ensure_action_core(
-    core: Option<Arc<sages_core::CoreClient>>,
-) -> Option<Arc<sages_core::CoreClient>> {
-    if let Some(core) = core {
-        return Some(core);
+async fn ensure_action_core(account_id: &str) -> Option<Arc<sages_core::CoreClient>> {
+    let base = crate::store::base_store_dir();
+    let accounts = crate::accounts::load_accounts(&base);
+    let Some(stored) = accounts
+        .accounts
+        .iter()
+        .find(|account| account.id == account_id)
+    else {
+        log::warn!("notification action: account not found");
+        return None;
+    };
+    let Ok(open) = sages_core::open_account(
+        &stored.homeserver,
+        base.to_string_lossy().as_ref(),
+        Some(&stored.id),
+        None,
+        Some(stored.share_history_on_invite),
+    )
+    .await
+    else {
+        log::warn!("notification action account open failed");
+        return None;
+    };
+    if !matches!(
+        sages_core::restore_session(&open.core, &open.store_dir).await,
+        sages_core::RestoreOutcome::Restored { .. }
+    ) {
+        log::warn!("notification action: session not restorable");
+        return None;
     }
-    FALLBACK_CORE
-        .get_or_try_init(|| async {
-            let base = crate::store::base_store_dir();
-            let accounts = crate::accounts::load_accounts(&base);
-            let active = accounts
-                .active_id
-                .clone()
-                .ok_or_else(|| log::warn!("notification action: no active account"))?;
-            let stored = accounts
-                .accounts
-                .iter()
-                .find(|account| account.id == active)
-                .ok_or_else(|| log::warn!("notification action: account not found"))?;
-            let open = sages_core::open_account(
-                &stored.homeserver,
-                base.to_string_lossy().as_ref(),
-                Some(&active),
-                None,
-                Some(stored.share_history_on_invite),
-            )
-            .await
-            .map_err(|error| log::warn!("notification action account open failed: {error}"))?;
-            if !matches!(
-                sages_core::restore_session(&open.core, &open.store_dir).await,
-                sages_core::RestoreOutcome::Restored { .. }
-            ) {
-                log::warn!("notification action: session not restorable");
-                return Err(());
-            }
-            Ok(open.core)
-        })
-        .await
-        .ok()
-        .cloned()
+    Some(open.core)
 }
 
 #[cfg(target_os = "android")]
-fn register_background_actions(core: Option<Arc<sages_core::CoreClient>>, send_receipts: bool) {
+fn register_background_actions(send_receipts: bool) {
     use rlobkit_app_events::notifications::{
         NotificationAction, set_on_notification_action, set_on_notification_reply,
     };
 
-    let action_core = core.clone();
     set_on_notification_action(move |tag, action| {
-        let (room_id, thread_root) = crate::store::split_notification_tag(tag);
-        let core = action_core.clone();
+        let Some(key) = crate::store::split_notification_tag(tag) else {
+            log::warn!("background notification action with unparseable tag");
+            return;
+        };
         match action {
             NotificationAction::MarkRead => {
-                let cancel_room = room_id.clone();
+                let cancel_room = key.room_key().tag();
+                let account = key.account.clone();
+                let room_id = key.room.clone();
+                let thread_root = key.thread.clone();
                 spawn_action(async move {
-                    let Some(core) = ensure_action_core(core).await else {
+                    let Some(core) = ensure_action_core(&account).await else {
                         return;
                     };
                     let result = if let Some(root) = thread_root {
@@ -233,19 +224,26 @@ fn register_background_actions(core: Option<Arc<sages_core::CoreClient>>, send_r
                 });
                 crate::platform::cancel_room_notifications(&cancel_room);
             }
-            NotificationAction::Dismiss => crate::platform::cancel_room_notifications(&room_id),
+            NotificationAction::Dismiss => {
+                crate::platform::cancel_room_notifications(&key.room_key().tag());
+            }
             NotificationAction::DeclineCall => {
-                rlobkit_app_events::notifications::cancel_call(&room_id);
+                rlobkit_app_events::notifications::cancel_call(&key.room_key().tag());
             }
         }
     });
 
     set_on_notification_reply(move |tag, text| {
-        let (room_id, thread_root) = crate::store::split_notification_tag(&tag);
-        let core = core.clone();
-        let cancel_room = room_id.clone();
+        let Some(key) = crate::store::split_notification_tag(&tag) else {
+            log::warn!("background notification reply with unparseable tag");
+            return;
+        };
+        let cancel_room = key.room_key().tag();
+        let account = key.account.clone();
+        let room_id = key.room.clone();
+        let thread_root = key.thread.clone();
         spawn_action(async move {
-            let Some(core) = ensure_action_core(core).await else {
+            let Some(core) = ensure_action_core(&account).await else {
                 return;
             };
             let result = if let Some(root) = thread_root.clone() {
@@ -291,7 +289,7 @@ pub extern "system" fn JNI_OnLoad(
     } else {
         false
     };
-    register_background_actions(None, send_receipts);
+    register_background_actions(send_receipts);
     jni::sys::JNI_VERSION_1_6
 }
 

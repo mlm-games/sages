@@ -5,7 +5,7 @@ use std::{
 
 use sages_core::{PushTarget, driver::SessionGuard};
 
-use crate::notifications::{Notifications, Push};
+use crate::notifications::Notifications;
 
 pub(crate) struct AccountSession {
     pub id: String,
@@ -53,95 +53,36 @@ pub(crate) async fn restore(
     sessions
 }
 
-fn owner<'a>(
-    push: &Push,
-    primary: Option<&'a (
-        String,
-        Arc<sages_core::CoreClient>,
-        SessionGuard,
-        Arc<Notifications>,
-    )>,
-    others: &'a [AccountSession],
-) -> Option<(
-    String,
-    Arc<sages_core::CoreClient>,
-    SessionGuard,
-    Arc<Notifications>,
-)> {
-    let room = match push {
-        Push::Event(room, _)
-        | Push::Counts {
-            room: Some(room), ..
-        } => Some(room.as_str()),
-        _ => None,
-    };
-    if let Some(room) = room {
-        if let Some((id, core, guard, notifications)) = primary
-            && core.has_joined_room(room)
-        {
-            return Some((
-                id.clone(),
-                core.clone(),
-                guard.clone(),
-                notifications.clone(),
-            ));
-        }
-        if let Some(session) = others.iter().find(|s| s.core.has_joined_room(room)) {
-            return Some((
-                session.id.clone(),
-                session.core.clone(),
-                session.guard.clone(),
-                session.notifications.clone(),
-            ));
-        }
-    }
-    if let Some((id, core, guard, notifications)) = primary {
-        return Some((
-            id.clone(),
-            core.clone(),
-            guard.clone(),
-            notifications.clone(),
-        ));
-    }
-    others.first().map(|session| {
-        (
-            session.id.clone(),
-            session.core.clone(),
-            session.guard.clone(),
-            session.notifications.clone(),
-        )
-    })
-}
-
 pub(crate) fn dispatch(
     raw: &str,
-    primary: Option<&(
-        String,
-        Arc<sages_core::CoreClient>,
-        SessionGuard,
-        Arc<Notifications>,
-    )>,
+    primary: Option<&AccountSession>,
     others: &[AccountSession],
 ) {
-    for push in crate::notifications::parse(raw) {
-        let Some((id, core, guard, notifications)) = owner(&push, primary, others) else {
+    for (owner, push) in crate::notifications::parse_with_owner(raw) {
+        let Some(session) = owner.as_deref().and_then(|id| {
+            if primary.is_some_and(|p| p.id == id) {
+                primary
+            } else {
+                others.iter().find(|s| s.id == id)
+            }
+        }) else {
+            log::warn!("background push without a known owning account");
             continue;
         };
-        let session = (id, core);
-        notifications.receive_background(&session, &guard, push);
+        session.notifications.receive_background(
+            &(session.id.clone(), session.core.clone()),
+            &session.guard,
+            push,
+        );
     }
 }
 
 pub(crate) fn dispatch_others(raw: &str, others: &[AccountSession]) {
-    for push in crate::notifications::parse(raw) {
-        let room = match &push {
-            Push::Event(room, _)
-            | Push::Counts {
-                room: Some(room), ..
-            } => room.as_str(),
-            _ => continue,
+    for (owner, push) in crate::notifications::parse_with_owner(raw) {
+        let Some(id) = owner.as_deref() else {
+            continue;
         };
-        if let Some(session) = others.iter().find(|s| s.core.has_joined_room(room)) {
+        if let Some(session) = others.iter().find(|s| s.id == id) {
             session.notifications.receive_background(
                 &(session.id.clone(), session.core.clone()),
                 &session.guard,

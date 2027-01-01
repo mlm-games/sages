@@ -212,7 +212,7 @@ pub fn take_link() -> Option<matrix_links::MatrixLink> {
     let params = hash.strip_prefix("#sages-room?")?;
     let mut url = url::Url::parse("sages://room").ok()?;
     for (k, v) in url::form_urlencoded::parse(params.as_bytes()) {
-        if matches!(k.as_ref(), "id" | "event" | "thread") {
+        if matches!(k.as_ref(), "id" | "event" | "thread" | "account" | "protocol") {
             url.query_pairs_mut().append_pair(&k, &v);
         }
     }

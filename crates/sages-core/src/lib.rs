@@ -673,7 +673,7 @@ fn map_reply_preview(
             MsgLikeKind::Message(msg) => {
                 use matrix_sdk::ruma::events::room::message::MessageType;
 
-                let attachment = extract_attachment(msg.msgtype());
+                let attachment = extract_attachment(msg.msgtype(), msg.body());
                 let is_voice = attachment
                     .as_ref()
                     .and_then(|info| info.is_voice)
@@ -930,7 +930,7 @@ fn map_timeline_event(
                             mentions.user_ids.iter().map(|id| id.to_string()).collect();
                         mentions_room = mentions.room;
                     }
-                    attachment = extract_attachment(msg.msgtype());
+                    attachment = extract_attachment(msg.msgtype(), msg.body());
                     is_edited = msg.is_edited();
                     let raw = msg.body();
                     body = reply_body(raw, reply_to_event_id.is_some());
@@ -1280,8 +1280,33 @@ fn extract_sticker(
     }
 }
 
+fn attachment_name_from_body(body: &str) -> Option<String> {
+    let text = body.trim();
+    if text.is_empty()
+        || text.len() > 255
+        || text
+            .chars()
+            .any(|c| matches!(c, '\n' | '\r' | '/' | '\\' | '\u{1f}'))
+    {
+        return None;
+    }
+    if matches!(
+        text.to_ascii_lowercase().as_str(),
+        "image" | "video" | "audio" | "file" | "voice message"
+    ) {
+        return None;
+    }
+    let name = std::path::Path::new(text).file_name()?.to_str()?;
+    let (_, ext) = name.rsplit_once('.')?;
+    if ext.is_empty() || ext.len() > 10 || !ext.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    Some(name.to_owned())
+}
+
 fn extract_attachment(
     msgtype: &matrix_sdk::ruma::events::room::message::MessageType,
+    body: &str,
 ) -> Option<AttachmentInfo> {
     use matrix_sdk::ruma::events::room::{MediaSource, message::MessageType as MT};
 
@@ -1314,7 +1339,10 @@ fn extract_attachment(
         MT::Image(c) => {
             // main image source
             let (mxc_uri, encrypted) = split_source(&c.source);
-            let file_name = c.filename.clone();
+            let file_name = c
+                .filename
+                .clone()
+                .or_else(|| attachment_name_from_body(body));
 
             // metadata + thumbnail
             let (w, h, size, mime, thumb_mxc, thumb_enc, blurhash) = c
@@ -1354,7 +1382,10 @@ fn extract_attachment(
 
         MT::Video(c) => {
             let (mxc_uri, encrypted) = split_source(&c.source);
-            let file_name = c.filename.clone();
+            let file_name = c
+                .filename
+                .clone()
+                .or_else(|| attachment_name_from_body(body));
 
             let (w, h, size, mime, dur, thumb_mxc, thumb_enc, blurhash) = c
                 .info
@@ -1399,7 +1430,10 @@ fn extract_attachment(
 
         MT::File(c) => {
             let (mxc_uri, encrypted) = split_source(&c.source);
-            let file_name = c.filename.clone();
+            let file_name = c
+                .filename
+                .clone()
+                .or_else(|| attachment_name_from_body(body));
 
             let (size, mime, thumb_mxc, thumb_enc) = c
                 .info
@@ -1435,7 +1469,10 @@ fn extract_attachment(
 
         MT::Audio(c) => {
             let (mxc_uri, encrypted) = split_source(&c.source);
-            let file_name = c.filename.clone();
+            let file_name = c
+                .filename
+                .clone()
+                .or_else(|| attachment_name_from_body(body));
 
             let (size, mime, dur) = c
                 .info
@@ -1809,7 +1846,7 @@ fn media_of(
                 matrix_sdk::ruma::events::room::message::MessageType::File(_) => MediaKind::File,
                 _ => MediaKind::Other,
             };
-            let attachment = extract_attachment(msgtype)?;
+            let attachment = extract_attachment(msgtype, &message.as_original()?.content.body)?;
             let mut uris = vec![attachment.mxc_uri];
             uris.extend(attachment.thumbnail_mxc_uri);
             Some((kind, uris))
@@ -2119,7 +2156,7 @@ fn map_latest_event_from_content(
                     }
                     body = Some(text);
                     event_type = "m.room.message".to_owned();
-                    attachment = extract_attachment(m.msgtype());
+                    attachment = extract_attachment(m.msgtype(), m.body());
                     msgtype = Some(match m.msgtype() {
                         matrix_sdk::ruma::events::room::message::MessageType::Image(_) => {
                             "m.image".to_owned()
@@ -2346,7 +2383,7 @@ fn try_map_timeline_event(
                 }
                 body = Some(text);
 
-                attachment = extract_attachment(m.msgtype());
+                attachment = extract_attachment(m.msgtype(), m.body());
                 match m.msgtype() {
                     MessageType::Image(_) => msgtype = Some("m.image".to_owned()),
                     MessageType::Video(_) => msgtype = Some("m.video".to_owned()),
@@ -3557,7 +3594,9 @@ fn classify_notification_content(
             };
             let is_reply = is_reply_content(&orig.content);
 
-            if let Some(attachment) = extract_attachment(&orig.content.msgtype) {
+            if let Some(attachment) =
+                extract_attachment(&orig.content.msgtype, &orig.content.body)
+            {
                 let is_voice = attachment.is_voice.unwrap_or(false)
                     || matches!(
                         &orig.content.msgtype,

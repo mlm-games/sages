@@ -14,7 +14,7 @@ use serde_json::Value;
 use crate::{
     l10n, platform,
     settings::Settings,
-    store::{self, DetachedHandle, Event, EventSender, Store, notification_tag, spawn_detached},
+    store::{self, DetachedHandle, Event, EventSender, Store, spawn_detached},
 };
 
 #[derive(Clone, PartialEq, Eq)]
@@ -122,7 +122,7 @@ impl Registration {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Push {
     Event(String, String),
     Counts {
@@ -134,9 +134,24 @@ pub enum Push {
 }
 
 pub fn parse(raw: &str) -> Vec<Push> {
+    parse_with_owner(raw)
+        .into_iter()
+        .map(|(_, push)| push)
+        .collect()
+}
+
+pub fn parse_with_owner(raw: &str) -> Vec<(Option<String>, Push)> {
     let Ok(root) = serde_json::from_str::<Value>(raw) else {
         return Vec::new();
     };
+    let owner = |value: &Value| -> Option<String> {
+        value
+            .get("sages_account")
+            .and_then(Value::as_str)
+            .filter(|v| !v.trim().is_empty())
+            .map(str::to_owned)
+    };
+    let root_owner = owner(&root);
     let mut items = Vec::new();
     for entry in root
         .get("notification")
@@ -157,8 +172,9 @@ pub fn parse(raw: &str) -> Vec<Push> {
                 .map(str::to_owned)
         };
         let room = field("room_id");
+        let account = owner(entry).or_else(|| root_owner.clone());
         let item = if let (Some(id), Some(token)) = (field("app_id"), field("ack_token")) {
-            return vec![Push::Activation(id, token)];
+            return vec![(account, Push::Activation(id, token))];
         } else if let Some(id) = field("event_id") {
             let Some(room) = room else {
                 continue;
@@ -178,8 +194,8 @@ pub fn parse(raw: &str) -> Vec<Push> {
         } else {
             continue;
         };
-        if !items.contains(&item) {
-            items.push(item);
+        if !items.iter().any(|(_, existing)| existing == &item) {
+            items.push((account, item));
         }
     }
     items
@@ -230,12 +246,16 @@ pub fn visible_tag(store: &Store) -> Option<String> {
         return None;
     }
     match store.current_route()? {
-        store::Route::Room { room_id, .. } => Some(room_id),
+        store::Route::Room { room_id, .. } => store
+            .notification_key(&room_id, None)
+            .map(|key| key.tag()),
         store::Route::Thread {
             room_id,
             root_event_id,
             ..
-        } => Some(notification_tag(&room_id, Some(&root_event_id))),
+        } => store
+            .notification_key(&room_id, Some(&root_event_id))
+            .map(|key| key.tag()),
         _ => None,
     }
 }
@@ -262,6 +282,7 @@ pub fn rooms_changed(
     rooms_changed_with(
         &store.notifications,
         &store.settings.get(),
+        store.active_account.get().as_deref().unwrap_or(""),
         previous,
         rooms,
         |room_id| {
@@ -285,6 +306,7 @@ pub fn rooms_changed_background(
     rooms_changed_with(
         notifications,
         &settings,
+        account,
         previous,
         rooms,
         |_| {},
@@ -300,6 +322,7 @@ pub fn rooms_changed_background(
 fn rooms_changed_with(
     notifications: &Notifications,
     settings: &Settings,
+    account: &str,
     previous: &[sages_core::RoomListEntry],
     rooms: &[sages_core::RoomListEntry],
     mut accept_invite: impl FnMut(&str),
@@ -318,7 +341,12 @@ fn rooms_changed_with(
             && room.mentions == 0
             && old.is_some_and(|r| r.notifications > 0 || r.mentions > 0)
         {
-            notifications.clear_room(&room.room_id);
+            notifications.clear_key(&crate::notification_key::NotificationKey::new(
+                account,
+                crate::notification_key::protocol_for(account),
+                &room.room_id,
+                None,
+            ));
         }
         let invite = room.is_invited && !old.is_some_and(|r| r.is_invited);
         if invite && settings.block_invites {
@@ -430,8 +458,8 @@ struct State {
     visible: Option<String>,
     posted: HashMap<String, u64>,
     alerted: HashSet<String>,
-    recent: VecDeque<(String, String, String, u64)>,
-    pending: HashSet<(String, String)>,
+    recent: VecDeque<(String, String, String, String, u64)>,
+    pending: HashSet<(String, String, String)>,
 }
 
 #[derive(Default)]
@@ -455,6 +483,8 @@ pub struct Alert<'a> {
     pub title: &'a str,
     pub sender: &'a str,
     pub body: &'a str,
+    pub account: &'a str,
+    pub protocol: &'a sages_protocol::ProtocolKind,
     pub room: &'a str,
     pub thread: Option<&'a str>,
     pub event: &'a str,
@@ -471,24 +501,33 @@ pub struct Alert<'a> {
 }
 
 impl Alert<'_> {
+    pub fn key(&self) -> crate::notification_key::NotificationKey {
+        crate::notification_key::NotificationKey::new(
+            self.account,
+            self.protocol.clone(),
+            self.room,
+            self.thread.map(str::to_owned),
+        )
+    }
+
+    pub fn tag(&self) -> String {
+        self.key().tag()
+    }
+
     pub fn link(&self) -> String {
-        let mut pairs = url::form_urlencoded::Serializer::new(String::new());
-        pairs.append_pair("id", self.room);
-        if self.event.starts_with('$') {
-            pairs.append_pair("event", self.event);
-        }
-        if let Some(thread) = self.thread {
-            pairs.append_pair("thread", thread);
-        }
-        format!("sages://room?{}", pairs.finish())
+        let event = self.event.starts_with('$').then_some(self.event);
+        self.key().link(event)
     }
 }
 
 pub fn test(settings: &Settings) {
+    let protocol = sages_protocol::ProtocolKind::Matrix;
     platform::notify_room(Alert {
         title: "Sages",
         sender: "Sages",
         body: &l10n::text("test_notification_body"),
+        account: "__test__",
+        protocol: &protocol,
         room: "__test__",
         thread: None,
         event: "",
@@ -589,21 +628,31 @@ impl Notifications {
             return;
         }
         state.visible = tag.clone();
-        if let Some(tag) = tag {
+        if let Some(tag) = tag
+            && let Some(key) = store::split_notification_tag(&tag)
+        {
             state.posted.remove(&tag);
-            state.alerted.remove(&store::split_notification_tag(&tag).0);
+            state
+                .alerted
+                .remove(&format!("{}\u{1f}{}", key.account, key.room));
             drop(state);
             platform::cancel_room_notifications(&tag);
         }
     }
 
-    pub fn clear_room(&self, room: &str) {
+    pub fn clear_key(&self, key: &crate::notification_key::NotificationKey) {
         let mut state = self.state();
-        state.alerted.remove(room);
-        state.pending.retain(|(id, _)| id != room);
-        let mut tags = vec![room.to_owned()];
+        let alert_key = format!("{}\u{1f}{}", key.account, key.room);
+        state.alerted.remove(&alert_key);
+        state
+            .pending
+            .retain(|(account, room, _)| account != &key.account || room != &key.room);
+        let mut tags = vec![key.room_key().tag()];
         state.posted.retain(|tag, _| {
-            if tag.split('\u{1f}').next() != Some(room) {
+            let Some(posted) = store::split_notification_tag(tag) else {
+                return true;
+            };
+            if posted.account != key.account || posted.room != key.room {
                 return true;
             }
             tags.push(tag.clone());
@@ -622,11 +671,18 @@ impl Notifications {
         }
     }
 
-    fn claim(&self, message: &Message<'_>, settings: &Settings) -> Option<bool> {
-        let tag = notification_tag(message.room, message.thread);
+    fn claim(
+        &self,
+        key: &crate::notification_key::NotificationKey,
+        message: &Message<'_>,
+        settings: &Settings,
+    ) -> Option<bool> {
+        let tag = key.tag();
+        let alert_key = format!("{}\u{1f}{}", key.account, key.room);
         let mut state = self.state();
-        if state.recent.iter().any(|(room, id, sender, ts)| {
-            room == message.room
+        if state.recent.iter().any(|(account, room, id, sender, ts)| {
+            account == &key.account
+                && room == message.room
                 && if !id.is_empty() && !message.event.is_empty() {
                     id == message.event
                 } else {
@@ -639,6 +695,7 @@ impl Notifications {
             state.recent.pop_front();
         }
         state.recent.push_back((
+            key.account.clone(),
             message.room.to_owned(),
             message.event.to_owned(),
             message.sender_id.to_owned(),
@@ -656,8 +713,7 @@ impl Notifications {
         let alert = message.noisy
             && (settings.notification_sound || settings.notification_vibrate)
             && !crate::settings::in_quiet_hours(settings)
-            && (!settings.notify_sound_once_per_room
-                || state.alerted.insert(message.room.to_owned()));
+            && (!settings.notify_sound_once_per_room || state.alerted.insert(alert_key));
         Some(alert)
     }
 
@@ -694,7 +750,13 @@ impl Notifications {
             );
             return;
         }
-        let Some(alert) = self.claim(&message, settings) else {
+        let key = crate::notification_key::NotificationKey::new(
+            account,
+            crate::notification_key::protocol_for(account),
+            message.room,
+            message.thread.map(str::to_owned),
+        );
+        let Some(alert) = self.claim(&key, &message, settings) else {
             log::info!(
                 "notification skipped for {} event {}: claimed elsewhere",
                 message.room,
@@ -703,10 +765,27 @@ impl Notifications {
             return;
         };
         let (title, sender, body) = message.presentation(settings.notification_show_preview);
+        let titled = if crate::accounts::load_accounts(&store::base_store_dir())
+            .accounts
+            .iter()
+            .filter(|a| a.token_valid)
+            .count()
+            > 1
+        {
+            format!(
+                "{} · {}",
+                crate::notification_key::account_label(&key.account),
+                title
+            )
+        } else {
+            title
+        };
         platform::notify_room(Alert {
-            title: &title,
+            title: &titled,
             sender: &sender,
             body: &body,
+            account: &key.account,
+            protocol: &key.protocol,
             room: message.room,
             thread: message.thread,
             event: message.event,
@@ -790,15 +869,20 @@ impl Notifications {
                 unread: Some(0),
                 mentions: None | Some(0),
             } => {
+                let protocol = crate::notification_key::protocol_for(&account);
                 if let Some(room) = room {
-                    self.clear_room(&room);
+                    self.clear_key(&crate::notification_key::NotificationKey::new(
+                        &account, protocol, room, None,
+                    ));
                     return;
                 }
                 let rooms = self
                     .state()
                     .posted
                     .keys()
-                    .map(|tag| store::split_notification_tag(tag).0)
+                    .filter_map(store::split_notification_tag)
+                    .filter(|tag| tag.account == account)
+                    .map(|tag| tag.room)
                     .collect::<HashSet<_>>();
                 spawn_detached(async move {
                     for room in rooms {
@@ -807,13 +891,18 @@ impl Notifications {
                             && stats.mentions == 0
                             && guard.is_current()
                         {
-                            this.clear_room(&room);
+                            this.clear_key(&crate::notification_key::NotificationKey::new(
+                                &account,
+                                protocol.clone(),
+                                room,
+                                None,
+                            ));
                         }
                     }
                 });
             }
             Push::Event(room, id) => {
-                let key = (room, id);
+                let key = (account.clone(), room, id);
                 {
                     let mut state = self.state();
                     if state.pending.len() >= 32 || !state.pending.insert(key.clone()) {
@@ -984,7 +1073,7 @@ impl Notifications {
             || !self
                 .state()
                 .pending
-                .contains(&(n.room_id.clone(), n.event_id.clone()))
+                .contains(&(account.to_owned(), n.room_id.clone(), n.event_id.clone()))
         {
             log::info!(
                 "push notification dropped: no longer pending {}",

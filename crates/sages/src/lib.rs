@@ -18,6 +18,7 @@ mod drafts;
 mod l10n;
 mod location;
 mod matrix_links;
+mod notification_key;
 mod notifications;
 #[cfg(all(target_arch = "aarch64", target_os = "android"))]
 mod outline_atomics;

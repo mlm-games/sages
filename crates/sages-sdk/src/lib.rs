@@ -466,13 +466,15 @@ impl SdkSession {
 
 /// Single entry point for protocol-agnostic sessions.
 ///
-/// The SDK owns the registry, registered accounts and at most one active
-/// session. Every switch bumps the generation that guards the emitted event
-/// stream, so stale backend events never reach the UI.
+/// The SDK owns the registry, registered accounts and a live session per
+/// account. Changing the foreground account does not rebuild or disconnect
+/// other sessions. Every switch bumps the generation that guards the emitted
+/// event stream, so stale backend events never reach the UI.
 pub struct SagesSdk {
     switcher: BackendSwitcher,
     accounts: HashMap<String, SdkAccount>,
-    current: Option<SdkSession>,
+    sessions: HashMap<String, SdkSession>,
+    foreground: Option<String>,
 }
 
 impl SagesSdk {
@@ -484,7 +486,8 @@ impl SagesSdk {
         Self {
             switcher: BackendSwitcher::with_registry(registry),
             accounts: HashMap::new(),
-            current: None,
+            sessions: HashMap::new(),
+            foreground: None,
         }
     }
 
@@ -501,18 +504,24 @@ impl SagesSdk {
     }
 
     pub fn session(&self) -> Option<&SdkSession> {
-        self.current.as_ref()
+        self.foreground
+            .as_deref()
+            .and_then(|id| self.sessions.get(id))
+    }
+
+    pub fn session_for(&self, account_id: &str) -> Option<&SdkSession> {
+        self.sessions.get(account_id)
     }
 
     pub fn capabilities(&self) -> Capabilities {
-        self.current
-            .as_ref()
+        self.session()
             .map(|session| session.capabilities)
             .unwrap_or_default()
     }
 
     pub fn events_mut(&mut self) -> Option<&mut SdkEventStream> {
-        self.current.as_mut().map(|session| &mut session.events)
+        let id = self.foreground.as_deref()?;
+        self.sessions.get_mut(id).map(|session| &mut session.events)
     }
 
     pub async fn switch_to(&mut self, account_id: &str) -> Result<&SdkSession, ProtocolError> {
@@ -526,8 +535,12 @@ impl SagesSdk {
             .switcher
             .switch_to(&account.id, account.protocol.clone(), &account.store_dir)
             .await?;
-        self.current = Some(SdkSession::from_outcome(account, outcome, generation));
-        Ok(self.current.as_ref().expect("session just set"))
+        self.sessions.insert(
+            account.id.clone(),
+            SdkSession::from_outcome(account, outcome, generation),
+        );
+        self.foreground = Some(account_id.to_owned());
+        Ok(self.sessions.get(account_id).expect("session just set"))
     }
 
     pub async fn login(
@@ -545,14 +558,18 @@ impl SagesSdk {
                 &account.store_dir,
             )
             .await?;
-        self.accounts.insert(account.id.clone(), account.clone());
-        self.current = Some(SdkSession::from_outcome(account, outcome, generation));
-        Ok(self.current.as_ref().expect("session just set"))
+        let id = account.id.clone();
+        self.accounts.insert(id.clone(), account.clone());
+        self.sessions
+            .insert(id.clone(), SdkSession::from_outcome(account, outcome, generation));
+        self.foreground = Some(id.clone());
+        Ok(self.sessions.get(&id).expect("session just set"))
     }
 
     pub async fn disconnect(&mut self) {
         self.switcher.disconnect().await;
-        self.current = None;
+        self.sessions.clear();
+        self.foreground = None;
     }
 }
 

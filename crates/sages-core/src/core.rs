@@ -3469,7 +3469,11 @@ impl CoreClient {
             .map(|_| ())
     }
 
-    async fn unified_push_data(&self, endpoint: &str) -> matrix_sdk::ruma::push::HttpPusherData {
+    async fn unified_push_data(
+        &self,
+        endpoint: &str,
+        account: &str,
+    ) -> matrix_sdk::ruma::push::HttpPusherData {
         use matrix_sdk::ruma::push::{HttpPusherData, PushFormat};
         async fn resolve_push_gateway(endpoint: &str) -> String {
             const DEFAULT_GATEWAY: &str =
@@ -3520,7 +3524,7 @@ impl CoreClient {
         http_data.format = Some(PushFormat::EventIdOnly);
         http_data.data.insert(
             "default_payload".to_owned(),
-            serde_json::json!({ "cs": client_secret }).into(),
+            serde_json::json!({ "cs": client_secret, "sages_account": account }).into(),
         );
         http_data
     }
@@ -3537,7 +3541,7 @@ impl CoreClient {
 
         let (ids, kind) = match target {
             crate::PushTarget::UnifiedPush(endpoint) => {
-                let data = self.unified_push_data(&endpoint).await;
+                let data = self.unified_push_data(&endpoint, &account).await;
                 (
                     PusherIds::new(endpoint, "org.mlm.sages".to_owned()),
                     PusherKind::Http(data),

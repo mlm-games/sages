@@ -88,12 +88,17 @@ if (typeof window === "undefined") {
     const chars = Array.from(text(value));
     return chars.length <= 40 ? chars.join("") : chars.slice(0, 39).join("") + "…";
   }
-  function target(room, event, thread) {
-    if (!room.startsWith("!")) return scope.href;
+  function target(room, event, thread, account, protocol) {
+    if (!room.startsWith("!") && !account) return scope.href;
     const params = new URLSearchParams({ id: room });
+    if (account) params.set("account", account);
+    if (protocol) params.set("protocol", typeof protocol === "string" ? protocol : JSON.stringify(protocol));
     if (event.startsWith("$")) params.set("event", event);
     if (thread.startsWith("$")) params.set("thread", thread);
     return scope.href + "#sages-room?" + params;
+  }
+  function tagFor(account, room, thread) {
+    return [text(account), text(room), text(thread)].join("\x1f");
   }
   function quietHours(prefs) {
     if (!prefs.quiet) return false;
@@ -103,15 +108,16 @@ if (typeof window === "undefined") {
       ? minute >= prefs.start && minute < prefs.end
       : minute >= prefs.start || minute < prefs.end;
   }
-  async function show(data, prefs, clients, local = false) {
+  async function show(data, prefs, clients, local = false, rootAccount = "") {
     const room = text(data.room_id);
     const event = text(data.event_id);
     const test = local && room === "__test__";
-    if (!test && (!prefs.enabled || (data.sages_account && data.sages_account !== prefs.account))) return;
+    const account = text(data.sages_account || data.account || rootAccount);
+    if (!test && !prefs.enabled) return;
     const counts = data.counts || data;
     if (!event && !local && counts.unread != null) {
       if (Number(counts.unread) === 0 && Number(counts.mentions ?? 0) === 0) {
-        await closeWhere((n) => !room || n.data?.room === room);
+        await closeWhere((n) => (!room || n.data?.room === room) && (!account || n.data?.account === account));
       }
       return;
     }
@@ -120,14 +126,16 @@ if (typeof window === "undefined") {
     const relation = content["m.relates_to"];
     if (relation?.rel_type === "m.replace" || data.type === "m.room.redaction" || data.unsigned?.redacted_because) return;
     const thread = text(data.thread_id) || (relation?.rel_type === "m.thread" ? text(relation.event_id) : "");
-    const tag = thread ? room + "\x1f" + thread : room;
+    const tag = tagFor(account, room, thread);
     if (!prefs.whileOpen && clients.some((c) => c.focused && c.visibilityState === "visible" && visible.get(c.id) === tag)) return;
     const call = data.call || ["m.call.invite", "m.rtc.notification", "m.call.notify"].includes(data.type);
     if (call && (!prefs.calls || (content.expiration_ts && content.expiration_ts <= Date.now()))) return;
     const invite = data.type === "m.room.member" && (content.membership === "invite" || data.user_is_target);
     const sender = name(data.sender_display_name || data.sender);
     const roomName = name(data.room_name);
-    const title = name(data.title) || ((data.is_direct || call || invite) && sender) || roomName || sender || "Sages";
+    const otherAccount = account && prefs.account && account !== prefs.account;
+    const title = (otherAccount ? name(prefs.user || account) + " · " : "") +
+      (name(data.title) || ((data.is_direct || call || invite) && sender) || roomName || sender || "Sages");
     let body = text(data.body) || text(content.body);
     if (invite) body = prefs.invite;
     if (call && !local) body = prefs.call;
@@ -141,12 +149,13 @@ if (typeof window === "undefined") {
         (timestamp && timestamp < previous.data?.timestamp) ||
         ((!event || !previous.data?.event) && previous.title === title && previous.body === body &&
           Date.now() - previous.data?.received < 5000 && previous.data?.local !== local))) return;
-    const silent = quietHours(prefs) || (prefs.once && active.some((n) => n.data?.room === room)) ||
+    const silent = quietHours(prefs) || (prefs.once && active.some((n) => n.data?.room === room && n.data?.account === account)) ||
       !(local ? data.sound : prefs.sound);
     await self.registration.showNotification(title, {
       body, tag, silent, renotify: !silent,
       ...(!silent && (local ? data.vibrate : prefs.vibrate) ? { vibrate: [180] } : {}),
-      data: { room, event, thread, local, timestamp, received: Date.now(), url: target(room, event, thread) },
+      data: { account, protocol: data.protocol, room, event, thread, local, timestamp, received: Date.now(),
+        url: target(room, event, thread, account, data.protocol) },
     });
   }
 
@@ -163,8 +172,9 @@ if (typeof window === "undefined") {
         ["devices", "auth", "pushkey", "cs"].includes(key) ? undefined : value);
       for (const client of clients) client.postMessage({ type: "SAGES_PUSH", payload });
       if (root.ack_token) return;
+      const rootAccount = text(root.sages_account);
       for (const item of entries) {
-        if (item && typeof item === "object") await show(item, prefs, clients);
+        if (item && typeof item === "object") await show(item, prefs, clients, false, rootAccount);
       }
     });
   });
@@ -172,7 +182,7 @@ if (typeof window === "undefined") {
   self.addEventListener("notificationclick", (event) => {
     event.notification.close();
     const data = event.notification.data || {};
-    const url = target(text(data.room), text(data.event), text(data.thread));
+    const url = target(text(data.room), text(data.event), text(data.thread), text(data.account), data.protocol);
     event.waitUntil(windows().then(async (clients) => {
       for (const client of clients) {
         try {

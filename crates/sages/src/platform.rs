@@ -94,7 +94,7 @@ pub struct SharedFile {
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn share_file(path: &std::path::Path, mime: &str, _subject: &str) {
+pub fn share_file(path: &std::path::Path, mime: &str, _subject: &str, filename: Option<&str>) {
     #[cfg(not(target_family = "wasm"))]
     {
         let _ = open::that_detached(path);
@@ -119,9 +119,14 @@ pub fn share_file(path: &std::path::Path, mime: &str, _subject: &str) {
         };
         anchor.set_href(&url);
         anchor.set_download(
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("download"),
+            filename
+                .map(str::to_owned)
+                .or_else(|| {
+                    path.file_name()
+                        .and_then(|name| name.to_str())
+                        .map(str::to_owned)
+                })
+                .unwrap_or_else(|| "download".to_owned()),
         );
         let _ = anchor.click();
         keep_object_url(url);
@@ -511,7 +516,11 @@ pub fn can_bubble() -> bool {
 }
 
 #[cfg(not(target_os = "android"))]
-pub fn open_room_in_bubble(_title: &str, _room_id: &str, _avatar: Option<&[u8]>) -> bool {
+pub fn open_room_in_bubble(
+    _title: &str,
+    _key: &crate::notification_key::NotificationKey,
+    _avatar: Option<&[u8]>,
+) -> bool {
     false
 }
 
@@ -523,7 +532,7 @@ pub fn home_screen_shortcut_supported() -> bool {
 #[cfg(not(target_os = "android"))]
 pub fn add_home_screen_shortcut(
     _label: &str,
-    _room_id: &str,
+    _key: &crate::notification_key::NotificationKey,
     _avatar: Option<&[u8]>,
 ) -> Result<(), String> {
     Err("Shortcuts are not available on this platform".to_string())
@@ -688,7 +697,7 @@ static POSTED: std::sync::LazyLock<
 #[cfg(target_os = "linux")]
 fn post_linux(mut notification: notify_rust::Notification, alert: crate::notifications::Alert<'_>) {
     use std::sync::Arc;
-    let tag = crate::store::notification_tag(alert.room, alert.thread);
+    let tag = alert.tag();
     notification.action("default", &crate::l10n::text("notif_open"));
     notification.hint(notify_rust::Hint::SuppressSound(!alert.sound));
     if let Some(bytes) = alert.media.or(alert.avatar)
@@ -763,7 +772,7 @@ pub fn notify_room(alert: crate::notifications::Alert<'_>) {
     {
         use std::hash::{Hash, Hasher};
         let mut id = std::collections::hash_map::DefaultHasher::new();
-        crate::store::notification_tag(alert.room, alert.thread).hash(&mut id);
+        alert.tag().hash(&mut id);
         notification.id(id.finish() as u32);
         let Ok(handle) = notification.show() else {
             return;
@@ -815,13 +824,14 @@ pub fn notify_room(alert: crate::notifications::Alert<'_>) {
     }
     if crate::web_push::send(serde_json::json!({
         "type":"SAGES_NOTIFY", "title":alert.title, "body":alert.body,
+        "account":alert.account, "protocol":alert.protocol,
         "room_id":alert.room, "thread_id":alert.thread, "event_id":alert.event,
         "timestamp":alert.timestamp, "sound":alert.sound, "vibrate":alert.vibrate,
         "call":alert.call,
     })) {
         return;
     }
-    let tag = crate::store::notification_tag(alert.room, alert.thread);
+    let tag = alert.tag();
     let room_id = tag.as_str();
     let options = web_sys::NotificationOptions::new();
     options.set_body(alert.body);

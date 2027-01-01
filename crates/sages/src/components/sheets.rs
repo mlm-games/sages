@@ -434,6 +434,7 @@ pub fn room_actions_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     room_id: rid.clone(),
                     thread_root: None,
                     send_public_receipt: send_receipt,
+                    account: None,
                 });
             }),
         );

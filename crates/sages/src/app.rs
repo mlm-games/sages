@@ -287,9 +287,13 @@ pub(crate) fn process_events(
                 store.verification.set(Some(verification));
             }
             Event::Connected { user_id, restored } => {
-                store.pack_updates.reset();
-                store.reset_scheduling();
-                store.reset_read_markers();
+                if !restored {
+                    store.pack_updates.reset();
+                    store.reset_scheduling();
+                    store.reset_read_markers();
+                    store.notifications.reset();
+                }
+                let was_booting = store.booting.get();
                 store.booting.set(false);
                 clear_splash_gate();
                 store.end_call();
@@ -300,7 +304,6 @@ pub(crate) fn process_events(
                 store.status.set(None);
                 store.adding_account.set(false);
                 store.reload_accounts();
-                store.notifications.reset();
                 store.refresh_push(false);
                 let settings = store.settings.get();
                 let _ = store.commands.send(Command::SetAutoDownloadRules {
@@ -361,17 +364,31 @@ pub(crate) fn process_events(
                 if !homeserver.is_empty() {
                     store.homeserver.set(homeserver);
                 }
-                store.rooms_loading.set(true);
-                store.rooms.set(Rc::new(Vec::new()));
-                store.messages.set(Rc::new(Vec::new()));
-                store.active_room.set(None);
-                store
-                    .parent_spaces
-                    .set(Rc::new(std::collections::HashMap::new()));
-                store.room_heroes.set(std::collections::HashMap::new());
-                store.connection_state.set(None);
-                store.offline_banner.set(None);
-                store.nav.set(vec![Route::Rooms]);
+                if !restored {
+                    store.rooms_loading.set(true);
+                    store.rooms.set(Rc::new(Vec::new()));
+                    store.messages.set(Rc::new(Vec::new()));
+                    store.active_room.set(None);
+                    store
+                        .parent_spaces
+                        .set(Rc::new(std::collections::HashMap::new()));
+                    store.room_heroes.set(std::collections::HashMap::new());
+                    store.connection_state.set(None);
+                    store.offline_banner.set(None);
+                    store.nav.set(vec![Route::Rooms]);
+                } else if was_booting && store.nav.get().is_empty() {
+                    let protocol = store
+                        .active_account
+                        .get()
+                        .as_deref()
+                        .map(|account| store.protocol_for_account(account))
+                        .unwrap_or(ProtocolKind::Matrix);
+                    store.nav.set(vec![if protocol == ProtocolKind::Matrix {
+                        Route::Rooms
+                    } else {
+                        Route::Protocol
+                    }]);
+                }
             }
             Event::SignInRequired => {
                 store.booting.set(false);
@@ -1193,11 +1210,12 @@ pub(crate) fn process_events(
                     AttachmentDownload::Export(filename) => {
                         crate::platform::export_file(path.into(), filename);
                     }
-                    AttachmentDownload::Share(mime) => {
+                    AttachmentDownload::Share { mime, filename } => {
                         crate::platform::share_file(
                             std::path::Path::new(&path),
                             &mime,
                             &crate::l10n::text("sages"),
+                            Some(&filename),
                         );
                     }
                     AttachmentDownload::OpenFile(mime) => {
@@ -1235,25 +1253,27 @@ pub(crate) fn process_events(
             Event::MutationDone => {
                 show_snackbar(crate::l10n::text("report_submitted"));
             }
-            Event::AccountSwitched { user_id } => {
-                store.reset_account_state();
-                if store.nav.get().last() == Some(&crate::store::Route::Protocol) {
-                    store.pop_route();
-                }
-                show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]))
-            }
-            Event::ProtocolSessionActive {
+            Event::AccountFocused {
+                account_id,
                 user_id,
                 protocol,
                 capabilities,
+                route,
+                persist_default,
             } => {
-                store.reset_account_state();
-                store.sdk_capabilities.set(capabilities);
-                store.push_route(crate::store::Route::Protocol);
-                show_snackbar(format!(
-                    "{protocol:?} session active ({user_id}); capabilities: {:?}",
-                    capabilities
-                ));
+                store.focus_account(
+                    &account_id,
+                    protocol.clone(),
+                    capabilities,
+                    route,
+                    persist_default,
+                );
+                if persist_default {
+                    show_snackbar(crate::l10n::text_with(
+                        "switched_to_account",
+                        &[&user_id],
+                    ));
+                }
             }
             Event::SdkChatsReady { generation, chats } => {
                 if generation == store.sdk_generation.load(Ordering::SeqCst) {

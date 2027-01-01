@@ -1124,9 +1124,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 true,
                 move || {
                     let avatar = shortcut_store.room_avatar_bytes(&shortcut_room);
+                    let Some(key) = shortcut_store.notification_key(&shortcut_room, None) else {
+                        return;
+                    };
                     match crate::platform::add_home_screen_shortcut(
                         &shortcut_label,
-                        &shortcut_room,
+                        &key,
                         avatar.as_deref(),
                     ) {
                         Ok(()) => show_snackbar(l10n::text("shortcut_added")),
@@ -1147,9 +1150,12 @@ pub fn room_info_screen(store: Rc<Store>, room_id: String) -> View {
                 true,
                 move || {
                     let avatar = bubble_store.room_avatar_bytes(&bubble_room);
+                    let Some(key) = bubble_store.notification_key(&bubble_room, None) else {
+                        return;
+                    };
                     if !crate::platform::open_room_in_bubble(
                         &shortcut_title,
-                        &bubble_room,
+                        &key,
                         avatar.as_deref(),
                     ) {
                         show_snackbar(l10n::text("bubble_unavailable"));

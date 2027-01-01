@@ -898,6 +898,7 @@ fn bulk_mark_read(store: &Store) {
             room_id: id.to_string(),
             thread_root: None,
             send_public_receipt: store.send_receipt_setting(id),
+            account: None,
         });
     });
 }
