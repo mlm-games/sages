@@ -179,6 +179,7 @@ mod tests {
     use sages_protocol::{
         Account, BackendFactory, ChatBackend, LoginOptions, Session, impl_backend_any,
     };
+    use std::sync::atomic::AtomicUsize;
 
     #[derive(Default)]
     struct MockMetrics {
@@ -220,7 +221,7 @@ mod tests {
         }
 
         fn subscribe(&self) -> EventStream {
-            Box::pin(futures_core::stream::empty())
+            Box::pin(futures_util::stream::empty())
         }
 
         async fn chats(&self) -> Result<Vec<sages_protocol::Chat>, ProtocolError> {

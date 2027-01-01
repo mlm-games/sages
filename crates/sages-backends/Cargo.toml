@@ -20,5 +20,5 @@ sages-irc = { workspace = true, optional = true }
 
 [dev-dependencies]
 async-trait.workspace = true
-futures-core.workspace = true
+futures-util = "0.3"
 tokio.workspace = true
