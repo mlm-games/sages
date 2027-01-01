@@ -20,7 +20,10 @@ use sages_core::driver::{
     run_typing,
 };
 pub(crate) use sages_core::task_spawn::DetachedHandle;
-use sages_protocol::ProtocolKind;
+use sages_protocol::{
+    Capabilities, Chat as ProtocolChat, Message as ProtocolMessage, ProtocolKind,
+    SendMessage as ProtocolSendMessage,
+};
 use sages_sdk::{SagesSdk, SdkAccount, SdkEvent};
 
 #[cfg(not(target_family = "wasm"))]
@@ -403,6 +406,15 @@ pub enum Command {
     ResumeSending(SessionGuard),
     SwitchAccount {
         account_id: String,
+    },
+    SdkChats,
+    SdkMessages {
+        chat_id: String,
+        before: Option<String>,
+    },
+    SdkSend {
+        chat_id: String,
+        body: String,
     },
     RemoveAccount {
         account_id: String,
@@ -931,8 +943,18 @@ pub enum Event {
     ProtocolSessionActive {
         user_id: String,
         protocol: ProtocolKind,
-        capabilities: sages_protocol::Capabilities,
+        capabilities: Capabilities,
     },
+    SdkChatsReady {
+        generation: u64,
+        chats: Vec<ProtocolChat>,
+    },
+    SdkMessagesReady {
+        generation: u64,
+        chat_id: String,
+        messages: Vec<ProtocolMessage>,
+    },
+    SdkFailed(String),
     VerificationInboxError(String),
     LocalNetworkGate {
         homeserver: String,
@@ -1723,6 +1745,11 @@ pub struct Store {
     pub adding_account: Signal<bool>,
     pub accounts: Signal<Vec<StoredAccount>>,
     pub active_account: Signal<Option<String>>,
+    pub sdk_generation: Arc<AtomicU64>,
+    pub sdk_capabilities: Signal<Capabilities>,
+    pub sdk_chats: Signal<Vec<ProtocolChat>>,
+    pub sdk_messages: Signal<Vec<ProtocolMessage>>,
+    pub sdk_active_chat: Signal<Option<String>>,
     pub rooms: Signal<Rc<Vec<RoomListEntry>>>,
     pub rooms_loading: Signal<bool>,
     pub parent_spaces: Signal<Rc<std::collections::HashMap<String, Vec<SpaceParentInfo>>>>,
@@ -2153,6 +2180,11 @@ impl Store {
             adding_account: signal(false),
             accounts: signal(accounts_file.accounts),
             active_account: signal(accounts_file.active_id),
+            sdk_generation: Arc::new(AtomicU64::new(0)),
+            sdk_capabilities: signal(Capabilities::default()),
+            sdk_chats: signal(Vec::new()),
+            sdk_messages: signal(Vec::new()),
+            sdk_active_chat: signal(None),
             rooms: signal(Rc::new(Vec::new())),
             rooms_loading: signal(true),
             parent_spaces: signal(Rc::new(std::collections::HashMap::new())),
@@ -2840,6 +2872,11 @@ impl Store {
     }
 
     pub fn reset_account_state(&self) {
+        self.sdk_generation.fetch_add(1, Ordering::SeqCst);
+        self.sdk_capabilities.set(Capabilities::default());
+        self.sdk_chats.set(Vec::new());
+        self.sdk_messages.set(Vec::new());
+        self.sdk_active_chat.set(None);
         self.voice_uploads.borrow_mut().clear();
         self.close_thread();
         self.reset_read_markers();
@@ -4981,7 +5018,12 @@ fn spawn_background(
     ));
 }
 
-fn drain_protocol_events(sdk: &mut SagesSdk, tx: &EventSender) {
+fn drain_protocol_events(
+    sdk: &mut SagesSdk,
+    tx: &EventSender,
+    cmd_tx: &Sender<Command>,
+    generation: &Arc<AtomicU64>,
+) {
     let Some(stream) = sdk.events_mut() else {
         return;
     };
@@ -4995,6 +5037,18 @@ fn drain_protocol_events(sdk: &mut SagesSdk, tx: &EventSender) {
                 if let Some(reason) = reason {
                     let _ = tx.send(Event::RoomActionFailed(reason));
                 }
+            }
+            std::task::Poll::Ready(Some(SdkEvent::ChatsChanged { chats, .. })) => {
+                let _ = tx.send(Event::SdkChatsReady {
+                    generation: generation.load(Ordering::SeqCst),
+                    chats,
+                });
+            }
+            std::task::Poll::Ready(Some(SdkEvent::Timeline { chat_id, .. })) => {
+                let _ = cmd_tx.send(Command::SdkMessages {
+                    chat_id,
+                    before: None,
+                });
             }
             std::task::Poll::Ready(Some(_)) => {}
             std::task::Poll::Ready(None) | std::task::Poll::Pending => break,
@@ -6094,6 +6148,7 @@ async fn background(
     let base = base_store_dir();
     let session_generation = Arc::new(AtomicU64::new(0));
     let mut sdk = SagesSdk::new();
+    let sdk_generation = Arc::new(AtomicU64::new(0));
     let restored = restore_active(
         &base,
         &tx,
@@ -6120,11 +6175,13 @@ async fn background(
             });
             match sdk.switch_to(&account.id).await {
                 Ok(session) => {
+                    sdk_generation.fetch_add(1, Ordering::SeqCst);
                     let _ = tx.send(Event::ProtocolSessionActive {
                         user_id: session.account.user_id.clone(),
                         protocol: session.account.protocol.clone(),
                         capabilities: session.capabilities,
                     });
+                    let _ = cmd_tx_holder.send(Command::SdkChats);
                 }
                 Err(_) => {
                     let _ = tx.send(Event::SignInRequired);
@@ -6166,7 +6223,7 @@ async fn background(
             }
         };
         let Some(cmd) = cmd else { break };
-        drain_protocol_events(&mut sdk, &tx);
+        drain_protocol_events(&mut sdk, &tx, &cmd_tx_holder, &sdk_generation);
         match cmd {
             #[cfg(feature = "calls")]
             Command::StartCall {
@@ -9582,11 +9639,13 @@ async fn background(
                     });
                     match sdk.switch_to(&account.id).await {
                         Ok(session) => {
+                            sdk_generation.fetch_add(1, Ordering::SeqCst);
                             let _ = tx.send(Event::ProtocolSessionActive {
                                 user_id: session.account.user_id.clone(),
                                 protocol: session.account.protocol.clone(),
                                 capabilities: session.capabilities,
                             });
+                            let _ = cmd_tx_holder.send(Command::SdkChats);
                         }
                         Err(error) => {
                             let _ = tx.send(Event::RoomActionFailed(error.to_string()));
@@ -9595,6 +9654,7 @@ async fn background(
                     continue;
                 }
                 if sdk.session().is_some() {
+                    sdk_generation.fetch_add(1, Ordering::SeqCst);
                     sdk.disconnect().await;
                 }
                 let target_valid = target.is_some_and(|a| a.token_valid);
@@ -9641,12 +9701,54 @@ async fn background(
                     }
                 }
             }
+            Command::SdkChats => {
+                if let Some(session) = sdk.session() {
+                    let generation = sdk_generation.load(Ordering::SeqCst);
+                    match session.chats().await {
+                        Ok(chats) => {
+                            let _ = tx.send(Event::SdkChatsReady { generation, chats });
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Event::SdkFailed(error.to_string()));
+                        }
+                    }
+                }
+            }
+            Command::SdkMessages { chat_id, before } => {
+                if let Some(session) = sdk.session() {
+                    let generation = sdk_generation.load(Ordering::SeqCst);
+                    match session.messages(&chat_id, before.as_deref(), 50).await {
+                        Ok(messages) => {
+                            let _ = tx.send(Event::SdkMessagesReady {
+                                generation,
+                                chat_id,
+                                messages,
+                            });
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Event::SdkFailed(error.to_string()));
+                        }
+                    }
+                }
+            }
+            Command::SdkSend { chat_id, body } => {
+                if let Some(session) = sdk.session() {
+                    let txn_id = uuid::Uuid::new_v4().to_string();
+                    if let Err(error) = session
+                        .send(ProtocolSendMessage::text(&chat_id, &body, txn_id))
+                        .await
+                    {
+                        let _ = tx.send(Event::SdkFailed(error.to_string()));
+                    }
+                }
+            }
             Command::RemoveAccount { account_id } => {
                 let was_active = session.as_ref().is_some_and(|(id, _)| id == &account_id);
                 let protocol_was_active = sdk
                     .session()
                     .is_some_and(|active| active.account.id == account_id);
                 if protocol_was_active {
+                    sdk_generation.fetch_add(1, Ordering::SeqCst);
                     sdk.disconnect().await;
                 }
                 if was_active {
@@ -9702,6 +9804,7 @@ async fn background(
                     .session()
                     .is_some_and(|active| active.account.id == account_id)
                 {
+                    sdk_generation.fetch_add(1, Ordering::SeqCst);
                     sdk.disconnect().await;
                     let _ = tx.send(Event::LoggedOut);
                 }
@@ -9727,6 +9830,7 @@ async fn background(
             }
             Command::Logout => {
                 if sdk.session().is_some() {
+                    sdk_generation.fetch_add(1, Ordering::SeqCst);
                     sdk.disconnect().await;
                 }
                 session_guard = None;

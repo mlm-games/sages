@@ -1245,11 +1245,29 @@ pub(crate) fn process_events(
                 capabilities,
             } => {
                 store.reset_account_state();
+                store.sdk_capabilities.set(capabilities);
                 show_snackbar(format!(
                     "{protocol:?} session active ({user_id}); capabilities: {:?}; chat UI for this backend is not yet available",
                     capabilities
                 ));
             }
+            Event::SdkChatsReady { generation, chats } => {
+                if generation == store.sdk_generation.load(Ordering::SeqCst) {
+                    store.sdk_chats.set(chats);
+                }
+            }
+            Event::SdkMessagesReady {
+                generation,
+                chat_id,
+                messages,
+            } => {
+                if generation == store.sdk_generation.load(Ordering::SeqCst)
+                    && store.sdk_active_chat.peek().as_deref() == Some(chat_id.as_str())
+                {
+                    store.sdk_messages.set(messages);
+                }
+            }
+            Event::SdkFailed(message) => show_error(message),
             Event::BookmarksReady(list) => {
                 store.bookmarks_loading.set(false);
                 store.bookmarks.set(list);
