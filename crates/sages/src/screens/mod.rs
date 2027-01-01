@@ -12,6 +12,7 @@ pub mod media_gallery;
 pub mod message_menu;
 pub mod notification_rules;
 mod preferences;
+pub mod protocol;
 pub mod quick_reactions;
 pub mod room_info;
 pub mod rooms;

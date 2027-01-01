@@ -119,6 +119,7 @@ impl sages_core::ProgressObserver for DownloadProgress {
 pub enum Route {
     Connect,
     Rooms,
+    Protocol,
     Room {
         room_id: String,
         name: String,

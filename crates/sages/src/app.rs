@@ -26,9 +26,9 @@ use sages_protocol::ProtocolKind;
 use crate::accounts::StoredAccount;
 use crate::screens::{
     about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
-    join_room, media_cache, media_gallery, message_menu, notification_rules, quick_reactions,
-    room_info, rooms, search, security, settings, share_receiver, space_detail, space_settings,
-    spaces, thread, timeline, wallpaper,
+    join_room, media_cache, media_gallery, message_menu, notification_rules, protocol,
+    quick_reactions, room_info, rooms, search, security, settings, share_receiver, space_detail,
+    space_settings, spaces, thread, timeline, wallpaper,
 };
 use crate::store::{Command, CredentialPurpose, Event, QrPhase, Route, Store};
 
@@ -1237,6 +1237,9 @@ pub(crate) fn process_events(
             }
             Event::AccountSwitched { user_id } => {
                 store.reset_account_state();
+                if store.nav.get().last() == Some(&crate::store::Route::Protocol) {
+                    store.pop_route();
+                }
                 show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]))
             }
             Event::ProtocolSessionActive {
@@ -1246,8 +1249,9 @@ pub(crate) fn process_events(
             } => {
                 store.reset_account_state();
                 store.sdk_capabilities.set(capabilities);
+                store.push_route(crate::store::Route::Protocol);
                 show_snackbar(format!(
-                    "{protocol:?} session active ({user_id}); capabilities: {:?}; chat UI for this backend is not yet available",
+                    "{protocol:?} session active ({user_id}); capabilities: {:?}",
                     capabilities
                 ));
             }
@@ -1953,6 +1957,7 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         match &route {
             Route::Connect => "connect".to_owned(),
             Route::Rooms => "rooms".to_owned(),
+            Route::Protocol => "protocol".to_owned(),
             Route::Room { room_id, .. } => format!("room:{room_id}"),
             Route::Thread {
                 room_id,
@@ -2624,6 +2629,7 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
     match route {
         Route::Connect => connect::connect_screen(store),
         Route::Rooms => rooms::rooms_screen(store),
+        Route::Protocol => protocol::protocol_screen(store),
         Route::Room { .. } => timeline::timeline_screen(store),
         Route::QuickReactions => quick_reactions::quick_reactions_screen(store),
         Route::Bookmarks => bookmarks::bookmarks_screen(store),
