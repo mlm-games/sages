@@ -7,6 +7,10 @@ license.workspace = true
 repository.workspace = true
 description = "Protocol-agnostic SDK facade for Sages"
 
+[features]
+default = []
+irc = ["sages-backends/irc"]
+
 [dependencies]
 sages-protocol.workspace = true
 sages-backends.workspace = true

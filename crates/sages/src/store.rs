@@ -21,7 +21,7 @@ use sages_core::driver::{
 };
 pub(crate) use sages_core::task_spawn::DetachedHandle;
 use sages_protocol::{
-    Capabilities, Chat as ProtocolChat, Message as ProtocolMessage, ProtocolKind,
+    Capabilities, Chat as ProtocolChat, Credentials, Message as ProtocolMessage, ProtocolKind,
     SendMessage as ProtocolSendMessage,
 };
 use sages_sdk::{SagesSdk, SdkAccount, SdkEvent};
@@ -425,6 +425,11 @@ pub enum Command {
         account_id: String,
         persist_default: bool,
         route: Option<Route>,
+    },
+    SdkLogin {
+        protocol: ProtocolKind,
+        user: String,
+        secret: String,
     },
     SdkChats,
     SdkMessages {
@@ -974,6 +979,7 @@ pub enum Event {
         messages: Vec<ProtocolMessage>,
     },
     SdkFailed(String),
+    SdkLoginFailed(String),
     VerificationInboxError(String),
     LocalNetworkGate {
         homeserver: String,
@@ -9941,6 +9947,70 @@ async fn background(
                         route,
                         persist_default,
                     });
+                }
+            }
+            Command::SdkLogin {
+                protocol,
+                user,
+                secret,
+            } => {
+                let account_id = accounts::new_account_id();
+                let store_dir = accounts::account_store_dir(&base, &account_id);
+                let credentials = if protocol == ProtocolKind::Chatmail && secret.starts_with("DC")
+                {
+                    Credentials::Qr { payload: secret }
+                } else {
+                    Credentials::Password {
+                        user: user.clone(),
+                        password: secret,
+                    }
+                };
+                let sdk_account = SdkAccount {
+                    id: account_id.clone(),
+                    protocol: protocol.clone(),
+                    user_id: user.clone(),
+                    store_dir: store_dir.clone(),
+                };
+                let login = tokio::time::timeout(
+                    Duration::from_secs(15),
+                    sdk.login(sdk_account, credentials),
+                )
+                .await;
+                match login {
+                    Ok(Ok(session)) => {
+                        let mut file = accounts::load_accounts(&base);
+                        file.accounts.retain(|a| a.user_id != user);
+                        file.accounts.push(StoredAccount {
+                            id: account_id.clone(),
+                            user_id: user.clone(),
+                            homeserver: String::new(),
+                            protocol: protocol.clone(),
+                            added_at_ms: web_time::SystemTime::now()
+                                .duration_since(web_time::UNIX_EPOCH)
+                                .map(|d| d.as_millis())
+                                .unwrap_or(0),
+                            share_history_on_invite: true,
+                            room_privacy: std::collections::HashMap::new(),
+                            token_valid: true,
+                        });
+                        file.active_id = Some(account_id);
+                        accounts::save_accounts(&base, &file);
+                        sdk_generation.fetch_add(1, Ordering::SeqCst);
+                        let _ = tx.send(Event::ProtocolSessionActive {
+                            user_id,
+                            protocol,
+                            capabilities: session.capabilities,
+                        });
+                        let _ = tx.send(Event::AccountsChanged);
+                    }
+                    Ok(Err(error)) => {
+                        let _ = remove_account_data(&base, &account_id);
+                        let _ = tx.send(Event::SdkLoginFailed(error.to_string()));
+                    }
+                    Err(_) => {
+                        let _ = remove_account_data(&base, &account_id);
+                        let _ = tx.send(Event::SdkLoginFailed("connection timed out".to_owned()));
+                    }
                 }
             }
             Command::SdkChats => {

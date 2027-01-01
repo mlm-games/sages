@@ -1289,6 +1289,7 @@ pub(crate) fn process_events(
                 }
             }
             Event::SdkFailed(message) => show_error(message),
+            Event::SdkLoginFailed(message) => show_error(message),
             Event::BookmarksReady(list) => {
                 store.bookmarks_loading.set(false);
                 store.bookmarks.set(list);

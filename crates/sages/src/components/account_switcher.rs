@@ -3,11 +3,17 @@ use std::rc::Rc;
 use repose_core::PaddingValues;
 use repose_core::prelude::*;
 use repose_material::Icon;
+#[cfg(feature = "protocol-irc")]
+use repose_material::material3::{
+    Button, ButtonConfig, OutlinedTextField, OutlinedTextFieldConfig,
+};
 use repose_material::material3::{
     DialogState, IconButton, IconButtonConfig, ListItem, ListItemConfig, ModalBottomSheet,
     SheetState, Surface, SurfaceConfig,
 };
 use repose_ui::*;
+#[cfg(feature = "protocol-irc")]
+use sages_protocol::ProtocolKind;
 
 use crate::components::sheets::confirmation_dialog;
 use crate::l10n;
@@ -151,6 +157,97 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         None,
         ListItemConfig::default(),
     ));
+
+    #[cfg(feature = "protocol-irc")]
+    {
+        let form_open = remember_with_key("irc_add_open", || signal(false));
+        let nick = remember_with_key("irc_add_nick", || signal(String::new()));
+        let server = remember_with_key("irc_add_server", || {
+            signal("irc.libera.chat:6697".to_owned())
+        });
+        let password = remember_with_key("irc_add_password", || signal(String::new()));
+
+        let toggle_form = form_open.clone();
+        let on_toggle: Rc<dyn Fn()> = Rc::new(move || toggle_form.set(!toggle_form.get()));
+        rows.push(ListItem(
+            "Add IRC account".to_owned(),
+            Some("nick@server[:port]".to_owned()),
+            None,
+            Some(Icon(Symbols::add).size(Sp(24.0))),
+            None,
+            Some(on_toggle),
+            None,
+            ListItemConfig::default(),
+        ));
+        if form_open.get() {
+            let nick_field = nick.clone();
+            let server_field = server.clone();
+            let password_field = password.clone();
+            let submit_store = store.clone();
+            let submit_form = form_open.clone();
+            let submit_nick = nick.clone();
+            let submit_server = server.clone();
+            let submit_password = password.clone();
+            let nick_ready = !nick.get().trim().is_empty();
+            let server_ready = !server.get().trim().is_empty();
+            rows.push(
+                Column(Modifier::new().fill_max_width().padding(Dp(16.0))).with_children(vec![
+                    OutlinedTextField(
+                        Modifier::new().fill_max_width(),
+                        nick.get(),
+                        move |value| nick_field.set(value),
+                        OutlinedTextFieldConfig {
+                            label: Some("Nick".to_owned()),
+                            single_line: true,
+                            ..Default::default()
+                        },
+                    ),
+                    OutlinedTextField(
+                        Modifier::new().fill_max_width(),
+                        server.get(),
+                        move |value| server_field.set(value),
+                        OutlinedTextFieldConfig {
+                            label: Some("Server".to_owned()),
+                            single_line: true,
+                            ..Default::default()
+                        },
+                    ),
+                    OutlinedTextField(
+                        Modifier::new().fill_max_width(),
+                        password.get(),
+                        move |value| password_field.set(value),
+                        OutlinedTextFieldConfig {
+                            label: Some("SASL password".to_owned()),
+                            single_line: true,
+                            ..Default::default()
+                        },
+                    ),
+                    Button(
+                        Modifier::new(),
+                        move || {
+                            let nick_text = submit_nick.get().trim().to_owned();
+                            let server_text = submit_server.get().trim().to_owned();
+                            if nick_text.is_empty() || server_text.is_empty() {
+                                return;
+                            }
+                            submit_form.set(false);
+                            submit_store.account_switcher_open.set(false);
+                            let _ = submit_store.commands.send(Command::SdkLogin {
+                                protocol: ProtocolKind::Irc,
+                                user: format!("{nick_text}@{server_text}"),
+                                secret: submit_password.get(),
+                            });
+                        },
+                        ButtonConfig {
+                            enabled: nick_ready && server_ready,
+                            ..Default::default()
+                        },
+                        || Text("Connect IRC"),
+                    ),
+                ]),
+            );
+        }
+    }
 
     let _ = active_id;
     let content = Column(
