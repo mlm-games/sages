@@ -9,9 +9,11 @@ pub mod batch;
 pub mod caps;
 pub mod commands;
 pub mod config;
+pub mod history;
 pub mod isupport;
 pub mod metadata;
 pub mod sasl;
+pub(crate) mod store;
 pub mod whox;
 
 use std::collections::HashMap;
@@ -53,7 +55,13 @@ struct IrcState {
     labels: HashMap<String, String>,
     accounts: HashMap<String, String>,
     batch: Option<BatchState>,
-    history_batches: std::collections::HashSet<String>,
+    history_batches: HashMap<String, HistoryBatch>,
+}
+
+#[derive(Clone, Debug)]
+struct HistoryBatch {
+    target: String,
+    messages: Vec<NeutralMessage>,
 }
 
 #[derive(Clone, Debug)]
@@ -78,10 +86,28 @@ pub struct IrcBackend {
     events: broadcast::Sender<BackendEvent>,
     sequence: Arc<AtomicU64>,
     stopped: Arc<AtomicBool>,
+    store: Option<Arc<store::IrcStore>>,
 }
 
 impl IrcBackend {
     pub fn new(config: IrcNetwork) -> Result<Self, ProtocolError> {
+        Self::with_store(config, None)
+    }
+
+    pub fn with_store(
+        config: IrcNetwork,
+        store_dir: Option<&Path>,
+    ) -> Result<Self, ProtocolError> {
+        let store = store_dir.map(|dir| Arc::new(store::IrcStore::new(dir, &config.id)));
+        let state = store
+            .as_ref()
+            .and_then(|store| store.load())
+            .map(|snapshot| snapshot.into_state())
+            .unwrap_or_else(|| {
+                let mut state = IrcState::default();
+                state.nick = config.nickname.clone();
+                state
+            });
         let nick = config.nickname.clone();
         let user_id = config.user_id();
         let account = Account {
@@ -102,8 +128,10 @@ impl IrcBackend {
             ..Capabilities::default()
         };
         let (events, _) = broadcast::channel(512);
-        let mut state = IrcState::default();
-        state.nick = nick;
+        let state = Arc::new(RwLock::new(state));
+        if let Some(store) = &store {
+            store.spawn_writer(state.clone());
+        }
         Ok(Self {
             account,
             config,
@@ -112,10 +140,11 @@ impl IrcBackend {
             isupport: Isupport::default(),
             metadata: MetadataStore::default(),
             client: Arc::new(RwLock::new(None)),
-            state: Arc::new(RwLock::new(state)),
+            state,
             events,
             sequence: Arc::new(AtomicU64::new(0)),
             stopped: Arc::new(AtomicBool::new(false)),
+            store,
         })
     }
 
@@ -137,6 +166,12 @@ impl IrcBackend {
 
     fn emit(&self, event: BackendEvent) {
         let _ = self.events.send(event);
+    }
+
+    fn mark_dirty(&self) {
+        if let Some(store) = &self.store {
+            store.mark_dirty();
+        }
     }
 
     fn next_id(&self, prefix: &str) -> String {
@@ -229,10 +264,11 @@ impl IrcBackend {
         let isupport = self.isupport.clone();
         let metadata = self.metadata.clone();
         let client_slot = self.client.clone();
+        let store = self.store.clone();
         let pump_client = client.clone();
         let pump_task = tokio::spawn(async move {
             pump(
-                stream, client, state, caps, isupport, metadata, events, config, sasl,
+                stream, client, state, caps, isupport, metadata, events, config, sasl, store,
             )
             .await;
             // The socket is gone: stop handing out the dead client so sends
@@ -341,6 +377,8 @@ impl IrcBackend {
                 member_count: 0,
             });
         state.messages.entry(id.to_owned()).or_default();
+        drop(state);
+        self.mark_dirty();
     }
 
     async fn push_message(&self, message: NeutralMessage) {
@@ -364,6 +402,7 @@ impl IrcBackend {
             });
         }
         drop(state);
+        self.mark_dirty();
         self.emit(BackendEvent::Timeline {
             chat_id: chat,
             diff: TimelineDiff::Append(vec![message]),
@@ -379,6 +418,59 @@ impl IrcBackend {
             .strip_prefix("irc-dm:")
             .unwrap_or(chat_id)
             .to_owned()
+    }
+
+    pub async fn fetch_history(
+        &self,
+        chat_id: &str,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<Vec<NeutralMessage>, ProtocolError> {
+        if !self.caps.supports_chathistory() {
+            return self.messages(chat_id, before, limit).await;
+        }
+        let client = match self.require_client() {
+            Ok(client) => client,
+            Err(_) => return self.messages(chat_id, before, limit).await,
+        };
+        let count = (limit as usize)
+            .max(1)
+            .min(self.isupport.chat_history_limit().max(1));
+        let newest = {
+            let state = self.state.read().expect("state");
+            state
+                .messages
+                .get(chat_id)
+                .and_then(|history| history.iter().rev().find_map(history::server_msgid))
+                .map(str::to_owned)
+        };
+        let command = match (before.and_then(history::msgid), newest) {
+            (Some(cursor), _) => {
+                history::before_command(&self.wire_target(chat_id), cursor, count)
+            }
+            (None, Some(cursor)) => {
+                history::after_command(&self.wire_target(chat_id), &cursor, count)
+            }
+            (None, None) => history::latest_command(&self.wire_target(chat_id), count),
+        };
+        let mut events = self.events.subscribe();
+        client
+            .send(Command::Raw(command, Vec::new()))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(event) = events.recv().await {
+                match event {
+                    BackendEvent::Timeline {
+                        chat_id: id,
+                        diff: TimelineDiff::Prepend(_),
+                    } if id == chat_id => break,
+                    BackendEvent::Error(error) if error.contains("CHATHISTORY") => break,
+                    _ => {}
+                }
+            }
+        })
+        .await;
+        self.messages(chat_id, before, limit).await
     }
 }
 
@@ -436,6 +528,10 @@ impl ChatBackend for IrcBackend {
     async fn disconnect(&self) -> Result<(), ProtocolError> {
         self.stopped.store(true, Ordering::SeqCst);
         self.disconnect_client();
+        let locked = self.state.read().expect("state");
+        if let Some(store) = &self.store {
+            store.flush(&locked);
+        }
         Ok(())
     }
 
@@ -671,6 +767,7 @@ impl ChatBackend for IrcBackend {
                 chat.unread = Default::default();
             }
         }
+        self.mark_dirty();
         self.emit(BackendEvent::Receipt {
             chat_id: chat_id.to_owned(),
             message_id: message_id.to_owned(),
@@ -701,6 +798,7 @@ impl ChatBackend for IrcBackend {
             message.body = "message deleted".to_owned();
             message.clone()
         };
+        self.mark_dirty();
         self.emit(BackendEvent::Timeline {
             chat_id: chat_id.to_owned(),
             diff: TimelineDiff::Update(updated),
@@ -913,6 +1011,7 @@ impl IrcBackend {
                 }
                 let updated = message.clone();
                 drop(state);
+                self.mark_dirty();
                 self.emit(BackendEvent::Timeline {
                     chat_id: chat_id.to_owned(),
                     diff: TimelineDiff::Update(updated),
@@ -1196,12 +1295,12 @@ impl BackendFactory for IrcFactory {
             });
         }
         network.save(store_dir)?;
-        Ok(Arc::new(IrcBackend::new(network)?))
+        Ok(Arc::new(IrcBackend::with_store(network, Some(store_dir))?))
     }
 
     async fn restore(&self, store_dir: &Path) -> Result<BackendRef, ProtocolError> {
         let network = IrcNetwork::load_any(store_dir)?;
-        Ok(Arc::new(IrcBackend::new(network)?))
+        Ok(Arc::new(IrcBackend::with_store(network, Some(store_dir))?))
     }
 
     fn stored_session(&self, store_dir: &Path) -> Option<Session> {
@@ -1337,6 +1436,7 @@ async fn pump(
     events: broadcast::Sender<BackendEvent>,
     config: IrcNetwork,
     sasl: Option<SaslConfig>,
+    store: Option<Arc<store::IrcStore>>,
 ) {
     {
         let mut locked = state.write().expect("state");
@@ -1563,12 +1663,6 @@ async fn pump(
                 if caps.has("draft/metadata-2") {
                     let _ = client.send(Command::Raw(metadata.subscribe_command(), Vec::new()));
                 }
-                if caps.supports_chathistory() {
-                    for channel in &config.channels {
-                        let command = format!("CHATHISTORY LATEST {channel} * 50");
-                        let _ = client.send(Command::Raw(command, Vec::new()));
-                    }
-                }
             }
             Command::BATCH(reference, subcommand, args) if reference.starts_with('+') => {
                 let kind = match subcommand {
@@ -1577,12 +1671,19 @@ async fn pump(
                     Some(BatchSubCommand::NETJOIN) => "netjoin",
                     _ => "",
                 };
-                if kind.eq_ignore_ascii_case("chathistory") {
-                    state
-                        .write()
-                        .expect("state")
-                        .history_batches
-                        .insert(reference.trim_start_matches('+').to_owned());
+                if history::is_history_batch(kind) {
+                    let target = args
+                        .as_ref()
+                        .and_then(|args| args.first())
+                        .map(|target| chat_id_for(target))
+                        .unwrap_or_default();
+                    state.write().expect("state").history_batches.insert(
+                        reference.trim_start_matches('+').to_owned(),
+                        HistoryBatch {
+                            target,
+                            messages: Vec::new(),
+                        },
+                    );
                 }
                 if kind.eq_ignore_ascii_case("draft/multiline")
                     || kind.eq_ignore_ascii_case("multiline")
@@ -1609,11 +1710,15 @@ async fn pump(
             }
             Command::BATCH(reference, _, _) if reference.starts_with('-') => {
                 let closing = reference.trim_start_matches('-');
-                state
-                    .write()
-                    .expect("state")
-                    .history_batches
-                    .remove(closing);
+                let history_batch = state.write().expect("state").history_batches.remove(closing);
+                if let Some(batch) = history_batch
+                    && !batch.messages.is_empty()
+                {
+                    let _ = events.send(BackendEvent::Timeline {
+                        chat_id: batch.target,
+                        diff: TimelineDiff::Prepend(batch.messages),
+                    });
+                }
                 let mut locked = state.write().expect("state");
                 let matches = locked
                     .batch
@@ -1854,6 +1959,23 @@ async fn pump(
                         });
                     chat.member_count += 1;
                 }
+                if caps.supports_chathistory() {
+                    let count = isupport.chat_history_limit().max(1);
+                    let cursor = state
+                        .read()
+                        .expect("state")
+                        .messages
+                        .get(&chat_id_for(&channel))
+                        .and_then(|history| history.iter().rev().find_map(history::server_msgid))
+                        .map(str::to_owned);
+                    let command = match cursor {
+                        Some(cursor) => {
+                            history::after_command(&channel, &cursor, count)
+                        }
+                        None => history::latest_command(&channel, count),
+                    };
+                    let _ = client.send(Command::Raw(command, Vec::new()));
+                }
                 if isupport.supports_whox() {
                     let _ = client.send(Command::Raw(whox::command(&channel), Vec::new()));
                 }
@@ -2018,6 +2140,12 @@ async fn pump(
             }
             _ => {}
         }
+        if let Some(store) = &store {
+            store.mark_dirty();
+        }
+    }
+    if let Some(store) = &store {
+        store.flush(&state.read().expect("state"));
     }
     state.write().expect("state").connected = false;
     let _ = events.send(BackendEvent::Disconnected {
@@ -2180,28 +2308,42 @@ fn ingest_message(
         return;
     }
     history.push_back(message.clone());
-    let historical = tag("batch").is_some_and(|batch| locked.history_batches.contains(&batch));
-    if let Some(chat) = locked.chats.get_mut(&chat_id) {
-        if !historical {
-            chat.last_activity_ms = Some(timestamp);
-            chat.preview = Some(sages_protocol::MessagePreview {
-                sender: message.sender.clone(),
-                body: message.body.clone(),
-                timestamp_ms: timestamp,
-                encrypted: false,
-            });
-            if reply_to.is_some() || message.body.contains(&nick) {
-                chat.unread.mentions += 1;
-            } else {
-                chat.unread.messages += 1;
-            }
+    if history.len() > 5000 {
+        history.pop_front();
+    }
+    let batch_id = tag("batch");
+    let historical = batch_id
+        .as_deref()
+        .is_some_and(|batch| locked.history_batches.contains_key(batch));
+    if let Some(chat) = locked.chats.get_mut(&chat_id)
+        && !historical
+    {
+        chat.last_activity_ms = Some(timestamp);
+        chat.preview = Some(sages_protocol::MessagePreview {
+            sender: message.sender.clone(),
+            body: message.body.clone(),
+            timestamp_ms: timestamp,
+            encrypted: false,
+        });
+        if reply_to.is_some() || message.body.contains(&nick) {
+            chat.unread.mentions += 1;
+        } else {
+            chat.unread.messages += 1;
         }
     }
+    if historical
+        && let Some(batch) = batch_id
+        && let Some(entry) = locked.history_batches.get_mut(&batch)
+    {
+        entry.messages.push(message.clone());
+    }
     drop(locked);
-    let _ = events.send(BackendEvent::Timeline {
-        chat_id,
-        diff: TimelineDiff::Append(vec![message]),
-    });
+    if !historical {
+        let _ = events.send(BackendEvent::Timeline {
+            chat_id,
+            diff: TimelineDiff::Append(vec![message]),
+        });
+    }
 }
 
 /// Remove a nick from every typing list, invalidating its expiry timers.
@@ -2422,5 +2564,42 @@ mod tests {
         assert_eq!(backend.channel("alice"), "irc-dm:alice");
         assert_eq!(backend.channel("#mages"), "#mages");
         assert_eq!(backend.wire_target("irc-dm:alice"), "alice");
+    }
+
+    #[test]
+    fn factory_restore_recovers_persisted_state() {
+        let dir = std::env::temp_dir().join(format!("sages-irc-persist-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let factory = IrcFactory;
+            let backend = factory
+                .login(
+                    Credentials::Password {
+                        user: "mages@irc.libera.chat:6697".to_owned(),
+                        password: "secret".to_owned(),
+                    },
+                    &dir,
+                )
+                .await
+                .unwrap();
+            backend
+                .as_any()
+                .downcast_ref::<IrcBackend>()
+                .unwrap()
+                .ensure_chat("#mages", ChatKind::Channel, Some("#mages".to_owned()));
+            backend.disconnect().await.unwrap();
+            drop(backend);
+
+            let restored = factory.restore(&dir).await.unwrap();
+            let restored = restored.as_any().downcast_ref::<IrcBackend>().unwrap();
+            assert_eq!(restored.chats().await.unwrap().len(), 1);
+            assert!(restored.chat("#mages").await.is_ok());
+            restored.disconnect().await.unwrap();
+        });
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

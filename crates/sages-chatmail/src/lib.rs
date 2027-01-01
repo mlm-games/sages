@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use async_stream::stream;
@@ -16,9 +16,9 @@ use deltachat::{EventEmitter, EventType};
 use sages_protocol::{
     Account, Attachment, AttachmentKind, BackendEvent, BackendFactory, BackendRef, Capabilities,
     Chat as NeutralChat, ChatBackend, ChatKind, Credentials, EventStream, LoginOptions, MediaRef,
-    Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState, Profile,
-    ProtocolError, ProtocolKind, Reaction as NeutralReaction, SendMessage, Session, Status,
-    TimelineDiff, TrustState, impl_backend_any,
+    MediaTransfer, Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState,
+    Profile, ProtocolError, ProtocolKind, Reaction as NeutralReaction, Recipients, SendMessage,
+    Session, Status, TimelineDiff, TrustState, impl_backend_any,
 };
 use tokio::sync::RwLock;
 
@@ -29,6 +29,59 @@ fn map_error(error: anyhow::Error) -> ProtocolError {
 fn parse_id(id: &str) -> Result<u32, ProtocolError> {
     id.parse::<u32>()
         .map_err(|_| ProtocolError::Invalid(format!("invalid chatmail id: {id}")))
+}
+
+fn session_path(store_dir: &Path) -> PathBuf {
+    store_dir.join("chatmail-session.json")
+}
+
+fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)?;
+        file.write_all(bytes)?;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)
+    }
+}
+
+fn save_session(
+    store_dir: &Path,
+    user_id: &str,
+    display_name: Option<&str>,
+) -> Result<(), ProtocolError> {
+    let value = serde_json::json!({
+        "user_id": user_id,
+        "display_name": display_name,
+    });
+    let bytes = serde_json::to_vec_pretty(&value)
+        .map_err(|error| ProtocolError::Invalid(error.to_string()))?;
+    write_private(&session_path(store_dir), &bytes)
+        .map_err(|error| ProtocolError::Transport(error.to_string()))
+}
+
+fn read_session(store_dir: &Path) -> Option<Session> {
+    let bytes = std::fs::read(session_path(store_dir)).ok()?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    Some(Session {
+        protocol: ProtocolKind::Chatmail,
+        user_id: value.get("user_id")?.as_str()?.to_owned(),
+        display_name: value
+            .get("display_name")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
+    })
 }
 
 fn chat_kind(kind: Chattype) -> ChatKind {
@@ -96,6 +149,7 @@ pub struct ChatmailBackend {
     account_id: u32,
     emitter: Arc<Mutex<Option<EventEmitter>>>,
     account: Account,
+    store_dir: PathBuf,
 }
 
 impl ChatmailBackend {
@@ -103,18 +157,33 @@ impl ChatmailBackend {
         let accounts = Accounts::new(store_dir.to_path_buf(), true)
             .await
             .map_err(map_error)?;
-        Self::from_accounts(accounts, true).await
+        Self::from_accounts(accounts, store_dir, true).await
     }
 
     pub async fn restore(store_dir: &Path) -> Result<Self, ProtocolError> {
         let accounts = Accounts::new(store_dir.to_path_buf(), true)
             .await
             .map_err(map_error)?;
-        Self::from_accounts(accounts, false).await
+        let backend = Self::from_accounts(accounts, store_dir, false).await?;
+        let context = backend.context().await?;
+        if !context.is_configured().await.map_err(map_error)? {
+            return Err(ProtocolError::Auth(
+                "no configured chatmail account in store".to_owned(),
+            ));
+        }
+        if read_session(store_dir).is_none() {
+            save_session(
+                store_dir,
+                &backend.account.user_id,
+                backend.account.display_name.as_deref(),
+            )?;
+        }
+        Ok(backend)
     }
 
     async fn from_accounts(
         mut accounts: Accounts,
+        store_dir: &Path,
         create_if_missing: bool,
     ) -> Result<Self, ProtocolError> {
         let account_id = match accounts.get_selected_account_id() {
@@ -152,6 +221,7 @@ impl ChatmailBackend {
             account_id,
             emitter,
             account,
+            store_dir: store_dir.to_path_buf(),
         })
     }
 
@@ -178,6 +248,23 @@ impl ChatmailBackend {
             .await
             .map_err(map_error)?;
         context.configure().await.map_err(map_error)?;
+        save_session(&self.store_dir, &user, self.account.display_name.as_deref())?;
+        Ok(())
+    }
+
+    pub async fn configure_qr(&self, payload: &str) -> Result<(), ProtocolError> {
+        let context = self.context().await?;
+        context
+            .add_transport_from_qr(payload)
+            .await
+            .map_err(map_error)?;
+        let user_id = context
+            .list_transports()
+            .await
+            .ok()
+            .and_then(|transports| transports.first().map(|transport| transport.addr.clone()))
+            .unwrap_or_else(|| self.account.user_id.clone());
+        save_session(&self.store_dir, &user_id, self.account.display_name.as_deref())?;
         Ok(())
     }
 
@@ -297,7 +384,16 @@ impl ChatmailBackend {
             sender,
             sender_name,
             body: message.get_text(),
-            formatted_body: None,
+            formatted_body: if message.has_html() {
+                message
+                    .get_id()
+                    .get_html(&context)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            },
             timestamp_ms: message.get_timestamp() as u64 * 1000,
             kind: message_kind(message.get_viewtype(), message.is_info()),
             state: message_state(message.get_state(), message.error()),
@@ -308,11 +404,7 @@ impl ChatmailBackend {
             },
             reply_to,
             thread_root: None,
-            edit_of: if message.is_edited() {
-                Some(message.get_id().to_u32().to_string())
-            } else {
-                None
-            },
+            edit_of: None,
             redacted: false,
             attachments,
             reactions,
@@ -352,7 +444,7 @@ impl ChatBackend for ChatmailBackend {
             threads: false,
             reactions: true,
             edits: true,
-            redaction: false,
+            redaction: true,
             typing: false,
             receipts: true,
             presence: false,
@@ -395,6 +487,7 @@ impl ChatBackend for ChatmailBackend {
             account_id: self.account_id,
             emitter: Arc::new(Mutex::new(None)),
             account: self.account.clone(),
+            store_dir: self.store_dir.clone(),
         };
         Box::pin(stream! {
             loop {
@@ -638,8 +731,21 @@ impl ChatBackend for ChatmailBackend {
             .map_err(map_error)
     }
 
-    async fn redact(&self, _chat_id: &str, _message_id: &str) -> Result<(), ProtocolError> {
-        Err(ProtocolError::unsupported("redaction"))
+    async fn redact(&self, chat_id: &str, message_id: &str) -> Result<(), ProtocolError> {
+        let context = self.context().await?;
+        let id = MsgId::new(parse_id(message_id)?);
+        let message = message::Message::load_from_db(&context, id)
+            .await
+            .map_err(map_error)?;
+        if message.get_chat_id().to_u32().to_string() != chat_id {
+            return Err(ProtocolError::NotFound(format!(
+                "message {message_id} is not in chat {chat_id}"
+            )));
+        }
+        let delete_for_all = message.get_from_id() == ContactId::SELF && message.get_showpadlock();
+        message::delete_msgs_ext(&context, &[id], delete_for_all)
+            .await
+            .map_err(map_error)
     }
 
     async fn mark_read(&self, chat_id: &str, message_id: &str) -> Result<(), ProtocolError> {
@@ -721,7 +827,7 @@ impl sages_protocol::Reactions for ChatmailBackend {
         if data
             .frequencies
             .iter()
-            .all(|entry| entry.reaction.as_str() != key)
+            .all(|entry| entry.reaction.as_str() != key || !entry.is_from_self)
         {
             return Ok(());
         }
@@ -772,6 +878,91 @@ impl sages_protocol::SearchChats for ChatmailBackend {
     }
 }
 
+#[async_trait]
+impl MediaTransfer for ChatmailBackend {
+    async fn upload(&self, path: &str, _mime: Option<&str>) -> Result<MediaRef, ProtocolError> {
+        let source = Path::new(path);
+        std::fs::metadata(source)
+            .map_err(|error| ProtocolError::Invalid(format!("cannot read {path}: {error}")))?;
+        Ok(MediaRef::Local(path.to_owned()))
+    }
+
+    async fn download(&self, media: &MediaRef, path: &str) -> Result<(), ProtocolError> {
+        let MediaRef::Local(source) = media else {
+            return Err(ProtocolError::unsupported("remote media download"));
+        };
+        std::fs::copy(source, path)
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Recipients for ChatmailBackend {
+    async fn create_chat(
+        &self,
+        users: &[String],
+        name: Option<&str>,
+    ) -> Result<NeutralChat, ProtocolError> {
+        let context = self.context().await?;
+        let mut contacts = Vec::with_capacity(users.len());
+        for user in users {
+            contacts.push(
+                Contact::create(&context, "", user)
+                    .await
+                    .map_err(map_error)?,
+            );
+        }
+        let first = contacts
+            .first()
+            .ok_or_else(|| ProtocolError::Invalid("no recipients given".to_owned()))?;
+        let id = if contacts.len() == 1 {
+            ChatId::create_for_contact(&context, *first)
+                .await
+                .map_err(map_error)?
+        } else {
+            let id = chat::create_group(&context, name.unwrap_or("New group"))
+                .await
+                .map_err(map_error)?;
+            for contact in contacts {
+                chat::add_contact_to_chat(&context, id, contact)
+                    .await
+                    .map_err(map_error)?;
+            }
+            id
+        };
+        self.chat(&id.to_u32().to_string()).await
+    }
+
+    async fn invite(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
+        let context = self.context().await?;
+        let contact = Contact::create(&context, "", user_id)
+            .await
+            .map_err(map_error)?;
+        chat::add_contact_to_chat(&context, ChatId::new(parse_id(chat_id)?), contact)
+            .await
+            .map_err(map_error)
+    }
+
+    async fn join(&self, _chat_id: &str) -> Result<NeutralChat, ProtocolError> {
+        Err(ProtocolError::unsupported("joining chatmail chats"))
+    }
+
+    async fn leave(&self, chat_id: &str) -> Result<(), ProtocolError> {
+        let context = self.context().await?;
+        let id = ChatId::new(parse_id(chat_id)?);
+        let chat = Chat::load_from_db(&context, id)
+            .await
+            .map_err(map_error)?;
+        if chat.typ == Chattype::Single {
+            return Err(ProtocolError::unsupported("leaving direct chats"));
+        }
+        chat::remove_contact_from_chat(&context, id, ContactId::SELF)
+            .await
+            .map_err(map_error)
+    }
+}
+
 pub struct ChatmailFactory;
 
 #[async_trait]
@@ -785,7 +976,7 @@ impl BackendFactory for ChatmailFactory {
             password: true,
             token: false,
             sso: false,
-            qr: false,
+            qr: true,
         })
     }
 
@@ -802,8 +993,8 @@ impl BackendFactory for ChatmailFactory {
             Credentials::Token { user, token } => {
                 backend.configure(&user, &token).await?;
             }
-            Credentials::Qr { .. } => {
-                return Err(ProtocolError::unsupported("QR account provisioning"));
+            Credentials::Qr { payload } => {
+                backend.configure_qr(&payload).await?;
             }
             Credentials::Sso { .. } => {
                 return Err(ProtocolError::unsupported("SSO login"));
@@ -816,8 +1007,8 @@ impl BackendFactory for ChatmailFactory {
         Ok(Arc::new(ChatmailBackend::restore(store_dir).await?))
     }
 
-    fn stored_session(&self, _store_dir: &Path) -> Option<Session> {
-        None
+    fn stored_session(&self, store_dir: &Path) -> Option<Session> {
+        read_session(store_dir)
     }
 }
 
@@ -826,16 +1017,93 @@ mod tests {
     use super::*;
 
     #[tokio::test(flavor = "multi_thread")]
-    async fn chatmail_backend_opens_offline() {
+    async fn offline_lifecycle_survives_restore() {
+        use sages_protocol::Reactions;
+
         let dir = tempfile::tempdir().unwrap();
         let backend = ChatmailBackend::open(dir.path()).await.unwrap();
+        let context = backend.context().await.unwrap();
+        context
+            .set_config(Config::Addr, Some("alice@example.org"))
+            .await
+            .unwrap();
+        deltachat::transport::add_pseudo_transport(&context, "alice@example.org")
+            .await
+            .unwrap();
+        save_session(dir.path(), "alice@example.org", None).unwrap();
+
         assert_eq!(backend.protocol(), ProtocolKind::Chatmail);
         assert_eq!(backend.account().protocol, ProtocolKind::Chatmail);
         assert!(backend.capabilities().encryption);
         assert!(!backend.capabilities().threads);
-        assert!(backend.chats().await.unwrap().is_empty());
-        assert!(backend.messages("1", None, 10).await.unwrap().is_empty());
+        assert!(backend.capabilities().redaction);
+        assert_eq!(
+            ChatmailFactory.stored_session(dir.path()).unwrap().user_id,
+            "alice@example.org"
+        );
         let _stream = ChatBackend::subscribe(&backend);
+
+        let chat = backend
+            .create_chat(&["bob@example.org".to_owned()], None)
+            .await
+            .unwrap();
+        assert_eq!(chat.kind, ChatKind::Direct);
+
+        let file = dir.path().join("note.txt");
+        std::fs::write(&file, "hello").unwrap();
+        let media = backend
+            .upload(file.to_str().unwrap(), Some("text/plain"))
+            .await
+            .unwrap();
+        let destination = dir.path().join("download.txt");
+        backend
+            .download(&media, destination.to_str().unwrap())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&destination).unwrap(), "hello");
+
+        backend
+            .send(SendMessage::text(&chat.id, "first", "txn-1"))
+            .await
+            .unwrap();
+        let messages = backend.messages(&chat.id, None, 10).await.unwrap();
+        assert_eq!(messages.len(), 1);
+        let message_id = messages[0].id.clone();
+
+        backend.edit(&chat.id, &message_id, "edited").await.unwrap();
+        backend.react(&chat.id, &message_id, "👍").await.unwrap();
+        backend.mark_read(&chat.id, &message_id).await.unwrap();
+        let updated = backend.messages(&chat.id, None, 10).await.unwrap();
+        assert_eq!(updated[0].body, "edited");
+        assert_eq!(updated[0].reactions.len(), 1);
+        assert_eq!(
+            backend
+                .search_messages(&chat.id, "edited", 10)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+
+        let mut html = SendMessage::text(&chat.id, "rich", "txn-2");
+        html.formatted_body = Some("<p>rich</p>".to_owned());
+        backend.send(html).await.unwrap();
+        let messages = backend.messages(&chat.id, None, 10).await.unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[1].formatted_body.as_deref(), Some("<p>rich</p>"));
+
+        let restored = ChatmailBackend::restore(dir.path()).await.unwrap();
+        assert_eq!(restored.chats().await.unwrap().len(), 1);
+        assert_eq!(
+            restored.messages(&chat.id, None, 10).await.unwrap()[0].body,
+            "edited"
+        );
+        assert_eq!(restored.account().user_id, "alice@example.org");
+
+        backend.redact(&chat.id, &message_id).await.unwrap();
+        let remaining = backend.messages(&chat.id, None, 10).await.unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].body, "rich");
     }
 }
 

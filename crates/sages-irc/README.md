@@ -28,13 +28,13 @@ is implemented, and at what effort.
 | bot tag | Halloy | `ingest_message` profile status | unit tests |
 | channel-context (`+draft/channel-context`) | Halloy | `send` PM path | compile/test |
 | ISUPPORT (NETWORK, BOT, WHOX, CHATHISTORY, CLIENTTAGDENY, FILEHOST) | both | `isupport.rs` | 2 unit tests |
-| chathistory request | both | `CHATHISTORY LATEST` on join | CAP test |
+| chathistory request | both | `CHATHISTORY LATEST` / `AFTER` / `BEFORE`, `TimelineDiff::Prepend` on batch close, `IrcBackend::fetch_history` | `history.rs` test |
 | metadata-2 | Halloy + HexDroid | CAP request | CAP test |
 | setname / pre-away | HexDroid | `PresenceApi::set_status` | compile/test |
 | monitor / extended-monitor | both | CAP request | CAP test |
 | mod commands (KICK/BAN/MODE) | both | `Moderation` + slash commands | command tests |
 | bouncer identity / server password | both | `config.rs` | config tests |
-| local bounded history + pagination | both | `messages(before, limit)` | compile/test |
+| persisted bounded history + pagination | both | `store.rs` 0600 atomic JSON snapshot, `messages(before, limit)` | round-trip test |
 | multiline BATCH send/receive | both | `batch.rs`, `pump` BATCH arms | 2 unit tests |
 | WHOX 354 profile enrichment | Halloy | `whox.rs`, `pump` 354 arm | 4 unit tests |
 | metadata-2 SUB / LIST / SYNC value storage | Halloy + HexDroid | `metadata.rs`, `profile()` | 4 unit tests |
@@ -56,7 +56,12 @@ capability exists), and `battlenet` (does not exist in either client).
 ## Verification commands
 
 ```
-cargo test -p sages-irc          # 28 unit tests + live TLS test
-cargo test -p sages-backends     # registry exposes ProtocolKind::Irc
-cargo check -p mages             # workspace still builds
+cargo test -p sages-irc                     # protocol helpers, persistence, factory
+cargo test -p sages-backends --features irc # registry exposes ProtocolKind::Irc
 ```
+
+Chat and message state is persisted to `irc-state-<id>.json` (0600, atomic
+rename, 2000 messages per buffer). `fetch_history` requests `CHATHISTORY`
+backfill/gap recovery when the capability is negotiated; historical lines are
+emitted as a single `TimelineDiff::Prepend` when the batch closes and never
+bump unread counts or previews.
