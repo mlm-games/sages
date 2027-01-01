@@ -7348,6 +7348,8 @@ async fn background(
                     }
                     continue;
                 }
+                #[cfg(not(target_family = "wasm"))]
+                let raw_others = raw.clone();
                 let _ = tx.send(Event::PushPayload(
                     raw,
                     crate::notifications::summary(&pushes),
@@ -7357,7 +7359,6 @@ async fn background(
                     for push in pushes {
                         notifications.receive(&(active_id.clone(), core.clone()), guard, &tx, push);
                     }
-                    let raw_others = raw.clone();
                     let base_others = base.clone();
                     let active_id = active_id.clone();
                     let generation = session_generation.load(std::sync::atomic::Ordering::SeqCst);
