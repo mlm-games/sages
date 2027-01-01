@@ -764,7 +764,7 @@ impl Notifications {
         self.receive_with(session, guard, Some(tx.clone()), push);
     }
 
-    #[cfg(target_os = "android")]
+    #[cfg(not(target_family = "wasm"))]
     pub fn receive_background(
         self: &Arc<Self>,
         session: &(String, Arc<CoreClient>),

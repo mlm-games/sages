@@ -13,6 +13,7 @@ object NotificationMedia {
     fun save(context: Context, bytes: ByteArray, mime: String): String? {
         if (bytes.isEmpty() || !mime.startsWith("image/")) return null
         return try {
+            prune(context)
             val dir = File(context.cacheDir, DIR).apply { mkdirs() }
             val ext = when {
                 mime.contains("gif") -> "gif"
