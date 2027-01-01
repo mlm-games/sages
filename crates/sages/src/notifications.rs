@@ -1096,6 +1096,7 @@ impl Notifications {
                 .as_ref()
                 .and_then(|profile| profile.avatar_url.as_deref()),
             128,
+            false,
         )
         .await;
         let timestamp;
@@ -1151,11 +1152,16 @@ impl Notifications {
 }
 
 #[cfg(not(target_family = "wasm"))]
-async fn thumbnail(core: &CoreClient, url: Option<&str>, size: u32) -> Option<Vec<u8>> {
+async fn thumbnail(
+    core: &CoreClient,
+    url: Option<&str>,
+    size: u32,
+    animated: bool,
+) -> Option<Vec<u8>> {
     let url = url.filter(|u| u.starts_with("mxc://"))?;
     tokio::time::timeout(
         Duration::from_secs(2),
-        core.media_thumbnail_bytes(url, size, size, false),
+        core.media_thumbnail_bytes(url, size, size, animated),
     )
     .await
     .ok()?
@@ -1193,10 +1199,11 @@ async fn preview(core: &CoreClient, c: &NotificationContent, s: &Settings) -> Op
     if c.encrypted.is_some() {
         return None;
     }
-    thumbnail(
-        core,
-        c.thumbnail_mxc_uri.as_deref().or(c.mxc_uri.as_deref()),
-        512,
-    )
-    .await
+    let animated = c.mime.as_deref() == Some("image/gif");
+    let url = if animated {
+        c.mxc_uri.as_deref()
+    } else {
+        c.thumbnail_mxc_uri.as_deref().or(c.mxc_uri.as_deref())
+    };
+    thumbnail(core, url, 512, animated).await
 }
