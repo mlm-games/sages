@@ -21,6 +21,8 @@ use repose_navigation::{
 use repose_ui::overlay::{SnackbarAction, SnackbarController, SnackbarRequest};
 use repose_ui::{Box as UiBox, Center, Column, Row, Text, TextStyle as _, ViewExt, ZStack};
 
+use sages_protocol::ProtocolKind;
+
 use crate::accounts::StoredAccount;
 use crate::screens::{
     about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
@@ -339,6 +341,7 @@ pub(crate) fn process_events(
                         id: id.clone(),
                         user_id: user_id.clone(),
                         homeserver: homeserver.clone(),
+                        protocol: ProtocolKind::Matrix,
                         added_at_ms: 0,
                         share_history_on_invite: true,
                         room_privacy: HashMap::new(),
@@ -1235,6 +1238,17 @@ pub(crate) fn process_events(
             Event::AccountSwitched { user_id } => {
                 store.reset_account_state();
                 show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]))
+            }
+            Event::ProtocolSessionActive {
+                user_id,
+                protocol,
+                capabilities,
+            } => {
+                store.reset_account_state();
+                show_snackbar(format!(
+                    "{protocol:?} session active ({user_id}); capabilities: {:?}; chat UI for this backend is not yet available",
+                    capabilities
+                ));
             }
             Event::BookmarksReady(list) => {
                 store.bookmarks_loading.set(false);

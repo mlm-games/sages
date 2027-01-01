@@ -264,7 +264,11 @@ impl ChatmailBackend {
             .ok()
             .and_then(|transports| transports.first().map(|transport| transport.addr.clone()))
             .unwrap_or_else(|| self.account.user_id.clone());
-        save_session(&self.store_dir, &user_id, self.account.display_name.as_deref())?;
+        save_session(
+            &self.store_dir,
+            &user_id,
+            self.account.display_name.as_deref(),
+        )?;
         Ok(())
     }
 
@@ -385,12 +389,7 @@ impl ChatmailBackend {
             sender_name,
             body: message.get_text(),
             formatted_body: if message.has_html() {
-                message
-                    .get_id()
-                    .get_html(&context)
-                    .await
-                    .ok()
-                    .flatten()
+                message.get_id().get_html(&context).await.ok().flatten()
             } else {
                 None
             },
@@ -666,12 +665,11 @@ impl ChatBackend for ChatmailBackend {
         let context = self.context().await?;
         let chat_id = ChatId::new(parse_id(&message.chat_id)?);
         let quoted = match message.reply_to.as_deref() {
-            Some(reply) => message::Message::load_from_db_optional(
-                &context,
-                MsgId::new(parse_id(reply)?),
-            )
-            .await
-            .map_err(map_error)?,
+            Some(reply) => {
+                message::Message::load_from_db_optional(&context, MsgId::new(parse_id(reply)?))
+                    .await
+                    .map_err(map_error)?
+            }
             None => None,
         };
         let mut attachments = message.attachments.into_iter();
@@ -710,12 +708,7 @@ impl ChatBackend for ChatmailBackend {
         Ok(())
     }
 
-    async fn edit(
-        &self,
-        chat_id: &str,
-        message_id: &str,
-        body: &str,
-    ) -> Result<(), ProtocolError> {
+    async fn edit(&self, chat_id: &str, message_id: &str, body: &str) -> Result<(), ProtocolError> {
         let context = self.context().await?;
         let id = MsgId::new(parse_id(message_id)?);
         let message = message::Message::load_from_db(&context, id)
@@ -891,8 +884,7 @@ impl MediaTransfer for ChatmailBackend {
         let MediaRef::Local(source) = media else {
             return Err(ProtocolError::unsupported("remote media download"));
         };
-        std::fs::copy(source, path)
-            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        std::fs::copy(source, path).map_err(|error| ProtocolError::Transport(error.to_string()))?;
         Ok(())
     }
 }
@@ -951,9 +943,7 @@ impl Recipients for ChatmailBackend {
     async fn leave(&self, chat_id: &str) -> Result<(), ProtocolError> {
         let context = self.context().await?;
         let id = ChatId::new(parse_id(chat_id)?);
-        let chat = Chat::load_from_db(&context, id)
-            .await
-            .map_err(map_error)?;
+        let chat = Chat::load_from_db(&context, id).await.map_err(map_error)?;
         if chat.typ == Chattype::Single {
             return Err(ProtocolError::unsupported("leaving direct chats"));
         }
@@ -964,6 +954,10 @@ impl Recipients for ChatmailBackend {
 }
 
 pub struct ChatmailFactory;
+
+pub fn factory() -> Arc<dyn BackendFactory> {
+    Arc::new(ChatmailFactory)
+}
 
 #[async_trait]
 impl BackendFactory for ChatmailFactory {

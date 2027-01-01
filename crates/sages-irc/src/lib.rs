@@ -94,10 +94,7 @@ impl IrcBackend {
         Self::with_store(config, None)
     }
 
-    pub fn with_store(
-        config: IrcNetwork,
-        store_dir: Option<&Path>,
-    ) -> Result<Self, ProtocolError> {
+    pub fn with_store(config: IrcNetwork, store_dir: Option<&Path>) -> Result<Self, ProtocolError> {
         let store = store_dir.map(|dir| Arc::new(store::IrcStore::new(dir, &config.id)));
         let state = store
             .as_ref()
@@ -445,9 +442,7 @@ impl IrcBackend {
                 .map(str::to_owned)
         };
         let command = match (before.and_then(history::msgid), newest) {
-            (Some(cursor), _) => {
-                history::before_command(&self.wire_target(chat_id), cursor, count)
-            }
+            (Some(cursor), _) => history::before_command(&self.wire_target(chat_id), cursor, count),
             (None, Some(cursor)) => {
                 history::after_command(&self.wire_target(chat_id), &cursor, count)
             }
@@ -1710,7 +1705,11 @@ async fn pump(
             }
             Command::BATCH(reference, _, _) if reference.starts_with('-') => {
                 let closing = reference.trim_start_matches('-');
-                let history_batch = state.write().expect("state").history_batches.remove(closing);
+                let history_batch = state
+                    .write()
+                    .expect("state")
+                    .history_batches
+                    .remove(closing);
                 if let Some(batch) = history_batch
                     && !batch.messages.is_empty()
                 {
@@ -1969,9 +1968,7 @@ async fn pump(
                         .and_then(|history| history.iter().rev().find_map(history::server_msgid))
                         .map(str::to_owned);
                     let command = match cursor {
-                        Some(cursor) => {
-                            history::after_command(&channel, &cursor, count)
-                        }
+                        Some(cursor) => history::after_command(&channel, &cursor, count),
                         None => history::latest_command(&channel, count),
                     };
                     let _ = client.send(Command::Raw(command, Vec::new()));

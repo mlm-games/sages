@@ -4,9 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use sages_protocol::{
-    Chat as NeutralChat, Message as NeutralMessage, Profile, ProtocolError,
-};
+use sages_protocol::{Chat as NeutralChat, Message as NeutralMessage, Profile, ProtocolError};
 use serde::{Deserialize, Serialize};
 
 use crate::IrcState;
@@ -45,7 +43,11 @@ impl IrcStateSnapshot {
 
     pub fn into_state(self) -> IrcState {
         let mut state = IrcState::default();
-        state.chats = self.chats.into_iter().map(|chat| (chat.id.clone(), chat)).collect();
+        state.chats = self
+            .chats
+            .into_iter()
+            .map(|chat| (chat.id.clone(), chat))
+            .collect();
         state.messages = self.messages;
         state.profiles = self
             .profiles
@@ -96,7 +98,8 @@ impl IrcStore {
         std::fs::create_dir_all(parent)
             .map_err(|error| ProtocolError::Transport(error.to_string()))?;
         let temp = self.path.with_extension("json.tmp");
-        write_private(&temp, &bytes).map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        write_private(&temp, &bytes)
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
         #[cfg(not(unix))]
         {
             let _ = std::fs::remove_file(&self.path);

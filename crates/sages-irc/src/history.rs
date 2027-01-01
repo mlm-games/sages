@@ -32,7 +32,10 @@ mod tests {
 
     #[test]
     fn chathistory_commands_use_msgid_cursors() {
-        assert_eq!(latest_command("#mages", 50), "CHATHISTORY LATEST #mages * 50");
+        assert_eq!(
+            latest_command("#mages", 50),
+            "CHATHISTORY LATEST #mages * 50"
+        );
         assert_eq!(
             before_command("#mages", "abc", 25),
             "CHATHISTORY BEFORE #mages abc 25"

@@ -289,6 +289,9 @@ map = ["dep:mln-rs", "dep:wgpu"]
 game-utils = "0.4"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 sages-core.workspace = true
+sages-protocol.workspace = true
+sages-backends.workspace = true
+futures-core.workspace = true
 sretch = { workspace = true, features = ["repose"] }
 matrix-sdk = { version = "0.20.0", default-features = false }
 sages-call = { workspace = true, optional = true }

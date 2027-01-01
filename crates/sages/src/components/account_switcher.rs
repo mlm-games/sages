@@ -105,13 +105,16 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                 ..Default::default()
             }
         };
+        let subtitle = if !account.token_valid {
+            Some(l10n::text("session_expired_badge"))
+        } else if account.protocol != sages_protocol::ProtocolKind::Matrix {
+            Some(format!("{:?} backend", account.protocol))
+        } else {
+            None
+        };
         rows.push(ListItem(
             account.user_id.clone(),
-            if account.token_valid {
-                None
-            } else {
-                Some(l10n::text("session_expired_badge"))
-            },
+            subtitle,
             None,
             Some(leading),
             Some(

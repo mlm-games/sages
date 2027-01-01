@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 
 use crossbeam_channel::{Receiver, Sender};
+use futures_core::Stream;
 use repose_core::prelude::*;
 use repose_core::signal::signal;
 use serde::{Deserialize, Serialize};
@@ -13,12 +14,14 @@ use tokio::sync::oneshot;
 use web_time::{Duration, Instant};
 
 use repose_core::{ImageHandle, RenderContext};
+use sages_backends::BackendSwitcher;
 use sages_core::driver::{
     LiveLocationUpdate, RoomListPagination, RoomListUpdate, SessionGuard, SyncStateUpdate,
     TimelineUpdate, TypingUpdate, run_room_list, run_sync_state, run_thread_timeline, run_timeline,
     run_typing,
 };
 pub(crate) use sages_core::task_spawn::DetachedHandle;
+use sages_protocol::ProtocolKind;
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn spawn_detached<F>(fut: F) -> DetachedHandle
@@ -924,6 +927,11 @@ pub enum Event {
     PollEnded,
     AccountSwitched {
         user_id: String,
+    },
+    ProtocolSessionActive {
+        user_id: String,
+        protocol: ProtocolKind,
+        capabilities: sages_protocol::Capabilities,
     },
     VerificationInboxError(String),
     LocalNetworkGate {
@@ -4973,6 +4981,22 @@ fn spawn_background(
     ));
 }
 
+fn drain_protocol_events(events: &mut Option<sages_protocol::EventStream>, tx: &EventSender) {
+    let Some(stream) = events.as_mut() else {
+        return;
+    };
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        match stream.as_mut().poll_next(&mut cx) {
+            std::task::Poll::Ready(Some(sages_protocol::BackendEvent::Error(message))) => {
+                let _ = tx.send(Event::RoomActionFailed(message));
+            }
+            std::task::Poll::Ready(Some(_)) => {}
+            std::task::Poll::Ready(None) | std::task::Poll::Pending => break,
+        }
+    }
+}
+
 fn start_forwarder<T>(
     rx: Receiver<T>,
     #[cfg(not(target_family = "wasm"))] map: impl Fn(T) -> Event + Send + 'static,
@@ -5277,6 +5301,7 @@ fn finish_login_account(
         id: account_id.to_string(),
         user_id: user_id.clone(),
         homeserver: resolved_hs,
+        protocol: ProtocolKind::Matrix,
         added_at_ms: now_ms,
         share_history_on_invite,
         room_privacy,
@@ -5434,6 +5459,7 @@ async fn restore_active(
             id: active.clone(),
             user_id: stored.user_id.clone(),
             homeserver: stored.homeserver.clone(),
+            protocol: ProtocolKind::Matrix,
             added_at_ms: 0,
             share_history_on_invite: true,
             room_privacy: std::collections::HashMap::new(),
@@ -6062,6 +6088,8 @@ async fn background(
 ) {
     let base = base_store_dir();
     let session_generation = Arc::new(AtomicU64::new(0));
+    let mut protocol_switcher = BackendSwitcher::new();
+    let mut protocol_events: Option<sages_protocol::EventStream> = None;
     let restored = restore_active(
         &base,
         &tx,
@@ -6072,7 +6100,33 @@ async fn background(
     )
     .await;
     if restored.is_none() {
-        let _ = tx.send(Event::SignInRequired);
+        let accounts_file = accounts::load_accounts(&base);
+        let protocol_account = accounts_file
+            .active_id
+            .as_deref()
+            .and_then(|id| accounts_file.accounts.iter().find(|a| a.id == id))
+            .filter(|a| a.protocol != ProtocolKind::Matrix && a.token_valid);
+        if let Some(account) = protocol_account {
+            let dir = accounts::account_store_dir(&base, &account.id);
+            match protocol_switcher
+                .switch_to(&account.id, account.protocol.clone(), &dir)
+                .await
+            {
+                Ok(outcome) => {
+                    protocol_events = Some(outcome.events);
+                    let _ = tx.send(Event::ProtocolSessionActive {
+                        user_id: outcome.user_id,
+                        protocol: outcome.protocol,
+                        capabilities: outcome.capabilities,
+                    });
+                }
+                Err(_) => {
+                    let _ = tx.send(Event::SignInRequired);
+                }
+            }
+        } else {
+            let _ = tx.send(Event::SignInRequired);
+        }
     }
     let mut session_guard: Option<SessionGuard> = restored.as_ref().map(|(_, _, g)| g.clone());
     let mut session: Option<(String, Arc<CoreClient>)> = restored.map(|(id, core, _)| (id, core));
@@ -6106,6 +6160,7 @@ async fn background(
             }
         };
         let Some(cmd) = cmd else { break };
+        drain_protocol_events(&mut protocol_events, &tx);
         match cmd {
             #[cfg(feature = "calls")]
             Command::StartCall {
@@ -9498,14 +9553,44 @@ async fn background(
                 );
             }
             Command::SwitchAccount { account_id } => {
-                if session.as_ref().is_some_and(|(id, _)| id == &account_id) {
+                if session.as_ref().is_some_and(|(id, _)| id == &account_id)
+                    || protocol_switcher
+                        .active()
+                        .is_some_and(|active| active.account_id == account_id)
+                {
                     continue;
                 }
-                let target_valid = accounts::load_accounts(&base)
+                let target = accounts::load_accounts(&base)
                     .accounts
-                    .iter()
-                    .find(|a| a.id == account_id)
-                    .is_some_and(|a| a.token_valid);
+                    .into_iter()
+                    .find(|a| a.id == account_id);
+                if let Some(protocol) = target.as_ref().map(|a| a.protocol.clone())
+                    && protocol != ProtocolKind::Matrix
+                {
+                    let store_dir = accounts::account_store_dir(&base, &account_id);
+                    match protocol_switcher
+                        .switch_to(&account_id, protocol, &store_dir)
+                        .await
+                    {
+                        Ok(outcome) => {
+                            protocol_events = Some(outcome.events);
+                            let _ = tx.send(Event::ProtocolSessionActive {
+                                user_id: outcome.user_id,
+                                protocol: outcome.protocol,
+                                capabilities: outcome.capabilities,
+                            });
+                        }
+                        Err(error) => {
+                            let _ = tx.send(Event::RoomActionFailed(error.to_string()));
+                        }
+                    }
+                    continue;
+                }
+                if protocol_switcher.active().is_some() {
+                    protocol_switcher.disconnect().await;
+                    protocol_events = None;
+                }
+                let target_valid = target.is_some_and(|a| a.token_valid);
                 if !target_valid {
                     let _ = tx.send(Event::SessionExpired { account_id });
                     continue;
@@ -9551,6 +9636,13 @@ async fn background(
             }
             Command::RemoveAccount { account_id } => {
                 let was_active = session.as_ref().is_some_and(|(id, _)| id == &account_id);
+                let protocol_was_active = protocol_switcher
+                    .active()
+                    .is_some_and(|active| active.account_id == account_id);
+                if protocol_was_active {
+                    protocol_switcher.disconnect().await;
+                    protocol_events = None;
+                }
                 if was_active {
                     session_generation.fetch_add(1, Ordering::SeqCst);
                     if let Some((_, core)) = session.take() {
@@ -9589,15 +9681,25 @@ async fn background(
                     .await;
                     session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
                     session = restored.map(|(id, core, _)| (id, core));
-                    if session.is_none() {
+                    if session.is_none() || protocol_was_active {
                         let _ = tx.send(Event::LoggedOut);
+                    } else {
+                        let _ = tx.send(Event::AccountsChanged);
                     }
-                } else {
-                    let _ = tx.send(Event::AccountsChanged);
+                } else if protocol_was_active {
+                    let _ = tx.send(Event::LoggedOut);
                 }
             }
             Command::SignInAgain { account_id } => {
                 let was_active = session.as_ref().is_some_and(|(id, _)| id == &account_id);
+                if protocol_switcher
+                    .active()
+                    .is_some_and(|active| active.account_id == account_id)
+                {
+                    protocol_switcher.disconnect().await;
+                    protocol_events = None;
+                    let _ = tx.send(Event::LoggedOut);
+                }
                 if was_active {
                     session_generation.fetch_add(1, Ordering::SeqCst);
                     session_guard = None;
@@ -9619,6 +9721,10 @@ async fn background(
                 }
             }
             Command::Logout => {
+                if protocol_switcher.active().is_some() {
+                    protocol_switcher.disconnect().await;
+                    protocol_events = None;
+                }
                 session_guard = None;
                 session_generation.fetch_add(1, Ordering::SeqCst);
                 if let Some((account_id, ref core)) = session.take() {

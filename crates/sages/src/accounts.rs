@@ -3,13 +3,20 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use sages_protocol::ProtocolKind;
 use serde::{Deserialize, Serialize};
+
+fn default_protocol() -> ProtocolKind {
+    ProtocolKind::Matrix
+}
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct StoredAccount {
     pub id: String,
     pub user_id: String,
     pub homeserver: String,
+    #[serde(default = "default_protocol")]
+    pub protocol: ProtocolKind,
     pub added_at_ms: u64,
     #[serde(default = "share_history_default")]
     pub share_history_on_invite: bool,
@@ -130,6 +137,7 @@ pub fn adopt_orphan_sessions(base: &Path) {
             id: id.to_string(),
             user_id: stored.user_id,
             homeserver: stored.homeserver,
+            protocol: ProtocolKind::Matrix,
             added_at_ms: 0,
             share_history_on_invite: true,
             room_privacy: HashMap::new(),
@@ -210,6 +218,7 @@ pub fn migrate_legacy(base: &Path) -> Option<()> {
             id: "sages_legacy".to_string(),
             user_id: stored.user_id,
             homeserver: stored.homeserver,
+            protocol: ProtocolKind::Matrix,
             added_at_ms: 0,
             share_history_on_invite: true,
             room_privacy: HashMap::new(),

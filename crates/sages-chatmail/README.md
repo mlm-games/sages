@@ -17,8 +17,9 @@ reactions come from `deltachat-core-rust`.
 remote file host. `Recipients::create_chat` creates direct or group chats from
 email addresses; `join` is unsupported because email has no invite links.
 
-`ChatmailFactory` is registered in `sages-backends` behind the `chatmail`
-feature. `Credentials::Qr` provisions a transport with `add_transport_from_qr`;
+Register with `registry.register(sages_chatmail::factory())` (the crate stays
+outside the root workspace so `deltachat`'s dependency constraints don't affect
+default builds). `Credentials::Qr` provisions a transport with `add_transport_from_qr`;
 `Credentials::Password` uses the deprecated `configure()` path for plain IMAP/SMTP
 accounts.
 
@@ -26,5 +27,4 @@ accounts.
 
 ```
 cargo test --manifest-path crates/sages-chatmail/Cargo.toml
-cargo test -p sages-backends --features chatmail
 ```
