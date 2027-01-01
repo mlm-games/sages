@@ -5058,30 +5058,28 @@ pub fn slugify(input: &str) -> String {
 }
 
 fn saved_session_present(base: &Path, file: &accounts::AccountsFile) -> bool {
-    let active_account = file
+    let available = |account: &StoredAccount| {
+        account.token_valid
+            && sages_core::has_session_file(&accounts::account_store_dir(base, &account.id))
+    };
+    let active = file
         .active_id
         .as_ref()
-        .and_then(|id| file.accounts.iter().find(|a| &a.id == id));
-    let active = match active_account {
-        Some(account) if account.token_valid => Some(account.id.clone()),
-        Some(_) => file
-            .accounts
-            .iter()
-            .find(|a| a.token_valid && Some(&a.id) != file.active_id.as_ref())
-            .map(|a| a.id.clone()),
-        None => file
-            .accounts
-            .iter()
-            .find(|a| a.token_valid)
-            .map(|a| a.id.clone())
-            .or_else(|| file.accounts.first().map(|a| a.id.clone())),
-    };
+        .and_then(|id| file.accounts.iter().find(|a| &a.id == id))
+        .filter(|a| available(a))
+        .map(|a| a.id.clone())
+        .or_else(|| {
+            file.accounts
+                .iter()
+                .filter(|a| available(a))
+                .find(|a| Some(&a.id) != file.active_id.as_ref())
+                .map(|a| a.id.clone())
+        });
     let Some(active) = active else {
         return false;
     };
     let store_dir = accounts::account_store_dir(base, &active);
-    sages_core::has_session_file(&store_dir)
-        && sages_core::read_stored_session(&store_dir).is_some()
+    sages_core::read_stored_session(&store_dir).is_some()
 }
 
 fn restore_default_homeserver(accounts_file: &accounts::AccountsFile) -> String {
@@ -5616,31 +5614,34 @@ async fn restore_active(
     accounts::migrate_legacy(base);
     accounts::adopt_orphan_sessions(base);
     let file = accounts::load_accounts(base);
+    let available = |account: &StoredAccount| {
+        account.token_valid
+            && sages_core::has_session_file(&accounts::account_store_dir(base, &account.id))
+    };
     let active = match preferred_id {
-        Some(id) => file
-            .accounts
-            .iter()
-            .find(|a| a.id == id && a.token_valid)
-            .map(|a| a.id.clone()),
+        Some(id) => file.accounts.iter().find(|a| a.id == id).and_then(|a| {
+            if available(a) {
+                Some(a.id.clone())
+            } else {
+                log::warn!("no session file for account {id}");
+                None
+            }
+        }),
         None => {
             let stored_active = file
                 .active_id
                 .as_ref()
                 .and_then(|id| file.accounts.iter().find(|a| &a.id == id));
-            match stored_active {
-                Some(account) if account.token_valid => Some(account.id.clone()),
-                Some(_) => file
-                    .accounts
-                    .iter()
-                    .find(|a| a.token_valid && Some(&a.id) != file.active_id.as_ref())
-                    .map(|a| a.id.clone()),
-                None => file
-                    .accounts
-                    .iter()
-                    .find(|a| a.token_valid)
-                    .map(|a| a.id.clone())
-                    .or_else(|| file.accounts.first().map(|a| a.id.clone())),
-            }
+            stored_active
+                .filter(|a| available(a))
+                .map(|a| a.id.clone())
+                .or_else(|| {
+                    file.accounts
+                        .iter()
+                        .filter(|a| available(a))
+                        .find(|a| Some(&a.id) != file.active_id.as_ref())
+                        .map(|a| a.id.clone())
+                })
         }
     }?;
     let file = {
@@ -5652,10 +5653,6 @@ async fn restore_active(
         file
     };
     let store_dir = accounts::account_store_dir(base, &active);
-    if !sages_core::has_session_file(&store_dir) {
-        log::warn!("no session file for account {}", active);
-        return None;
-    }
     let stored = sages_core::read_stored_session(&store_dir)?;
     if !file.accounts.iter().any(|a| a.id == active) {
         let mut file = file;
@@ -9844,6 +9841,15 @@ async fn background(
                     .accounts
                     .into_iter()
                     .find(|a| a.id == account_id);
+                if !target.as_ref().is_some_and(|a| a.token_valid)
+                    || !sages_core::has_session_file(&accounts::account_store_dir(
+                        &base,
+                        &account_id,
+                    ))
+                {
+                    let _ = tx.send(Event::SessionExpired { account_id });
+                    continue;
+                }
                 if let Some(protocol) = target.as_ref().map(|a| a.protocol.clone())
                     && protocol != ProtocolKind::Matrix
                 {
@@ -9906,11 +9912,7 @@ async fn background(
                     sdk_generation.fetch_add(1, Ordering::SeqCst);
                     sdk.disconnect().await;
                 }
-                let target_valid = target.as_ref().is_some_and(|a| a.token_valid);
-                if !target_valid {
-                    let _ = tx.send(Event::SessionExpired { account_id });
-                    continue;
-                }
+                let previous = session.as_ref().map(|(id, _)| id.clone());
                 if let Some((_, core)) = session.take() {
                     if let Some(svc) = core
                         .sync_service
@@ -9934,11 +9936,37 @@ async fn background(
                     persist_default,
                 )
                 .await;
+                let restored = match restored {
+                    Some(restored) => Some(restored),
+                    None => {
+                        let _ = tx.send(Event::SessionExpired {
+                            account_id: account_id.clone(),
+                        });
+                        match previous {
+                            Some(previous) => {
+                                restore_active(
+                                    &base,
+                                    &tx,
+                                    &session_generation,
+                                    false,
+                                    &unread_total,
+                                    &notifications,
+                                    Some(&previous),
+                                    false,
+                                )
+                                .await
+                            }
+                            None => None,
+                        }
+                    }
+                };
                 session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
                 session = restored.map(|(id, core, _)| (id, core));
                 if session.is_none() {
                     let _ = tx.send(Event::LoggedOut);
-                } else if let Some(account) = target {
+                } else if let Some(account) = target
+                    && session.as_ref().is_some_and(|(id, _)| id == &account.id)
+                {
                     let _ = tx.send(Event::AccountFocused {
                         account_id: account.id,
                         user_id: account.user_id,
