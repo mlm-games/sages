@@ -1043,6 +1043,10 @@ mod tests {
         deltachat::key::ensure_secret_key_exists(&context)
             .await
             .unwrap();
+        context
+            .set_config(Config::ForceEncryption, Some("0"))
+            .await
+            .unwrap();
         save_session(dir.path(), "alice@example.org", None).unwrap();
 
         assert_eq!(backend.protocol(), ProtocolKind::Chatmail);
