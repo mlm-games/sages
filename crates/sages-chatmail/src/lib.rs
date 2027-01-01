@@ -1109,6 +1109,8 @@ mod tests {
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[1].formatted_body.as_deref(), Some("<p>rich</p>"));
 
+        backend.disconnect().await.unwrap();
+        drop(backend);
         let restored = ChatmailBackend::restore(dir.path()).await.unwrap();
         assert_eq!(restored.chats().await.unwrap().len(), 1);
         assert_eq!(
@@ -1117,8 +1119,8 @@ mod tests {
         );
         assert_eq!(restored.account().user_id, "alice@example.org");
 
-        backend.redact(&chat.id, &message_id).await.unwrap();
-        let remaining = backend.messages(&chat.id, None, 10).await.unwrap();
+        restored.redact(&chat.id, &message_id).await.unwrap();
+        let remaining = restored.messages(&chat.id, None, 10).await.unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].body, "rich");
     }

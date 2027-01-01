@@ -70,10 +70,11 @@ pub fn protocol_screen(store: Rc<Store>) -> View {
         let send_store = store.clone();
         let send_chat = chat_id.clone();
         let send_draft = draft.clone();
+        let field_draft = draft.clone();
         let field = OutlinedTextField(
             Modifier::new().fill_max_width(),
             draft.get(),
-            move |value| draft.set(value),
+            move |value| field_draft.set(value),
             OutlinedTextFieldConfig {
                 label: Some("Message".to_owned()),
                 single_line: true,
