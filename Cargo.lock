@@ -10348,7 +10348,7 @@ dependencies = [
 
 [[package]]
 name = "sages"
-version = "0.3.38"
+version = "0.3.39"
 dependencies = [
  "chrono",
  "clipawl",
@@ -10401,11 +10401,11 @@ dependencies = [
  "rodio",
  "ruma-common",
  "rustls-platform-verifier",
- "sages-backends",
  "sages-call",
  "sages-call-repose",
  "sages-core",
  "sages-protocol",
+ "sages-sdk",
  "scraper",
  "serde",
  "serde_json",
@@ -10429,7 +10429,7 @@ dependencies = [
 
 [[package]]
 name = "sages-backends"
-version = "0.3.38"
+version = "0.3.39"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -10486,7 +10486,7 @@ dependencies = [
 
 [[package]]
 name = "sages-core"
-version = "0.3.38"
+version = "0.3.39"
 dependencies = [
  "async-stream",
  "blake3",
@@ -10527,7 +10527,7 @@ dependencies = [
 
 [[package]]
 name = "sages-irc"
-version = "0.3.38"
+version = "0.3.39"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10549,7 +10549,7 @@ dependencies = [
 
 [[package]]
 name = "sages-matrix"
-version = "0.3.38"
+version = "0.3.39"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10562,7 +10562,7 @@ dependencies = [
 
 [[package]]
 name = "sages-nostr"
-version = "0.3.38"
+version = "0.3.39"
 dependencies = [
  "async-stream",
  "async-trait",
@@ -10577,13 +10577,25 @@ dependencies = [
 
 [[package]]
 name = "sages-protocol"
-version = "0.3.38"
+version = "0.3.39"
 dependencies = [
  "async-trait",
  "futures-core",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "sages-sdk"
+version = "0.3.39"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "futures-core",
+ "sages-backends",
+ "sages-protocol",
+ "tokio",
 ]
 
 [[package]]
@@ -11210,7 +11222,7 @@ dependencies = [
 
 [[package]]
 name = "sretch"
-version = "0.3.38"
+version = "0.3.39"
 dependencies = [
  "flate2",
  "game-utils",
