@@ -554,6 +554,42 @@ impl ChatBackend for MatrixBackend {
             }),
         })
     }
+
+    fn as_reactions(&self) -> Option<&dyn sages_protocol::Reactions> {
+        Some(self)
+    }
+
+    fn as_media_transfer(&self) -> Option<&dyn sages_protocol::MediaTransfer> {
+        Some(self)
+    }
+
+    fn as_moderation(&self) -> Option<&dyn sages_protocol::Moderation> {
+        Some(self)
+    }
+
+    fn as_search_chats(&self) -> Option<&dyn sages_protocol::SearchChats> {
+        Some(self)
+    }
+
+    fn as_spaces(&self) -> Option<&dyn sages_protocol::Spaces> {
+        Some(self)
+    }
+
+    fn as_encryption(&self) -> Option<&dyn sages_protocol::Encryption> {
+        Some(self)
+    }
+
+    fn as_presence_api(&self) -> Option<&dyn sages_protocol::PresenceApi> {
+        Some(self)
+    }
+
+    fn as_recipients(&self) -> Option<&dyn sages_protocol::Recipients> {
+        Some(self)
+    }
+
+    fn as_threads(&self) -> Option<&dyn sages_protocol::Threads> {
+        Some(self)
+    }
 }
 
 #[async_trait]

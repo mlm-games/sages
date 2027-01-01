@@ -870,6 +870,34 @@ impl ChatBackend for IrcBackend {
             .map_err(|error| ProtocolError::Transport(error.to_string()))?;
         Ok(profile)
     }
+
+    fn as_reactions(&self) -> Option<&dyn sages_protocol::Reactions> {
+        Some(self)
+    }
+
+    fn as_moderation(&self) -> Option<&dyn sages_protocol::Moderation> {
+        Some(self)
+    }
+
+    fn as_presence_api(&self) -> Option<&dyn sages_protocol::PresenceApi> {
+        Some(self)
+    }
+
+    fn as_recipients(&self) -> Option<&dyn Recipients> {
+        Some(self)
+    }
+
+    fn as_search_chats(&self) -> Option<&dyn SearchChats> {
+        Some(self)
+    }
+
+    fn as_encryption(&self) -> Option<&dyn sages_protocol::Encryption> {
+        Some(self)
+    }
+
+    fn as_threads(&self) -> Option<&dyn sages_protocol::Threads> {
+        Some(self)
+    }
 }
 
 impl IrcBackend {

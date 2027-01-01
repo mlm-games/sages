@@ -789,6 +789,22 @@ impl ChatBackend for ChatmailBackend {
             }),
         })
     }
+
+    fn as_reactions(&self) -> Option<&dyn sages_protocol::Reactions> {
+        Some(self)
+    }
+
+    fn as_media_transfer(&self) -> Option<&dyn MediaTransfer> {
+        Some(self)
+    }
+
+    fn as_search_chats(&self) -> Option<&dyn sages_protocol::SearchChats> {
+        Some(self)
+    }
+
+    fn as_recipients(&self) -> Option<&dyn Recipients> {
+        Some(self)
+    }
 }
 
 #[async_trait]

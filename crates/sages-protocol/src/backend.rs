@@ -55,6 +55,42 @@ pub trait ChatBackend: Any + Send + Sync {
     async fn mark_read(&self, chat_id: &str, message_id: &str) -> Result<(), ProtocolError>;
     async fn set_typing(&self, chat_id: &str, typing: bool) -> Result<(), ProtocolError>;
     async fn profile(&self, user_id: &str) -> Result<Profile, ProtocolError>;
+
+    fn as_reactions(&self) -> Option<&dyn Reactions> {
+        None
+    }
+
+    fn as_media_transfer(&self) -> Option<&dyn MediaTransfer> {
+        None
+    }
+
+    fn as_moderation(&self) -> Option<&dyn Moderation> {
+        None
+    }
+
+    fn as_search_chats(&self) -> Option<&dyn SearchChats> {
+        None
+    }
+
+    fn as_spaces(&self) -> Option<&dyn Spaces> {
+        None
+    }
+
+    fn as_encryption(&self) -> Option<&dyn Encryption> {
+        None
+    }
+
+    fn as_presence_api(&self) -> Option<&dyn PresenceApi> {
+        None
+    }
+
+    fn as_recipients(&self) -> Option<&dyn Recipients> {
+        None
+    }
+
+    fn as_threads(&self) -> Option<&dyn Threads> {
+        None
+    }
 }
 
 #[macro_export]

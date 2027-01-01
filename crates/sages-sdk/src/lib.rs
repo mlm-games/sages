@@ -8,10 +8,9 @@ use async_stream::stream;
 use futures_core::Stream;
 use sages_backends::{BackendRegistry, BackendSwitcher, SwitchOutcome};
 use sages_protocol::{
-    Attachment, BackendEvent, BackendFactory, BackendRef, Capabilities, Chat, ChatBackend,
-    Credentials, Device, Encryption, EventStream, MediaRef, MediaTransfer, Message, Moderation,
-    Presence, PresenceApi, Profile, ProtocolError, ProtocolKind, Reactions, Recipients,
-    SearchChats, SendMessage, Spaces, Status, Threads, TimelineDiff, TrustState,
+    BackendEvent, BackendFactory, BackendRef, Capabilities, Chat, ChatBackend, Credentials, Device,
+    EventStream, MediaRef, Message, Presence, Profile, ProtocolError, ProtocolKind, SendMessage,
+    Status, TimelineDiff, TrustState,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,13 +192,6 @@ impl SdkSession {
         }
     }
 
-    fn extension<T: 'static>(&self, feature: &str) -> Result<&T, ProtocolError> {
-        self.backend
-            .as_any()
-            .downcast_ref::<T>()
-            .ok_or_else(|| ProtocolError::unsupported(feature))
-    }
-
     pub async fn chats(&self) -> Result<Vec<Chat>, ProtocolError> {
         self.backend.chats().await
     }
@@ -256,7 +248,9 @@ impl SdkSession {
         key: &str,
     ) -> Result<(), ProtocolError> {
         self.require(self.capabilities.reactions, "reactions")?;
-        self.extension::<Reactions>("reactions")?
+        self.backend
+            .as_reactions()
+            .ok_or_else(|| ProtocolError::unsupported("reactions"))?
             .react(chat_id, message_id, key)
             .await
     }
@@ -268,27 +262,35 @@ impl SdkSession {
         key: &str,
     ) -> Result<(), ProtocolError> {
         self.require(self.capabilities.reactions, "reactions")?;
-        self.extension::<Reactions>("reactions")?
+        self.backend
+            .as_reactions()
+            .ok_or_else(|| ProtocolError::unsupported("reactions"))?
             .remove_reaction(chat_id, message_id, key)
             .await
     }
 
     pub async fn upload(&self, path: &str, mime: Option<&str>) -> Result<MediaRef, ProtocolError> {
         self.require(self.capabilities.media_upload, "media upload")?;
-        self.extension::<MediaTransfer>("media upload")?
+        self.backend
+            .as_media_transfer()
+            .ok_or_else(|| ProtocolError::unsupported("media upload"))?
             .upload(path, mime)
             .await
     }
 
     pub async fn download(&self, media: &MediaRef, path: &str) -> Result<(), ProtocolError> {
-        self.extension::<MediaTransfer>("media transfer")?
+        self.backend
+            .as_media_transfer()
+            .ok_or_else(|| ProtocolError::unsupported("media transfer"))?
             .download(media, path)
             .await
     }
 
     pub async fn search_users(&self, query: &str) -> Result<Vec<Profile>, ProtocolError> {
         self.require(self.capabilities.search, "search")?;
-        self.extension::<SearchChats>("search")?
+        self.backend
+            .as_search_chats()
+            .ok_or_else(|| ProtocolError::unsupported("search"))?
             .search_users(query)
             .await
     }
@@ -300,7 +302,9 @@ impl SdkSession {
         limit: u32,
     ) -> Result<Vec<Message>, ProtocolError> {
         self.require(self.capabilities.search, "search")?;
-        self.extension::<SearchChats>("search")?
+        self.backend
+            .as_search_chats()
+            .ok_or_else(|| ProtocolError::unsupported("search"))?
             .search_messages(chat_id, query, limit)
             .await
     }
@@ -310,60 +314,78 @@ impl SdkSession {
         users: &[String],
         name: Option<&str>,
     ) -> Result<Chat, ProtocolError> {
-        self.extension::<Recipients>("recipient management")?
+        self.backend
+            .as_recipients()
+            .ok_or_else(|| ProtocolError::unsupported("recipient management"))?
             .create_chat(users, name)
             .await
     }
 
     pub async fn invite(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
-        self.extension::<Recipients>("recipient management")?
+        self.backend
+            .as_recipients()
+            .ok_or_else(|| ProtocolError::unsupported("recipient management"))?
             .invite(chat_id, user_id)
             .await
     }
 
     pub async fn join(&self, chat_id: &str) -> Result<Chat, ProtocolError> {
-        self.extension::<Recipients>("recipient management")?
+        self.backend
+            .as_recipients()
+            .ok_or_else(|| ProtocolError::unsupported("recipient management"))?
             .join(chat_id)
             .await
     }
 
     pub async fn leave(&self, chat_id: &str) -> Result<(), ProtocolError> {
-        self.extension::<Recipients>("recipient management")?
+        self.backend
+            .as_recipients()
+            .ok_or_else(|| ProtocolError::unsupported("recipient management"))?
             .leave(chat_id)
             .await
     }
 
     pub async fn kick(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
         self.require(self.capabilities.moderation, "moderation")?;
-        self.extension::<Moderation>("moderation")?
+        self.backend
+            .as_moderation()
+            .ok_or_else(|| ProtocolError::unsupported("moderation"))?
             .kick(chat_id, user_id)
             .await
     }
 
     pub async fn ban(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
         self.require(self.capabilities.moderation, "moderation")?;
-        self.extension::<Moderation>("moderation")?
+        self.backend
+            .as_moderation()
+            .ok_or_else(|| ProtocolError::unsupported("moderation"))?
             .ban(chat_id, user_id)
             .await
     }
 
     pub async fn unban(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
         self.require(self.capabilities.moderation, "moderation")?;
-        self.extension::<Moderation>("moderation")?
+        self.backend
+            .as_moderation()
+            .ok_or_else(|| ProtocolError::unsupported("moderation"))?
             .unban(chat_id, user_id)
             .await
     }
 
     pub async fn set_presence(&self, presence: Presence) -> Result<(), ProtocolError> {
         self.require(self.capabilities.presence, "presence")?;
-        self.extension::<PresenceApi>("presence")?
+        self.backend
+            .as_presence_api()
+            .ok_or_else(|| ProtocolError::unsupported("presence"))?
             .set_presence(presence)
             .await
     }
 
     pub async fn set_status(&self, status: Option<Status>) -> Result<(), ProtocolError> {
         self.require(self.capabilities.presence, "presence")?;
-        self.extension::<PresenceApi>("presence")?
+        self.backend
+            .as_presence_api()
+            .ok_or_else(|| ProtocolError::unsupported("presence"))?
             .set_status(status)
             .await
     }
@@ -376,38 +398,54 @@ impl SdkSession {
         limit: u32,
     ) -> Result<Vec<Message>, ProtocolError> {
         self.require(self.capabilities.threads, "threads")?;
-        self.extension::<Threads>("threads")?
+        self.backend
+            .as_threads()
+            .ok_or_else(|| ProtocolError::unsupported("threads"))?
             .thread_messages(chat_id, root, before, limit)
             .await
     }
 
     pub async fn send_thread(&self, message: SendMessage) -> Result<(), ProtocolError> {
         self.require(self.capabilities.threads, "threads")?;
-        self.extension::<Threads>("threads")?
+        self.backend
+            .as_threads()
+            .ok_or_else(|| ProtocolError::unsupported("threads"))?
             .send_thread(message)
             .await
     }
 
     pub async fn trust(&self, user_id: &str) -> Result<TrustState, ProtocolError> {
         self.require(self.capabilities.encryption, "encryption")?;
-        self.extension::<Encryption>("encryption")?
+        self.backend
+            .as_encryption()
+            .ok_or_else(|| ProtocolError::unsupported("encryption"))?
             .trust(user_id)
             .await
     }
 
     pub async fn devices(&self) -> Result<Vec<Device>, ProtocolError> {
         self.require(self.capabilities.encryption, "encryption")?;
-        self.extension::<Encryption>("encryption")?.devices().await
+        self.backend
+            .as_encryption()
+            .ok_or_else(|| ProtocolError::unsupported("encryption"))?
+            .devices()
+            .await
     }
 
     pub async fn spaces(&self) -> Result<Vec<Chat>, ProtocolError> {
         self.require(self.capabilities.spaces, "spaces")?;
-        self.extension::<Spaces>("spaces")?.spaces().await
+        self.backend
+            .as_spaces()
+            .ok_or_else(|| ProtocolError::unsupported("spaces"))?
+            .spaces()
+            .await
     }
 
     pub async fn add_to_space(&self, space_id: &str, chat_id: &str) -> Result<(), ProtocolError> {
         self.require(self.capabilities.spaces, "spaces")?;
-        self.extension::<Spaces>("spaces")?
+        self.backend
+            .as_spaces()
+            .ok_or_else(|| ProtocolError::unsupported("spaces"))?
             .add_to_space(space_id, chat_id)
             .await
     }
@@ -418,7 +456,9 @@ impl SdkSession {
         chat_id: &str,
     ) -> Result<(), ProtocolError> {
         self.require(self.capabilities.spaces, "spaces")?;
-        self.extension::<Spaces>("spaces")?
+        self.backend
+            .as_spaces()
+            .ok_or_else(|| ProtocolError::unsupported("spaces"))?
             .remove_from_space(space_id, chat_id)
             .await
     }
@@ -523,25 +563,41 @@ impl Default for SagesSdk {
 }
 
 pub mod conformance {
-    use sages_protocol::{
-        BackendRef, Capabilities, Encryption, MediaTransfer, Moderation, PresenceApi, Reactions,
-        SearchChats, Spaces, Threads,
-    };
+    use sages_protocol::{BackendRef, Capabilities};
 
     /// Checks that advertised capabilities are backed by the matching trait
     /// implementation. Backends call this from their test suites.
     pub fn assert_capability_contract(backend: &BackendRef) -> Result<(), String> {
         let caps: Capabilities = backend.capabilities();
-        let any = backend.as_any();
         let checks: &[(bool, &str, bool)] = &[
-            (caps.reactions, "reactions", any.is::<Reactions>()),
-            (caps.media_upload, "media upload", any.is::<MediaTransfer>()),
-            (caps.search, "search", any.is::<SearchChats>()),
-            (caps.moderation, "moderation", any.is::<Moderation>()),
-            (caps.spaces, "spaces", any.is::<Spaces>()),
-            (caps.encryption, "encryption", any.is::<Encryption>()),
-            (caps.presence, "presence", any.is::<PresenceApi>()),
-            (caps.threads, "threads", any.is::<Threads>()),
+            (
+                caps.reactions,
+                "reactions",
+                backend.as_reactions().is_some(),
+            ),
+            (
+                caps.media_upload,
+                "media upload",
+                backend.as_media_transfer().is_some(),
+            ),
+            (caps.search, "search", backend.as_search_chats().is_some()),
+            (
+                caps.moderation,
+                "moderation",
+                backend.as_moderation().is_some(),
+            ),
+            (caps.spaces, "spaces", backend.as_spaces().is_some()),
+            (
+                caps.encryption,
+                "encryption",
+                backend.as_encryption().is_some(),
+            ),
+            (
+                caps.presence,
+                "presence",
+                backend.as_presence_api().is_some(),
+            ),
+            (caps.threads, "threads", backend.as_threads().is_some()),
         ];
         for &(advertised, feature, implemented) in checks {
             if advertised && !implemented {
