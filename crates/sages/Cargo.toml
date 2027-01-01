@@ -115,6 +115,16 @@ actions = ["android.intent.action.SEND_MULTIPLE"]
 categories = ["android.intent.category.DEFAULT"]
 data = [{ mime_type = "*/*" }]
 
+[[package.metadata.android.application.provider]]
+name = "androidx.core.content.FileProvider"
+authorities = "${applicationId}.provider"
+exported = false
+grant_uri_permissions = true
+
+[[package.metadata.android.application.provider.meta_data]]
+name = "android.support.FILE_PROVIDER_PATHS"
+resource = "@xml/filepaths"
+
 [[package.metadata.android.application.service]]
 name = "org.mlm.sages.SagesPushService"
 exported = false

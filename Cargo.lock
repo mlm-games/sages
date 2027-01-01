@@ -9693,9 +9693,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-app-events"
-version = "0.8.56"
+version = "0.8.59"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0b233f077210115a228365bec3a08e8cafdc2d9a7fa5859c027a25c70b1f72a4"
+checksum = "14d4c0c5ed4937433e39ce1540db66f7650434a3b003c0190a5800ebca07cb67"
 dependencies = [
  "jni 0.22.4",
  "jni-min-helper",
@@ -9710,9 +9710,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-core"
-version = "0.8.56"
+version = "0.8.59"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e5529e96815f912af2d2b367cad3722fb995146dfdcd231808caa8b3d7571b0"
+checksum = "b10663516de42dc9bb7729c90d0373eee9c53d0d5fad17bd0e621dc3847772bc"
 dependencies = [
  "bytes",
  "dirs",
@@ -9723,9 +9723,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-dialogs"
-version = "0.8.56"
+version = "0.8.59"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f478fb83ab25a1cd1b12093ceac35b7d61dc9e8c7931983b7944bd2ab374ee0"
+checksum = "c30270bf6b6810b6680524bf4f8124bc4348a6c5c3061d4a39a8705e14b8d270"
 dependencies = [
  "bytes",
  "futures-lite",
@@ -9744,9 +9744,9 @@ dependencies = [
 
 [[package]]
 name = "rlobkit-location"
-version = "0.8.32"
+version = "0.8.59"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "33eeb351cd9e31f8941d2a232bf1f9de9cff3adfbe8bcdf0f01ab13f080067d6"
+checksum = "cb0f75f569c42dc5bb28eb8c4fc00b93ec3aca91f08489c2ea812ac2d0fda45f"
 dependencies = [
  "dispatch2",
  "futures-lite",

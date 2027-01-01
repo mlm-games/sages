@@ -7353,10 +7353,23 @@ async fn background(
                     crate::notifications::summary(&pushes),
                 ));
                 #[cfg(not(target_family = "wasm"))]
-                if let (Some(session), Some(guard)) = (&session, &session_guard) {
+                if let (Some((active_id, core)), Some(guard)) = (&session, &session_guard) {
                     for push in pushes {
-                        notifications.receive(session, guard, &tx, push);
+                        notifications.receive(&(active_id.clone(), core.clone()), guard, &tx, push);
                     }
+                    let raw_others = raw.clone();
+                    let base_others = base.clone();
+                    let active_id = active_id.clone();
+                    let generation = session_generation.load(std::sync::atomic::Ordering::SeqCst);
+                    spawn_detached(async move {
+                        let others = crate::push_accounts::restore(
+                            &base_others,
+                            Some(&active_id),
+                            generation,
+                        )
+                        .await;
+                        crate::push_accounts::dispatch_others(&raw_others, &others);
+                    });
                 }
             }
             Command::PushEndpointReceived(endpoint) => {
@@ -7558,7 +7571,7 @@ async fn background(
                 }
             }
             Command::LoadMoreRooms => {
-                let _ = ROOM_LIST_PAGINATION.request_pages(3);
+                let _ = ROOM_LIST_PAGINATION.load_more_pages(3);
             }
             Command::PaginateBack { room_id } => {
                 if let Some((_, core)) = &session {

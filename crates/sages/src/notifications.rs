@@ -464,6 +464,7 @@ pub struct Alert<'a> {
     pub number: u32,
     pub avatar: Option<&'a [u8]>,
     pub media: Option<&'a [u8]>,
+    pub media_mime: Option<&'a str>,
     pub self_name: Option<&'a str>,
     pub group_conversation: bool,
     pub call: bool,
@@ -497,6 +498,7 @@ pub fn test(settings: &Settings) {
         number: 0,
         avatar: None,
         media: None,
+        media_mime: None,
         self_name: None,
         group_conversation: true,
         call: false,
@@ -719,6 +721,7 @@ impl Notifications {
             avatar,
             media: media
                 .filter(|_| settings.notification_show_preview && settings.notification_show_media),
+            media_mime: message.content.mime.as_deref(),
             self_name: message.self_name,
             group_conversation: !message.dm
                 && !message.room_name.trim().is_empty()

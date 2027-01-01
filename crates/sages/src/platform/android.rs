@@ -687,26 +687,52 @@ fn use_app_class_loader() {
     }
 }
 
+fn save_notification_media(bytes: &[u8], mime: &str) -> Option<String> {
+    use jni::{jni_sig, jni_str, objects::JValue};
+    let result = jni_min_helper::jni_with_env(|env| {
+        let context = env.new_local_ref(jni_min_helper::android_context())?;
+        let array = env.byte_array_from_slice(bytes)?;
+        let mime = env.new_string(mime)?;
+        let value = env.call_static_method(
+            jni_str!("org/mlm/sages/NotificationMedia"),
+            jni_str!("save"),
+            jni_sig!("(Landroid/content/Context;[BLjava/lang/String;)Ljava/lang/String;"),
+            &[
+                JValue::Object(&context),
+                JValue::Object(&array.into()),
+                JValue::Object(&mime.into()),
+            ],
+        )?;
+        let obj = value.l()?;
+        if obj.is_null() {
+            return Ok(None);
+        }
+        let text = unsafe { jni::objects::JString::from_raw(env, obj.as_raw()) };
+        Ok(Some(String::from(env.get_string(&text)?)))
+    });
+    result.ok().flatten()
+}
+
 pub fn notify_room(alert: crate::notifications::Alert<'_>) {
     use rlobkit_app_events::notifications as platform;
     use_app_class_loader();
     let tag = crate::store::notification_tag(alert.room, alert.thread);
     let link = alert.link();
     if alert.call {
-        platform::post_call(alert.title, alert.body, &tag, &link, alert.vibrate);
-    } else if let Some(image) = alert.media {
-        platform::post_conversation_with_image(
+        platform::post_call_with_options(
             alert.title,
-            alert.sender,
             alert.body,
             &tag,
             &link,
-            BUBBLE_ACTIVITY_CLASS,
             alert.vibrate,
-            alert.number as i32,
-            image,
+            crate::settings_file::load_settings().show_incoming_call_screen,
+            alert.sound,
         );
     } else {
+        let media_uri = alert
+            .media
+            .zip(alert.media_mime)
+            .and_then(|(bytes, mime)| save_notification_media(bytes, mime));
         platform::post_room_conversation_with_identity(
             alert.title,
             alert.sender,
@@ -716,10 +742,14 @@ pub fn notify_room(alert: crate::notifications::Alert<'_>) {
             BUBBLE_ACTIVITY_CLASS,
             alert.vibrate,
             alert.number as i32,
+            alert.media,
             alert.avatar,
             None,
             alert.self_name,
             alert.group_conversation,
+            alert.sound,
+            media_uri.as_deref(),
+            alert.media_mime,
         );
     }
 }

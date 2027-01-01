@@ -1,5 +1,5 @@
 use std::{
-    sync::{Arc, LazyLock, Mutex, atomic::AtomicBool, atomic::AtomicU64, atomic::Ordering},
+    sync::{Arc, LazyLock, Mutex, atomic::AtomicBool, atomic::Ordering},
     time::Duration,
 };
 
@@ -8,10 +8,7 @@ use jni::{
     objects::{JByteArray, JClass, JObject, JString},
     sys::{jboolean, jbyteArray, jstring},
 };
-use sages_core::{PushTarget, driver::SessionGuard};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-
-use crate::notifications::Notifications;
 
 #[derive(Clone)]
 enum Task {
@@ -110,72 +107,28 @@ async fn run(mut receiver: UnboundedReceiver<Task>) {
     let settings = crate::settings_file::load_settings();
     crate::l10n::set_locale_tag(settings.language);
     let base = crate::store::base_store_dir();
-    let accounts = crate::accounts::load_accounts(&base);
-    let Some(active) = accounts.active_id.clone() else {
-        log::warn!("Android push received with no active account");
-        return;
-    };
-    let Some(stored) = accounts
-        .accounts
-        .iter()
-        .find(|account| account.id == active)
-    else {
-        return;
-    };
-    let base_str = base.to_string_lossy();
-    let open = match sages_core::open_account(
-        &stored.homeserver,
-        base_str.as_ref(),
-        Some(&active),
-        None,
-        Some(stored.share_history_on_invite),
-    )
-    .await
-    {
-        Ok(open) => open,
-        Err(error) => {
-            log::warn!("Android push account unavailable: {error}");
-            return;
-        }
-    };
-    if !matches!(
-        sages_core::restore_session(&open.core, &open.store_dir).await,
-        sages_core::RestoreOutcome::Restored { .. }
-    ) {
-        log::warn!("Android push received without a restorable session");
+    let sessions = crate::push_accounts::restore(&base, None, 1).await;
+    if sessions.is_empty() {
+        log::warn!("Android push received with no restorable account");
         return;
     }
-    let session = (active, open.core);
     #[cfg(target_os = "android")]
-    register_background_actions(Some(session.1.clone()), settings.send_read_receipts);
-    let guard = SessionGuard::new(Arc::new(AtomicU64::new(1)), 1);
-    let notifications = Arc::new(Notifications::default());
+    register_background_actions(Some(sessions[0].core.clone()), settings.send_read_receipts);
     let language = crate::l10n::tag_for(settings.language);
     let device = crate::platform::device_model();
     loop {
         match tokio::time::timeout(Duration::from_secs(30), receiver.recv()).await {
             Ok(Some(Task::Payload(raw))) => {
-                for push in crate::notifications::parse(&raw) {
-                    notifications.receive_background(&session, &guard, push);
-                }
+                crate::push_accounts::dispatch(&raw, None, &sessions);
             }
             Ok(Some(Task::Endpoint(endpoint))) => {
-                let core = session.1.clone();
-                let account = session.0.clone();
-                let (language, device) = (language.clone(), device.clone());
-                crate::store::spawn_detached(async move {
-                    if let Err(error) = core
-                        .register_pusher(
-                            PushTarget::UnifiedPush(endpoint),
-                            account,
-                            device,
-                            language,
-                        )
-                        .await
-                    {
-                        log::warn!("Background push endpoint registration failed: {error}");
-                    }
-                });
+                crate::push_accounts::register_endpoint(
+                    &endpoint,
+                    &sessions,
+                    language.clone(),
+                    device.clone(),
+                )
+                .await;
             }
             _ => break,
         }

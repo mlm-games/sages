@@ -22,6 +22,8 @@ mod notifications;
 #[cfg(all(target_arch = "aarch64", target_os = "android"))]
 mod outline_atomics;
 mod platform;
+#[cfg(not(target_family = "wasm"))]
+mod push_accounts;
 mod request;
 mod screens;
 mod settings;
@@ -142,6 +144,7 @@ fn initialize() -> std::rc::Rc<store::Store> {
     let settings = settings_file::load_settings();
     theme::apply_log_level(&settings);
     repose_core::animation::set_reduce_motion(settings.reduce_motion);
+    sretch::repose::set_default_options(sretch::repose::ImageOptions::new().crossfade(true));
     theme::install(
         settings.theme_mode,
         settings.oled_black,
