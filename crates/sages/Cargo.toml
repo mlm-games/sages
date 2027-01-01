@@ -1,6 +1,6 @@
 [package]
 name = "sages"
-version = "0.3.37"
+version = "0.3.38"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -35,7 +35,7 @@ name = "android.hardware.camera"
 required = false
 
 [package.metadata.android.sdk]
-version_code = 16778068
+version_code = 16778078
 min_sdk_version = 26
 target_sdk_version = 37
 
