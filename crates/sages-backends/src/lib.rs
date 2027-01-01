@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 #[cfg(feature = "irc")]
 use sages_irc::IrcFactory;
+#[cfg(feature = "matrix")]
 use sages_matrix::MatrixFactory;
 #[cfg(feature = "nostr")]
 use sages_nostr::NostrFactory;
@@ -26,6 +27,7 @@ impl BackendRegistry {
         let mut registry = Self {
             factories: HashMap::new(),
         };
+        #[cfg(feature = "matrix")]
         registry.register(Arc::new(MatrixFactory::default()));
         #[cfg(feature = "nostr")]
         registry.register(Arc::new(NostrFactory));
@@ -60,11 +62,13 @@ mod tests {
     #[test]
     fn registry_exposes_matrix() {
         let registry = BackendRegistry::new();
+        #[cfg(feature = "matrix")]
         assert!(registry.protocols().contains(&ProtocolKind::Matrix));
         #[cfg(feature = "nostr")]
         assert!(registry.protocols().contains(&ProtocolKind::Nostr));
         #[cfg(feature = "irc")]
         assert!(registry.protocols().contains(&ProtocolKind::Irc));
+        #[cfg(feature = "matrix")]
         assert!(registry.factory(ProtocolKind::Matrix).is_ok());
         #[cfg(feature = "nostr")]
         assert!(registry.factory(ProtocolKind::Nostr).is_ok());

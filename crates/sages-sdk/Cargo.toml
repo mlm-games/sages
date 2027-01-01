@@ -9,6 +9,7 @@ description = "Protocol-agnostic SDK facade for Sages"
 
 [features]
 default = []
+matrix = ["sages-backends/matrix"]
 irc = ["sages-backends/irc"]
 
 [dependencies]
