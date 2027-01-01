@@ -126,7 +126,6 @@ impl IrcStore {
             loop {
                 store.changed.notified().await;
                 tokio::time::sleep(Duration::from_millis(500)).await;
-                while store.changed.try_recv().is_ok() {}
                 let locked = state.read().unwrap_or_else(|error| error.into_inner());
                 let _ = store.save(&locked);
             }
