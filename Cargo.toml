@@ -39,11 +39,11 @@ sages-matrix = { path = "crates/sages-matrix" }
 sages-nostr = { path = "crates/sages-nostr" }
 sages-irc = { path = "crates/sages-irc" }
 sages-backends = { path = "crates/sages-backends" }
-sages-call = { git = "https://github.com/mlm-games/sages-call", rev = "42a6a5094d380d0a19830a97fe526dacbbb14ddc", features = [
+sages-call = { git = "https://github.com/mlm-games/sages-call", rev = "714760bba4a72e70688c055f1e11aaa2b74cae15", features = [
     "fake",
     "matrixrtc",
 ] }
-sages-call-repose = { git = "https://github.com/mlm-games/sages-call", rev = "42a6a5094d380d0a19830a97fe526dacbbb14ddc" }
+sages-call-repose = { git = "https://github.com/mlm-games/sages-call", rev = "714760bba4a72e70688c055f1e11aaa2b74cae15" }
 async-stream = "0.3"
 async-trait = "0.1"
 futures-core = "0.3"
@@ -76,7 +76,7 @@ matrix-sdk-indexeddb = { git = "https://github.com/mlm-games/matrix-rust-sdk", r
 winit = { git = "https://github.com/mlm-games/winit", branch = "0.30.x-cpick" }
 
 [patch."https://github.com/element-hq/matrix-rust-rtc"]
-matrix-rtc-matrix-sdk = { git = "https://github.com/mlm-games/sages-call", rev = "42a6a5094d380d0a19830a97fe526dacbbb14ddc" }
+matrix-rtc-matrix-sdk = { git = "https://github.com/mlm-games/sages-call", rev = "714760bba4a72e70688c055f1e11aaa2b74cae15" }
 
 [patch."https://github.com/matrix-org/matrix-rust-sdk"]
 matrix-sdk = { git = "https://github.com/mlm-games/matrix-rust-sdk", rev = "5a84238e95ebf80b698cfd11149f35fe6aee9571" }
