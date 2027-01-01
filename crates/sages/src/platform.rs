@@ -118,16 +118,15 @@ pub fn share_file(path: &std::path::Path, mime: &str, _subject: &str, filename: 
             return;
         };
         anchor.set_href(&url);
-        anchor.set_download(
-            filename
-                .map(str::to_owned)
-                .or_else(|| {
-                    path.file_name()
-                        .and_then(|name| name.to_str())
-                        .map(str::to_owned)
-                })
-                .unwrap_or_else(|| "download".to_owned()),
-        );
+        let download = filename
+            .map(str::to_owned)
+            .or_else(|| {
+                path.file_name()
+                    .and_then(|name| name.to_str())
+                    .map(str::to_owned)
+            })
+            .unwrap_or_else(|| "download".to_owned());
+        anchor.set_download(&download);
         let _ = anchor.click();
         keep_object_url(url);
     }
