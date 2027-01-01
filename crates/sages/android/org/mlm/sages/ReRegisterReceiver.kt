@@ -6,6 +6,7 @@ import android.content.Intent
 import android.util.Log
 import org.unifiedpush.android.connector.UnifiedPush
 import rust.rlobkit.RlobKitMainActivity
+import rust.rlobkit.UnifiedPushBridge
 
 class ReRegisterReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -29,6 +30,10 @@ class ReRegisterReceiver : BroadcastReceiver() {
         Log.i(TAG, "re-registering with $distributor on ${intent.action}")
         RlobKitMainActivity.ensureNativeLibrary(context)
         UnifiedPush.register(context, "default")
+        val endpoint = UnifiedPushBridge.endpoint(context)
+        if (endpoint.isNotBlank()) {
+            BackgroundPush.onEndpoint(endpoint, context)
+        }
     }
 
     companion object {

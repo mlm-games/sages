@@ -4,9 +4,10 @@ use repose_core::{PaddingValues, Sp, prelude::*};
 use repose_material::{
     Icon,
     material3::{
-        AssistChip, Checkbox, CheckboxConfig, ChipConfig, FilledIconButton, IconButton,
-        IconButtonColors, IconButtonConfig, OutlinedTextField, OutlinedTextFieldConfig, Surface,
-        SurfaceConfig, TextFieldDefaults, TopAppBar, TopAppBarConfig,
+        AssistChip, Checkbox, CheckboxConfig, ChipConfig, CircularWavyProgressIndicator,
+        CircularWavyProgressIndicatorConfig, FilledIconButton, IconButton, IconButtonColors,
+        IconButtonConfig, OutlinedTextField, OutlinedTextFieldConfig, Surface, SurfaceConfig,
+        TextFieldDefaults, TopAppBar, TopAppBarConfig,
     },
 };
 use repose_ui::{

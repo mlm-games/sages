@@ -140,6 +140,19 @@ actions = [
     "org.unifiedpush.android.distributor.UNREGISTER",
 ]
 
+[[package.metadata.android.uses_permission]]
+name = "android.permission.RECEIVE_BOOT_COMPLETED"
+
+[[package.metadata.android.application.receiver]]
+name = "org.mlm.sages.ReRegisterReceiver"
+exported = false
+
+[[package.metadata.android.application.receiver.intent_filter]]
+actions = [
+    "android.intent.action.BOOT_COMPLETED",
+    "android.intent.action.MY_PACKAGE_REPLACED",
+]
+
 [[package.metadata.android.application.receiver]]
 name = "rust.rlobkit.NotificationActionReceiver"
 exported = false
