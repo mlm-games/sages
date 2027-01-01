@@ -9988,6 +9988,8 @@ async fn background(
                             added_at_ms: web_time::SystemTime::now()
                                 .duration_since(web_time::UNIX_EPOCH)
                                 .map(|d| d.as_millis())
+                                .ok()
+                                .and_then(|ms| u64::try_from(ms).ok())
                                 .unwrap_or(0),
                             share_history_on_invite: true,
                             room_privacy: std::collections::HashMap::new(),
@@ -9996,10 +9998,13 @@ async fn background(
                         file.active_id = Some(account_id);
                         accounts::save_accounts(&base, &file);
                         sdk_generation.fetch_add(1, Ordering::SeqCst);
-                        let _ = tx.send(Event::ProtocolSessionActive {
-                            user_id,
-                            protocol,
-                            capabilities: session.capabilities,
+                        let _ = tx.send(Event::AccountFocused {
+                            account_id: account_id.clone(),
+                            user_id: user.clone(),
+                            protocol: protocol.clone(),
+                            capabilities: Some(session.capabilities),
+                            route: Some(Route::Protocol),
+                            persist_default: true,
                         });
                         let _ = tx.send(Event::AccountsChanged);
                     }
