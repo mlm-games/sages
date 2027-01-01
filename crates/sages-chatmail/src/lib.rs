@@ -1012,7 +1012,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn offline_lifecycle_survives_restore() {
-        use sages_protocol::Reactions;
+        use sages_protocol::{Reactions, SearchChats};
 
         let dir = tempfile::tempdir().unwrap();
         let backend = ChatmailBackend::open(dir.path()).await.unwrap();
