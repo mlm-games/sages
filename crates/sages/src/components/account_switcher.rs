@@ -3,7 +3,7 @@ use std::rc::Rc;
 use repose_core::PaddingValues;
 use repose_core::prelude::*;
 use repose_material::Icon;
-#[cfg(feature = "protocol-irc")]
+#[cfg(not(target_family = "wasm"))]
 use repose_material::material3::{
     Button, ButtonConfig, OutlinedTextField, OutlinedTextFieldConfig,
 };
@@ -12,7 +12,7 @@ use repose_material::material3::{
     SheetState, Surface, SurfaceConfig,
 };
 use repose_ui::*;
-#[cfg(feature = "protocol-irc")]
+#[cfg(not(target_family = "wasm"))]
 use sages_protocol::ProtocolKind;
 
 use crate::components::sheets::confirmation_dialog;
@@ -158,7 +158,7 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         ListItemConfig::default(),
     ));
 
-    #[cfg(feature = "protocol-irc")]
+    #[cfg(not(target_family = "wasm"))]
     {
         let form_open = remember_with_key("irc_add_open", || signal(false));
         let nick = remember_with_key("irc_add_nick", || signal(String::new()));

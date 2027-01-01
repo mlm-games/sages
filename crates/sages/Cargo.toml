@@ -281,10 +281,9 @@ exported = false
 foreground_service_type = "location"
 
 [features]
-default = ["protocol-irc"]
+default = []
 calls = ["dep:miniter-audio", "dep:sages-call", "dep:sages-call-repose", "dep:libwebrtc", "dep:webrtc-sys", "dep:cxx"]
 map = ["dep:mln-rs", "dep:wgpu"]
-protocol-irc = ["sages-sdk/irc"]
 
 [dependencies]
 game-utils = "0.4"
@@ -433,6 +432,7 @@ tokio = { version = "1", features = ["rt", "macros", "sync"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libwebrtc = { version = "=0.3.55", optional = true, features = ["glib-main-loop"] }
+sages-sdk = { workspace = true, features = ["irc"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
