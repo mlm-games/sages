@@ -221,6 +221,7 @@ exported = false
 launch_mode = "standard"
 resizeable_activity = true
 document_launch_mode = "always"
+theme = "@android:style/Theme.DeviceDefault.NoActionBar"
 
 [[package.metadata.android.application.activity]]
 name = "org.mlm.sages.CallCaptureActivity"
