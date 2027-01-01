@@ -791,8 +791,8 @@ pub fn image_viewer(store: Rc<Store>, events: Rc<Vec<MessageEvent>>) -> View {
         Modifier::new()
             .fill_max_size()
             .background(Color::BLACK)
-            .focusable()
-            .focus_requester(focus)
+            .focusable(true)
+            .focus_requester(focus.as_ref().clone())
             .on_preview_key_event(key_handler),
     )
     .child((
