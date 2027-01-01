@@ -248,7 +248,7 @@ impl ChatmailBackend {
             .await
             .map_err(map_error)?;
         context.configure().await.map_err(map_error)?;
-        save_session(&self.store_dir, &user, self.account.display_name.as_deref())?;
+        save_session(&self.store_dir, addr, self.account.display_name.as_deref())?;
         Ok(())
     }
 
