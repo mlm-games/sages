@@ -1,3 +1,8 @@
+## v0.3.34
+
+- No user-facing changes were mentioned since previous release
+
+
 ## v0.3.33
 
 - No user-facing changes were mentioned since previous release
