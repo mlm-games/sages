@@ -281,7 +281,7 @@ exported = false
 foreground_service_type = "location"
 
 [features]
-default = []
+default = ["protocol-irc"]
 calls = ["dep:miniter-audio", "dep:sages-call", "dep:sages-call-repose", "dep:libwebrtc", "dep:webrtc-sys", "dep:cxx"]
 map = ["dep:mln-rs", "dep:wgpu"]
 protocol-irc = ["sages-sdk/irc"]

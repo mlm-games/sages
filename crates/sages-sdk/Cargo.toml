@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Protocol-agnostic SDK facade for Sages"
 
 [features]
-default = []
+default = ["irc"]
 irc = ["sages-backends/irc"]
 
 [dependencies]
