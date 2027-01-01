@@ -621,6 +621,7 @@ mod tests {
 
     struct MockBackend {
         capabilities: Capabilities,
+        account: Account,
     }
 
     #[async_trait]
@@ -632,7 +633,7 @@ mod tests {
         }
 
         fn account(&self) -> &Account {
-            unreachable!("mock account is not read in SDK tests")
+            &self.account
         }
 
         fn capabilities(&self) -> Capabilities {
@@ -679,6 +680,17 @@ mod tests {
         }
     }
 
+    fn mock_account() -> Account {
+        Account {
+            id: "irc:a".to_owned(),
+            user_id: "irc:user".to_owned(),
+            display_name: None,
+            avatar: None,
+            endpoint: "irc.libera.chat:6697".to_owned(),
+            protocol: ProtocolKind::Irc,
+        }
+    }
+
     struct MockFactory {
         capabilities: Capabilities,
     }
@@ -700,12 +712,14 @@ mod tests {
         ) -> Result<BackendRef, ProtocolError> {
             Ok(Arc::new(MockBackend {
                 capabilities: self.capabilities,
+                account: mock_account(),
             }))
         }
 
         async fn restore(&self, _: &std::path::Path) -> Result<BackendRef, ProtocolError> {
             Ok(Arc::new(MockBackend {
                 capabilities: self.capabilities,
+                account: mock_account(),
             }))
         }
 

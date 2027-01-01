@@ -1040,6 +1040,9 @@ mod tests {
         deltachat::transport::add_pseudo_transport(&context, "alice@example.org")
             .await
             .unwrap();
+        deltachat::key::ensure_secret_key_exists(&context)
+            .await
+            .unwrap();
         save_session(dir.path(), "alice@example.org", None).unwrap();
 
         assert_eq!(backend.protocol(), ProtocolKind::Chatmail);
