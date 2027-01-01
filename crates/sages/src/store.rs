@@ -729,6 +729,11 @@ pub enum Event {
     },
     #[cfg(feature = "calls")]
     CallEnded(u64),
+    #[cfg(feature = "calls")]
+    CallProgress {
+        attempt: u64,
+        phase: sages_call::ConnectingPhase,
+    },
     MatrixLinkReady {
         link: crate::matrix_links::RoomLink,
         joined: Option<String>,
@@ -1508,6 +1513,40 @@ pub struct CallSession {
     attempt: u64,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallPhase {
+    Preparing,
+    LoadingRoom,
+    OpeningSlot,
+    Joining,
+}
+
+#[cfg(feature = "calls")]
+impl From<sages_call::ConnectingPhase> for CallPhase {
+    fn from(phase: sages_call::ConnectingPhase) -> Self {
+        match phase {
+            sages_call::ConnectingPhase::Preparing => Self::Preparing,
+            sages_call::ConnectingPhase::LoadingRoom => Self::LoadingRoom,
+            sages_call::ConnectingPhase::OpeningSlot => Self::OpeningSlot,
+            sages_call::ConnectingPhase::Joining => Self::Joining,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CallConnectingState {
+    Progress(CallPhase),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CallConnecting {
+    pub title: String,
+    pub room_id: String,
+    pub intent: sages_core::ElementCallIntent,
+    pub state: CallConnectingState,
+}
+
 #[cfg(feature = "calls")]
 pub struct ActiveCall {
     pub handle: sages_call::CallHandle,
@@ -1645,7 +1684,7 @@ pub struct Store {
     pub verification: Signal<Option<Verification>>,
     pub call: Signal<Option<CallSession>>,
     call_attempt: std::cell::Cell<u64>,
-    pub call_connecting: Signal<Option<String>>,
+    pub call_connecting: Signal<Option<CallConnecting>>,
     pub commands: Sender<Command>,
     pub(crate) ui_events: EventSender,
     pub events: Receiver<Event>,
@@ -2328,18 +2367,28 @@ impl Store {
 
     #[cfg(feature = "calls")]
     fn start_call_with(&self, intent: sages_core::ElementCallIntent) {
-        if self.call.peek().is_some() || self.call_connecting.peek().is_some() {
-            return;
-        }
         let Some(room_id) = self.active_room.get() else {
             return;
         };
-        let attempt = self.call_attempt.get().wrapping_add(1);
         let room_name = self.active_room_name.get();
+        self.start_call_in_room(room_id, room_name, intent);
+    }
+
+    #[cfg(feature = "calls")]
+    fn start_call_in_room(
+        &self,
+        room_id: String,
+        room_name: String,
+        intent: sages_core::ElementCallIntent,
+    ) {
+        if self.call.peek().is_some() || self.call_connecting.peek().is_some() {
+            return;
+        }
+        let attempt = self.call_attempt.get().wrapping_add(1);
         if self
             .commands
             .send(Command::StartCall {
-                room_id,
+                room_id: room_id.clone(),
                 room_name: room_name.clone(),
                 attempt,
                 intent,
@@ -2347,7 +2396,34 @@ impl Store {
             .is_ok()
         {
             self.call_attempt.set(attempt);
-            self.call_connecting.set(Some(room_name));
+            self.call_connecting.set(Some(CallConnecting {
+                title: room_name,
+                room_id,
+                intent,
+                state: CallConnectingState::Progress(CallPhase::Preparing),
+            }));
+        }
+    }
+
+    #[cfg(feature = "calls")]
+    pub fn retry_call(&self) {
+        let Some(connecting) = self.call_connecting.get() else {
+            return;
+        };
+        self.call_connecting.set(None);
+        self.start_call_in_room(connecting.room_id, connecting.title, connecting.intent);
+    }
+
+    #[cfg(feature = "calls")]
+    pub fn call_progress(&self, attempt: u64, phase: sages_call::ConnectingPhase) {
+        if attempt != self.call_attempt.get() {
+            return;
+        }
+        if let Some(mut connecting) = self.call_connecting.get()
+            && matches!(connecting.state, CallConnectingState::Progress(_))
+        {
+            connecting.state = CallConnectingState::Progress(phase.into());
+            self.call_connecting.set(Some(connecting));
         }
     }
 
@@ -2365,10 +2441,10 @@ impl Store {
         if attempt != self.call_attempt.get() || self.call_connecting.peek().is_none() {
             return;
         }
-        self.call_connecting.set(None);
         match result {
             #[allow(unused_mut)]
             Ok(mut active) => {
+                self.call_connecting.set(None);
                 #[cfg(target_os = "android")]
                 {
                     active.capture = Some(crate::platform::call_media::CaptureLease::attach(
@@ -2392,7 +2468,12 @@ impl Store {
                     attempt,
                 }));
             }
-            Err(error) => crate::app::show_snackbar(error),
+            Err(error) => {
+                if let Some(mut connecting) = self.call_connecting.get() {
+                    connecting.state = CallConnectingState::Failed(error);
+                    self.call_connecting.set(Some(connecting));
+                }
+            }
         }
     }
 
@@ -2506,7 +2587,17 @@ impl Store {
                 return;
             }
             self.call_attempt.set(attempt);
-            self.call_connecting.set(Some(call.room_name.clone()));
+            let intent = if call.is_voice_only {
+                sages_core::ElementCallIntent::JoinExistingVoiceDm
+            } else {
+                sages_core::ElementCallIntent::JoinExisting
+            };
+            self.call_connecting.set(Some(CallConnecting {
+                title: call.room_name.clone(),
+                room_id: call.room_id.clone(),
+                intent,
+                state: CallConnectingState::Progress(CallPhase::Preparing),
+            }));
         }
         self.open_room_named(&call.room_id, &call.room_name, None);
         self.dismiss_incoming_call(&call.room_id, &call.event_id);
@@ -5678,6 +5769,7 @@ async fn open_room_call(
     room_id: &str,
     room_name: String,
     intent: sages_core::ElementCallIntent,
+    progress: Option<tokio::sync::watch::Sender<sages_call::ConnectingPhase>>,
 ) -> Result<ActiveCall, String> {
     #[cfg(target_os = "android")]
     crate::platform::call_media::initialize()?;
@@ -5710,6 +5802,7 @@ async fn open_room_call(
         )
     };
     request.element_call_compat = sages_call::ElementCallCompat::StateEvents;
+    request.progress = progress;
     let runtime = tokio::runtime::Handle::current();
     let output = Arc::new(crate::call_capture::CpalAudioSink::new());
     let handle = sages_call::open_call(
@@ -6056,7 +6149,23 @@ async fn background(
                 };
                 let (core, guard, tx) = (core.clone(), guard.clone(), tx.clone());
                 spawn_detached(async move {
-                    let result = open_room_call(&core, &room_id, room_name, intent).await;
+                    let (phase_tx, mut phase_rx) =
+                        tokio::sync::watch::channel(sages_call::ConnectingPhase::Preparing);
+                    let progress_tx = tx.clone();
+                    let progress_task = spawn_detached(async move {
+                        while phase_rx.changed().await.is_ok() {
+                            let phase = *phase_rx.borrow();
+                            if progress_tx
+                                .send(Event::CallProgress { attempt, phase })
+                                .is_err()
+                            {
+                                break;
+                            }
+                        }
+                    });
+                    let result =
+                        open_room_call(&core, &room_id, room_name, intent, Some(phase_tx)).await;
+                    progress_task.abort();
                     if !guard.is_current() {
                         return;
                     }

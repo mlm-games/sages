@@ -225,6 +225,8 @@ pub(crate) fn process_events(
             Event::CallStarted { attempt, result } => store.call_started(attempt, result),
             #[cfg(feature = "calls")]
             Event::CallEnded(attempt) => store.call_ended(attempt),
+            #[cfg(feature = "calls")]
+            Event::CallProgress { attempt, phase } => store.call_progress(attempt, phase),
             Event::SharedIntent(shared) => store.receive_shared(shared),
             Event::MatrixLinkReady { link, joined } => {
                 let thread_id = link.thread_id.clone();
@@ -2137,9 +2139,39 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
             ZStack(Modifier::new().fill_max_size()).child((base, screen))
         }
         None => match store.call_connecting.get() {
-            Some(title) => {
+            Some(connecting) => {
                 let end_store = store.clone();
-                sages_call_repose::connecting_call_screen(title, move || end_store.end_call())
+                let retry_store = store.clone();
+                let phase = match connecting.state {
+                    crate::store::CallConnectingState::Progress(phase) => match phase {
+                        crate::store::CallPhase::Preparing => {
+                            sages_call::ConnectingPhase::Preparing
+                        }
+                        crate::store::CallPhase::LoadingRoom => {
+                            sages_call::ConnectingPhase::LoadingRoom
+                        }
+                        crate::store::CallPhase::OpeningSlot => {
+                            sages_call::ConnectingPhase::OpeningSlot
+                        }
+                        crate::store::CallPhase::Joining => sages_call::ConnectingPhase::Joining,
+                    },
+                    crate::store::CallConnectingState::Failed(_) => {
+                        sages_call::ConnectingPhase::Preparing
+                    }
+                };
+                let error = match connecting.state {
+                    crate::store::CallConnectingState::Failed(error) => Some(error),
+                    crate::store::CallConnectingState::Progress(_) => None,
+                };
+                sages_call_repose::connecting_call_screen(
+                    sages_call_repose::ConnectingCall {
+                        title: connecting.title,
+                        phase,
+                        error,
+                    },
+                    move || retry_store.retry_call(),
+                    move || end_store.end_call(),
+                )
             }
             None => base,
         },

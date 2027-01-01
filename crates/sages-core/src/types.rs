@@ -1465,7 +1465,7 @@ pub enum RoomListMembership {
     Banned,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ElementCallIntent {
     StartCall,
     JoinExisting,
