@@ -12,12 +12,14 @@ default = []
 matrix = ["dep:sages-matrix"]
 nostr = ["dep:sages-nostr"]
 irc = ["dep:sages-irc"]
+xmpp = ["dep:sages-xmpp"]
 
 [dependencies]
 sages-protocol.workspace = true
 sages-matrix = { workspace = true, optional = true }
 sages-nostr = { workspace = true, optional = true }
 sages-irc = { workspace = true, optional = true }
+sages-xmpp = { workspace = true, optional = true }
 
 [dev-dependencies]
 async-trait.workspace = true

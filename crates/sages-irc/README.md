@@ -39,14 +39,26 @@ is implemented, and at what effort.
 | WHOX 354 profile enrichment | Halloy | `whox.rs`, `pump` 354 arm | 4 unit tests |
 | metadata-2 SUB / LIST / SYNC value storage | Halloy + HexDroid | `metadata.rs`, `profile()` | 4 unit tests |
 | SCRAM-SHA-256 SASL | Halloy + HexDroid | `sasl.rs`, `pump` AUTHENTICATE arm | 5 unit tests |
+| webpush / UnifiedPush (`draft/webpush`, `soju.im/webpush`) | HexDroid | `vapid_key`, `webpush_register` / `webpush_unregister`, welcome auto-register, `ingest_push_line` | wire format |
+| FILEHOST uploads (`soju.im/FILEHOST`) | HexDroid | `filehost.rs`, `MediaTransfer::upload` with HTTP Basic credentials and `Location` resolution | wire format |
+| STS (`sts=` CAP value, `STS` ISUPPORT) | HexDroid | `sts.rs` policy store, TLS-only enforcement and immediate upgrade reconnect | wire format |
+| `draft/extended-isupport` | HexDroid + Halloy | `ISUPPORT` sent on CAP ACK | CAP test |
+| `monitor` / `extended-monitor` | both | `set_monitor_watchlist`, 730/731 presence, 732/733 list, 734 full | wire format |
+| `invite-notify` (`INVITE`) | HexDroid | system timeline entry and buffer creation | wire format |
+| `draft/channel-rename` (`RENAME`) | HexDroid | chat and history rekeyed in place | wire format |
+| `draft/relaymsg` (`RELAYMSG`) | HexDroid | message attributed to the relayed nick | wire format |
+| `oper` / `draft/oper` tag | HexDroid | oper profile status, WHOX oper flag | unit tests |
+| `draft/ICON` / `ICON` | HexDroid | `isupport.icon_url()` | unit tests |
+| `draft/account-registration` (`REGISTER` / `VERIFY`) | HexDroid + Halloy | `register_account`, `verify_account`, response arm | wire format |
+| `draft/chathistory-targets` (`CHATHISTORY TARGETS`) | HexDroid | TARGETS on welcome, `MSGREFTYPES` guard, DM catch-up | wire format |
+| `draft/event-playback` | HexDroid | history batch classification | unit tests |
 
-## Remaining medium-effort deferrals
+## Remaining deferrals
 
 | Feature | Reason |
 | --- | --- |
-| FILEHOST uploads | needs an HTTP client and credential forwarding |
-| webpush / UnifiedPush | Android-side distributor needed |
 | +AGM / +AGE / +OK message encryption | separate wire formats; would be opaque payloads in PRIVMSG |
+| Android push routing from the UnifiedPush distributor | `crates/sages/src/background_push.rs` restores Matrix accounts only; this crate exposes `webpush_register`, `webpush_unregister`, `vapid_key` and `ingest_push_line` for the app layer to drive |
 
 ## Explicitly out of scope for parity
 

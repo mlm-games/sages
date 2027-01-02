@@ -9,11 +9,13 @@ pub mod batch;
 pub mod caps;
 pub mod commands;
 pub mod config;
+pub mod filehost;
 pub mod history;
 pub mod isupport;
 pub mod metadata;
 pub mod sasl;
 pub(crate) mod store;
+pub mod sts;
 pub mod whox;
 
 use std::collections::HashMap;
@@ -26,7 +28,7 @@ use async_stream::stream;
 use async_trait::async_trait;
 use base64::Engine as Base64Engine;
 use caps::NegotiatedCaps;
-use config::{IrcNetwork, SaslConfig, SaslMechanism};
+use config::{IrcNetwork, SaslConfig, SaslMechanism, WebPushSubscription};
 use futures_util::StreamExt;
 use irc::client::prelude::{Client, Command, Config as IrcConfig, Message as IrcMessage};
 use irc::proto::{BatchSubCommand, CapSubCommand};
@@ -34,7 +36,7 @@ use isupport::Isupport;
 use metadata::MetadataStore;
 use sages_protocol::{
     Account, BackendEvent, BackendFactory, BackendRef, Capabilities, Chat as NeutralChat,
-    ChatBackend, ChatKind, Credentials, Device, EventStream, LoginOptions, MediaRef,
+    ChatBackend, ChatKind, Credentials, Device, EventStream, LoginOptions, MediaRef, MediaTransfer,
     Message as NeutralMessage, MessageKind, MessageState as NeutralMessageState, Presence, Profile,
     ProtocolError, ProtocolKind, Reaction as NeutralReaction, Recipients, SearchChats, SendMessage,
     Session, Status, TimelineDiff, TrustState, impl_backend_any,
@@ -56,6 +58,8 @@ struct IrcState {
     accounts: HashMap<String, String>,
     batch: Option<BatchState>,
     history_batches: HashMap<String, HistoryBatch>,
+    webpush: Option<WebPushSubscription>,
+    monitor: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -87,6 +91,8 @@ pub struct IrcBackend {
     sequence: Arc<AtomicU64>,
     stopped: Arc<AtomicBool>,
     store: Option<Arc<store::IrcStore>>,
+    sts_store: Option<Arc<sts::StsStore>>,
+    sts_force: Arc<RwLock<Option<u16>>>,
 }
 
 impl IrcBackend {
@@ -96,7 +102,7 @@ impl IrcBackend {
 
     pub fn with_store(config: IrcNetwork, store_dir: Option<&Path>) -> Result<Self, ProtocolError> {
         let store = store_dir.map(|dir| Arc::new(store::IrcStore::new(dir, &config.id)));
-        let state = store
+        let mut state = store
             .as_ref()
             .and_then(|store| store.load())
             .map(|snapshot| snapshot.into_state())
@@ -119,12 +125,16 @@ impl IrcBackend {
             reactions: true,
             typing: true,
             receipts: true,
+            media_upload: true,
             presence: true,
             moderation: true,
             search: true,
             ..Capabilities::default()
         };
         let (events, _) = broadcast::channel(512);
+        if state.monitor.is_empty() {
+            state.monitor = config.monitor.clone();
+        }
         let state = Arc::new(RwLock::new(state));
         if let Some(store) = &store {
             store.spawn_writer(state.clone());
@@ -141,6 +151,8 @@ impl IrcBackend {
             events,
             sequence: Arc::new(AtomicU64::new(0)),
             stopped: Arc::new(AtomicBool::new(false)),
+            sts_store: store_dir.map(|dir| Arc::new(sts::StsStore::new(dir))),
+            sts_force: Arc::new(RwLock::new(None)),
             store,
         })
     }
@@ -179,7 +191,22 @@ impl IrcBackend {
         )
     }
 
+    fn effective_connection(&self) -> (bool, u16) {
+        let now = now_ms();
+        let policy = self
+            .sts_store
+            .as_ref()
+            .and_then(|store| store.get(&self.config.server, now));
+        let force = *self.sts_force.read().expect("sts");
+        let port = force
+            .or(policy.and_then(|policy| policy.port))
+            .unwrap_or(self.config.port);
+        let tls = self.config.tls || force.is_some() || policy.is_some();
+        (tls, port)
+    }
+
     fn irc_config(&self) -> IrcConfig {
+        let (tls, port) = self.effective_connection();
         IrcConfig {
             nickname: Some(self.config.nickname.clone()),
             username: Some(self.config.ident()),
@@ -190,8 +217,8 @@ impl IrcBackend {
                     .unwrap_or_else(|| self.config.nickname.clone()),
             ),
             server: Some(self.config.server.clone()),
-            port: Some(self.config.port),
-            use_tls: Some(self.config.tls),
+            port: Some(port),
+            use_tls: Some(tls),
             password: self.config.password.clone(),
             channels: self.config.channels.clone(),
             channel_keys: self.config.channel_keys.clone(),
@@ -212,9 +239,13 @@ impl IrcBackend {
             .map_err(|error| ProtocolError::Transport(error.to_string()))?;
         let client = Arc::new(client);
         *self.client.write().expect("client") = Some(client.clone());
-        // A new connection registers under the configured nick, even after a
-        // NICK change on the previous one.
-        self.state.write().expect("state").nick = self.config.nickname.clone();
+        {
+            let mut locked = self.state.write().expect("state");
+            // A new connection registers under the configured nick, even after
+            // a NICK change on the previous one.
+            locked.nick = self.config.nickname.clone();
+            locked.connected = false;
+        }
 
         self.caps.clear();
         self.isupport.clear();
@@ -262,10 +293,13 @@ impl IrcBackend {
         let metadata = self.metadata.clone();
         let client_slot = self.client.clone();
         let store = self.store.clone();
+        let sts_store = self.sts_store.clone();
+        let sts_force = self.sts_force.clone();
         let pump_client = client.clone();
         let pump_task = tokio::spawn(async move {
             pump(
                 stream, client, state, caps, isupport, metadata, events, config, sasl, store,
+                sts_store, sts_force,
             )
             .await;
             // The socket is gone: stop handing out the dead client so sends
@@ -467,6 +501,181 @@ impl IrcBackend {
         .await;
         self.messages(chat_id, before, limit).await
     }
+
+    pub fn vapid_key(&self) -> Option<String> {
+        self.isupport.vapid()
+    }
+
+    pub fn webpush_subscription(&self) -> Option<WebPushSubscription> {
+        self.state.read().expect("state").webpush.clone()
+    }
+
+    pub async fn webpush_register(
+        &self,
+        endpoint: &str,
+        auth: &str,
+        p256dh: &str,
+    ) -> Result<(), ProtocolError> {
+        if endpoint.is_empty() || auth.is_empty() || p256dh.is_empty() {
+            return Err(ProtocolError::Invalid(
+                "webpush subscription needs endpoint, auth and p256dh".to_owned(),
+            ));
+        }
+        if !self.caps.has("draft/webpush") && !self.caps.has("soju.im/webpush") {
+            return Err(ProtocolError::unsupported("webpush"));
+        }
+        let client = self.require_client()?;
+        client
+            .send(Command::Raw(
+                format!("WEBPUSH REGISTER {endpoint} auth={auth};p256dh={p256dh}"),
+                Vec::new(),
+            ))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        self.state.write().expect("state").webpush = Some(WebPushSubscription {
+            endpoint: endpoint.to_owned(),
+            auth: auth.to_owned(),
+            p256dh: p256dh.to_owned(),
+        });
+        self.mark_dirty();
+        Ok(())
+    }
+
+    pub async fn webpush_unregister(&self, endpoint: &str) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        client
+            .send(Command::Raw(
+                format!("WEBPUSH UNREGISTER {endpoint}"),
+                Vec::new(),
+            ))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+        let mut locked = self.state.write().expect("state");
+        if locked
+            .webpush
+            .as_ref()
+            .is_some_and(|sub| sub.endpoint == endpoint)
+        {
+            locked.webpush = None;
+        }
+        drop(locked);
+        self.mark_dirty();
+        Ok(())
+    }
+
+    pub async fn register_account(
+        &self,
+        account: &str,
+        email: &str,
+        password: &str,
+    ) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        client
+            .send(Command::Raw(
+                format!("REGISTER {account} {email} :{password}"),
+                Vec::new(),
+            ))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+
+    pub async fn verify_account(&self, account: &str, code: &str) -> Result<(), ProtocolError> {
+        let client = self.require_client()?;
+        client
+            .send(Command::Raw(
+                format!("VERIFY {account} :{code}"),
+                Vec::new(),
+            ))
+            .map_err(|error| ProtocolError::Transport(error.to_string()))
+    }
+
+    pub fn monitor_list(&self) -> Vec<String> {
+        self.state.read().expect("state").monitor.clone()
+    }
+
+    pub async fn set_monitor_watchlist(&self, nicks: &[String]) -> Result<(), ProtocolError> {
+        let wanted = clean_watchlist(nicks);
+        let current = self.state.read().expect("state").monitor.clone();
+        let add: Vec<String> = wanted
+            .iter()
+            .filter(|nick| {
+                !current
+                    .iter()
+                    .any(|existing| existing.eq_ignore_ascii_case(nick))
+            })
+            .cloned()
+            .collect();
+        let remove: Vec<String> = current
+            .iter()
+            .filter(|existing| {
+                !wanted
+                    .iter()
+                    .any(|nick| nick.eq_ignore_ascii_case(existing))
+            })
+            .cloned()
+            .collect();
+        if let Ok(client) = self.require_client() {
+            for line in monitor_commands('+', &add) {
+                client
+                    .send(Command::Raw(line, Vec::new()))
+                    .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+            }
+            for line in monitor_commands('-', &remove) {
+                client
+                    .send(Command::Raw(line, Vec::new()))
+                    .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+            }
+        }
+        self.state.write().expect("state").monitor = wanted;
+        self.mark_dirty();
+        Ok(())
+    }
+
+    pub fn ingest_push_line(&self, line: &str) -> Result<(), ProtocolError> {
+        let message: IrcMessage = line
+            .trim_end_matches(['\r', '\n'])
+            .parse()
+            .map_err(|error| ProtocolError::Invalid(format!("invalid IRC push line: {error}")))?;
+        let state = self.state.clone();
+        let caps = self.caps.clone();
+        let events = self.events.clone();
+        match &message.command {
+            Command::PRIVMSG(target, body) => ingest_message(
+                &message,
+                target,
+                body,
+                MessageKind::Text,
+                &state,
+                &caps,
+                &events,
+            ),
+            Command::NOTICE(target, body) => ingest_message(
+                &message,
+                target,
+                body,
+                MessageKind::Notice,
+                &state,
+                &caps,
+                &events,
+            ),
+            Command::INVITE(target, channel)
+                if target.eq_ignore_ascii_case(&self.state.read().expect("state").nick) =>
+            {
+                handle_invite(
+                    message.source_nickname().unwrap_or("server"),
+                    channel,
+                    &state,
+                    &events,
+                )
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn clear_sts_policies(&self) {
+        if let Some(store) = &self.sts_store {
+            let _ = store.clear(&self.config.server);
+        }
+        *self.sts_force.write().expect("sts") = None;
+    }
 }
 
 #[async_trait]
@@ -487,35 +696,68 @@ impl ChatBackend for IrcBackend {
 
     async fn connect(&self) -> Result<(), ProtocolError> {
         self.stopped.store(false, Ordering::SeqCst);
-        let delay = self.config.reconnect_delay_ms.max(100);
-        let mut backoff = delay;
-        loop {
-            if self.stopped.load(Ordering::SeqCst) {
-                return Ok(());
+        let mut events = self.events.subscribe();
+        let pump = match self.connect_once().await {
+            Ok(pump) => pump,
+            Err(error) => {
+                self.emit(BackendEvent::Disconnected {
+                    reason: Some(error.to_string()),
+                });
+                return Err(error);
             }
-            match self.connect_once().await {
-                Ok(pump) => {
-                    if self.config.auto_reconnect {
-                        let backend = Arc::new(self.clone());
-                        tokio::spawn(async move {
-                            let _ = pump.await;
-                            backend.supervise().await;
-                        });
+        };
+        let mut last_error: Option<String> = None;
+        let registration = tokio::time::timeout(Duration::from_secs(20), async {
+            loop {
+                match events.recv().await {
+                    Ok(BackendEvent::Connected(_)) => return Ok(()),
+                    Ok(BackendEvent::Disconnected { reason }) => {
+                        let message = last_error
+                            .take()
+                            .or(reason)
+                            .unwrap_or_else(|| "IRC registration failed".to_owned());
+                        return Err(ProtocolError::Auth(message));
                     }
-                    return Ok(());
+                    Ok(BackendEvent::Error(message)) => {
+                        last_error = Some(message);
+                    }
+                    Ok(_) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        if self.state.read().expect("state").connected {
+                            return Ok(());
+                        }
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        return Err(ProtocolError::Transport(
+                            "IRC event stream closed".to_owned(),
+                        ));
+                    }
                 }
-                Err(error) => {
-                    self.emit(BackendEvent::Disconnected {
-                        reason: Some(error.to_string()),
+            }
+        })
+        .await;
+        match registration {
+            Ok(Ok(())) => {
+                if self.config.auto_reconnect {
+                    let backend = Arc::new(self.clone());
+                    tokio::spawn(async move {
+                        let _ = pump.await;
+                        backend.supervise().await;
                     });
-                    if !self.config.auto_reconnect {
-                        return Err(error);
-                    }
-                    if self.wait_backoff(backoff).await {
-                        return Ok(());
-                    }
-                    backoff = (backoff.saturating_mul(2)).min(180_000);
                 }
+                Ok(())
+            }
+            Ok(Err(error)) => {
+                self.disconnect_client();
+                let _ = tokio::time::timeout(Duration::from_secs(2), pump).await;
+                Err(error)
+            }
+            Err(_) => {
+                self.disconnect_client();
+                let _ = tokio::time::timeout(Duration::from_secs(2), pump).await;
+                Err(ProtocolError::Transport(
+                    last_error.unwrap_or_else(|| "IRC registration timed out".to_owned()),
+                ))
             }
         }
     }
@@ -872,6 +1114,10 @@ impl ChatBackend for IrcBackend {
     }
 
     fn as_reactions(&self) -> Option<&dyn sages_protocol::Reactions> {
+        Some(self)
+    }
+
+    fn as_media_transfer(&self) -> Option<&dyn MediaTransfer> {
         Some(self)
     }
 
@@ -1259,6 +1505,45 @@ impl sages_protocol::Threads for IrcBackend {
     }
 }
 
+#[async_trait]
+impl MediaTransfer for IrcBackend {
+    async fn upload(&self, path: &str, mime: Option<&str>) -> Result<MediaRef, ProtocolError> {
+        let url = self.isupport.file_host().ok_or_else(|| {
+            ProtocolError::Invalid("server does not advertise a filehost".to_owned())
+        })?;
+        let bytes = std::fs::read(path)
+            .map_err(|error| ProtocolError::Invalid(format!("cannot read {path}: {error}")))?;
+        let name = Path::new(path).file_name().and_then(|name| name.to_str());
+        let (username, password) = match &self.config.sasl {
+            Some(sasl) => (
+                Some(sasl.username.clone()),
+                sasl.password
+                    .clone()
+                    .or_else(|| self.config.password.clone()),
+            ),
+            None => (Some(self.config.ident()), self.config.password.clone()),
+        };
+        let url = filehost::upload(
+            &url,
+            username.as_deref(),
+            password.as_deref(),
+            name,
+            mime,
+            bytes,
+            self.effective_connection().0,
+        )
+        .await?;
+        Ok(MediaRef::Url(url))
+    }
+
+    async fn download(&self, media: &MediaRef, path: &str) -> Result<(), ProtocolError> {
+        let MediaRef::Url(url) = media else {
+            return Err(ProtocolError::unsupported("downloading non-URL media"));
+        };
+        filehost::download(url, path).await
+    }
+}
+
 pub struct IrcFactory;
 
 #[async_trait]
@@ -1460,6 +1745,8 @@ async fn pump(
     config: IrcNetwork,
     sasl: Option<SaslConfig>,
     store: Option<Arc<store::IrcStore>>,
+    sts_store: Option<Arc<sts::StsStore>>,
+    sts_force: Arc<RwLock<Option<u16>>>,
 ) {
     {
         let mut locked = state.write().expect("state");
@@ -1473,6 +1760,8 @@ async fn pump(
     let mut scram: Option<ScramClient> = None;
     let mut scram_signature: Option<String> = None;
     let mut requested_caps: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut isupport_requested = false;
+    let mut monitor_pages: Vec<String> = Vec::new();
     while let Some(item) = stream.next().await {
         let message = match item {
             Ok(message) => message,
@@ -1490,6 +1779,14 @@ async fn pump(
                     .trim_start_matches('*')
                     .trim();
                 offered.extend(raw.split_whitespace().map(str::to_owned));
+                if let Some(value) = sts_cap_value(&offered)
+                    && observe_sts(value, &config, sts_store.as_deref(), &sts_force)
+                {
+                    let _ = events.send(BackendEvent::Disconnected {
+                        reason: Some("STS: reconnecting over TLS".to_owned()),
+                    });
+                    break;
+                }
                 let last = list
                     .as_deref()
                     .map(|value| !value.starts_with('*'))
@@ -1519,6 +1816,14 @@ async fn pump(
                 let list = list.as_deref().or(suffix.as_deref()).unwrap_or("");
                 caps.set(list.split_whitespace().map(str::to_owned));
                 let available: Vec<String> = list.split_whitespace().map(str::to_owned).collect();
+                if let Some(value) = sts_cap_value(&available)
+                    && observe_sts(value, &config, sts_store.as_deref(), &sts_force)
+                {
+                    let _ = events.send(BackendEvent::Disconnected {
+                        reason: Some("STS: reconnecting over TLS".to_owned()),
+                    });
+                    break;
+                }
                 let wanted = caps::wanted(&available);
                 match caps::request(&client, &available).await {
                     Ok(_) => {
@@ -1544,6 +1849,10 @@ async fn pump(
                         None => caps.set([cap.to_owned()]),
                     }
                     requested_caps.remove(&cap_key(cap));
+                }
+                if caps.has("draft/extended-isupport") && !isupport_requested {
+                    isupport_requested = true;
+                    let _ = client.send(Command::Raw("ISUPPORT".to_owned(), Vec::new()));
                 }
                 if requested_caps.is_empty() {
                     finish_cap_negotiation(&client, &caps, &sasl, &mut sasl_step, &events);
@@ -1685,6 +1994,33 @@ async fn pump(
                 }
                 if caps.has("draft/metadata-2") {
                     let _ = client.send(Command::Raw(metadata.subscribe_command(), Vec::new()));
+                }
+                *sts_force.write().expect("sts") = None;
+                if caps.has("draft/webpush") || caps.has("soju.im/webpush") {
+                    if let Some(sub) = state.read().expect("state").webpush.clone() {
+                        let _ = client.send(Command::Raw(
+                            format!(
+                                "WEBPUSH REGISTER {} auth={};p256dh={}",
+                                sub.endpoint, sub.auth, sub.p256dh
+                            ),
+                            Vec::new(),
+                        ));
+                    }
+                }
+                if caps.has("monitor") {
+                    let watch = state.read().expect("state").monitor.clone();
+                    for line in monitor_commands('+', &watch) {
+                        let _ = client.send(Command::Raw(line, Vec::new()));
+                    }
+                }
+                if caps.supports_chathistory() && isupport.accepts_history_timestamps() {
+                    let from = iso8601(0);
+                    let now = iso8601(now_ms());
+                    let limit = isupport.chat_history_limit().max(1);
+                    let _ = client.send(Command::Raw(
+                        format!("CHATHISTORY TARGETS timestamp={from} timestamp={now} {limit}"),
+                        Vec::new(),
+                    ));
                 }
             }
             Command::BATCH(reference, subcommand, args) if reference.starts_with('+') => {
@@ -1852,6 +2188,11 @@ async fn pump(
                                     emoji: None,
                                     text: "away".to_owned(),
                                 })
+                            } else if entry.oper {
+                                Some(Status {
+                                    emoji: None,
+                                    text: "oper".to_owned(),
+                                })
                             } else {
                                 None
                             },
@@ -1951,6 +2292,17 @@ async fn pump(
             {
                 isupport.apply(args);
                 caps.set_denied_tags(isupport.denied_client_tags());
+                if observe_sts(
+                    isupport.get("STS").as_deref(),
+                    &config,
+                    sts_store.as_deref(),
+                    &sts_force,
+                ) {
+                    let _ = events.send(BackendEvent::Disconnected {
+                        reason: Some("STS: reconnecting over TLS".to_owned()),
+                    });
+                    break;
+                }
                 let _ = events.send(BackendEvent::ChatsChanged(
                     state
                         .read()
@@ -2149,6 +2501,221 @@ async fn pump(
                     presence,
                 });
             }
+            Command::INVITE(target, channel) => {
+                if target.eq_ignore_ascii_case(&state.read().expect("state").nick) {
+                    handle_invite(
+                        message.source_nickname().unwrap_or("server"),
+                        channel,
+                        &state,
+                        &events,
+                    );
+                }
+            }
+            Command::Raw(name, args) if name.eq_ignore_ascii_case("WEBPUSH") => {
+                tracing::info!("{} {}", name, args.join(" "));
+            }
+            Command::Raw(name, args)
+                if name.eq_ignore_ascii_case("CHATHISTORY")
+                    && args
+                        .first()
+                        .is_some_and(|sub| sub.eq_ignore_ascii_case("TARGETS")) =>
+            {
+                if let (Some(target), Some(timestamp)) = (args.get(1), args.get(2))
+                    && timestamp.starts_with("timestamp=")
+                    && !target.starts_with(['#', '&', '+', '!', '~'])
+                {
+                    let chat_id = chat_id_for(target);
+                    {
+                        let mut locked = state.write().expect("state");
+                        locked
+                            .chats
+                            .entry(chat_id.clone())
+                            .or_insert_with(|| NeutralChat {
+                                id: chat_id.clone(),
+                                name: target.clone(),
+                                kind: ChatKind::Direct,
+                                avatar: None,
+                                topic: None,
+                                unread: Default::default(),
+                                favourite: false,
+                                muted: false,
+                                last_activity_ms: None,
+                                preview: None,
+                                trusted: true,
+                                member_count: 0,
+                            });
+                        locked.messages.entry(chat_id.clone()).or_default();
+                    }
+                    let count = isupport.chat_history_limit().max(1);
+                    let cursor = state
+                        .read()
+                        .expect("state")
+                        .messages
+                        .get(&chat_id)
+                        .and_then(|history| history.iter().rev().find_map(history::server_msgid))
+                        .map(str::to_owned);
+                    let command = match cursor {
+                        Some(cursor) => history::after_command(target, &cursor, count),
+                        None => history::latest_command(target, count),
+                    };
+                    let _ = client.send(Command::Raw(command, Vec::new()));
+                    let _ = events.send(BackendEvent::ChatsChanged(
+                        state
+                            .read()
+                            .expect("state")
+                            .chats
+                            .values()
+                            .cloned()
+                            .collect(),
+                    ));
+                }
+            }
+            Command::Raw(name, args) if name.eq_ignore_ascii_case("RENAME") => {
+                if let (Some(old), Some(new)) = (args.first(), args.get(1)) {
+                    let old_id = chat_id_for(old);
+                    let new_id = chat_id_for(new);
+                    let mut locked = state.write().expect("state");
+                    if let Some(mut chat) = locked.chats.remove(&old_id) {
+                        chat.id = new_id.clone();
+                        chat.name = new.clone();
+                        locked.chats.insert(new_id.clone(), chat);
+                        if let Some(messages) = locked.messages.remove(&old_id) {
+                            locked.messages.insert(new_id.clone(), messages);
+                        }
+                        if locked.last_channel == old_id {
+                            locked.last_channel = new_id;
+                        }
+                    }
+                    drop(locked);
+                    let _ = events.send(BackendEvent::ChatsChanged(
+                        state
+                            .read()
+                            .expect("state")
+                            .chats
+                            .values()
+                            .cloned()
+                            .collect(),
+                    ));
+                }
+            }
+            Command::Raw(name, args) if name.eq_ignore_ascii_case("RELAYMSG") => {
+                if let (Some(target), Some(relay_nick), Some(body)) =
+                    (args.first(), args.get(1), args.get(2))
+                {
+                    let wire = IrcMessage {
+                        tags: message.tags.clone(),
+                        prefix: Some(irc::proto::Prefix::Nickname(
+                            relay_nick.clone(),
+                            String::new(),
+                            String::new(),
+                        )),
+                        command: Command::PRIVMSG(target.clone(), body.clone()),
+                    };
+                    ingest_message(
+                        &wire,
+                        target,
+                        body,
+                        MessageKind::Text,
+                        &state,
+                        &caps,
+                        &events,
+                    );
+                }
+            }
+            Command::Raw(name, args)
+                if name.eq_ignore_ascii_case("REGISTER") || name.eq_ignore_ascii_case("VERIFY") =>
+            {
+                if args
+                    .first()
+                    .is_some_and(|status| status.eq_ignore_ascii_case("VERIFICATION_REQUIRED"))
+                {
+                    let _ = events.send(BackendEvent::Error(format!(
+                        "{name} verification required: {}",
+                        args.get(1..).unwrap_or(&[]).join(" ")
+                    )));
+                } else {
+                    tracing::info!("{} {}", name, args.join(" "));
+                }
+            }
+            Command::Raw(name, args) if name == "730" => {
+                let raw = args.get(1..).unwrap_or(&[]).join(",");
+                for entry in raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                {
+                    let (target, account) = match entry.split_once(' ') {
+                        Some((target, account)) => {
+                            let account = account.trim();
+                            (
+                                target,
+                                (!account.is_empty() && account != "*").then_some(account),
+                            )
+                        }
+                        None => (entry, None),
+                    };
+                    let nick = target.split('!').next().unwrap_or(target);
+                    let mut locked = state.write().expect("state");
+                    if let Some(account) = account {
+                        locked.accounts.insert(nick.to_owned(), account.to_owned());
+                    }
+                    locked
+                        .profiles
+                        .entry(nick.to_owned())
+                        .or_insert_with(|| Profile {
+                            user_id: nick.to_owned(),
+                            display_name: Some(nick.to_owned()),
+                            avatar: None,
+                            status: None,
+                        });
+                    drop(locked);
+                    let _ = events.send(BackendEvent::Presence {
+                        user_id: nick.to_owned(),
+                        presence: Presence::Online,
+                    });
+                }
+            }
+            Command::Raw(name, args) if name == "731" => {
+                let raw = args.get(1..).unwrap_or(&[]).join(",");
+                for entry in raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                {
+                    let nick = entry
+                        .split('!')
+                        .next()
+                        .unwrap_or(entry)
+                        .split(' ')
+                        .next()
+                        .unwrap_or(entry);
+                    let _ = events.send(BackendEvent::Presence {
+                        user_id: nick.to_owned(),
+                        presence: Presence::Offline,
+                    });
+                }
+            }
+            Command::Raw(name, args) if name == "732" => {
+                let raw = args.get(1..).unwrap_or(&[]).join(",");
+                for entry in raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|entry| !entry.is_empty())
+                {
+                    monitor_pages.push(entry.split('!').next().unwrap_or(entry).to_owned());
+                }
+            }
+            Command::Raw(name, args) if name == "733" => {
+                state.write().expect("state").monitor = clean_watchlist(&monitor_pages);
+                monitor_pages.clear();
+            }
+            Command::Raw(name, args) if name == "734" => {
+                let limit = args.get(1).map(String::as_str).unwrap_or("?");
+                let rejected = args.get(2).map(String::as_str).unwrap_or("");
+                let _ = events.send(BackendEvent::Error(format!(
+                    "MONITOR list full (limit {limit}): {rejected}"
+                )));
+            }
             Command::Response(response, args) => {
                 if response == &irc::proto::Response::RPL_TOPIC {
                     if let Some(channel) = args.first() {
@@ -2245,16 +2812,26 @@ fn ingest_message(
     let nick = state.read().expect("state").nick.clone();
     let mut locked = state.write().expect("state");
     let bot = tag("bot").is_some();
+    let oper = tag("oper").is_some() || tag("draft/oper").is_some();
     locked.profiles.insert(
         sender.clone(),
         Profile {
             user_id: sender.clone(),
             display_name: Some(sender.clone()),
             avatar: None,
-            status: bot.then(|| Status {
-                emoji: None,
-                text: "bot".to_owned(),
-            }),
+            status: if bot {
+                Some(Status {
+                    emoji: None,
+                    text: "bot".to_owned(),
+                })
+            } else if oper {
+                Some(Status {
+                    emoji: None,
+                    text: "oper".to_owned(),
+                })
+            } else {
+                None
+            },
         },
     );
     // The label is consumed by this echo; keeping it would leak entries.
@@ -2494,6 +3071,138 @@ fn ingest_tagmsg(
             });
         }
     }
+}
+
+fn sts_cap_value(caps: &[String]) -> Option<&str> {
+    caps.iter().find_map(|cap| {
+        let (name, value) = cap.split_once('=')?;
+        name.eq_ignore_ascii_case("sts").then_some(value)
+    })
+}
+
+fn observe_sts(
+    value: Option<&str>,
+    config: &IrcNetwork,
+    store: Option<&sts::StsStore>,
+    force: &RwLock<Option<u16>>,
+) -> bool {
+    let Some(directive) = value.and_then(sts::parse) else {
+        return false;
+    };
+    let plaintext = !config.tls && force.read().expect("sts").is_none();
+    let now = now_ms();
+    if plaintext {
+        let port = directive.port.unwrap_or(config.port);
+        *force.write().expect("sts") = Some(port);
+    }
+    if let Some(duration) = directive.duration_sec
+        && let Some(store) = store
+    {
+        let _ = store.set(
+            &config.server,
+            sts::StsPolicy {
+                port: directive.port,
+                until_ms: now.saturating_add(duration.saturating_mul(1000)),
+            },
+        );
+    }
+    plaintext
+}
+
+fn clean_watchlist(nicks: &[String]) -> Vec<String> {
+    let mut seen = std::collections::HashSet::new();
+    nicks
+        .iter()
+        .map(|nick| nick.trim())
+        .filter(|nick| {
+            !nick.is_empty() && !nick.contains([',', ' ']) && seen.insert(nick.to_ascii_lowercase())
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn monitor_commands(sign: char, nicks: &[String]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut current = String::new();
+    for nick in clean_watchlist(nicks) {
+        if !current.is_empty() && current.len() + 1 + nick.len() > 400 {
+            lines.push(format!("MONITOR {sign} {current}"));
+            current.clear();
+        }
+        if !current.is_empty() {
+            current.push(',');
+        }
+        current.push_str(&nick);
+    }
+    if !current.is_empty() {
+        lines.push(format!("MONITOR {sign} {current}"));
+    }
+    lines
+}
+
+fn handle_invite(
+    inviter: &str,
+    channel: &str,
+    state: &Arc<RwLock<IrcState>>,
+    events: &broadcast::Sender<BackendEvent>,
+) {
+    let chat_id = chat_id_for(channel);
+    let message = NeutralMessage {
+        id: format!("irc-invite:{}:{channel}", now_ms()),
+        chat_id: chat_id.clone(),
+        sender: inviter.to_owned(),
+        sender_name: None,
+        body: format!("{inviter} invited you to {channel}"),
+        formatted_body: None,
+        timestamp_ms: now_ms(),
+        kind: MessageKind::System,
+        state: NeutralMessageState::Sent,
+        trust: TrustState::Unsupported,
+        reply_to: None,
+        thread_root: None,
+        edit_of: None,
+        redacted: false,
+        attachments: Vec::new(),
+        reactions: Vec::new(),
+        mentions: Default::default(),
+    };
+    let mut locked = state.write().expect("state");
+    locked
+        .chats
+        .entry(chat_id.clone())
+        .or_insert_with(|| NeutralChat {
+            id: chat_id.clone(),
+            name: channel.to_owned(),
+            kind: ChatKind::Channel,
+            avatar: None,
+            topic: None,
+            unread: Default::default(),
+            favourite: false,
+            muted: false,
+            last_activity_ms: None,
+            preview: None,
+            trusted: true,
+            member_count: 0,
+        });
+    locked
+        .messages
+        .entry(chat_id.clone())
+        .or_default()
+        .push_back(message.clone());
+    drop(locked);
+    let _ = events.send(BackendEvent::ChatsChanged(
+        state
+            .read()
+            .expect("state")
+            .chats
+            .values()
+            .cloned()
+            .collect(),
+    ));
+    let _ = events.send(BackendEvent::Timeline {
+        chat_id,
+        diff: TimelineDiff::Append(vec![message]),
+    });
 }
 
 fn parse_rfc3339(value: &str) -> Option<u64> {

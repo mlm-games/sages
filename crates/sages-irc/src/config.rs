@@ -21,6 +21,13 @@ pub struct SaslConfig {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WebPushSubscription {
+    pub endpoint: String,
+    pub auth: String,
+    pub p256dh: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IrcNetwork {
     pub id: String,
     pub server: String,
@@ -37,6 +44,8 @@ pub struct IrcNetwork {
     pub bouncer: Option<String>,
     pub auto_reconnect: bool,
     pub reconnect_delay_ms: u64,
+    #[serde(default)]
+    pub monitor: Vec<String>,
 }
 
 impl IrcNetwork {
@@ -60,6 +69,7 @@ impl IrcNetwork {
             bouncer: None,
             auto_reconnect: true,
             reconnect_delay_ms: 2_000,
+            monitor: Vec::new(),
         }
     }
 
@@ -122,7 +132,7 @@ impl IrcNetwork {
     }
 }
 
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::io::Write;

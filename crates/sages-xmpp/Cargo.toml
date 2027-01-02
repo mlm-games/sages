@@ -1,0 +1,18 @@
+[package]
+name = "sages-xmpp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "XMPP backend for Sages"
+
+[dependencies]
+sages-protocol.workspace = true
+xmpp-client.workspace = true
+async-stream.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+web-time = "1"

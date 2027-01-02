@@ -573,11 +573,147 @@ impl SagesSdk {
         self.sessions.clear();
         self.foreground = None;
     }
+
+    pub fn disconnect_active(&mut self) {
+        if let Some(id) = self.foreground.take() {
+            self.sessions.remove(&id);
+        }
+        self.switcher.disconnect_active();
+    }
+
+    pub async fn remove_account(&mut self, account_id: &str) {
+        if self.foreground.as_deref() == Some(account_id) {
+            self.foreground = None;
+        }
+        self.accounts.remove(account_id);
+        self.sessions.remove(account_id);
+        self.switcher.remove_account(account_id).await;
+    }
 }
 
 impl Default for SagesSdk {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(feature = "irc")]
+pub use irc_login::{IrcLoginOptions, IrcSasl, load_irc_options};
+
+#[cfg(feature = "irc")]
+mod irc_login {
+    use std::path::Path;
+    use std::sync::Arc;
+
+    use sages_irc::IrcBackend;
+    use sages_irc::config::{IrcNetwork, SaslConfig, SaslMechanism};
+
+    use super::*;
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum IrcSasl {
+        None,
+        Plain,
+        ScramSha256,
+        External,
+    }
+
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct IrcLoginOptions {
+        pub nickname: String,
+        pub server: String,
+        pub port: u16,
+        pub tls: bool,
+        pub password: Option<String>,
+        pub sasl: IrcSasl,
+        pub sasl_password: Option<String>,
+        pub channels: Vec<String>,
+        pub bouncer: Option<String>,
+    }
+
+    impl IrcLoginOptions {
+        pub fn user_id(&self) -> String {
+            format!("{}@{}:{}", self.nickname, self.server, self.port)
+        }
+    }
+
+    pub fn load_irc_options(store_dir: &Path) -> Option<IrcLoginOptions> {
+        let network = IrcNetwork::load_any(store_dir).ok()?;
+        let (sasl, sasl_password) = match &network.sasl {
+            Some(config) => (
+                match config.mechanism {
+                    SaslMechanism::Plain => IrcSasl::Plain,
+                    SaslMechanism::ScramSha256 => IrcSasl::ScramSha256,
+                    SaslMechanism::External => IrcSasl::External,
+                },
+                config.password.clone(),
+            ),
+            None => (IrcSasl::None, None),
+        };
+        Some(IrcLoginOptions {
+            nickname: network.nickname,
+            server: network.server,
+            port: network.port,
+            tls: network.tls,
+            password: network.password,
+            sasl,
+            sasl_password,
+            channels: network.channels,
+            bouncer: network.bouncer,
+        })
+    }
+
+    impl SagesSdk {
+        pub async fn login_irc(
+            &mut self,
+            account: SdkAccount,
+            options: IrcLoginOptions,
+        ) -> Result<&SdkSession, ProtocolError> {
+            std::fs::create_dir_all(&account.store_dir)
+                .map_err(|error| ProtocolError::Transport(error.to_string()))?;
+            let mut network = IrcNetwork::new(
+                options.server.clone(),
+                options.server.clone(),
+                options.nickname.clone(),
+            );
+            network.port = options.port;
+            network.tls = options.tls;
+            network.password = options.password.filter(|value| !value.is_empty());
+            network.bouncer = options.bouncer.filter(|value| !value.is_empty());
+            network.channels = options.channels;
+            if options.sasl != IrcSasl::None {
+                network.sasl = Some(SaslConfig {
+                    mechanism: match options.sasl {
+                        IrcSasl::Plain => SaslMechanism::Plain,
+                        IrcSasl::ScramSha256 => SaslMechanism::ScramSha256,
+                        IrcSasl::External => SaslMechanism::External,
+                        IrcSasl::None => unreachable!(),
+                    },
+                    username: options.nickname.clone(),
+                    password: options.sasl_password.filter(|value| !value.is_empty()),
+                });
+            }
+            network.save(&account.store_dir)?;
+            if self.sessions.contains_key(&account.id) {
+                self.switcher.remove_account(&account.id).await;
+            }
+            self.sessions.remove(&account.id);
+            let backend: BackendRef =
+                Arc::new(IrcBackend::with_store(network, Some(&account.store_dir))?);
+            let generation = self.switcher.generation_handle();
+            let outcome = self
+                .switcher
+                .activate(&account.id, ProtocolKind::Irc, backend)
+                .await?;
+            let id = account.id.clone();
+            self.accounts.insert(id.clone(), account.clone());
+            self.sessions.insert(
+                id.clone(),
+                SdkSession::from_outcome(account, outcome, generation),
+            );
+            self.foreground = Some(id.clone());
+            Ok(self.sessions.get(&id).expect("session just set"))
+        }
     }
 }
 

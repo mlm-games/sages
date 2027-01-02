@@ -8,6 +8,9 @@ members = [
     "crates/sages-matrix",
     "crates/sages-nostr",
     "crates/sages-irc",
+    "crates/sages-xmpp",
+    "crates/chat-transport",
+    "crates/xmpp-client",
     "crates/sages-backends",
     "crates/sages-sdk",
 ]
@@ -20,7 +23,7 @@ exclude = [
 version = "0.3.41"
 edition = "2024"
 rust-version = "1.98"
-license = "AGPL-3.0-only"
+license = "MPL-2.0"
 repository = "https://github.com/mlm-games/sages"
 
 [workspace.dependencies]
@@ -39,6 +42,9 @@ sages-protocol = { path = "crates/sages-protocol" }
 sages-matrix = { path = "crates/sages-matrix" }
 sages-nostr = { path = "crates/sages-nostr" }
 sages-irc = { path = "crates/sages-irc" }
+sages-xmpp = { path = "crates/sages-xmpp" }
+chat-transport = { path = "crates/chat-transport", version = "0.1" }
+xmpp-client = { path = "crates/xmpp-client", version = "0.1" }
 sages-backends = { path = "crates/sages-backends" }
 sages-sdk = { path = "crates/sages-sdk" }
 sages-call = { git = "https://github.com/mlm-games/sages-call", rev = "0157e5cd8f4059d851d1654482c6b72407651009", features = [

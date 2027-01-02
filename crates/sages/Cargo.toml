@@ -429,10 +429,11 @@ getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
 uuid = { version = "1.26", features = ["v4", "js"] }
 js-sys = "0.3"
 tokio = { version = "1", features = ["rt", "macros", "sync"] }
+sages-sdk = { workspace = true, features = ["xmpp"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libwebrtc = { version = "=0.3.55", optional = true, features = ["glib-main-loop"] }
-sages-sdk = { workspace = true, features = ["irc", "matrix"] }
+sages-sdk = { workspace = true, features = ["matrix", "irc", "xmpp"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
 
 [target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]

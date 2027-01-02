@@ -77,6 +77,29 @@ impl Isupport {
             .unwrap_or_default()
     }
 
+    pub fn vapid(&self) -> Option<String> {
+        self.get("VAPID")
+    }
+
+    pub fn icon_url(&self) -> Option<String> {
+        self.get("ICON").or_else(|| self.get("draft/ICON"))
+    }
+
+    pub fn monitor_limit(&self) -> Option<usize> {
+        self.get("MONITOR")
+            .filter(|value| !value.trim().is_empty())
+            .and_then(|value| value.parse().ok())
+    }
+
+    pub fn accepts_history_timestamps(&self) -> bool {
+        match self.get("MSGREFTYPES") {
+            Some(value) => value
+                .split(',')
+                .any(|token| token.trim().eq_ignore_ascii_case("timestamp")),
+            None => true,
+        }
+    }
+
     pub fn all(&self) -> Vec<(String, Option<String>)> {
         self.tokens
             .read()

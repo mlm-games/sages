@@ -3,21 +3,20 @@ use std::rc::Rc;
 use repose_core::PaddingValues;
 use repose_core::prelude::*;
 use repose_material::Icon;
-#[cfg(not(target_family = "wasm"))]
 use repose_material::material3::{
-    Button, ButtonConfig, OutlinedTextField, OutlinedTextFieldConfig,
-};
-use repose_material::material3::{
-    DialogState, IconButton, IconButtonConfig, ListItem, ListItemConfig, ModalBottomSheet,
-    SheetState, Surface, SurfaceConfig,
+    Button, ButtonConfig, DialogState, IconButton, IconButtonConfig, ListItem, ListItemConfig,
+    ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig, SheetState, Surface,
+    SurfaceConfig, Switch,
 };
 use repose_ui::*;
-#[cfg(not(target_family = "wasm"))]
 use sages_protocol::ProtocolKind;
+#[cfg(not(target_family = "wasm"))]
+use sages_sdk::{IrcLoginOptions, IrcSasl, load_irc_options};
 
+use crate::accounts;
 use crate::components::sheets::confirmation_dialog;
 use crate::l10n;
-use crate::store::{Command, Route, Store};
+use crate::store::{Command, Route, Store, base_store_dir};
 use crate::symbols::Symbols;
 use crate::theme;
 
@@ -30,6 +29,30 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
     let remove_target =
         remember_with_key("account_remove_target", || signal(None::<(String, String)>));
     let remove_dialog = remember_with_key("account_remove_dialog", DialogState::new);
+
+    #[cfg(not(target_family = "wasm"))]
+    let irc_form_open = remember_with_key("irc_add_open", || signal(false));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_edit_target = remember_with_key("irc_edit_target", || signal(None::<String>));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_nick = remember_with_key("irc_add_nick", || signal(String::new()));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_server = remember_with_key("irc_add_server", || signal("irc.libera.chat".to_owned()));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_port = remember_with_key("irc_add_port", || signal("6697".to_owned()));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_tls = remember_with_key("irc_add_tls", || signal(true));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_sasl = remember_with_key("irc_add_sasl", || signal(0u8));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_password = remember_with_key("irc_add_password", || signal(String::new()));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_server_password =
+        remember_with_key("irc_add_server_password", || signal(String::new()));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_bouncer = remember_with_key("irc_add_bouncer", || signal(String::new()));
+    #[cfg(not(target_family = "wasm"))]
+    let irc_channels = remember_with_key("irc_add_channels", || signal(String::new()));
 
     let target = remove_target.get();
 
@@ -74,9 +97,51 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             },
         );
 
-        let mut trailing: Vec<View> = Vec::with_capacity(2);
+        let mut trailing: Vec<View> = Vec::with_capacity(3);
         if is_active {
             trailing.push(Icon(Symbols::check).size(Sp(24.0)).color(th.primary));
+        }
+        #[cfg(not(target_family = "wasm"))]
+        if account.protocol == ProtocolKind::Irc {
+            let edit_id = account.id.clone();
+            let edit_target = irc_edit_target.clone();
+            let form_open = irc_form_open.clone();
+            let nick = irc_nick.clone();
+            let server = irc_server.clone();
+            let port = irc_port.clone();
+            let tls = irc_tls.clone();
+            let sasl = irc_sasl.clone();
+            let password = irc_password.clone();
+            let server_password = irc_server_password.clone();
+            let bouncer = irc_bouncer.clone();
+            let channels = irc_channels.clone();
+            let edit_store = store.clone();
+            trailing.push(IconButton(
+                Icon(Symbols::edit).size(Sp(22.0)),
+                move || {
+                    let dir = accounts::account_store_dir(&base_store_dir(), &edit_id);
+                    if let Some(options) = load_irc_options(&dir) {
+                        nick.set(options.nickname);
+                        server.set(options.server);
+                        port.set(options.port.to_string());
+                        tls.set(options.tls);
+                        password.set(options.sasl_password.unwrap_or_default());
+                        server_password.set(options.password.unwrap_or_default());
+                        bouncer.set(options.bouncer.unwrap_or_default());
+                        channels.set(options.channels.join(", "));
+                        sasl.set(match options.sasl {
+                            IrcSasl::Plain => 0,
+                            IrcSasl::ScramSha256 => 1,
+                            IrcSasl::External => 2,
+                            IrcSasl::None => 3,
+                        });
+                    }
+                    edit_store.sdk_login_error.set(None);
+                    edit_target.set(Some(edit_id.clone()));
+                    form_open.set(true);
+                },
+                IconButtonConfig::default(),
+            ));
         }
         let account_id = account.id.clone();
         let user_id = account.user_id.clone();
@@ -160,18 +225,237 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
 
     #[cfg(not(target_family = "wasm"))]
     {
-        let form_open = remember_with_key("irc_add_open", || signal(false));
-        let nick = remember_with_key("irc_add_nick", || signal(String::new()));
-        let server = remember_with_key("irc_add_server", || {
-            signal("irc.libera.chat:6697".to_owned())
+        let editing = irc_edit_target.get();
+        let pending = store.sdk_login_pending.get();
+        let error = store.sdk_login_error.get();
+        let toggle_form = irc_form_open.clone();
+        let toggle_edit = irc_edit_target.clone();
+        let toggle_store = store.clone();
+        let on_toggle: Rc<dyn Fn()> = Rc::new(move || {
+            let open = !toggle_form.get();
+            if open {
+                toggle_edit.set(None);
+                toggle_store.sdk_login_error.set(None);
+            }
+            toggle_form.set(open);
         });
-        let password = remember_with_key("irc_add_password", || signal(String::new()));
+        rows.push(ListItem(
+            "Add IRC account".to_owned(),
+            Some("nick@server:port".to_owned()),
+            None,
+            Some(Icon(Symbols::add).size(Sp(24.0))),
+            None,
+            Some(on_toggle),
+            None,
+            ListItemConfig::default(),
+        ));
+        if irc_form_open.get() {
+            let nick_field = irc_nick.clone();
+            let server_field = irc_server.clone();
+            let port_field = irc_port.clone();
+            let tls_switch = irc_tls.clone();
+            let tls_cb = irc_tls.clone();
+            let sasl_next = irc_sasl.clone();
+            let sasl_label = irc_sasl.get();
+            let password_field = irc_password.clone();
+            let server_password_field = irc_server_password.clone();
+            let bouncer_field = irc_bouncer.clone();
+            let channels_field = irc_channels.clone();
+            let submit_store = store.clone();
+            let submit_account = irc_edit_target.clone();
+            let submit_nick = irc_nick.clone();
+            let submit_server = irc_server.clone();
+            let submit_port = irc_port.clone();
+            let submit_tls = irc_tls.clone();
+            let submit_sasl = irc_sasl.clone();
+            let submit_password = irc_password.clone();
+            let submit_server_password = irc_server_password.clone();
+            let submit_bouncer = irc_bouncer.clone();
+            let submit_channels = irc_channels.clone();
+            let port_valid = irc_port.get().trim().parse::<u16>().is_ok();
+            let ready = !irc_nick.get().trim().is_empty()
+                && !irc_server.get().trim().is_empty()
+                && port_valid;
+            let sasl_text = match sasl_label {
+                0 => "SASL: PLAIN",
+                1 => "SASL: SCRAM-SHA-256",
+                2 => "SASL: EXTERNAL",
+                _ => "SASL: NONE",
+            };
+            let button_text = if pending {
+                "Connecting…"
+            } else if editing.is_some() {
+                "Save IRC account"
+            } else {
+                "Connect IRC"
+            };
+            let mut form: Vec<View> = Vec::new();
+            if editing.is_some() {
+                form.push(Text("Edit IRC account".to_owned()));
+            }
+            form.push(OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                irc_nick.get(),
+                move |value| nick_field.set(value),
+                OutlinedTextFieldConfig {
+                    label: Some("Nick".to_owned()),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ));
+            form.push(OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                irc_server.get(),
+                move |value| server_field.set(value),
+                OutlinedTextFieldConfig {
+                    label: Some("Server".to_owned()),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ));
+            form.push(OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                irc_port.get(),
+                move |value| port_field.set(value),
+                OutlinedTextFieldConfig {
+                    label: Some("Port".to_owned()),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ));
+            form.push(
+                Row(Modifier::new()
+                    .fill_max_width()
+                    .align_items(AlignItems::CENTER)
+                    .gap(theme::spacing::SM))
+                .child((
+                    Text("TLS".to_owned()),
+                    Switch(tls_switch.clone(), move |checked| tls_cb.set(checked)),
+                )),
+            );
+            form.push(Button(
+                Modifier::new(),
+                move || sasl_next.set((sasl_next.get() + 1) % 4),
+                ButtonConfig::default(),
+                move || Text(sasl_text),
+            ));
+            form.push(OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                irc_password.get(),
+                move |value| password_field.set(value),
+                OutlinedTextFieldConfig {
+                    label: Some("SASL password".to_owned()),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ));
+            form.push(OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                irc_channels.get(),
+                move |value| channels_field.set(value),
+                OutlinedTextFieldConfig {
+                    label: Some("Channels (comma separated)".to_owned()),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ));
+            form.push(OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                irc_server_password.get(),
+                move |value| server_password_field.set(value),
+                OutlinedTextFieldConfig {
+                    label: Some("Server password (optional)".to_owned()),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ));
+            form.push(OutlinedTextField(
+                Modifier::new().fill_max_width(),
+                irc_bouncer.get(),
+                move |value| bouncer_field.set(value),
+                OutlinedTextFieldConfig {
+                    label: Some("Bouncer user/network (optional)".to_owned()),
+                    single_line: true,
+                    ..Default::default()
+                },
+            ));
+            if let Some(message) = error {
+                form.push(Text(message).color(theme().error));
+            }
+            form.push(Button(
+                Modifier::new(),
+                move || {
+                    let nick_text = submit_nick.get().trim().to_owned();
+                    let server_text = submit_server.get().trim().to_owned();
+                    let Ok(port_value) = submit_port.get().trim().parse::<u16>() else {
+                        submit_store
+                            .sdk_login_error
+                            .set(Some("Invalid port".to_owned()));
+                        return;
+                    };
+                    if nick_text.is_empty() || server_text.is_empty() {
+                        submit_store
+                            .sdk_login_error
+                            .set(Some("Nick and server are required".to_owned()));
+                        return;
+                    }
+                    let sasl = match submit_sasl.get() {
+                        0 => IrcSasl::Plain,
+                        1 => IrcSasl::ScramSha256,
+                        2 => IrcSasl::External,
+                        _ => IrcSasl::None,
+                    };
+                    let optional = |value: String| {
+                        let trimmed = value.trim().to_owned();
+                        (!trimmed.is_empty()).then_some(trimmed)
+                    };
+                    let channels = submit_channels
+                        .get()
+                        .split([',', ' '])
+                        .map(str::trim)
+                        .filter(|value| !value.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    let options = IrcLoginOptions {
+                        nickname: nick_text,
+                        server: server_text,
+                        port: port_value,
+                        tls: submit_tls.get(),
+                        password: optional(submit_server_password.get()),
+                        sasl,
+                        sasl_password: optional(submit_password.get()),
+                        channels,
+                        bouncer: optional(submit_bouncer.get()),
+                    };
+                    submit_store.sdk_login_error.set(None);
+                    submit_store.sdk_login_pending.set(true);
+                    let _ = submit_store.commands.send(Command::IrcLogin {
+                        account_id: submit_account.get(),
+                        options,
+                    });
+                },
+                ButtonConfig {
+                    enabled: ready && !pending,
+                    ..Default::default()
+                },
+                move || Text(button_text),
+            ));
+            rows.push(
+                Column(Modifier::new().fill_max_width().padding(Dp(16.0))).with_children(form),
+            );
+        }
+    }
+
+    {
+        let form_open = remember_with_key("xmpp_add_open", || signal(false));
+        let jid = remember_with_key("xmpp_add_jid", || signal(String::new()));
+        let password = remember_with_key("xmpp_add_password", || signal(String::new()));
 
         let toggle_form = form_open.clone();
         let on_toggle: Rc<dyn Fn()> = Rc::new(move || toggle_form.set(!toggle_form.get()));
         rows.push(ListItem(
-            "Add IRC account".to_owned(),
-            Some("nick@server[:port]".to_owned()),
+            "Add XMPP account".to_owned(),
+            Some("user@domain".to_owned()),
             None,
             Some(Icon(Symbols::add).size(Sp(24.0))),
             None,
@@ -180,34 +464,21 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             ListItemConfig::default(),
         ));
         if form_open.get() {
-            let nick_field = nick.clone();
-            let server_field = server.clone();
+            let jid_field = jid.clone();
             let password_field = password.clone();
             let submit_store = store.clone();
             let submit_form = form_open.clone();
-            let submit_nick = nick.clone();
-            let submit_server = server.clone();
+            let submit_jid = jid.clone();
             let submit_password = password.clone();
-            let nick_ready = !nick.get().trim().is_empty();
-            let server_ready = !server.get().trim().is_empty();
+            let jid_ready = submit_jid.get().contains('@');
             rows.push(
                 Column(Modifier::new().fill_max_width().padding(Dp(16.0))).with_children(vec![
                     OutlinedTextField(
                         Modifier::new().fill_max_width(),
-                        nick.get(),
-                        move |value| nick_field.set(value),
+                        jid.get(),
+                        move |value| jid_field.set(value),
                         OutlinedTextFieldConfig {
-                            label: Some("Nick".to_owned()),
-                            single_line: true,
-                            ..Default::default()
-                        },
-                    ),
-                    OutlinedTextField(
-                        Modifier::new().fill_max_width(),
-                        server.get(),
-                        move |value| server_field.set(value),
-                        OutlinedTextFieldConfig {
-                            label: Some("Server".to_owned()),
+                            label: Some("JID (user@domain)".to_owned()),
                             single_line: true,
                             ..Default::default()
                         },
@@ -217,7 +488,7 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         password.get(),
                         move |value| password_field.set(value),
                         OutlinedTextFieldConfig {
-                            label: Some("SASL password".to_owned()),
+                            label: Some("Password".to_owned()),
                             single_line: true,
                             ..Default::default()
                         },
@@ -225,24 +496,23 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     Button(
                         Modifier::new(),
                         move || {
-                            let nick_text = submit_nick.get().trim().to_owned();
-                            let server_text = submit_server.get().trim().to_owned();
-                            if nick_text.is_empty() || server_text.is_empty() {
+                            let jid_text = submit_jid.get().trim().to_owned();
+                            if !jid_text.contains('@') {
                                 return;
                             }
                             submit_form.set(false);
                             submit_store.account_switcher_open.set(false);
                             let _ = submit_store.commands.send(Command::SdkLogin {
-                                protocol: ProtocolKind::Irc,
-                                user: format!("{nick_text}@{server_text}"),
+                                protocol: ProtocolKind::Xmpp,
+                                user: jid_text,
                                 secret: submit_password.get(),
                             });
                         },
                         ButtonConfig {
-                            enabled: nick_ready && server_ready,
+                            enabled: jid_ready,
                             ..Default::default()
                         },
-                        || Text("Connect IRC"),
+                        || Text("Connect XMPP"),
                     ),
                 ]),
             );

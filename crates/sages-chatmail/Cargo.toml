@@ -3,7 +3,7 @@ name = "sages-chatmail"
 version = "0.3.41"
 edition = "2024"
 rust-version = "1.98"
-license = "AGPL-3.0-only"
+license = "MPL-2.0"
 repository = "https://github.com/mlm-games/sages"
 description = "Chatmail backend for the protocol-agnostic Sages API"
 

@@ -1544,6 +1544,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "chat-transport"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "getrandom 0.4.3",
+ "hmac 0.12.1",
+ "js-sys",
+ "pbkdf2 0.12.2",
+ "rustls",
+ "rustls-native-certs",
+ "rustls-pki-types",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "cheap-ruler"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10437,6 +10461,7 @@ dependencies = [
  "sages-matrix",
  "sages-nostr",
  "sages-protocol",
+ "sages-xmpp",
  "tokio",
 ]
 
@@ -10538,6 +10563,7 @@ dependencies = [
  "hmac 0.12.1",
  "irc",
  "pbkdf2 0.12.2",
+ "reqwest 0.13.5",
  "sages-protocol",
  "serde",
  "serde_json",
@@ -10596,6 +10622,20 @@ dependencies = [
  "sages-backends",
  "sages-protocol",
  "tokio",
+]
+
+[[package]]
+name = "sages-xmpp"
+version = "0.3.40"
+dependencies = [
+ "async-stream",
+ "async-trait",
+ "sages-protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+ "web-time",
+ "xmpp-client",
 ]
 
 [[package]]
@@ -14390,6 +14430,20 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xmpp-client"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "chat-transport",
+ "roxmltree",
+ "serde",
+ "serde_json",
+ "tokio",
+ "web-time",
+]
 
 [[package]]
 name = "xxhash-rust"

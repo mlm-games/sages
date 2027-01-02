@@ -158,10 +158,50 @@ impl BackendSwitcher {
         })
     }
 
+    pub async fn activate(
+        &mut self,
+        account_id: &str,
+        protocol: ProtocolKind,
+        backend: BackendRef,
+    ) -> Result<SwitchOutcome, ProtocolError> {
+        backend.connect().await?;
+        let events = backend.subscribe();
+        let user_id = backend.account().user_id.clone();
+        let generation = self.register(
+            account_id,
+            user_id.clone(),
+            protocol.clone(),
+            backend.clone(),
+        );
+        Ok(SwitchOutcome {
+            account_id: account_id.to_owned(),
+            user_id,
+            protocol,
+            backend,
+            events,
+            generation,
+            capabilities: self.capabilities().unwrap_or_default(),
+        })
+    }
+
     pub async fn disconnect(&mut self) {
         self.generation.fetch_add(1, Ordering::SeqCst);
         self.foreground = None;
         for (_, session) in self.sessions.drain() {
+            let _ = session.backend.disconnect().await;
+        }
+    }
+
+    pub fn disconnect_active(&mut self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.foreground = None;
+    }
+
+    pub async fn remove_account(&mut self, account_id: &str) {
+        if self.foreground.as_deref() == Some(account_id) {
+            self.disconnect_active();
+        }
+        if let Some(session) = self.sessions.remove(account_id) {
             let _ = session.backend.disconnect().await;
         }
     }

@@ -1261,6 +1261,9 @@ pub(crate) fn process_events(
                 route,
                 persist_default,
             } => {
+                store.sdk_login_pending.set(false);
+                store.sdk_login_error.set(None);
+                store.account_switcher_open.set(false);
                 store.focus_account(
                     &account_id,
                     protocol.clone(),
@@ -1289,7 +1292,11 @@ pub(crate) fn process_events(
                 }
             }
             Event::SdkFailed(message) => show_error(message),
-            Event::SdkLoginFailed(message) => show_error(message),
+            Event::SdkLoginFailed(message) => {
+                store.sdk_login_pending.set(false);
+                store.sdk_login_error.set(Some(message.clone()));
+                show_error(message);
+            }
             Event::BookmarksReady(list) => {
                 store.bookmarks_loading.set(false);
                 store.bookmarks.set(list);

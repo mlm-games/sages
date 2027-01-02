@@ -7,6 +7,8 @@ use sages_irc::IrcFactory;
 use sages_matrix::MatrixFactory;
 #[cfg(feature = "nostr")]
 use sages_nostr::NostrFactory;
+#[cfg(feature = "xmpp")]
+use sages_xmpp::XmppFactory;
 use sages_protocol::{BackendFactory, ProtocolError, ProtocolKind};
 
 pub mod switcher;
@@ -33,6 +35,8 @@ impl BackendRegistry {
         registry.register(Arc::new(NostrFactory));
         #[cfg(feature = "irc")]
         registry.register(Arc::new(IrcFactory));
+        #[cfg(feature = "xmpp")]
+        registry.register(Arc::new(XmppFactory));
         registry
     }
 
@@ -74,5 +78,7 @@ mod tests {
         assert!(registry.factory(ProtocolKind::Nostr).is_ok());
         #[cfg(feature = "irc")]
         assert!(registry.factory(ProtocolKind::Irc).is_ok());
+        #[cfg(feature = "xmpp")]
+        assert!(registry.factory(ProtocolKind::Xmpp).is_ok());
     }
 }

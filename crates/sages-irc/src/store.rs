@@ -8,6 +8,7 @@ use sages_protocol::{Chat as NeutralChat, Message as NeutralMessage, Profile, Pr
 use serde::{Deserialize, Serialize};
 
 use crate::IrcState;
+use crate::config::WebPushSubscription;
 
 const MAX_PERSISTED_MESSAGES: usize = 2000;
 
@@ -19,6 +20,10 @@ pub struct IrcStateSnapshot {
     pub accounts: HashMap<String, String>,
     pub nick: String,
     pub last_channel: String,
+    #[serde(default)]
+    pub webpush: Option<WebPushSubscription>,
+    #[serde(default)]
+    pub monitor: Vec<String>,
 }
 
 impl IrcStateSnapshot {
@@ -38,6 +43,8 @@ impl IrcStateSnapshot {
             accounts: state.accounts.clone(),
             nick: state.nick.clone(),
             last_channel: state.last_channel.clone(),
+            webpush: state.webpush.clone(),
+            monitor: state.monitor.clone(),
         }
     }
 
@@ -57,6 +64,8 @@ impl IrcStateSnapshot {
         state.accounts = self.accounts;
         state.nick = self.nick;
         state.last_channel = self.last_channel;
+        state.webpush = self.webpush;
+        state.monitor = self.monitor;
         state
     }
 }

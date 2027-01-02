@@ -10,11 +10,13 @@ description = "Protocol-agnostic SDK facade for Sages"
 [features]
 default = []
 matrix = ["sages-backends/matrix"]
-irc = ["sages-backends/irc"]
+irc = ["sages-backends/irc", "dep:sages-irc"]
+xmpp = ["sages-backends/xmpp"]
 
 [dependencies]
 sages-protocol.workspace = true
 sages-backends.workspace = true
+sages-irc = { workspace = true, optional = true }
 async-stream.workspace = true
 futures-core.workspace = true
 

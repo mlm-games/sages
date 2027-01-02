@@ -16,6 +16,7 @@ pub fn is_history_batch(kind: &str) -> bool {
     kind.eq_ignore_ascii_case("chathistory")
         || kind.eq_ignore_ascii_case("draft/chathistory")
         || kind.eq_ignore_ascii_case("znc.in/playback")
+        || kind.eq_ignore_ascii_case("draft/event-playback")
 }
 
 pub fn msgid(id: &str) -> Option<&str> {

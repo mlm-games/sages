@@ -24,6 +24,8 @@ use sages_protocol::{
     Capabilities, Chat as ProtocolChat, Credentials, Message as ProtocolMessage, ProtocolKind,
     SendMessage as ProtocolSendMessage,
 };
+#[cfg(not(target_family = "wasm"))]
+use sages_sdk::IrcLoginOptions;
 use sages_sdk::{SagesSdk, SdkAccount, SdkEvent};
 
 #[cfg(not(target_family = "wasm"))]
@@ -430,6 +432,11 @@ pub enum Command {
         protocol: ProtocolKind,
         user: String,
         secret: String,
+    },
+    #[cfg(not(target_family = "wasm"))]
+    IrcLogin {
+        account_id: Option<String>,
+        options: IrcLoginOptions,
     },
     SdkChats,
     SdkMessages {
@@ -1785,6 +1792,8 @@ pub struct Store {
     pub sdk_chats: Signal<Vec<ProtocolChat>>,
     pub sdk_messages: Signal<Vec<ProtocolMessage>>,
     pub sdk_active_chat: Signal<Option<String>>,
+    pub sdk_login_pending: Signal<bool>,
+    pub sdk_login_error: Signal<Option<String>>,
     pub rooms: Signal<Rc<Vec<RoomListEntry>>>,
     pub rooms_loading: Signal<bool>,
     pub parent_spaces: Signal<Rc<std::collections::HashMap<String, Vec<SpaceParentInfo>>>>,
@@ -2124,6 +2133,7 @@ impl Store {
         let data_dir = base_store_dir();
         let settings = crate::settings_file::load_settings();
         let probe_generation = Arc::new(AtomicU64::new(0));
+        let sdk_generation = Arc::new(AtomicU64::new(0));
         let notifications = Arc::new(crate::notifications::Notifications::default());
         let unread_total = Arc::new(AtomicU64::new(0));
         spawn_background(
@@ -2133,6 +2143,7 @@ impl Store {
             EventSender(evt_tx.clone()),
             probe_generation.clone(),
             cmd_tx.clone(),
+            sdk_generation.clone(),
         );
 
         #[cfg(target_os = "android")]
@@ -2216,11 +2227,13 @@ impl Store {
             adding_account: signal(false),
             accounts: signal(accounts_file.accounts),
             active_account: signal(accounts_file.active_id),
-            sdk_generation: Arc::new(AtomicU64::new(0)),
+            sdk_generation,
             sdk_capabilities: signal(Capabilities::default()),
             sdk_chats: signal(Vec::new()),
             sdk_messages: signal(Vec::new()),
             sdk_active_chat: signal(None),
+            sdk_login_pending: signal(false),
+            sdk_login_error: signal(None),
             rooms: signal(Rc::new(Vec::new())),
             rooms_loading: signal(true),
             parent_spaces: signal(Rc::new(std::collections::HashMap::new())),
@@ -2961,13 +2974,12 @@ impl Store {
             && previous != account
         {
             self.save_account_ui(previous);
+            self.reset_foreground_account();
         }
         self.sdk_capabilities.set(capabilities.unwrap_or_default());
-        if capabilities.is_none() {
-            self.sdk_chats.set(Vec::new());
-            self.sdk_messages.set(Vec::new());
-            self.sdk_active_chat.set(None);
-        }
+        self.sdk_chats.set(Vec::new());
+        self.sdk_messages.set(Vec::new());
+        self.sdk_active_chat.set(None);
         let snapshot = self.account_ui.borrow().get(account).cloned();
         match snapshot {
             Some(saved) => {
@@ -3008,6 +3020,12 @@ impl Store {
 
     pub fn reset_account_state(&self) {
         self.sdk_generation.fetch_add(1, Ordering::SeqCst);
+        self.sdk_login_pending.set(false);
+        self.sdk_login_error.set(None);
+        self.reset_foreground_account();
+    }
+
+    pub fn reset_foreground_account(&self) {
         self.sdk_capabilities.set(Capabilities::default());
         self.sdk_chats.set(Vec::new());
         self.sdk_messages.set(Vec::new());
@@ -5110,6 +5128,7 @@ fn spawn_background(
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
     cmd_tx_holder: Sender<Command>,
+    sdk_generation: Arc<AtomicU64>,
 ) {
     std::thread::spawn(move || {
         let rt = match tokio::runtime::Builder::new_multi_thread()
@@ -5129,6 +5148,7 @@ fn spawn_background(
             tx,
             probe_generation,
             cmd_tx_holder,
+            sdk_generation,
         ));
     });
 }
@@ -5149,6 +5169,7 @@ fn spawn_background(
         tx,
         probe_generation,
         cmd_tx_holder,
+        sdk_generation,
     ));
 }
 
@@ -5233,6 +5254,25 @@ fn start_forwarder<T>(
 fn begin_session(generation: &Arc<AtomicU64>) -> SessionGuard {
     let id = generation.fetch_add(1, Ordering::SeqCst) + 1;
     SessionGuard::new(generation.clone(), id)
+}
+
+async fn stop_matrix_session(
+    session: &mut Option<(String, Arc<CoreClient>)>,
+    session_guard: &mut Option<SessionGuard>,
+    session_generation: &Arc<AtomicU64>,
+) {
+    session_generation.fetch_add(1, Ordering::SeqCst);
+    *session_guard = None;
+    if let Some((_, core)) = session.take()
+        && let Some(svc) = core
+            .sync_service
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .as_ref()
+            .cloned()
+    {
+        let _ = svc.stop().await;
+    }
 }
 
 fn start_sync_state(
@@ -6286,12 +6326,12 @@ async fn background(
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
     cmd_tx_holder: Sender<Command>,
+    sdk_generation: Arc<AtomicU64>,
 ) {
     let base = base_store_dir();
     let session_generation = Arc::new(AtomicU64::new(0));
     let mut sdk = SagesSdk::new();
-    let sdk_generation = Arc::new(AtomicU64::new(0));
-    let restored = restore_active(
+    let mut restored = restore_active(
         &base,
         &tx,
         &session_generation,
@@ -6304,12 +6344,14 @@ async fn background(
     .await;
     if restored.is_none() {
         let accounts_file = accounts::load_accounts(&base);
-        let protocol_account = accounts_file
-            .active_id
-            .as_deref()
-            .and_then(|id| accounts_file.accounts.iter().find(|a| a.id == id))
-            .filter(|a| a.protocol != ProtocolKind::Matrix && a.token_valid);
-        if let Some(account) = protocol_account {
+        let mut candidates: Vec<_> = accounts_file
+            .accounts
+            .iter()
+            .filter(|a| a.protocol != ProtocolKind::Matrix && a.token_valid)
+            .collect();
+        candidates.sort_by_key(|a| Some(&a.id) != accounts_file.active_id.as_ref());
+        let mut protocol_restored: Option<(String, String, ProtocolKind, Capabilities)> = None;
+        for account in candidates {
             let dir = accounts::account_store_dir(&base, &account.id);
             sdk.register_account(SdkAccount {
                 id: account.id.clone(),
@@ -6317,25 +6359,51 @@ async fn background(
                 user_id: account.user_id.clone(),
                 store_dir: dir,
             });
-            match sdk.switch_to(&account.id).await {
-                Ok(session) => {
-                    sdk_generation.fetch_add(1, Ordering::SeqCst);
-                    let _ = tx.send(Event::AccountFocused {
-                        account_id: account.id.clone(),
-                        user_id: session.account.user_id.clone(),
-                        protocol: session.account.protocol.clone(),
-                        capabilities: Some(session.capabilities),
-                        route: None,
-                        persist_default: true,
-                    });
-                    let _ = cmd_tx_holder.send(Command::SdkChats);
-                }
-                Err(_) => {
-                    let _ = tx.send(Event::SignInRequired);
-                }
+            if let Ok(session) = sdk.switch_to(&account.id).await {
+                protocol_restored = Some((
+                    account.id.clone(),
+                    session.account.user_id.clone(),
+                    session.account.protocol.clone(),
+                    session.capabilities,
+                ));
+                break;
             }
+        }
+        if let Some((account_id, user_id, protocol, capabilities)) = protocol_restored {
+            sdk_generation.fetch_add(1, Ordering::SeqCst);
+            let _ = tx.send(Event::AccountFocused {
+                account_id,
+                user_id,
+                protocol,
+                capabilities: Some(capabilities),
+                route: None,
+                persist_default: true,
+            });
+            let _ = cmd_tx_holder.send(Command::SdkChats);
         } else {
-            let _ = tx.send(Event::SignInRequired);
+            let matrix_fallback = accounts_file
+                .accounts
+                .iter()
+                .find(|a| a.protocol == ProtocolKind::Matrix && a.token_valid)
+                .map(|a| a.id.clone());
+            restored = if let Some(id) = matrix_fallback {
+                restore_active(
+                    &base,
+                    &tx,
+                    &session_generation,
+                    false,
+                    &unread_total,
+                    &notifications,
+                    Some(&id),
+                    true,
+                )
+                .await
+            } else {
+                None
+            };
+            if restored.is_none() {
+                let _ = tx.send(Event::SignInRequired);
+            }
         }
     }
     let mut session_guard: Option<SessionGuard> = restored.as_ref().map(|(_, _, g)| g.clone());
@@ -9841,12 +9909,7 @@ async fn background(
                     .accounts
                     .into_iter()
                     .find(|a| a.id == account_id);
-                if !target.as_ref().is_some_and(|a| a.token_valid)
-                    || !sages_core::has_session_file(&accounts::account_store_dir(
-                        &base,
-                        &account_id,
-                    ))
-                {
+                if !target.as_ref().is_some_and(|a| a.token_valid) {
                     let _ = tx.send(Event::SessionExpired { account_id });
                     continue;
                 }
@@ -9856,43 +9919,33 @@ async fn background(
                     let already_active = sdk
                         .session()
                         .is_some_and(|active| active.account.id == account_id);
-                    if already_active {
-                        if let Some(account) = target {
-                            let _ = tx.send(Event::AccountFocused {
-                                account_id: account.id,
-                                user_id: account.user_id,
-                                protocol,
-                                capabilities: sdk.capabilities().into(),
-                                route,
-                                persist_default,
-                            });
-                        }
-                        continue;
-                    }
-                    let account = target.expect("checked above");
-                    sdk.register_account(SdkAccount {
-                        id: account.id.clone(),
-                        protocol,
-                        user_id: account.user_id.clone(),
-                        store_dir: accounts::account_store_dir(&base, &account.id),
-                    });
-                    match sdk.switch_to(&account.id).await {
-                        Ok(active) => {
-                            sdk_generation.fetch_add(1, Ordering::SeqCst);
-                            let _ = tx.send(Event::AccountFocused {
-                                account_id: account.id.clone(),
-                                user_id: active.account.user_id.clone(),
-                                protocol: active.account.protocol.clone(),
-                                capabilities: Some(active.capabilities),
-                                route,
-                                persist_default,
-                            });
-                            let _ = cmd_tx_holder.send(Command::SdkChats);
-                        }
-                        Err(error) => {
+                    if !already_active {
+                        let account = target.as_ref().expect("checked above");
+                        sdk.register_account(SdkAccount {
+                            id: account.id.clone(),
+                            protocol: protocol.clone(),
+                            user_id: account.user_id.clone(),
+                            store_dir: accounts::account_store_dir(&base, &account.id),
+                        });
+                        if let Err(error) = sdk.switch_to(&account.id).await {
                             let _ = tx.send(Event::RoomActionFailed(error.to_string()));
+                            continue;
                         }
                     }
+                    stop_matrix_session(&mut session, &mut session_guard, &session_generation)
+                        .await;
+                    sdk_generation.fetch_add(1, Ordering::SeqCst);
+                    if let Some(account) = target {
+                        let _ = tx.send(Event::AccountFocused {
+                            account_id: account.id.clone(),
+                            user_id: account.user_id,
+                            protocol,
+                            capabilities: Some(sdk.capabilities()),
+                            route,
+                            persist_default,
+                        });
+                    }
+                    let _ = cmd_tx_holder.send(Command::SdkChats);
                     continue;
                 }
                 if session.as_ref().is_some_and(|(id, _)| id == &account_id) {
@@ -9908,23 +9961,16 @@ async fn background(
                     }
                     continue;
                 }
+                if !sages_core::has_session_file(&accounts::account_store_dir(&base, &account_id)) {
+                    let _ = tx.send(Event::SessionExpired { account_id });
+                    continue;
+                }
                 if sdk.session().is_some() {
                     sdk_generation.fetch_add(1, Ordering::SeqCst);
-                    sdk.disconnect().await;
+                    sdk.disconnect_active();
                 }
                 let previous = session.as_ref().map(|(id, _)| id.clone());
-                if let Some((_, core)) = session.take() {
-                    if let Some(svc) = core
-                        .sync_service
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .as_ref()
-                        .cloned()
-                    {
-                        let _ = svc.stop().await;
-                    }
-                }
-                session_generation.fetch_add(1, Ordering::SeqCst);
+                stop_matrix_session(&mut session, &mut session_guard, &session_generation).await;
                 let restored = restore_active(
                     &base,
                     &tx,
@@ -9942,29 +9988,42 @@ async fn background(
                         let _ = tx.send(Event::SessionExpired {
                             account_id: account_id.clone(),
                         });
-                        match previous {
-                            Some(previous) => {
-                                restore_active(
-                                    &base,
-                                    &tx,
-                                    &session_generation,
-                                    false,
-                                    &unread_total,
-                                    &notifications,
-                                    Some(&previous),
-                                    false,
-                                )
-                                .await
+                        if let Some(previous) = previous {
+                            let recovered = restore_active(
+                                &base,
+                                &tx,
+                                &session_generation,
+                                false,
+                                &unread_total,
+                                &notifications,
+                                Some(&previous),
+                                false,
+                            )
+                            .await;
+                            if recovered.is_some() {
+                                let _ = tx.send(Event::AccountFocused {
+                                    account_id: previous.clone(),
+                                    user_id: accounts::load_accounts(&base)
+                                        .accounts
+                                        .iter()
+                                        .find(|a| a.id == previous)
+                                        .map(|a| a.user_id.clone())
+                                        .unwrap_or_default(),
+                                    protocol: ProtocolKind::Matrix,
+                                    capabilities: None,
+                                    route: None,
+                                    persist_default: false,
+                                });
                             }
-                            None => None,
+                            recovered
+                        } else {
+                            None
                         }
                     }
                 };
                 session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
                 session = restored.map(|(id, core, _)| (id, core));
-                if session.is_none() {
-                    let _ = tx.send(Event::LoggedOut);
-                } else if let Some(account) = target
+                if let Some(account) = target
                     && session.as_ref().is_some_and(|(id, _)| id == &account.id)
                 {
                     let _ = tx.send(Event::AccountFocused {
@@ -10005,7 +10064,19 @@ async fn background(
                 )
                 .await;
                 match login {
-                    Ok(Ok(session)) => {
+                    Ok(Ok(active)) => {
+                        let active_capabilities = active.capabilities;
+                        let replaced = accounts::load_accounts(&base)
+                            .accounts
+                            .into_iter()
+                            .find(|a| a.user_id == user && a.id != account_id)
+                            .map(|a| a.id);
+                        if let Some(id) = replaced {
+                            sdk.remove_account(&id).await;
+                            let _ = remove_account_data(&base, &id);
+                        }
+                        stop_matrix_session(&mut session, &mut session_guard, &session_generation)
+                            .await;
                         let mut file = accounts::load_accounts(&base);
                         file.accounts.retain(|a| a.user_id != user);
                         file.accounts.push(StoredAccount {
@@ -10030,10 +10101,11 @@ async fn background(
                             account_id: account_id.clone(),
                             user_id: user.clone(),
                             protocol: protocol.clone(),
-                            capabilities: Some(session.capabilities),
+                            capabilities: Some(active_capabilities),
                             route: Some(Route::Protocol),
                             persist_default: true,
                         });
+                        let _ = cmd_tx_holder.send(Command::SdkChats);
                         let _ = tx.send(Event::AccountsChanged);
                     }
                     Ok(Err(error)) => {
@@ -10042,6 +10114,83 @@ async fn background(
                     }
                     Err(_) => {
                         let _ = remove_account_data(&base, &account_id);
+                        let _ = tx.send(Event::SdkLoginFailed("connection timed out".to_owned()));
+                    }
+                }
+            }
+            #[cfg(not(target_family = "wasm"))]
+            Command::IrcLogin {
+                account_id,
+                options,
+            } => {
+                let editing = account_id.is_some();
+                let account_id = account_id.unwrap_or_else(accounts::new_account_id);
+                let store_dir = accounts::account_store_dir(&base, &account_id);
+                let user = options.user_id();
+                let sdk_account = SdkAccount {
+                    id: account_id.clone(),
+                    protocol: ProtocolKind::Irc,
+                    user_id: user.clone(),
+                    store_dir,
+                };
+                let login = tokio::time::timeout(
+                    Duration::from_secs(25),
+                    sdk.login_irc(sdk_account, options),
+                )
+                .await;
+                match login {
+                    Ok(Ok(active)) => {
+                        let active_capabilities = active.capabilities;
+                        stop_matrix_session(&mut session, &mut session_guard, &session_generation)
+                            .await;
+                        let mut file = accounts::load_accounts(&base);
+                        if let Some(existing) =
+                            file.accounts.iter_mut().find(|a| a.id == account_id)
+                        {
+                            existing.user_id = user.clone();
+                            existing.protocol = ProtocolKind::Irc;
+                            existing.token_valid = true;
+                        } else {
+                            file.accounts.push(StoredAccount {
+                                id: account_id.clone(),
+                                user_id: user.clone(),
+                                homeserver: String::new(),
+                                protocol: ProtocolKind::Irc,
+                                added_at_ms: web_time::SystemTime::now()
+                                    .duration_since(web_time::UNIX_EPOCH)
+                                    .map(|d| d.as_millis())
+                                    .ok()
+                                    .and_then(|ms| u64::try_from(ms).ok())
+                                    .unwrap_or(0),
+                                share_history_on_invite: true,
+                                room_privacy: std::collections::HashMap::new(),
+                                token_valid: true,
+                            });
+                        }
+                        file.active_id = Some(account_id.clone());
+                        accounts::save_accounts(&base, &file);
+                        sdk_generation.fetch_add(1, Ordering::SeqCst);
+                        let _ = tx.send(Event::AccountFocused {
+                            account_id: account_id.clone(),
+                            user_id: user.clone(),
+                            protocol: ProtocolKind::Irc,
+                            capabilities: Some(active_capabilities),
+                            route: Some(Route::Protocol),
+                            persist_default: true,
+                        });
+                        let _ = cmd_tx_holder.send(Command::SdkChats);
+                        let _ = tx.send(Event::AccountsChanged);
+                    }
+                    Ok(Err(error)) => {
+                        if !editing {
+                            let _ = remove_account_data(&base, &account_id);
+                        }
+                        let _ = tx.send(Event::SdkLoginFailed(error.to_string()));
+                    }
+                    Err(_) => {
+                        if !editing {
+                            let _ = remove_account_data(&base, &account_id);
+                        }
                         let _ = tx.send(Event::SdkLoginFailed("connection timed out".to_owned()));
                     }
                 }
@@ -10094,21 +10243,11 @@ async fn background(
                     .is_some_and(|active| active.account.id == account_id);
                 if protocol_was_active {
                     sdk_generation.fetch_add(1, Ordering::SeqCst);
-                    sdk.disconnect().await;
                 }
+                sdk.remove_account(&account_id).await;
                 if was_active {
-                    session_generation.fetch_add(1, Ordering::SeqCst);
-                    if let Some((_, core)) = session.take() {
-                        if let Some(svc) = core
-                            .sync_service
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .as_ref()
-                            .cloned()
-                        {
-                            let _ = svc.stop().await;
-                        }
-                    }
+                    stop_matrix_session(&mut session, &mut session_guard, &session_generation)
+                        .await;
                 }
                 let mut file = accounts::load_accounts(&base);
                 let removed_active = file.active_id.as_deref() == Some(account_id.as_str());
@@ -10120,58 +10259,86 @@ async fn background(
                         .find(|a| a.token_valid)
                         .map(|a| a.id.clone());
                 }
+                let next_id = file.active_id.clone();
                 accounts::save_accounts(&base, &file);
                 let _ = remove_account_data(&base, &account_id);
-                if was_active {
-                    let restored = restore_active(
-                        &base,
-                        &tx,
-                        &session_generation,
-                        false,
-                        &unread_total,
-                        &notifications,
-                        None,
-                        true,
-                    )
-                    .await;
-                    session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
-                    session = restored.map(|(id, core, _)| (id, core));
-                    if session.is_none() || protocol_was_active {
-                        let _ = tx.send(Event::LoggedOut);
-                    } else {
+                if !was_active && !protocol_was_active {
+                    let _ = tx.send(Event::AccountsChanged);
+                    continue;
+                }
+                let Some(next_id) = next_id else {
+                    let _ = tx.send(Event::LoggedOut);
+                    continue;
+                };
+                let next = file.accounts.iter().find(|a| a.id == next_id).cloned();
+                if let Some(next) = next
+                    && next.protocol != ProtocolKind::Matrix
+                {
+                    sdk.register_account(SdkAccount {
+                        id: next.id.clone(),
+                        protocol: next.protocol.clone(),
+                        user_id: next.user_id.clone(),
+                        store_dir: accounts::account_store_dir(&base, &next.id),
+                    });
+                    if let Ok(active) = sdk.switch_to(&next.id).await {
+                        sdk_generation.fetch_add(1, Ordering::SeqCst);
+                        let _ = tx.send(Event::AccountFocused {
+                            account_id: active.account.id.clone(),
+                            user_id: active.account.user_id.clone(),
+                            protocol: active.account.protocol.clone(),
+                            capabilities: Some(active.capabilities),
+                            route: None,
+                            persist_default: true,
+                        });
+                        let _ = cmd_tx_holder.send(Command::SdkChats);
                         let _ = tx.send(Event::AccountsChanged);
+                        continue;
                     }
-                } else if protocol_was_active {
+                }
+                let restored = restore_active(
+                    &base,
+                    &tx,
+                    &session_generation,
+                    false,
+                    &unread_total,
+                    &notifications,
+                    Some(&next_id),
+                    true,
+                )
+                .await;
+                session_guard = restored.as_ref().map(|(_, _, g)| g.clone());
+                session = restored.map(|(id, core, _)| (id, core));
+                if let Some((id, _)) = &session
+                    && let Some(account) = file.accounts.iter().find(|a| a.id == *id)
+                {
+                    let _ = tx.send(Event::AccountFocused {
+                        account_id: account.id.clone(),
+                        user_id: account.user_id.clone(),
+                        protocol: account.protocol.clone(),
+                        capabilities: None,
+                        route: None,
+                        persist_default: true,
+                    });
+                    let _ = tx.send(Event::AccountsChanged);
+                } else {
                     let _ = tx.send(Event::LoggedOut);
                 }
             }
             Command::SignInAgain { account_id } => {
                 let was_active = session.as_ref().is_some_and(|(id, _)| id == &account_id);
-                if sdk
+                let protocol_was_active = sdk
                     .session()
-                    .is_some_and(|active| active.account.id == account_id)
-                {
+                    .is_some_and(|active| active.account.id == account_id);
+                if protocol_was_active {
                     sdk_generation.fetch_add(1, Ordering::SeqCst);
-                    sdk.disconnect().await;
-                    let _ = tx.send(Event::LoggedOut);
                 }
+                sdk.remove_account(&account_id).await;
                 if was_active {
-                    session_generation.fetch_add(1, Ordering::SeqCst);
-                    session_guard = None;
-                    if let Some((_, core)) = session.take() {
-                        if let Some(svc) = core
-                            .sync_service
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .as_ref()
-                            .cloned()
-                        {
-                            let _ = svc.stop().await;
-                        }
-                    }
+                    stop_matrix_session(&mut session, &mut session_guard, &session_generation)
+                        .await;
                 }
                 let _ = remove_account_data(&base, &account_id);
-                if was_active {
+                if was_active || protocol_was_active {
                     let _ = tx.send(Event::LoggedOut);
                 }
             }
