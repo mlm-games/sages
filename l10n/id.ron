@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Gagal menghapus pesan",
         "failed_to_delete_section": "Tidak dapat menghapus bagian",
         "failed_to_edit_message": "Gagal mengedit pesan",
+        "failed_to_send_attachment": "Gagal mengirim lampiran",
         "failed_to_enable_encryption": "Gagal mengaktifkan enkripsi",
         "failed_to_end_poll": "Gagal mengakhiri jajak pendapat",
         "failed_to_forward_message": "Gagal meneruskan pesan",

@@ -20,6 +20,15 @@ impl ScramClient {
         let mut random = [0u8; 18];
         let _ = getrandom::fill(&mut random);
         let nonce = BASE64.encode(random);
+        Self::new_with_nonce(authcid, password, nonce)
+    }
+
+    pub fn new_with_nonce(
+        authcid: &str,
+        password: &str,
+        nonce: impl Into<String>,
+    ) -> (Self, String) {
+        let nonce = nonce.into();
         let escaped = authcid.replace('=', "=3D").replace(',', "=2C");
         let client_first_bare = format!("n={escaped},r={nonce}");
         let client = Self {
@@ -51,7 +60,8 @@ impl ScramClient {
         if !nonce.starts_with(&self.nonce) || nonce.len() == self.nonce.len() {
             return Err("server nonce does not extend the client nonce".to_owned());
         }
-        let iterations = iterations.ok_or_else(|| "server-first has no iteration count".to_owned())?;
+        let iterations =
+            iterations.ok_or_else(|| "server-first has no iteration count".to_owned())?;
         if iterations < 4096 || iterations > 1_000_000 {
             return Err("invalid SCRAM iteration count".to_owned());
         }
@@ -68,11 +78,9 @@ impl ScramClient {
             *byte ^= key;
         }
         let server_key = hmac_sha256(&salted, b"Server Key");
-        self.expected_signature = Some(BASE64.encode(hmac_sha256(&server_key, auth_message.as_bytes())));
-        Ok(BASE64.encode(format!(
-            "{without_proof},p={}",
-            BASE64.encode(proof)
-        )))
+        self.expected_signature =
+            Some(BASE64.encode(hmac_sha256(&server_key, auth_message.as_bytes())));
+        Ok(BASE64.encode(format!("{without_proof},p={}", BASE64.encode(proof))))
     }
 
     pub fn verify_server_final(&self, payload: &str) -> Result<(), String> {
@@ -115,4 +123,45 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
     let mut mac = Hmac::<Sha256>::new_from_slice(key).expect("HMAC accepts any key length");
     mac.update(data);
     mac.finalize().into_bytes().into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn plain_payload_matches_rfc4616() {
+        assert_eq!(plain("user", "pass"), "AHVzZXIAcGFzcw==");
+    }
+
+    #[test]
+    fn scram_round_trip_verifies_server_signature() {
+        let (mut client, first) = ScramClient::new_with_nonce("user", "pass", "nonce123");
+        assert_eq!(
+            String::from_utf8(BASE64.decode(first).unwrap()).unwrap(),
+            "n,,n=user,r=nonce123"
+        );
+        let server_first = BASE64.encode("r=nonce123server,s=c2FsdA==,i=4096");
+        let final_message = client.server_first(&server_first).unwrap();
+        let decoded = String::from_utf8(BASE64.decode(final_message).unwrap()).unwrap();
+        assert!(decoded.contains("c=biws"));
+        assert!(decoded.contains("p="));
+        assert!(client.verify_server_final("dj13b25n").is_err());
+    }
+
+    #[test]
+    fn rejects_foreign_nonces_and_weak_iterations() {
+        let (mut client, _) = ScramClient::new_with_nonce("user", "pass", "nonce123");
+        assert!(
+            client
+                .server_first(&BASE64.encode("r=other,s=c2FsdA==,i=4096"))
+                .is_err()
+        );
+        let (mut client, _) = ScramClient::new_with_nonce("user", "pass", "nonce123");
+        assert!(
+            client
+                .server_first(&BASE64.encode("r=nonce123server,s=c2FsdA==,i=1"))
+                .is_err()
+        );
+    }
 }

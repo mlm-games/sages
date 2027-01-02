@@ -23,6 +23,7 @@ mod notifications;
 #[cfg(all(target_arch = "aarch64", target_os = "android"))]
 mod outline_atomics;
 mod platform;
+mod protocol_bridge;
 #[cfg(not(target_family = "wasm"))]
 mod push_accounts;
 mod request;

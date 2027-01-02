@@ -618,20 +618,22 @@ pub fn rooms_screen(store: Rc<Store>) -> View {
                         .color(th.on_surface_variant.with_alpha_f32(0.6)),
                     l10n::text("rooms_hidden_in_spaces"),
                     Some(l10n::text("rooms_hidden_in_spaces_subtitle")),
-                    Some(Button(
-                        Modifier::new(),
-                        move || spaces_store.push_route(Route::Spaces),
-                        ButtonConfig::default(),
-                        || {
-                            Row(Modifier::new()
-                                .gap(theme::spacing::SM)
-                                .align_items(AlignItems::CENTER))
-                            .child((
-                                Icon(Symbols::workspaces).size(Sp(18.0)),
-                                Text(l10n::text("spaces")),
-                            ))
-                        },
-                    )),
+                    store.protocol_capabilities().is_none().then(|| {
+                        Button(
+                            Modifier::new(),
+                            move || spaces_store.push_route(Route::Spaces),
+                            ButtonConfig::default(),
+                            || {
+                                Row(Modifier::new()
+                                    .gap(theme::spacing::SM)
+                                    .align_items(AlignItems::CENTER))
+                                .child((
+                                    Icon(Symbols::workspaces).size(Sp(18.0)),
+                                    Text(l10n::text("spaces")),
+                                ))
+                            },
+                        )
+                    }),
                 )
             } else if !has_any {
                 let start_chat_store = store.clone();
@@ -814,16 +816,17 @@ fn render_node(
                     click_store.open_room(&room_id, None);
                 }
             });
-            let on_long_click: Option<Rc<dyn Fn()>> = if selection_mode {
-                None
-            } else {
-                let rid = entry.room_id.clone();
-                Some(Rc::new(move || {
-                    long_store
-                        .room_actions_sheet
-                        .set(Some((name.clone(), rid.clone())));
-                }))
-            };
+            let on_long_click: Option<Rc<dyn Fn()>> =
+                if selection_mode || store.protocol_capabilities().is_some() {
+                    None
+                } else {
+                    let rid = entry.room_id.clone();
+                    Some(Rc::new(move || {
+                        long_store
+                            .room_actions_sheet
+                            .set(Some((name.clone(), rid.clone())));
+                    }))
+                };
             let draft = drafts.get(&entry.room_id).cloned();
             let row = room_list_item(
                 &store,
@@ -1099,43 +1102,49 @@ fn rooms_top_bar(
             .child((title, unread_badge_count(total_unread)));
     }
 
+    let protocol = store.protocol_capabilities().is_some();
     let mut actions: Vec<View> = Vec::new();
 
-    let spaces_icon = app_bar_action(
-        Symbols::workspaces,
-        Rc::new({
-            let s = store.clone();
-            move || s.push_route(Route::Spaces)
-        }),
-    );
-    if spaces_unread_count > 0 {
-        actions.push(
-            ZStack(Modifier::new().size(Dp(48.0), Dp(48.0))).child((
-                spaces_icon,
-                Box(Modifier::new()
-                    .absolute()
-                    .inset(Some(Dp(26.0)), Some(Dp(2.0)), None, None))
-                .child(unread_badge_count(spaces_unread_count)),
-            )),
+    if !protocol {
+        let spaces_icon = app_bar_action(
+            Symbols::workspaces,
+            Rc::new({
+                let s = store.clone();
+                move || s.push_route(Route::Spaces)
+            }),
         );
-    } else {
-        actions.push(spaces_icon);
-    }
+        if spaces_unread_count > 0 {
+            actions.push(
+                ZStack(Modifier::new().size(Dp(48.0), Dp(48.0))).child((
+                    spaces_icon,
+                    Box(Modifier::new().absolute().inset(
+                        Some(Dp(26.0)),
+                        Some(Dp(2.0)),
+                        None,
+                        None,
+                    ))
+                    .child(unread_badge_count(spaces_unread_count)),
+                )),
+            );
+        } else {
+            actions.push(spaces_icon);
+        }
 
-    actions.push(app_bar_action(
-        Symbols::settings,
-        Rc::new({
-            let s = store.clone();
-            move || s.push_route(Route::Security)
-        }),
-    ));
-    actions.push(app_bar_action(
-        Symbols::add,
-        Rc::new({
-            let s = store.clone();
-            move || s.start_chat_open.set(true)
-        }),
-    ));
+        actions.push(app_bar_action(
+            Symbols::settings,
+            Rc::new({
+                let s = store.clone();
+                move || s.push_route(Route::Security)
+            }),
+        ));
+        actions.push(app_bar_action(
+            Symbols::add,
+            Rc::new({
+                let s = store.clone();
+                move || s.start_chat_open.set(true)
+            }),
+        ));
+    }
     actions.push(app_bar_action(
         Symbols::search,
         Rc::new({

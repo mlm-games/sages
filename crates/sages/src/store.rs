@@ -21,7 +21,8 @@ use sages_core::driver::{
 };
 pub(crate) use sages_core::task_spawn::DetachedHandle;
 use sages_protocol::{
-    Capabilities, Chat as ProtocolChat, Credentials, Message as ProtocolMessage, ProtocolKind,
+    Attachment as ProtocolAttachment, AttachmentKind as ProtocolAttachmentKind, Capabilities,
+    Chat as ProtocolChat, Credentials, Message as ProtocolMessage, ProtocolKind,
     SendMessage as ProtocolSendMessage,
 };
 #[cfg(not(target_family = "wasm"))]
@@ -121,7 +122,6 @@ impl sages_core::ProgressObserver for DownloadProgress {
 pub enum Route {
     Connect,
     Rooms,
-    Protocol,
     Room {
         room_id: String,
         name: String,
@@ -446,6 +446,36 @@ pub enum Command {
     SdkSend {
         chat_id: String,
         body: String,
+        formatted_body: Option<String>,
+        reply_to: Option<String>,
+        thread_root: Option<String>,
+    },
+    SdkSendAttachments {
+        chat_id: String,
+        thread_root: Option<String>,
+        items: Vec<AttachmentUi>,
+        caption: Option<String>,
+        formatted_caption: Option<String>,
+        reply_to_event_id: Option<String>,
+    },
+    SdkEdit {
+        chat_id: String,
+        message_id: String,
+        body: String,
+    },
+    SdkMarkRead {
+        chat_id: String,
+        message_id: String,
+    },
+    SdkSetTyping {
+        chat_id: String,
+        typing: bool,
+    },
+    SdkReact {
+        chat_id: String,
+        message_id: String,
+        key: String,
+        remove: bool,
     },
     RemoveAccount {
         account_id: String,
@@ -986,6 +1016,11 @@ pub enum Event {
         messages: Vec<ProtocolMessage>,
     },
     SdkFailed(String),
+    SdkTimelineFailed {
+        generation: u64,
+        chat_id: String,
+        message: String,
+    },
     SdkLoginFailed(String),
     VerificationInboxError(String),
     LocalNetworkGate {
@@ -1789,9 +1824,6 @@ pub struct Store {
     pub active_account: Signal<Option<String>>,
     pub sdk_generation: Arc<AtomicU64>,
     pub sdk_capabilities: Signal<Capabilities>,
-    pub sdk_chats: Signal<Vec<ProtocolChat>>,
-    pub sdk_messages: Signal<Vec<ProtocolMessage>>,
-    pub sdk_active_chat: Signal<Option<String>>,
     pub sdk_login_pending: Signal<bool>,
     pub sdk_login_error: Signal<Option<String>>,
     pub rooms: Signal<Rc<Vec<RoomListEntry>>>,
@@ -2229,9 +2261,6 @@ impl Store {
             active_account: signal(accounts_file.active_id),
             sdk_generation,
             sdk_capabilities: signal(Capabilities::default()),
-            sdk_chats: signal(Vec::new()),
-            sdk_messages: signal(Vec::new()),
-            sdk_active_chat: signal(None),
             sdk_login_pending: signal(false),
             sdk_login_error: signal(None),
             rooms: signal(Rc::new(Vec::new())),
@@ -2922,6 +2951,15 @@ impl Store {
         self.images_version.set(self.images_version.get() + 1);
     }
 
+    pub fn protocol_capabilities(&self) -> Option<Capabilities> {
+        let account = self.active_account.get()?;
+        if self.protocol_for_account(&account) == ProtocolKind::Matrix {
+            None
+        } else {
+            Some(self.sdk_capabilities.get())
+        }
+    }
+
     pub fn protocol_for_account(&self, account: &str) -> ProtocolKind {
         self.accounts
             .get()
@@ -2964,7 +3002,6 @@ impl Store {
     pub fn focus_account(
         &self,
         account: &str,
-        protocol: ProtocolKind,
         capabilities: Option<Capabilities>,
         route: Option<Route>,
         persist_default: bool,
@@ -2977,9 +3014,6 @@ impl Store {
             self.reset_foreground_account();
         }
         self.sdk_capabilities.set(capabilities.unwrap_or_default());
-        self.sdk_chats.set(Vec::new());
-        self.sdk_messages.set(Vec::new());
-        self.sdk_active_chat.set(None);
         let snapshot = self.account_ui.borrow().get(account).cloned();
         match snapshot {
             Some(saved) => {
@@ -2992,11 +3026,7 @@ impl Store {
                 self.editing.set(saved.editing);
             }
             None => {
-                self.nav.set(vec![if protocol == ProtocolKind::Matrix {
-                    Route::Rooms
-                } else {
-                    Route::Protocol
-                }]);
+                self.nav.set(vec![Route::Rooms]);
                 self.active_room.set(None);
                 self.active_room_name.set(String::new());
                 self.thread_root_id.set(None);
@@ -3027,9 +3057,6 @@ impl Store {
 
     pub fn reset_foreground_account(&self) {
         self.sdk_capabilities.set(Capabilities::default());
-        self.sdk_chats.set(Vec::new());
-        self.sdk_messages.set(Vec::new());
-        self.sdk_active_chat.set(None);
         self.voice_uploads.borrow_mut().clear();
         self.close_thread();
         self.reset_read_markers();
@@ -3770,9 +3797,71 @@ impl Store {
         true
     }
 
+    fn submit_composer_protocol(
+        &self,
+        room_id: &str,
+        thread_root: Option<&str>,
+        body: String,
+        formatted_body: Option<String>,
+    ) {
+        let capabilities = self.sdk_capabilities.get();
+        if let Some(editing) = self.editing.get() {
+            if body.is_empty() {
+                return;
+            }
+            if !capabilities.edits {
+                crate::app::show_snackbar(crate::l10n::text("failed_to_edit_message"));
+                return;
+            }
+            let _ = self.commands.send(Command::SdkEdit {
+                chat_id: room_id.to_string(),
+                message_id: editing.event_id,
+                body,
+            });
+            return;
+        }
+        let has_attachments = !self.attachments.get().is_empty();
+        if body.is_empty() && !has_attachments {
+            return;
+        }
+        if has_attachments {
+            if !capabilities.media_upload {
+                crate::app::show_snackbar(crate::l10n::text("failed_to_send_attachment"));
+                return;
+            }
+            let items = self.attachments.get();
+            let reply_to_event_id = self.reply_to.get().map(|event| event.event_id);
+            let _ = self.commands.send(Command::SdkSendAttachments {
+                chat_id: room_id.to_string(),
+                thread_root: thread_root.map(str::to_owned),
+                items,
+                caption: if body.is_empty() { None } else { Some(body) },
+                formatted_caption: formatted_body,
+                reply_to_event_id,
+            });
+            self.attachments.set(Vec::new());
+            self.clear_sent_composer(room_id, thread_root);
+            return;
+        }
+        let reply_to = self.reply_to.get().map(|event| event.event_id);
+        let _ = self.commands.send(Command::SdkSend {
+            chat_id: room_id.to_string(),
+            body,
+            formatted_body,
+            reply_to,
+            thread_root: thread_root.map(str::to_owned),
+        });
+        self.clear_sent_composer(room_id, thread_root);
+    }
+
     fn submit_composer(&self, room_id: &str, thread_root: Option<&str>) {
+        let protocol = self
+            .active_account
+            .get()
+            .is_some_and(|account| self.protocol_for_account(&account) != ProtocolKind::Matrix);
         let draft = self.message_text.get();
-        if self.editing.get().is_none()
+        if !protocol
+            && self.editing.get().is_none()
             && self.attachments.get().is_empty()
             && crate::components::slash_commands::handle(self, room_id, &draft, thread_root)
         {
@@ -3785,6 +3874,10 @@ impl Store {
         let has_attachments = !self.attachments.get().is_empty();
         if self.message_too_long(room_id, &body, formatted_body.as_deref()) {
             crate::app::show_snackbar(crate::l10n::text("message_too_long"));
+            return;
+        }
+        if protocol {
+            self.submit_composer_protocol(room_id, thread_root, body, formatted_body);
             return;
         }
         if let Some(editing) = self.editing.get() {
@@ -3893,7 +3986,8 @@ impl Store {
     }
 
     pub fn ensure_link_preview(&self, event: &sages_core::MessageEvent, encrypted: bool) {
-        if event.is_redacted || event.event_id.is_empty() {
+        if event.is_redacted || event.event_id.is_empty() || self.protocol_capabilities().is_some()
+        {
             return;
         }
         let settings = self.settings.get();
@@ -4318,6 +4412,27 @@ impl Store {
                 permissions.send_reaction.presentation != sages_core::ActionPresentation::Enabled
             })
         {
+            return;
+        }
+        if let Some(account) = self.active_account.get()
+            && self.protocol_for_account(&account) != ProtocolKind::Matrix
+        {
+            if !self.sdk_capabilities.get().reactions {
+                return;
+            }
+            let remove = self.messages.get().iter().any(|message| {
+                message.event_id == event
+                    && message
+                        .reactions
+                        .iter()
+                        .any(|reaction| reaction.key == key && reaction.mine)
+            });
+            let _ = self.commands.send(Command::SdkReact {
+                chat_id: room.to_owned(),
+                message_id: event.to_owned(),
+                key,
+                remove,
+            });
             return;
         }
         let _ = self.commands.send(Command::React {
@@ -4756,12 +4871,18 @@ impl Store {
         self.chat_permissions.set(None);
         self.room_retention.set(None);
         self.reload_room_timeline(room_id);
-        let _ = self.commands.send(Command::LoadChatPermissions {
-            room_id: room_id.to_owned(),
-        });
-        let _ = self.commands.send(Command::LoadPinned {
-            room_id: room_id.to_string(),
-        });
+        if self
+            .active_account
+            .get()
+            .is_none_or(|account| self.protocol_for_account(&account) == ProtocolKind::Matrix)
+        {
+            let _ = self.commands.send(Command::LoadChatPermissions {
+                room_id: room_id.to_owned(),
+            });
+            let _ = self.commands.send(Command::LoadPinned {
+                room_id: room_id.to_string(),
+            });
+        }
     }
 
     pub fn reset_read_markers(&self) {
@@ -4879,19 +5000,59 @@ impl Store {
     }
 
     pub fn mark_room_read(&self, room_id: &str) {
-        if self.active_room.get().as_deref() == Some(room_id)
-            && let Some(message) = self.messages.get().iter().rev().find(|m| {
-                !m.event_id.trim().is_empty()
-                    && matches!(m.send_state, None | Some(sages_core::SendState::Sent))
-            })
+        let last = if self.active_room.get().as_deref() == Some(room_id) {
+            self.messages
+                .get()
+                .iter()
+                .rev()
+                .find(|m| {
+                    !m.event_id.trim().is_empty()
+                        && matches!(m.send_state, None | Some(sages_core::SendState::Sent))
+                })
+                .map(|m| (m.event_id.clone(), m.timestamp_ms))
+        } else {
+            None
+        };
+        if let Some((event_id, timestamp_ms)) = &last {
+            self.record_read_marker(room_id, event_id.clone(), *timestamp_ms);
+        }
+        if let Some(account) = self.active_account.get()
+            && self.protocol_for_account(&account) != ProtocolKind::Matrix
         {
-            self.record_read_marker(room_id, message.event_id.clone(), message.timestamp_ms);
+            if let Some((event_id, _)) = last {
+                let _ = self.commands.send(Command::SdkMarkRead {
+                    chat_id: room_id.to_owned(),
+                    message_id: event_id,
+                });
+            }
+            return;
         }
         let _ = self.commands.send(Command::MarkRead {
             room_id: room_id.to_owned(),
             thread_root: None,
             send_public_receipt: self.send_receipt_setting(room_id),
             account: None,
+        });
+    }
+
+    pub fn send_mark_read_at(&self, room_id: &str, event_id: &str, timestamp_ms: u64) {
+        if let Some(account) = self.active_account.get()
+            && self.protocol_for_account(&account) != ProtocolKind::Matrix
+        {
+            self.unread_retention_epoch
+                .set(self.unread_retention_epoch.get() + 1);
+            self.record_read_marker(room_id, event_id.to_owned(), timestamp_ms);
+            let _ = self.commands.send(Command::SdkMarkRead {
+                chat_id: room_id.to_owned(),
+                message_id: event_id.to_owned(),
+            });
+            return;
+        }
+        let _ = self.commands.send(Command::MarkReadAt {
+            room_id: room_id.to_owned(),
+            event_id: event_id.to_owned(),
+            timestamp_ms,
+            send_public_receipt: self.send_receipt_setting(room_id),
         });
     }
 
@@ -4905,6 +5066,19 @@ impl Store {
         self.room_timeline.take();
         self.read_request.clear();
         self.pending_receipt.take();
+        if let Some(account) = self.active_account.get()
+            && self.protocol_for_account(&account) != ProtocolKind::Matrix
+        {
+            let revision = self.room_revision.get().wrapping_add(1);
+            self.room_revision.set(revision);
+            self.timeline_loading.set(true);
+            self.timeline_error.set(None);
+            let _ = self.commands.send(Command::SdkMessages {
+                chat_id: room_id.to_string(),
+                before: None,
+            });
+            return;
+        }
         let revision = self.room_revision.get().wrapping_add(1);
         self.room_revision.set(revision);
         self.timeline_loading.set(true);
@@ -5929,6 +6103,73 @@ async fn write_wallpaper_rooms(
         .map_err(|e| e.to_string())
 }
 
+async fn protocol_search_page(
+    backend: sages_protocol::BackendRef,
+    my_user_id: String,
+    capabilities: sages_protocol::Capabilities,
+    query: String,
+    room_id: Option<String>,
+    generation: u64,
+    tx: EventSender,
+) {
+    let empty = |tx: &EventSender, query: &str| {
+        let _ = tx.send(Event::SearchResults {
+            query: query.to_owned(),
+            generation,
+            hits: Vec::new(),
+            append: false,
+            next_offset: None,
+        });
+    };
+    if !capabilities.search {
+        empty(&tx, &query);
+        return;
+    }
+    let Some(search) = backend.as_search_chats() else {
+        empty(&tx, &query);
+        return;
+    };
+    let chat_ids: Vec<String> = match room_id {
+        Some(room_id) => vec![room_id],
+        None => match backend.chats().await {
+            Ok(chats) => chats.into_iter().map(|chat| chat.id).collect(),
+            Err(_) => Vec::new(),
+        },
+    };
+    let mut hits = Vec::new();
+    for chat_id in chat_ids {
+        let Ok(messages) = search.search_messages(&chat_id, &query, 20).await else {
+            continue;
+        };
+        for message in messages {
+            hits.push(sages_core::SearchHit {
+                room_id: chat_id.clone(),
+                event_id: message.id,
+                sender: message.sender,
+                body: message.body,
+                timestamp_ms: message.timestamp_ms,
+                mentions_me: message
+                    .mentions
+                    .users
+                    .iter()
+                    .any(|user| user == &my_user_id),
+            });
+        }
+    }
+    hits.sort_by(|a, b| {
+        b.mentions_me
+            .cmp(&a.mentions_me)
+            .then_with(|| b.timestamp_ms.cmp(&a.timestamp_ms))
+    });
+    let _ = tx.send(Event::SearchResults {
+        query,
+        generation,
+        hits,
+        append: false,
+        next_offset: None,
+    });
+}
+
 async fn search_page(
     core: Arc<CoreClient>,
     query: String,
@@ -6433,6 +6674,7 @@ async fn background(
                 Ok(cmd) => break Some(cmd),
                 Err(crossbeam_channel::TryRecvError::Disconnected) => break None,
                 Err(crossbeam_channel::TryRecvError::Empty) => {
+                    drain_protocol_events(&mut sdk, &tx, &cmd_tx_holder, &sdk_generation);
                     matrix_sdk::sleep::sleep(Duration::from_millis(16)).await;
                 }
             }
@@ -8819,6 +9061,27 @@ async fn background(
                 room_id,
                 generation,
             } => {
+                if session.is_none()
+                    && let Some(sdk_session) = sdk.session()
+                {
+                    let backend = sdk_session.backend().clone();
+                    let my_user_id = sdk_session.account.user_id.clone();
+                    let capabilities = sdk_session.capabilities;
+                    let tx2 = tx.clone();
+                    spawn_detached(async move {
+                        protocol_search_page(
+                            backend,
+                            my_user_id,
+                            capabilities,
+                            query,
+                            room_id,
+                            generation,
+                            tx2,
+                        )
+                        .await
+                    });
+                    continue;
+                }
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
@@ -8833,6 +9096,19 @@ async fn background(
                 offset,
                 generation,
             } => {
+                if session.is_none()
+                    && let Some(sdk_session) = sdk.session()
+                {
+                    let empty_query = query.clone();
+                    let _ = tx.send(Event::SearchResults {
+                        query: empty_query,
+                        generation,
+                        hits: Vec::new(),
+                        append: false,
+                        next_offset: None,
+                    });
+                    continue;
+                }
                 if let Some((_, core)) = &session {
                     let core = core.clone();
                     let tx2 = tx.clone();
@@ -10102,7 +10378,7 @@ async fn background(
                             user_id: user.clone(),
                             protocol: protocol.clone(),
                             capabilities: Some(active_capabilities),
-                            route: Some(Route::Protocol),
+                            route: None,
                             persist_default: true,
                         });
                         let _ = cmd_tx_holder.send(Command::SdkChats);
@@ -10175,7 +10451,7 @@ async fn background(
                             user_id: user.clone(),
                             protocol: ProtocolKind::Irc,
                             capabilities: Some(active_capabilities),
-                            route: Some(Route::Protocol),
+                            route: None,
                             persist_default: true,
                         });
                         let _ = cmd_tx_holder.send(Command::SdkChats);
@@ -10220,18 +10496,138 @@ async fn background(
                             });
                         }
                         Err(error) => {
-                            let _ = tx.send(Event::SdkFailed(error.to_string()));
+                            let _ = tx.send(Event::SdkTimelineFailed {
+                                generation,
+                                chat_id,
+                                message: error.to_string(),
+                            });
                         }
                     }
                 }
             }
-            Command::SdkSend { chat_id, body } => {
+            Command::SdkSend {
+                chat_id,
+                body,
+                formatted_body,
+                reply_to,
+                thread_root,
+            } => {
                 if let Some(session) = sdk.session() {
                     let txn_id = uuid::Uuid::new_v4().to_string();
-                    if let Err(error) = session
-                        .send(ProtocolSendMessage::text(&chat_id, &body, txn_id))
-                        .await
-                    {
+                    let mut message = ProtocolSendMessage::text(&chat_id, &body, txn_id);
+                    message.formatted_body = formatted_body;
+                    message.reply_to = reply_to;
+                    message.thread_root = thread_root;
+                    if let Err(error) = session.send(message).await {
+                        let _ = tx.send(Event::SdkFailed(error.to_string()));
+                    }
+                }
+            }
+            Command::SdkSendAttachments {
+                chat_id,
+                thread_root,
+                items,
+                caption,
+                formatted_caption,
+                reply_to_event_id,
+            } => {
+                if let Some(session) = sdk.session() {
+                    let total = items.len();
+                    let mut attachments = Vec::with_capacity(total);
+                    let mut upload_error = None;
+                    for (index, item) in items.iter().enumerate() {
+                        let path = item.path.to_string_lossy().into_owned();
+                        match session.upload(&path, Some(item.mime.as_str())).await {
+                            Ok(media) => {
+                                let kind = if item.mime.starts_with("image/") {
+                                    ProtocolAttachmentKind::Image
+                                } else if item.mime.starts_with("video/") {
+                                    ProtocolAttachmentKind::Video
+                                } else if item.mime.starts_with("audio/") {
+                                    ProtocolAttachmentKind::Audio
+                                } else {
+                                    ProtocolAttachmentKind::File
+                                };
+                                attachments.push(ProtocolAttachment {
+                                    media,
+                                    kind,
+                                    mime: Some(item.mime.clone()),
+                                    name: Some(item.file_name.clone()),
+                                    size: Some(item.size_bytes),
+                                    width: None,
+                                    height: None,
+                                    duration_ms: None,
+                                    thumbnail: None,
+                                });
+                                let _ = tx.send(Event::AttachmentUploadProgress {
+                                    index,
+                                    total,
+                                    file_name: item.file_name.clone(),
+                                    sent: item.size_bytes,
+                                    total_bytes: Some(item.size_bytes),
+                                    room_id: chat_id.clone(),
+                                    txn_id: String::new(),
+                                });
+                            }
+                            Err(error) => {
+                                upload_error = Some(error.to_string());
+                                break;
+                            }
+                        }
+                    }
+                    if let Some(message) = upload_error {
+                        let _ = tx.send(Event::AttachmentUploadFailed { message });
+                        continue;
+                    }
+                    let txn_id = uuid::Uuid::new_v4().to_string();
+                    let mut message =
+                        ProtocolSendMessage::text(&chat_id, caption.unwrap_or_default(), txn_id);
+                    message.formatted_body = formatted_caption;
+                    message.reply_to = reply_to_event_id;
+                    message.thread_root = thread_root;
+                    message.attachments = attachments;
+                    if let Err(error) = session.send(message).await {
+                        let _ = tx.send(Event::SdkFailed(error.to_string()));
+                    }
+                }
+            }
+            Command::SdkEdit {
+                chat_id,
+                message_id,
+                body,
+            } => {
+                if let Some(session) = sdk.session() {
+                    if let Err(error) = session.edit(&chat_id, &message_id, &body).await {
+                        let _ = tx.send(Event::SdkFailed(error.to_string()));
+                    }
+                }
+            }
+            Command::SdkSetTyping { chat_id, typing } => {
+                if let Some(session) = sdk.session() {
+                    let _ = session.set_typing(&chat_id, typing).await;
+                }
+            }
+            Command::SdkMarkRead {
+                chat_id,
+                message_id,
+            } => {
+                if let Some(session) = sdk.session() {
+                    let _ = session.mark_read(&chat_id, &message_id).await;
+                }
+            }
+            Command::SdkReact {
+                chat_id,
+                message_id,
+                key,
+                remove,
+            } => {
+                if let Some(session) = sdk.session() {
+                    let result = if remove {
+                        session.remove_reaction(&chat_id, &message_id, &key).await
+                    } else {
+                        session.react(&chat_id, &message_id, &key).await
+                    };
+                    if let Err(error) = result {
                         let _ = tx.send(Event::SdkFailed(error.to_string()));
                     }
                 }

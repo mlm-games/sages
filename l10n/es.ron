@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Error al eliminar el mensaje",
         "failed_to_delete_section": "No se pudo eliminar la sección",
         "failed_to_edit_message": "Error al editar el mensaje",
+        "failed_to_send_attachment": "No se pudo enviar el adjunto",
         "failed_to_enable_encryption": "Error al activar el cifrado",
         "failed_to_end_poll": "Error al terminar encuesta",
         "failed_to_forward_message": "Error al reenviar el mensaje",

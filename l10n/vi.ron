@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Không xóa được tin nhắn",
         "failed_to_delete_section": "Không xóa được mục",
         "failed_to_edit_message": "Không chỉnh sửa được tin nhắn",
+        "failed_to_send_attachment": "Không gửi được tệp đính kèm",
         "failed_to_enable_encryption": "Không bật được mã hóa",
         "failed_to_end_poll": "Không thể kết thúc cuộc thăm dò ý kiến",
         "failed_to_forward_message": "Không chuyển tiếp được tin nhắn",

@@ -7,9 +7,9 @@ use sages_irc::IrcFactory;
 use sages_matrix::MatrixFactory;
 #[cfg(feature = "nostr")]
 use sages_nostr::NostrFactory;
+use sages_protocol::{BackendFactory, ProtocolError, ProtocolKind};
 #[cfg(feature = "xmpp")]
 use sages_xmpp::XmppFactory;
-use sages_protocol::{BackendFactory, ProtocolError, ProtocolKind};
 
 pub mod switcher;
 pub use switcher::{ActiveProtocolSession, BackendSwitcher, SwitchOutcome, store_dir_for};

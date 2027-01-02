@@ -17,15 +17,15 @@ use repose_material::material3::{
     OutlinedTextFieldConfig, SegmentConfig, SegmentedButton, SegmentedButtonConfig, Surface,
     SurfaceConfig, Switch, SwitchConfig, TextButton, TextFieldColors, TextFieldDefaults,
 };
-use sages_protocol::ProtocolKind;
-#[cfg(not(target_family = "wasm"))]
-use sages_sdk::{IrcLoginOptions, IrcSasl};
 use repose_ui::anim_ext::{
     AnimatedContent, AnimatedContentConfig, AnimatedVisibility, AnimatedVisibilityConfig,
     expandVertically, fadeIn, fadeOut, shrinkVertically,
 };
 use repose_ui::scroll::{ScrollArea, remember_scroll_state};
 use repose_ui::*;
+use sages_protocol::ProtocolKind;
+#[cfg(not(target_family = "wasm"))]
+use sages_sdk::{IrcLoginOptions, IrcSasl};
 
 use crate::components::core::{dismiss_dialog, finish_editing, next_field};
 use crate::components::qr_login_dialog::qr_login_dialog;
@@ -993,8 +993,7 @@ fn irc_protocol_form(store: Rc<Store>) -> View {
     let tls = remember_with_key("irc_add_tls", || signal(true));
     let sasl = remember_with_key("irc_add_sasl", || signal(0u8));
     let password = remember_with_key("irc_add_password", || signal(String::new()));
-    let server_password =
-        remember_with_key("irc_add_server_password", || signal(String::new()));
+    let server_password = remember_with_key("irc_add_server_password", || signal(String::new()));
     let bouncer = remember_with_key("irc_add_bouncer", || signal(String::new()));
     let channels = remember_with_key("irc_add_channels", || signal(String::new()));
 
@@ -1002,9 +1001,7 @@ fn irc_protocol_form(store: Rc<Store>) -> View {
     let error = store.sdk_login_error.get();
     let editing = edit_target.get().is_some();
     let port_valid = port.get().trim().parse::<u16>().is_ok();
-    let ready = !nick.get().trim().is_empty()
-        && !server.get().trim().is_empty()
-        && port_valid;
+    let ready = !nick.get().trim().is_empty() && !server.get().trim().is_empty() && port_valid;
     let sasl_text = match sasl.get() {
         0 => "SASL: PLAIN",
         1 => "SASL: SCRAM-SHA-256",
@@ -1218,12 +1215,7 @@ fn irc_protocol_form(store: Rc<Store>) -> View {
                 .font_weight(FontWeight::MEDIUM)
         },
     ));
-    Column(
-        Modifier::new()
-            .fill_max_width()
-            .gap(Dp(12.0)),
-    )
-    .with_children(form)
+    Column(Modifier::new().fill_max_width().gap(Dp(12.0))).with_children(form)
 }
 
 fn xmpp_protocol_form(store: Rc<Store>) -> View {
@@ -1231,12 +1223,7 @@ fn xmpp_protocol_form(store: Rc<Store>) -> View {
     let password = remember_with_key("xmpp_add_password", || signal(String::new()));
     let error = store.sdk_login_error.get();
     let jid_ready = jid.get().contains('@');
-    Column(
-        Modifier::new()
-            .fill_max_width()
-            .gap(Dp(12.0)),
-    )
-    .with_children(vec![
+    Column(Modifier::new().fill_max_width().gap(Dp(12.0))).with_children(vec![
         OutlinedTextField(
             Modifier::new().fill_max_width(),
             jid.get(),

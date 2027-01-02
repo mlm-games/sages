@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Kan bericht niet verwijderen",
         "failed_to_delete_section": "Sectie kon niet worden verwijderd",
         "failed_to_edit_message": "Kan bericht niet bewerken",
+        "failed_to_send_attachment": "Bijlage verzenden mislukt",
         "failed_to_enable_encryption": "Kan encryptie niet inschakelen",
         "failed_to_end_poll": "Kan de enquête niet beëindigen",
         "failed_to_forward_message": "Kan bericht niet doorsturen",

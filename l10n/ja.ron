@@ -272,6 +272,7 @@
         "failed_to_delete_message": "メッセージの削除に失敗しました",
         "failed_to_delete_section": "セクションを削除できませんでした",
         "failed_to_edit_message": "メッセージの編集に失敗しました",
+        "failed_to_send_attachment": "添付ファイルを送信できませんでした",
         "failed_to_enable_encryption": "暗号化の有効化に失敗しました",
         "failed_to_end_poll": "投票を終了できませんでした",
         "failed_to_forward_message": "メッセージの転送に失敗しました",

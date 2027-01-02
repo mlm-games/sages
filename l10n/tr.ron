@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Mesaj silinemedi",
         "failed_to_delete_section": "Bölüm silinemedi",
         "failed_to_edit_message": "Mesaj düzenlenemedi",
+        "failed_to_send_attachment": "Ek gönderilemedi",
         "failed_to_enable_encryption": "Şifreleme etkinleştirilemedi",
         "failed_to_end_poll": "Anket sonlandırılamadı",
         "failed_to_forward_message": "Mesaj iletilemedi",

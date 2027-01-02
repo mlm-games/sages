@@ -364,6 +364,7 @@
         "failed_to_delete_message": "Failed to delete message",
         "failed_to_delete_section": "Could not delete the section",
         "failed_to_edit_message": "Failed to edit message",
+        "failed_to_send_attachment": "Failed to send attachment",
         "failed_to_enable_encryption": "Failed to enable encryption",
         "failed_to_end_poll": "Failed to end poll",
         "failed_to_forward_message": "Failed to forward message",

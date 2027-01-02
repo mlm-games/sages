@@ -8,7 +8,9 @@ use tokio::sync::mpsc;
 
 pub use chat_transport::{Error, sasl};
 pub use config::XmppConfig;
-pub use event::{ChatState, Event, Message, MessageKind, Presence, PresenceKind, Reactions, RosterItem};
+pub use event::{
+    ChatState, Event, Message, MessageKind, Presence, PresenceKind, Reactions, RosterItem,
+};
 use transport::XmppTransport;
 
 const NS_SASL: &str = "urn:ietf:params:xml:ns:xmpp-sasl";
@@ -49,9 +51,7 @@ impl Client {
     }
 
     pub fn send(&self, xml: impl Into<String>) -> Result<(), Error> {
-        self.outgoing
-            .send(xml.into())
-            .map_err(|_| Error::Closed)
+        self.outgoing.send(xml.into()).map_err(|_| Error::Closed)
     }
 
     pub fn sender(&self) -> mpsc::UnboundedSender<String> {
@@ -194,21 +194,23 @@ async fn handshake(
                 )));
             }
             "challenge" => {
-                let payload = root.text().unwrap_or("");
+                let payload = root.text().unwrap_or("").trim();
                 let response = if let Some(client) = scram.as_mut() {
-                    let decoded = String::from_utf8(
-                        BASE64
-                            .decode(payload.trim())
-                            .map_err(|error| Error::Auth(error.to_string()))?,
-                    )
-                    .map_err(|error| Error::Auth(error.to_string()))?;
-                    if decoded.starts_with("r=") {
-                        client.server_first(&decoded).map_err(Error::Auth)?
-                    } else if decoded.is_empty() {
+                    if payload == "+" || payload.is_empty() {
                         String::new()
                     } else {
-                        client.verify_server_final(&decoded).map_err(Error::Auth)?;
-                        String::new()
+                        let decoded = String::from_utf8(
+                            BASE64
+                                .decode(payload)
+                                .map_err(|error| Error::Auth(error.to_string()))?,
+                        )
+                        .map_err(|error| Error::Auth(error.to_string()))?;
+                        if decoded.starts_with("r=") {
+                            client.server_first(payload).map_err(Error::Auth)?
+                        } else {
+                            client.verify_server_final(payload).map_err(Error::Auth)?;
+                            String::new()
+                        }
                     }
                 } else {
                     return Err(Error::Auth("unexpected SASL challenge".to_owned()));
@@ -361,9 +363,7 @@ fn parse_message(root: roxmltree::Node<'_, '_>) -> Option<Message> {
     };
     let timestamp_ms = root
         .children()
-        .find(|child| {
-            child.tag_name().name() == "delay" && child.attribute("stamp").is_some()
-        })
+        .find(|child| child.tag_name().name() == "delay" && child.attribute("stamp").is_some())
         .and_then(|child| child.attribute("stamp"))
         .and_then(parse_timestamp)
         .or_else(|| (!has_extensions(root)).then(now_ms));
@@ -379,27 +379,36 @@ fn parse_message(root: roxmltree::Node<'_, '_>) -> Option<Message> {
                 keys: child_texts(node, "reaction"),
             })
         });
-    let chat_state = root.children().find(|child| {
-        child.tag_name().namespace() == Some(NS_CHATSTATES)
-            && matches!(
-                child.tag_name().name(),
-                "composing" | "paused" | "active" | "gone" | "inactive"
-            )
-    }).and_then(|node| match node.tag_name().name() {
-        "composing" => Some(ChatState::Composing),
-        "paused" => Some(ChatState::Paused),
-        "active" => Some(ChatState::Active),
-        "gone" => Some(ChatState::Gone),
-        _ => Some(ChatState::Inactive),
-    });
-    let receipt = root.children().find(|child| {
-        child.tag_name().namespace() == Some(NS_RECEIPTS)
-            && child.tag_name().name() == "receipt"
-    }).and_then(|node| node.attribute("id").map(str::to_owned));
-    let displayed = root.children().find(|child| {
-        child.tag_name().namespace() == Some(NS_CHAT_MARKERS)
-            && child.tag_name().name() == "displayed"
-    }).and_then(|node| node.attribute("id").map(str::to_owned));
+    let chat_state = root
+        .children()
+        .find(|child| {
+            child.tag_name().namespace() == Some(NS_CHATSTATES)
+                && matches!(
+                    child.tag_name().name(),
+                    "composing" | "paused" | "active" | "gone" | "inactive"
+                )
+        })
+        .and_then(|node| match node.tag_name().name() {
+            "composing" => Some(ChatState::Composing),
+            "paused" => Some(ChatState::Paused),
+            "active" => Some(ChatState::Active),
+            "gone" => Some(ChatState::Gone),
+            _ => Some(ChatState::Inactive),
+        });
+    let receipt = root
+        .children()
+        .find(|child| {
+            child.tag_name().namespace() == Some(NS_RECEIPTS)
+                && child.tag_name().name() == "receipt"
+        })
+        .and_then(|node| node.attribute("id").map(str::to_owned));
+    let displayed = root
+        .children()
+        .find(|child| {
+            child.tag_name().namespace() == Some(NS_CHAT_MARKERS)
+                && child.tag_name().name() == "displayed"
+        })
+        .and_then(|node| node.attribute("id").map(str::to_owned));
     Some(Message {
         from,
         id: root.attribute("id").map(str::to_owned),

@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Falha ao excluir a mensagem",
         "failed_to_delete_section": "Não foi possível excluir a seção",
         "failed_to_edit_message": "Falha ao editar a mensagem",
+        "failed_to_send_attachment": "Não foi possível enviar o anexo",
         "failed_to_enable_encryption": "Falha ao ativar a criptografia",
         "failed_to_end_poll": "Falha ao encerrar a enquete",
         "failed_to_forward_message": "Falha ao encaminhar a mensagem",

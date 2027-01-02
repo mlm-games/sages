@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Η διαγραφή μηνύματος απέτυχε",
         "failed_to_delete_section": "Δεν ήταν δυνατή η διαγραφή της ενότητας",
         "failed_to_edit_message": "Η επεξεργασία μηνύματος απέτυχε",
+        "failed_to_send_attachment": "Η αποστολή του συνημμένου απέτυχε",
         "failed_to_enable_encryption": "Η ενεργοποίηση κρυπτογράφησης απέτυχε",
         "failed_to_end_poll": "Απέτυχε η ολοκλήρωση της δημοσκόπησης",
         "failed_to_forward_message": "Η προώθηση μηνύματος απέτυχε",

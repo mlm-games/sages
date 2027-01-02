@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Не удалось удалить сообщение",
         "failed_to_delete_section": "Не удалось удалить раздел",
         "failed_to_edit_message": "Не удалось изменить сообщение",
+        "failed_to_send_attachment": "Не удалось отправить вложение",
         "failed_to_enable_encryption": "Не удалось включить шифрование",
         "failed_to_end_poll": "Не удалось завершить опрос",
         "failed_to_forward_message": "Не удалось переслать сообщение",

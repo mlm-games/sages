@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Не вдалося видалити повідомлення",
         "failed_to_delete_section": "Не вдалося видалити розділ",
         "failed_to_edit_message": "Не вдалося відредагувати повідомлення",
+        "failed_to_send_attachment": "Не вдалося надіслати вкладення",
         "failed_to_enable_encryption": "Не вдалося увімкнути шифрування",
         "failed_to_end_poll": "Не вдалося завершити опитування",
         "failed_to_forward_message": "Не вдалося переслати повідомлення",

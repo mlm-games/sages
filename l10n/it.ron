@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Impossibile eliminare il messaggio",
         "failed_to_delete_section": "Impossibile eliminare la sezione",
         "failed_to_edit_message": "Impossibile modificare il messaggio",
+        "failed_to_send_attachment": "Impossibile inviare l’allegato",
         "failed_to_enable_encryption": "Impossibile abilitare la crittografia",
         "failed_to_end_poll": "Impossibile terminare il sondaggio",
         "failed_to_forward_message": "Impossibile inoltrare il messaggio",

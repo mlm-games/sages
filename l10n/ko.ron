@@ -272,6 +272,7 @@
         "failed_to_delete_message": "메시지 삭제 실패",
         "failed_to_delete_section": "섹션을 삭제하지 못했습니다",
         "failed_to_edit_message": "메시지 편집 실패",
+        "failed_to_send_attachment": "첨부파일을 보낼 수 없습니다",
         "failed_to_enable_encryption": "암호화 활성화 실패",
         "failed_to_end_poll": "설문조사를 종료하지 못했습니다.",
         "failed_to_forward_message": "메시지 전달 실패",

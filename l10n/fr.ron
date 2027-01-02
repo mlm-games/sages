@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Échec de la suppression du message",
         "failed_to_delete_section": "Impossible de supprimer la section",
         "failed_to_edit_message": "Échec de la modification du message",
+        "failed_to_send_attachment": "Échec de l’envoi de la pièce jointe",
         "failed_to_enable_encryption": "Échec de l'activation du cryptage",
         "failed_to_end_poll": "Échec de la fin du sondage",
         "failed_to_forward_message": "Échec du transfert du message",

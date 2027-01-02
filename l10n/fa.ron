@@ -272,6 +272,7 @@
         "failed_to_delete_message": "حذف پیام انجام نشد",
         "failed_to_delete_section": "حذف بخش ممکن نشد",
         "failed_to_edit_message": "ویرایش پیام انجام نشد",
+        "failed_to_send_attachment": "ارسال پیوست ناموفق بود",
         "failed_to_enable_encryption": "فعال کردن رمزگذاری انجام نشد",
         "failed_to_end_poll": "پایان نظرسنجی انجام نشد",
         "failed_to_forward_message": "بازارسال پیام انجام نشد",

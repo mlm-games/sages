@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Nie udało się usunąć wiadomości",
         "failed_to_delete_section": "Nie udało się usunąć sekcji",
         "failed_to_edit_message": "Nie udało się edytować wiadomości",
+        "failed_to_send_attachment": "Nie udało się wysłać załącznika",
         "failed_to_enable_encryption": "Nie udało się włączyć szyfrowania",
         "failed_to_end_poll": "Nie udało się zakończyć ankiety",
         "failed_to_forward_message": "Nie udało się przekazać wiadomości",

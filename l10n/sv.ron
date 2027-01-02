@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Det gick inte att radera meddelandet",
         "failed_to_delete_section": "Sektionen kunde inte raderas",
         "failed_to_edit_message": "Det gick inte att redigera meddelandet",
+        "failed_to_send_attachment": "Det gick inte att skicka bilagan",
         "failed_to_enable_encryption": "Det gick inte att aktivera kryptering",
         "failed_to_end_poll": "Det gick inte att avsluta omröstningen",
         "failed_to_forward_message": "Det gick inte att vidarebefordra meddelandet",

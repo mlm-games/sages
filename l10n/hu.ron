@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Nem sikerült törölni az üzenetet",
         "failed_to_delete_section": "A szakaszt nem sikerült törölni",
         "failed_to_edit_message": "Nem sikerült szerkeszteni az üzenetet",
+        "failed_to_send_attachment": "A melléklet küldése nem sikerült",
         "failed_to_enable_encryption": "Nem sikerült engedélyezni a titkosítást",
         "failed_to_end_poll": "Nem sikerült lezárni a szavazást",
         "failed_to_forward_message": "Nem sikerült továbbítani az üzenetet",

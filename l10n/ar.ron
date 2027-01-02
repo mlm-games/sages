@@ -272,6 +272,7 @@
         "failed_to_delete_message": "فشل حذف الرسالة",
         "failed_to_delete_section": "تعذّر حذف القسم",
         "failed_to_edit_message": "فشل تعديل الرسالة",
+        "failed_to_send_attachment": "تعذر إرسال المرفق",
         "failed_to_enable_encryption": "فشل تمكين التشفير",
         "failed_to_end_poll": "فشل في إنهاء الاستطلاع",
         "failed_to_forward_message": "فشل إعادة توجيه الرسالة",

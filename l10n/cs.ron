@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Nepodařilo se smazat zprávu",
         "failed_to_delete_section": "Sekci se nepodařilo vymazat",
         "failed_to_edit_message": "Nepodařilo se upravit zprávu",
+        "failed_to_send_attachment": "Přílohu se nepodařilo odeslat",
         "failed_to_enable_encryption": "Nepodařilo se zapnout šifrování",
         "failed_to_end_poll": "Průzkum se nepodařilo ukončit",
         "failed_to_forward_message": "Nepodařilo se přeposlat zprávu",

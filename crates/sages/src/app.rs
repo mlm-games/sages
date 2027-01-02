@@ -26,9 +26,9 @@ use sages_protocol::ProtocolKind;
 use crate::accounts::StoredAccount;
 use crate::screens::{
     about, bookmarks, connect, developer_tools, discover, forward_picker, image_pack_editor,
-    join_room, media_cache, media_gallery, message_menu, notification_rules, protocol,
-    quick_reactions, room_info, rooms, search, security, settings, share_receiver, space_detail,
-    space_settings, spaces, thread, timeline, wallpaper,
+    join_room, media_cache, media_gallery, message_menu, notification_rules, quick_reactions,
+    room_info, rooms, search, security, settings, share_receiver, space_detail, space_settings,
+    spaces, thread, timeline, wallpaper,
 };
 use crate::store::{Command, CredentialPurpose, Event, QrPhase, Route, Store};
 
@@ -377,17 +377,7 @@ pub(crate) fn process_events(
                     store.offline_banner.set(None);
                     store.nav.set(vec![Route::Rooms]);
                 } else if was_booting && store.nav.get().is_empty() {
-                    let protocol = store
-                        .active_account
-                        .get()
-                        .as_deref()
-                        .map(|account| store.protocol_for_account(account))
-                        .unwrap_or(ProtocolKind::Matrix);
-                    store.nav.set(vec![if protocol == ProtocolKind::Matrix {
-                        Route::Rooms
-                    } else {
-                        Route::Protocol
-                    }]);
+                    store.nav.set(vec![Route::Rooms]);
                 }
             }
             Event::SignInRequired => {
@@ -1256,28 +1246,38 @@ pub(crate) fn process_events(
             Event::AccountFocused {
                 account_id,
                 user_id,
-                protocol,
                 capabilities,
                 route,
                 persist_default,
+                ..
             } => {
                 store.sdk_login_pending.set(false);
                 store.sdk_login_error.set(None);
                 store.account_switcher_open.set(false);
-                store.focus_account(
-                    &account_id,
-                    protocol.clone(),
-                    capabilities,
-                    route,
-                    persist_default,
-                );
+                store.focus_account(&account_id, capabilities, route, persist_default);
                 if persist_default {
                     show_snackbar(crate::l10n::text_with("switched_to_account", &[&user_id]));
                 }
             }
             Event::SdkChatsReady { generation, chats } => {
                 if generation == store.sdk_generation.load(Ordering::SeqCst) {
-                    store.sdk_chats.set(chats);
+                    let items: Vec<sages_core::RoomListEntry> = chats
+                        .iter()
+                        .map(crate::protocol_bridge::chat_to_room)
+                        .collect();
+                    let total: u64 = items
+                        .iter()
+                        .filter(|room| {
+                            !matches!(
+                                room.notification_mode,
+                                sages_core::FfiRoomNotificationMode::Mute
+                            )
+                        })
+                        .map(|room| room.notifications)
+                        .sum();
+                    store.rooms_loading.set(false);
+                    store.rooms.set(Rc::new(items));
+                    store.total_unread.set(total);
                 }
             }
             Event::SdkMessagesReady {
@@ -1286,12 +1286,40 @@ pub(crate) fn process_events(
                 messages,
             } => {
                 if generation == store.sdk_generation.load(Ordering::SeqCst)
-                    && store.sdk_active_chat.peek().as_deref() == Some(chat_id.as_str())
+                    && store.active_room.get().as_deref() == Some(chat_id.as_str())
                 {
-                    store.sdk_messages.set(messages);
+                    let me = store.active_user_id();
+                    let items: Vec<MessageEvent> = messages
+                        .iter()
+                        .map(|message| {
+                            crate::protocol_bridge::message_to_event(
+                                message,
+                                &messages,
+                                me.as_deref(),
+                            )
+                        })
+                        .collect();
+                    store.messages.set(Rc::new(items));
+                    store.timeline_loading.set(false);
+                    store.timeline_error.set(None);
                 }
             }
-            Event::SdkFailed(message) => show_error(message),
+            Event::SdkTimelineFailed {
+                generation,
+                chat_id,
+                message,
+            } => {
+                if generation == store.sdk_generation.load(Ordering::SeqCst)
+                    && store.active_room.get().as_deref() == Some(chat_id.as_str())
+                {
+                    store.timeline_loading.set(false);
+                    store.timeline_error.set(Some(message));
+                }
+            }
+            Event::SdkFailed(message) => {
+                store.rooms_loading.set(false);
+                show_error(message);
+            }
             Event::SdkLoginFailed(message) => {
                 store.sdk_login_pending.set(false);
                 store.sdk_login_error.set(Some(message.clone()));
@@ -1982,7 +2010,6 @@ fn root_view_inner(store: Rc<Store>, render_cx: &RenderContext) -> View {
         match &route {
             Route::Connect => "connect".to_owned(),
             Route::Rooms => "rooms".to_owned(),
-            Route::Protocol => "protocol".to_owned(),
             Route::Room { room_id, .. } => format!("room:{room_id}"),
             Route::Thread {
                 room_id,
@@ -2654,7 +2681,6 @@ fn screen_for_route(store: &Rc<Store>, route: &Route) -> View {
     match route {
         Route::Connect => connect::connect_screen(store),
         Route::Rooms => rooms::rooms_screen(store),
-        Route::Protocol => protocol::protocol_screen(store),
         Route::Room { .. } => timeline::timeline_screen(store),
         Route::QuickReactions => quick_reactions::quick_reactions_screen(store),
         Route::Bookmarks => bookmarks::bookmarks_screen(store),

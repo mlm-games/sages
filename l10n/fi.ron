@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Viestin poistaminen epäonnistui",
         "failed_to_delete_section": "Osiota ei voitu poistaa",
         "failed_to_edit_message": "Viestin muokkaaminen epäonnistui",
+        "failed_to_send_attachment": "Liitteen lähettäminen epäonnistui",
         "failed_to_enable_encryption": "Salauksen ottaminen käyttöön epäonnistui",
         "failed_to_end_poll": "Äänestyksen lopettaminen epäonnistui",
         "failed_to_forward_message": "Viestin välittäminen epäonnistui",

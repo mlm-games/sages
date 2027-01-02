@@ -1308,7 +1308,11 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
 
         children.push(message_preview(&store, &event));
 
-        if !is_redacted {
+        if !is_redacted
+            && store
+                .protocol_capabilities()
+                .is_none_or(|caps| caps.reactions)
+        {
             children.push(Box(Modifier::new().height(theme::spacing::SM)));
             children.push(
                 Text(l10n::text("quick_reactions"))
@@ -1398,7 +1402,12 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         );
                     }
                 }
-                "ReplyInThread" if !in_thread => {
+                "ReplyInThread"
+                    if !in_thread
+                        && store
+                            .protocol_capabilities()
+                            .is_none_or(|caps| caps.threads) =>
+                {
                     if !is_redacted && !event_id.is_empty() {
                         let rid = room_id.clone();
                         let thread_root = event
@@ -1428,6 +1437,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         && !is_redacted
                         && event.send_state != Some(SendState::Failed)
                         && !event_id.trim().is_empty()
+                        && store.protocol_capabilities().is_none_or(|caps| caps.edits)
                         && (!in_thread || (event.attachment.is_none() && event.poll_data.is_none()))
                     {
                         if event.poll_data.as_ref().is_some_and(|poll| !poll.is_ended) {
@@ -1500,7 +1510,10 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     );
                 }
                 "Forward" => {
-                    if format::is_forwardable(&event) && !event_id.is_empty() {
+                    if store.protocol_capabilities().is_none()
+                        && format::is_forwardable(&event)
+                        && !event_id.is_empty()
+                    {
                         let rid = room_id.clone();
                         let eid = event_id.clone();
                         let f_store = forward_store.clone();
@@ -1541,6 +1554,8 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                             });
                     let attachment = event.attachment.clone().or(sticker);
                     let share = store.clone();
+                    let protocol_attachment =
+                        attachment.is_some() && share.protocol_capabilities().is_some();
                     add_action(
                         Symbols::share,
                         l10n::text(if cfg!(target_family = "wasm") {
@@ -1550,7 +1565,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         }),
                         th.on_surface,
                         Rc::new(move || {
-                            if let Some(attachment) = &attachment {
+                            if !protocol_attachment && let Some(attachment) = &attachment {
                                 let _ = share.commands.send(Command::DownloadAttachment {
                                     key: attachment.mxc_uri.clone(),
                                     attachment: attachment.clone(),
@@ -1598,7 +1613,7 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                         }
                     }
                 }
-                "Bookmark" if !in_thread => {
+                "Bookmark" if !in_thread && store.protocol_capabilities().is_none() => {
                     if !is_redacted && !event_id.is_empty() {
                         let already = bookmarked_store.is_bookmarked(&room_id, &event_id);
                         let label = if already {
@@ -1649,6 +1664,10 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                                 m_store.mark_thread_read_at(&eid, timestamp_ms);
                                 return;
                             }
+                            if m_store.protocol_capabilities().is_some() {
+                                m_store.send_mark_read_at(&rid, &eid, timestamp_ms);
+                                return;
+                            }
                             m_store
                                 .unread_retention_epoch
                                 .set(m_store.unread_retention_epoch.get() + 1);
@@ -1689,11 +1708,14 @@ pub fn message_action_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             }
         }
 
+        let protocol_caps = store.protocol_capabilities();
         let can_delete_others = permissions.as_ref().is_some_and(|permissions| {
             permissions.redact_others.presentation == sages_core::ActionPresentation::Enabled
         });
-        let can_delete = !event_id.is_empty() && (is_mine || (!in_thread && can_delete_others));
-        let can_report = !in_thread && !event_id.is_empty();
+        let can_delete = !event_id.is_empty()
+            && protocol_caps.is_none_or(|caps| caps.redaction)
+            && (is_mine || (!in_thread && can_delete_others));
+        let can_report = !in_thread && !event_id.is_empty() && protocol_caps.is_none();
         if can_delete {
             let rid = room_id.clone();
             let eid = event_id.clone();

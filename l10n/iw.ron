@@ -272,6 +272,7 @@
         "failed_to_delete_message": "מחיקת ההודעה נכשלה",
         "failed_to_delete_section": "מחיקת המקטע נכשלה",
         "failed_to_edit_message": "עריכת ההודעה נכשלה",
+        "failed_to_send_attachment": "שליחת הקובץ נכשלה",
         "failed_to_enable_encryption": "הפעלת ההצפנה נכשלה",
         "failed_to_end_poll": "סיום הסקר נכשל",
         "failed_to_forward_message": "העברת ההודעה נכשלה",

@@ -440,9 +440,12 @@ pub(super) fn message_row(
     let can_pin = permissions.as_ref().is_some_and(|permissions| {
         permissions.pin.presentation == sages_core::ActionPresentation::Enabled
     });
-    let can_react = permissions.as_ref().is_none_or(|permissions| {
-        permissions.send_reaction.presentation == sages_core::ActionPresentation::Enabled
-    });
+    let can_react = store
+        .protocol_capabilities()
+        .is_none_or(|caps| caps.reactions)
+        && permissions.as_ref().is_none_or(|permissions| {
+            permissions.send_reaction.presentation == sages_core::ActionPresentation::Enabled
+        });
     let pinned = store.pinned_ids.get().iter().any(|id| id == &event_id);
     let copy: Rc<dyn Fn()> = {
         let body = m.body.clone();
@@ -504,7 +507,12 @@ pub(super) fn message_row(
     let thread_root = m.thread_root_event_id.clone().or_else(|| {
         (m.thread_reply_count.unwrap_or(0) > 0 && !event_id.is_empty()).then(|| event_id.clone())
     });
-    let on_open_thread: Option<Rc<dyn Fn()>> = match thread_root.filter(|_| !in_thread) {
+    let on_open_thread: Option<Rc<dyn Fn()>> = match thread_root.filter(|_| {
+        !in_thread
+            && store
+                .protocol_capabilities()
+                .is_none_or(|caps| caps.threads)
+    }) {
         Some(root) => Some(Rc::new(move || {
             route_store.open_thread(
                 thread_room.clone(),
@@ -2208,23 +2216,30 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
     let mut live_banner: Option<View> = None;
     let mut pinned_banner: Option<View> = None;
     let mut offline_banner: Option<View> = None;
-    let mut header = vec![TopAppBar(
-        Row(Modifier::new()
-            .fill_max_width()
-            .gap(Dp(12.0))
-            .align_items(AlignItems::CENTER)
-            .clip_rounded(Dp(8.0))
-            .padding_values(crate::components::core::pad_v(Dp(4.0)))
+    let header_modifier = Modifier::new()
+        .fill_max_width()
+        .gap(Dp(12.0))
+        .align_items(AlignItems::CENTER)
+        .clip_rounded(Dp(8.0))
+        .padding_values(crate::components::core::pad_v(Dp(4.0)));
+    let header_modifier = if store.protocol_capabilities().is_none() {
+        header_modifier
             .indication(repose_material::ripple::default_ripple())
             .on_click(move || {
                 info_title.push_route(Route::RoomInfo {
                     room_id: title_id.clone(),
                 })
-            }))
-        .child((
-            image,
-            Column(Modifier::new().weight(1.0)).with_children(labels),
-        )),
+            })
+    } else {
+        header_modifier
+    };
+    let header_body = Row(header_modifier);
+    let header_body = header_body.child((
+        image,
+        Column(Modifier::new().weight(1.0)).with_children(labels),
+    ));
+    let mut header = vec![TopAppBar(
+        header_body,
         None,
         Some(icon_button(Symbols::arrow_back, move || back.pop_route())),
         {
@@ -2235,77 +2250,83 @@ pub fn timeline_screen(store: Rc<Store>) -> View {
                 .and_then(|state| (*state).clone())
                 .filter(|state| state.has_active_call);
             let member_count = room_profile.member_count;
+            #[cfg(not(feature = "calls"))]
+            let _ = &member_count;
             #[cfg(feature = "calls")]
-            if let Some(active) = &active_call {
-                let join_store = store.clone();
-                let voice_only = active.call_is_audio.unwrap_or(false);
-                actions.push(icon_button(Symbols::call_merge, move || {
-                    join_store.join_call(voice_only)
-                }));
-            } else {
-                let voice = action_state
-                    .value()
-                    .and_then(Result::ok)
-                    .map(|state| state.voice_call.presentation);
-                let can_voice = is_dm
-                    && member_count > 1
-                    && voice.is_some_and(|presentation| {
-                        presentation != sages_core::ActionPresentation::Hidden
-                    });
-                let can_video = !is_dm || member_count > 1;
-                if can_voice && can_video {
-                    let menu_state = remember_with_key(
-                        format!("timeline:call-menu:{room_id}"),
-                        repose_material::material3::MenuState::new,
-                    );
-                    let voice_store = store.clone();
-                    let video_store = store.clone();
-                    let mut voice_item = repose_material::material3::DropdownMenuItem::new(
-                        l10n::text("voice_call"),
-                        move || voice_store.start_voice_call(),
-                    )
-                    .leading_icon(Icon(Symbols::call).size(Sp(24.0)));
-                    if voice != Some(sages_core::ActionPresentation::Enabled) {
-                        voice_item = voice_item.disabled();
-                    }
-                    let entries = vec![
-                        repose_material::material3::DropdownMenuEntry::Item(voice_item),
-                        repose_material::material3::DropdownMenuEntry::Item(
-                            repose_material::material3::DropdownMenuItem::new(
-                                l10n::text("video_call"),
-                                move || video_store.start_call(),
-                            )
-                            .leading_icon(Icon(Symbols::videocam).size(Sp(24.0))),
-                        ),
-                    ];
-                    let open_menu = menu_state.clone();
-                    actions.push(repose_material::material3::DropdownMenu(
-                        menu_state,
-                        Modifier::new(),
-                        IconButton(
-                            Icon(Symbols::call).size(Sp(24.0)),
-                            move || open_menu.open(),
-                            IconButtonConfig::default(),
-                        ),
-                        entries,
-                        Default::default(),
-                    ));
-                } else if can_voice {
-                    let presentation = voice.unwrap_or(sages_core::ActionPresentation::Enabled);
-                    let voice_store = store.clone();
-                    actions.push(IconButton(
-                        Icon(Symbols::call).size(Sp(24.0)),
-                        move || voice_store.start_voice_call(),
-                        IconButtonConfig {
-                            enabled: presentation == sages_core::ActionPresentation::Enabled,
-                            ..Default::default()
-                        },
-                    ));
-                } else if can_video {
-                    actions.push(icon_button(Symbols::videocam, {
-                        let store = store.clone();
-                        move || store.start_call()
+            let protocol_calls = store.protocol_capabilities().is_none_or(|caps| caps.calls);
+            #[cfg(feature = "calls")]
+            if protocol_calls {
+                if let Some(active) = &active_call {
+                    let join_store = store.clone();
+                    let voice_only = active.call_is_audio.unwrap_or(false);
+                    actions.push(icon_button(Symbols::call_merge, move || {
+                        join_store.join_call(voice_only)
                     }));
+                } else {
+                    let voice = action_state
+                        .value()
+                        .and_then(Result::ok)
+                        .map(|state| state.voice_call.presentation);
+                    let can_voice = is_dm
+                        && member_count > 1
+                        && voice.is_some_and(|presentation| {
+                            presentation != sages_core::ActionPresentation::Hidden
+                        });
+                    let can_video = !is_dm || member_count > 1;
+                    if can_voice && can_video {
+                        let menu_state = remember_with_key(
+                            format!("timeline:call-menu:{room_id}"),
+                            repose_material::material3::MenuState::new,
+                        );
+                        let voice_store = store.clone();
+                        let video_store = store.clone();
+                        let mut voice_item = repose_material::material3::DropdownMenuItem::new(
+                            l10n::text("voice_call"),
+                            move || voice_store.start_voice_call(),
+                        )
+                        .leading_icon(Icon(Symbols::call).size(Sp(24.0)));
+                        if voice != Some(sages_core::ActionPresentation::Enabled) {
+                            voice_item = voice_item.disabled();
+                        }
+                        let entries = vec![
+                            repose_material::material3::DropdownMenuEntry::Item(voice_item),
+                            repose_material::material3::DropdownMenuEntry::Item(
+                                repose_material::material3::DropdownMenuItem::new(
+                                    l10n::text("video_call"),
+                                    move || video_store.start_call(),
+                                )
+                                .leading_icon(Icon(Symbols::videocam).size(Sp(24.0))),
+                            ),
+                        ];
+                        let open_menu = menu_state.clone();
+                        actions.push(repose_material::material3::DropdownMenu(
+                            menu_state,
+                            Modifier::new(),
+                            IconButton(
+                                Icon(Symbols::call).size(Sp(24.0)),
+                                move || open_menu.open(),
+                                IconButtonConfig::default(),
+                            ),
+                            entries,
+                            Default::default(),
+                        ));
+                    } else if can_voice {
+                        let presentation = voice.unwrap_or(sages_core::ActionPresentation::Enabled);
+                        let voice_store = store.clone();
+                        actions.push(IconButton(
+                            Icon(Symbols::call).size(Sp(24.0)),
+                            move || voice_store.start_voice_call(),
+                            IconButtonConfig {
+                                enabled: presentation == sages_core::ActionPresentation::Enabled,
+                                ..Default::default()
+                            },
+                        ));
+                    } else if can_video {
+                        actions.push(icon_button(Symbols::videocam, {
+                            let store = store.clone();
+                            move || store.start_call()
+                        }));
+                    }
                 }
             }
             actions.push(icon_button(Symbols::search, move || {

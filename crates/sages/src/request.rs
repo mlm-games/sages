@@ -26,6 +26,15 @@ impl HistoryRequest {
         if self.pending() {
             return;
         }
+        if thread.is_none() && store.protocol_capabilities().is_some() {
+            self.page.start(store, move |_core| async move {
+                Ok(sages_core::HistoryPage {
+                    has_more: false,
+                    oldest_event_id: None,
+                })
+            });
+            return;
+        }
         self.page.start(store, move |client| async move {
             match thread {
                 Some(root) => client.thread_history_page(room, root, count).await,

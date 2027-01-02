@@ -1192,7 +1192,7 @@ pub fn attachment_sheet(
         IMAGES,
         false,
     ));
-    if thread_root.is_none() {
+    if thread_root.is_none() && store.protocol_capabilities().is_none() {
         attachment_actions.push(picker_option(
             Symbols::collections_bookmark,
             "picker_stickers",
@@ -1251,7 +1251,7 @@ pub fn attachment_sheet(
         &[],
         false,
     ));
-    if thread_root.is_none() {
+    if thread_root.is_none() && store.protocol_capabilities().is_none() {
         let (poll_store, poll_sheet) = (store.clone(), attach_state.clone());
         attachment_actions.push(
             Box(Modifier::new()
@@ -1368,7 +1368,8 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
         && store.editing.get().is_none()
         && !editing_scheduled
         && !scheduling
-        && upload_busy.is_none();
+        && upload_busy.is_none()
+        && store.protocol_capabilities().is_none();
 
     let input = remember_with_key(format!("composer:input:{room_id}:{thread_root:?}"), || {
         RefCell::new(TextFieldState::new())
@@ -1410,6 +1411,21 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
     let send_typing = {
         let (store, room) = (store.clone(), room_id.clone());
         move |typing: bool| {
+            let protocol = store.active_account.get().is_some_and(|account| {
+                store.protocol_for_account(&account) != sages_protocol::ProtocolKind::Matrix
+            });
+            if protocol {
+                if !store.sdk_capabilities.get().typing {
+                    return;
+                }
+                if !typing || store.send_typing_setting(&room) {
+                    let _ = store.commands.send(crate::store::Command::SdkSetTyping {
+                        chat_id: room.clone(),
+                        typing,
+                    });
+                }
+                return;
+            }
             if !typing || store.send_typing_setting(&room) {
                 let _ = store.commands.send(crate::store::Command::SetTyping {
                     room_id: room.clone(),
@@ -1641,8 +1657,11 @@ pub fn composer(store: Rc<Store>, room_id: String, thread_root: Option<String>) 
             ..Default::default()
         },
     );
+    let show_attach = store
+        .protocol_capabilities()
+        .is_none_or(|caps| caps.media_upload);
     let mut controls = Vec::new();
-    if upload_busy.is_none() {
+    if upload_busy.is_none() && show_attach {
         controls.push(attach);
     }
     controls.push(field);

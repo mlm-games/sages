@@ -272,6 +272,7 @@
         "failed_to_delete_message": "删除消息失败",
         "failed_to_delete_section": "无法删除分组",
         "failed_to_edit_message": "编辑消息失败",
+        "failed_to_send_attachment": "附件发送失败",
         "failed_to_enable_encryption": "启用加密失败",
         "failed_to_end_poll": "未能结束投票",
         "failed_to_forward_message": "转发消息失败",

@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Brisanje poruke nije uspjelo",
         "failed_to_delete_section": "Sekciju nije moguće izbrisati",
         "failed_to_edit_message": "Uređivanje poruke nije uspjelo",
+        "failed_to_send_attachment": "Slanje privitka nije uspjelo",
         "failed_to_enable_encryption": "Uključivanje šifriranja nije uspjelo",
         "failed_to_end_poll": "Završetak ankete nije uspio",
         "failed_to_forward_message": "Prosljeđivanje poruke nije uspjelo",

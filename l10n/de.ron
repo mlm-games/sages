@@ -272,6 +272,7 @@
         "failed_to_delete_message": "Nachricht konnte nicht gelöscht werden",
         "failed_to_delete_section": "Abschnitt konnte nicht gelöscht werden",
         "failed_to_edit_message": "Nachricht konnte nicht bearbeitet werden",
+        "failed_to_send_attachment": "Anhang konnte nicht gesendet werden",
         "failed_to_enable_encryption": "Verschlüsselung konnte nicht aktiviert werden",
         "failed_to_end_poll": "Die Umfrage konnte nicht beendet werden",
         "failed_to_forward_message": "Nachricht konnte nicht weitergeleitet werden",
