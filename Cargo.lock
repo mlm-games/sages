@@ -371,7 +371,7 @@ version = "1.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76a5cf9d05ffa9c878c447b33b069605e890ebcd36d2761f86367873c2ecaa7f"
 dependencies = [
- "windows-sys 0.101.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -382,7 +382,7 @@ checksum = "2c2d00c1b2d84cef823d89d4da02ad8ff1e76c969e029da990b40f16dc834221"
 dependencies = [
  "anstyle",
  "once_cell_polyfill",
- "windows-sys 0.101.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2546,7 +2546,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.101.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -2879,7 +2879,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -3682,7 +3682,7 @@ dependencies = [
  "gobject-sys",
  "libc",
  "system-deps",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4349,7 +4349,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.56.0",
 ]
 
 [[package]]
@@ -5964,8 +5964,8 @@ dependencies = [
 
 [[package]]
 name = "matrix-rtc-call"
-version = "0.5.0"
-source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.5.0#cbfab0b55b7ec40723d331076b1be1014c9bdabe"
+version = "0.6.1"
+source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.6.1#b14ae2b8b63a4135306838bf9c8ee7da0bd642e3"
 dependencies = [
  "async-trait",
  "log",
@@ -5980,8 +5980,8 @@ dependencies = [
 
 [[package]]
 name = "matrix-rtc-call-sdk"
-version = "0.5.0"
-source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.5.0#cbfab0b55b7ec40723d331076b1be1014c9bdabe"
+version = "0.6.1"
+source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.6.1#b14ae2b8b63a4135306838bf9c8ee7da0bd642e3"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -6001,8 +6001,8 @@ dependencies = [
 
 [[package]]
 name = "matrix-rtc-core"
-version = "0.5.0"
-source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.5.0#cbfab0b55b7ec40723d331076b1be1014c9bdabe"
+version = "0.6.1"
+source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.6.1#b14ae2b8b63a4135306838bf9c8ee7da0bd642e3"
 dependencies = [
  "async-trait",
  "base64 0.21.7",
@@ -6022,8 +6022,8 @@ dependencies = [
 
 [[package]]
 name = "matrix-rtc-livekit"
-version = "0.5.0"
-source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.5.0#cbfab0b55b7ec40723d331076b1be1014c9bdabe"
+version = "0.6.1"
+source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.6.1#b14ae2b8b63a4135306838bf9c8ee7da0bd642e3"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -6042,8 +6042,8 @@ dependencies = [
 
 [[package]]
 name = "matrix-rtc-matrix-sdk"
-version = "0.5.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=d2add28e8c7fea727aebfe2df7b4cf8315f8f29c#d2add28e8c7fea727aebfe2df7b4cf8315f8f29c"
+version = "0.6.1"
+source = "git+https://github.com/mlm-games/sages-call?rev=23411d4b18702d11c6f70e664921b7671c44a572#23411d4b18702d11c6f70e664921b7671c44a572"
 dependencies = [
  "async-trait",
  "log",
@@ -6058,7 +6058,7 @@ dependencies = [
 [[package]]
 name = "matrix-rtc-media"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=d2add28e8c7fea727aebfe2df7b4cf8315f8f29c#d2add28e8c7fea727aebfe2df7b4cf8315f8f29c"
+source = "git+https://github.com/mlm-games/sages-call?rev=23411d4b18702d11c6f70e664921b7671c44a572#23411d4b18702d11c6f70e664921b7671c44a572"
 dependencies = [
  "matrix-rtc-call",
  "matrix-rtc-call-sdk",
@@ -6068,8 +6068,8 @@ dependencies = [
 
 [[package]]
 name = "matrix-rtc-transport"
-version = "0.5.0"
-source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.5.0#cbfab0b55b7ec40723d331076b1be1014c9bdabe"
+version = "0.6.1"
+source = "git+https://github.com/element-hq/matrix-rust-rtc?tag=v0.6.1#b14ae2b8b63a4135306838bf9c8ee7da0bd642e3"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -6873,7 +6873,7 @@ dependencies = [
  "objc2-ui-kit 0.3.2",
  "png",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -7259,7 +7259,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -8050,7 +8050,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54a351c59c9045dfd196da7bc84279dbe6d891c2fc0bb19b988de169dd60f1c9"
 dependencies = [
  "libc",
- "windows-sys 0.101.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -8810,7 +8810,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -10074,7 +10074,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -10142,7 +10142,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -10281,7 +10281,7 @@ dependencies = [
 [[package]]
 name = "sages-call"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=d2add28e8c7fea727aebfe2df7b4cf8315f8f29c#d2add28e8c7fea727aebfe2df7b4cf8315f8f29c"
+source = "git+https://github.com/mlm-games/sages-call?rev=23411d4b18702d11c6f70e664921b7671c44a572#23411d4b18702d11c6f70e664921b7671c44a572"
 dependencies = [
  "async-trait",
  "futures-util",
@@ -10304,7 +10304,7 @@ dependencies = [
 [[package]]
 name = "sages-call-repose"
 version = "0.1.0"
-source = "git+https://github.com/mlm-games/sages-call?rev=d2add28e8c7fea727aebfe2df7b4cf8315f8f29c#d2add28e8c7fea727aebfe2df7b4cf8315f8f29c"
+source = "git+https://github.com/mlm-games/sages-call?rev=23411d4b18702d11c6f70e664921b7671c44a572#23411d4b18702d11c6f70e664921b7671c44a572"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -11035,7 +11035,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c3d1e2c7f27f8d4cb10542a02c49005dbd6e93095799d6f3be745fae9f8fedd4"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -11601,7 +11601,7 @@ dependencies = [
  "getrandom 0.4.3",
  "once_cell",
  "rustix 1.1.6",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -12094,7 +12094,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "png",
  "thiserror 2.0.21",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -12229,7 +12229,7 @@ checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
 dependencies = [
  "memoffset",
  "tempfile",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -13311,7 +13311,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -14357,7 +14357,7 @@ dependencies = [
  "memchr",
  "nix 0.32.0",
  "typed-path 0.13.0",
- "windows-sys 0.61.2",
+ "windows-sys 0.60.2",
  "zeroize",
 ]
 
