@@ -40,12 +40,31 @@ pub fn wake() -> Arc<dyn Fn() + Send + Sync> {
 }
 
 #[cfg(feature = "map")]
-fn backend_device(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) -> Device {
+fn backend_device(
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    format: wgpu::TextureFormat,
+) -> Result<Device, String> {
     #[cfg(not(target_family = "wasm"))]
-    let device = mln_rs::mln_wgpu::Device::from_wgpu(None, device, queue, Some(format));
+    {
+        Ok(Device::WebGpu(mln_rs::mln_wgpu::Device::from_wgpu(
+            None,
+            device,
+            queue,
+            Some(format),
+        )))
+    }
     #[cfg(target_family = "wasm")]
-    let device = mln_rs::mln_webgpu::Device::from_wgpu(None, device, queue, Some(format));
-    Device::WebGpu(device)
+    {
+        use wasm_bindgen::JsCast;
+        let _ = (queue, format);
+        let raw = device
+            .as_webgpu()
+            .ok_or_else(|| "map requires the browser WebGPU backend".to_string())?;
+        let value: &wasm_bindgen::JsValue = raw.unchecked_ref();
+        let device = mln_rs::mln_webgpu::Device::from_raw(value).map_err(|e| e.to_string())?;
+        Ok(Device::WebGpu(device))
+    }
 }
 
 pub fn style_url(dark: bool) -> &'static str {
@@ -90,32 +109,44 @@ fn ring_textures(device: &wgpu::Device, width: u32, height: u32) -> Vec<wgpu::Te
 }
 
 #[cfg(feature = "map")]
-fn borrowed_ring(textures: &[wgpu::Texture], width: u32, height: u32) -> BorrowedRing {
-    let textures = textures.to_vec();
+fn borrowed_ring(
+    textures: &[wgpu::Texture],
+    width: u32,
+    height: u32,
+) -> Result<BorrowedRing, String> {
     let size = mln_rs::mln_gfx::Size::new(width, height);
     #[cfg(not(target_family = "wasm"))]
-    let ring = mln_rs::mln_wgpu::BorrowedTextures {
-        textures,
-        size,
-        depth_textures: Vec::new(),
-    };
+    {
+        Ok(BorrowedRing::webgpu(mln_rs::mln_wgpu::BorrowedTextures {
+            textures: textures.to_vec(),
+            size,
+            depth_textures: Vec::new(),
+        }))
+    }
     #[cfg(target_family = "wasm")]
-    let ring = mln_rs::mln_webgpu::BorrowedTextures {
-        textures,
-        size,
-        depth_textures: Vec::new(),
-    };
-    BorrowedRing::webgpu(ring)
+    {
+        use wasm_bindgen::JsCast;
+        let mut converted = Vec::with_capacity(textures.len());
+        for texture in textures {
+            let raw = texture
+                .as_webgpu()
+                .ok_or_else(|| "map textures require the browser WebGPU backend".to_string())?;
+            let value: &wasm_bindgen::JsValue = raw.unchecked_ref();
+            let texture =
+                mln_rs::mln_webgpu::Texture::new(value.clone()).map_err(|e| e.to_string())?;
+            converted.push(texture);
+        }
+        Ok(BorrowedRing::webgpu(mln_rs::mln_webgpu::BorrowedTextures {
+            textures: converted,
+            size,
+            depth_textures: Vec::new(),
+        }))
+    }
 }
 
 #[cfg(feature = "map")]
 fn point(x: f64, y: f64) -> mln_rs::mln_style::geometry::Point<f64> {
     mln_rs::mln_style::geometry::Point::new(x, y)
-}
-
-#[cfg(feature = "map")]
-fn release_frame(frame: AcquiredFrame) {
-    let _ = frame.release(ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder)));
 }
 
 pub fn pins_feature_collection(pins: &[(f64, f64, String)]) -> String {
@@ -207,11 +238,11 @@ impl MapHost {
             .map_err(|e| e.to_string())?;
         map.set_waker(Some(wake()));
         let textures = ring_textures(&device, pixel_w, pixel_h);
-        let ring = borrowed_ring(&textures, pixel_w, pixel_h);
+        let ring = borrowed_ring(&textures, pixel_w, pixel_h)?;
         map.set_target(MapTarget::Borrowed {
             size: mln_rs::mln_style::size::Size::new(logical_w, logical_h),
             ring,
-            device: backend_device(device.clone(), queue.clone(), format),
+            device: backend_device(device.clone(), queue.clone(), format)?,
             producer_sync_kinds: SyncKinds::of(&[SyncKind::QueueOrder]),
         })
         .map_err(|e| e.to_string())?;
@@ -338,7 +369,15 @@ impl MapHost {
         self.pixel_w = ((logical_w as f32 * pixel_ratio).round() as u32).max(1);
         self.pixel_h = ((logical_h as f32 * pixel_ratio).round() as u32).max(1);
         let textures = ring_textures(&self.device, self.pixel_w, self.pixel_h);
-        let ring = borrowed_ring(&textures, self.pixel_w, self.pixel_h);
+        let ring = match borrowed_ring(&textures, self.pixel_w, self.pixel_h) {
+            Ok(ring) => ring,
+            Err(error) => {
+                if self.error.is_none() {
+                    self.error = Some(error);
+                }
+                return;
+            }
+        };
         let mut map = self.map.borrow_mut();
         if let Some(frame) = self.frame.take() {
             let _ = map.release_frame(frame, ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder)));
