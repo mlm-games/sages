@@ -39,6 +39,7 @@ struct XmppState {
     last_room: String,
     roster: Vec<String>,
     rooms: Vec<String>,
+    typing: HashMap<String, Vec<String>>,
     connected: bool,
 }
 
@@ -340,13 +341,14 @@ fn push_state_message(
     let chat_id = message.chat_id.clone();
     {
         let mut locked = state.write().expect("state");
+        let room = is_room(&locked, &chat_id);
         locked
             .chats
             .entry(chat_id.clone())
             .or_insert_with(|| NeutralChat {
                 id: chat_id.clone(),
                 name: chat_id.clone(),
-                kind: if is_room(&locked, &chat_id) {
+                kind: if room {
                     ChatKind::Channel
                 } else {
                     ChatKind::Direct
@@ -564,7 +566,8 @@ fn handle_message(
     events: &broadcast::Sender<BackendEvent>,
 ) {
     let chat_id = bare_jid(&message.from);
-    let group = message.kind == xmpp_client::MessageKind::Groupchat || is_room(state, &chat_id);
+    let in_room = is_room(&state.read().expect("state"), &chat_id);
+    let group = message.kind == xmpp_client::MessageKind::Groupchat || in_room;
     let sender = if group {
         resource_of(&message.from)
     } else {
@@ -801,7 +804,7 @@ impl ChatBackend for XmppBackend {
         }
         let body = message.body.clone();
         if body.starts_with('/') {
-            return self.run_command(&message.chat_id, &body);
+            return self.run_command(&message.chat_id, &body).await;
         }
         let id = self.next_id("xmpp");
         let kind = root_tag(
@@ -878,7 +881,14 @@ impl ChatBackend for XmppBackend {
     }
 
     async fn set_typing(&self, chat_id: &str, typing: bool) -> Result<(), ProtocolError> {
-        let kind = root_tag(self.state.read().expect("state").rooms.contains(chat_id));
+        let kind = root_tag(
+            self.state
+                .read()
+                .expect("state")
+                .rooms
+                .iter()
+                .any(|room| room == chat_id),
+        );
         let tag = if typing { "composing" } else { "paused" };
         self.send_wire(format!(
             "<message to='{}' type='{kind}'><{tag} xmlns='{NS_CHATSTATES}'/></message>",
@@ -1063,7 +1073,15 @@ fn send_reactions(
     keys: &[String],
 ) -> Result<(), ProtocolError> {
     let id = backend.next_id("react");
-    let kind = root_tag(backend.state.read().expect("state").rooms.contains(chat_id));
+    let kind = root_tag(
+        backend
+            .state
+            .read()
+            .expect("state")
+            .rooms
+            .iter()
+            .any(|room| room == chat_id),
+    );
     let mut wire = format!(
         "<message to='{}' type='{kind}' id='{id}'><reactions xmlns='{NS_REACTIONS}' id='{}'>",
         xml::escape(chat_id),
@@ -1094,7 +1112,7 @@ impl Moderation for XmppBackend {
         self.send_wire(format!(
             "<iq type='set' id='{}'><query xmlns='{NS_MUC_ADMIN}'><item jid='{}' affiliation='outcast'/></query></iq>",
             xml::escape(&self.next_id("ban")),
-            xml::escape(bare_jid(user_id))
+            xml::escape(&bare_jid(user_id))
         ))
     }
 
@@ -1103,7 +1121,7 @@ impl Moderation for XmppBackend {
         self.send_wire(format!(
             "<iq type='set' id='{}'><query xmlns='{NS_MUC_ADMIN}'><item jid='{}' affiliation='member'/></query></iq>",
             xml::escape(&self.next_id("unban")),
-            xml::escape(bare_jid(user_id))
+            xml::escape(&bare_jid(user_id))
         ))
     }
 }
@@ -1116,7 +1134,7 @@ impl PresenceApi for XmppBackend {
             Presence::Offline => self.send_wire("<presence type='unavailable'/>".to_owned()),
             Presence::Away => self.send_wire("<presence><show>away</show></presence>".to_owned()),
             Presence::Busy => self.send_wire("<presence><show>dnd</show></presence>".to_owned()),
-            Presence::Online => self.send_wire("<presence/>".to_owned()),
+            Presence::Online | Presence::Unknown => self.send_wire("<presence/>".to_owned()),
         }
     }
 
@@ -1143,7 +1161,7 @@ impl Recipients for XmppBackend {
             .first()
             .ok_or_else(|| ProtocolError::Invalid("no XMPP JID given".to_owned()))?;
         let bare = bare_jid(jid);
-        self.ensure_chat(bare.clone(), ChatKind::Direct, Some(bare.clone()));
+        self.ensure_chat(&bare, ChatKind::Direct, Some(bare.clone()));
         self.chat(&bare).await
     }
 
