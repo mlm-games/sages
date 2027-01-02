@@ -63,7 +63,7 @@ class CallForegroundService : Service() {
         } catch (e: Exception) {
             android.util.Log.w("SagesCall", "could not start the call foreground service", e)
             running = false
-            camera = false
+            CallForegroundService.camera = false
             stopSelf()
         }
     }

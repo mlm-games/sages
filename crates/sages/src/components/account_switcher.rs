@@ -182,13 +182,13 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
         let subtitle = if !account.token_valid {
             Some(l10n::text("session_expired_badge"))
         } else if account.protocol != sages_protocol::ProtocolKind::Matrix {
-            Some(match account.protocol {
+            Some(match &account.protocol {
                 sages_protocol::ProtocolKind::Irc => "IRC".to_owned(),
                 sages_protocol::ProtocolKind::Xmpp => "XMPP".to_owned(),
                 sages_protocol::ProtocolKind::Chatmail => "Chatmail".to_owned(),
                 sages_protocol::ProtocolKind::Nostr => "Nostr".to_owned(),
                 sages_protocol::ProtocolKind::Matrix => "Matrix".to_owned(),
-                sages_protocol::ProtocolKind::Other(name) => name,
+                sages_protocol::ProtocolKind::Other(name) => name.clone(),
             })
         } else {
             None
