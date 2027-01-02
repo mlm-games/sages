@@ -21,7 +21,10 @@ pub struct SdkAccount {
     pub store_dir: PathBuf,
 }
 
+#[cfg(not(target_family = "wasm"))]
 pub type SdkEventStream = Pin<Box<dyn Stream<Item = SdkEvent> + Send>>;
+#[cfg(target_family = "wasm")]
+pub type SdkEventStream = Pin<Box<dyn Stream<Item = SdkEvent>>>;
 
 #[derive(Clone, Debug)]
 pub enum SdkEvent {
