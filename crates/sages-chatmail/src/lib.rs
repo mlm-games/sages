@@ -26,6 +26,13 @@ fn map_error(error: anyhow::Error) -> ProtocolError {
     ProtocolError::Transport(format!("{error:#}"))
 }
 
+async fn lookup_contact(context: &Context, addr: &str) -> Result<ContactId, ProtocolError> {
+    Contact::lookup_id_by_addr(context, addr, Origin::Unknown)
+        .await
+        .map_err(map_error)?
+        .ok_or_else(|| ProtocolError::NotFound(format!("contact {addr}")))
+}
+
 fn parse_id(id: &str) -> Result<u32, ProtocolError> {
     id.parse::<u32>()
         .map_err(|_| ProtocolError::Invalid(format!("invalid chatmail id: {id}")))
@@ -88,7 +95,7 @@ fn chat_kind(kind: Chattype) -> ChatKind {
     match kind {
         Chattype::Single => ChatKind::Direct,
         Chattype::Group => ChatKind::Group,
-        Chattype::Mailinglist | Chattype::OutBroadcast | Chattype::InBroadcast => ChatKind::Channel,
+        Chattype::OutBroadcast | Chattype::InBroadcast => ChatKind::Channel,
     }
 }
 
@@ -915,11 +922,7 @@ impl Recipients for ChatmailBackend {
         let context = self.context().await?;
         let mut contacts = Vec::with_capacity(users.len());
         for user in users {
-            contacts.push(
-                Contact::create(&context, "", user)
-                    .await
-                    .map_err(map_error)?,
-            );
+            contacts.push(lookup_contact(&context, user).await?);
         }
         let first = contacts
             .first()
@@ -944,9 +947,7 @@ impl Recipients for ChatmailBackend {
 
     async fn invite(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
         let context = self.context().await?;
-        let contact = Contact::create(&context, "", user_id)
-            .await
-            .map_err(map_error)?;
+        let contact = lookup_contact(&context, user_id).await?;
         chat::add_contact_to_chat(&context, ChatId::new(parse_id(chat_id)?), contact)
             .await
             .map_err(map_error)
@@ -1043,10 +1044,6 @@ mod tests {
         deltachat::key::ensure_secret_key_exists(&context)
             .await
             .unwrap();
-        context
-            .set_config(Config::ForceEncryption, Some("0"))
-            .await
-            .unwrap();
         save_session(dir.path(), "alice@example.org", None).unwrap();
 
         assert_eq!(backend.protocol(), ProtocolKind::Chatmail);
@@ -1060,11 +1057,11 @@ mod tests {
         );
         let _stream = ChatBackend::subscribe(&backend);
 
-        let chat = backend
-            .create_chat(&["bob@example.org".to_owned()], None)
+        let chat_id = deltachat::chat::create_group(&context, "Test")
             .await
             .unwrap();
-        assert_eq!(chat.kind, ChatKind::Direct);
+        let chat = backend.chat(&chat_id.to_u32().to_string()).await.unwrap();
+        assert_eq!(chat.kind, ChatKind::Group);
 
         let file = dir.path().join("note.txt");
         std::fs::write(&file, "hello").unwrap();

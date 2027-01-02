@@ -1,21 +1,19 @@
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use web_time::Duration;
 
 #[cfg(feature = "map")]
 use mln_rs::mln_engine::camera::{
     AnimationOptions, CameraDelta, CameraOptions, CameraUpdate, CameraUpdateMode, GesturePhase,
+    LogicalExtent,
 };
-#[cfg(feature = "map")]
-use mln_rs::mln_engine::geo::EdgeInsets;
 #[cfg(feature = "map")]
 use mln_rs::mln_style::geo::LatLng;
 #[cfg(feature = "map")]
 use mln_rs::{
-    AcquiredFrame, AttachOptions, BorrowedRing, ConsumerSync, DemandMode, Device, FrameDemand,
-    FrameTextureKind, GpuSync, Map, RenderSession, RenderTarget, Runtime, RuntimeOptions, SyncKind,
+    AcquiredFrame, BorrowedRing, BuiltinSourcesExt, ConsumerSync, ContextOptions, DemandMode,
+    Device, FrameDisposition, FrameTextureKind, GpuSync, Map, MapOptions, MapTarget, SyncKind,
     SyncKinds,
 };
 use repose_core::gesture::TransformableState;
@@ -29,18 +27,7 @@ const PIN_SOURCE: &str = "sages-location-pins";
 const PIN_LAYER: &str = "sages-location-pins-layer";
 
 #[cfg(feature = "map")]
-fn discard(_: mln_rs::Error) {}
-
-#[cfg(feature = "map")]
-pub fn shared_runtime() -> Runtime {
-    static RUNTIME: OnceLock<Runtime> = OnceLock::new();
-    RUNTIME
-        .get_or_init(|| Runtime::new(&RuntimeOptions::default()).expect("mln runtime must start"))
-        .clone()
-}
-
-#[cfg(feature = "map")]
-pub fn wake() -> mln_rs::Wake {
+pub fn wake() -> Arc<dyn Fn() + Send + Sync> {
     Arc::new(|| {
         #[cfg(target_arch = "wasm32")]
         repose_core::request_frame();
@@ -50,6 +37,15 @@ pub fn wake() -> mln_rs::Wake {
             crate::platform::wake_event_loop();
         }
     })
+}
+
+#[cfg(feature = "map")]
+fn backend_device(device: wgpu::Device, queue: wgpu::Queue, format: wgpu::TextureFormat) -> Device {
+    #[cfg(not(target_family = "wasm"))]
+    let device = mln_rs::mln_wgpu::Device::from_wgpu(None, device, queue, Some(format));
+    #[cfg(target_family = "wasm")]
+    let device = mln_rs::mln_webgpu::Device::from_wgpu(None, device, queue, Some(format));
+    Device::WebGpu(device)
 }
 
 pub fn style_url(dark: bool) -> &'static str {
@@ -83,6 +79,7 @@ fn ring_textures(device: &wgpu::Device, width: u32, height: u32) -> Vec<wgpu::Te
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
+                texture_binding_view_dimension: None,
                 format: wgpu::TextureFormat::Rgba8UnormSrgb,
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                     | wgpu::TextureUsages::TEXTURE_BINDING,
@@ -94,11 +91,21 @@ fn ring_textures(device: &wgpu::Device, width: u32, height: u32) -> Vec<wgpu::Te
 
 #[cfg(feature = "map")]
 fn borrowed_ring(textures: &[wgpu::Texture], width: u32, height: u32) -> BorrowedRing {
-    BorrowedRing::webgpu(mln_rs::mln_webgpu::BorrowedTextures {
-        textures: textures.to_vec(),
-        size: mln_rs::mln_gfx::Size::new(width, height),
+    let textures = textures.to_vec();
+    let size = mln_rs::mln_gfx::Size::new(width, height);
+    #[cfg(not(target_family = "wasm"))]
+    let ring = mln_rs::mln_wgpu::BorrowedTextures {
+        textures,
+        size,
         depth_textures: Vec::new(),
-    })
+    };
+    #[cfg(target_family = "wasm")]
+    let ring = mln_rs::mln_webgpu::BorrowedTextures {
+        textures,
+        size,
+        depth_textures: Vec::new(),
+    };
+    BorrowedRing::webgpu(ring)
 }
 
 #[cfg(feature = "map")]
@@ -139,14 +146,11 @@ fn pin_layer_json() -> String {
 
 #[cfg(feature = "map")]
 pub struct MapHost {
-    held: VecDeque<AcquiredFrame>,
-    session: Option<RenderSession>,
-    map: Map,
-    _runtime: Runtime,
+    map: RefCell<Map>,
+    frame: Option<AcquiredFrame>,
     textures: Vec<wgpu::Texture>,
-    pending_textures: Option<Vec<wgpu::Texture>>,
-    resize_cell: Option<Arc<Mutex<Option<bool>>>>,
     pins_json: Arc<Mutex<String>>,
+    pins_added: bool,
     device: wgpu::Device,
     rc: RenderContext,
     pub handle: ImageHandle,
@@ -155,7 +159,6 @@ pub struct MapHost {
     pixel_w: u32,
     pixel_h: u32,
     pub pixel_ratio: f32,
-    token: u64,
     pub dark: bool,
     pub error: Option<String>,
 }
@@ -164,6 +167,17 @@ pub struct MapHost {
 impl Drop for MapHost {
     fn drop(&mut self) {
         self.rc.remove_image(self.handle);
+    }
+}
+
+#[cfg(feature = "map")]
+fn camera_options(lat: f64, lon: f64, zoom: f64) -> CameraOptions {
+    CameraOptions {
+        center: LatLng::new(lat, lon).ok(),
+        zoom: Some(zoom),
+        bearing: Some(0.0),
+        pitch: Some(0.0),
+        ..Default::default()
     }
 }
 
@@ -183,49 +197,32 @@ impl MapHost {
             .ok_or_else(|| "renderer device unavailable".to_string())?;
         let pixel_w = ((logical_w as f32 * pixel_ratio).round() as u32).max(1);
         let pixel_h = ((logical_h as f32 * pixel_ratio).round() as u32).max(1);
-        let runtime = shared_runtime();
-        let engine_options = mln_rs::mln_engine::map::MapOptions {
-            size: mln_rs::mln_style::size::Size::new(logical_w, logical_h),
-            pixel_ratio,
-            ..Default::default()
-        };
-        let options = mln_rs::MapOptions {
-            map: engine_options,
-            ..Default::default()
-        };
-        let (map, _created) = runtime.create_map(options).map_err(|e| e.to_string())?;
-        let (lat, lon) = initial.unwrap_or((FALLBACK_LAT, FALLBACK_LON));
-        jump(&map.discarding_results(discard), lat, lon, zoom, false);
-        let textures = ring_textures(&device, pixel_w, pixel_h);
-        let mln_device = Device::WebGpu(mln_rs::mln_webgpu::Device::from_wgpu(
-            None,
-            device.clone(),
-            queue.clone(),
-            Some(format),
-        ));
-        let target = RenderTarget::Borrowed {
-            size: mln_rs::mln_style::size::Size::new(logical_w, logical_h),
-            ring: borrowed_ring(&textures, pixel_w, pixel_h),
-            device: mln_device,
-        };
-        let attach_options = AttachOptions {
-            producer_sync_kinds: SyncKinds::of(&[SyncKind::QueueOrder]),
-            frame_wake: Some(wake()),
-            redraw_wake: Some(wake()),
-            ..Default::default()
-        };
-        let (session, _attached) = map
-            .attach(target, attach_options)
+        let context = mln_rs::context(&ContextOptions::default()).map_err(|e| e.to_string())?;
+        let mut map = context
+            .create_map(MapOptions {
+                size: mln_rs::mln_style::size::Size::new(logical_w, logical_h),
+                scale_factor: pixel_ratio as f64,
+                ..Default::default()
+            })
             .map_err(|e| e.to_string())?;
+        map.set_waker(Some(wake()));
+        let textures = ring_textures(&device, pixel_w, pixel_h);
+        let ring = borrowed_ring(&textures, pixel_w, pixel_h);
+        map.set_target(MapTarget::Borrowed {
+            size: mln_rs::mln_style::size::Size::new(logical_w, logical_h),
+            ring,
+            device: backend_device(device.clone(), queue.clone(), format),
+            producer_sync_kinds: SyncKinds::of(&[SyncKind::QueueOrder]),
+        })
+        .map_err(|e| e.to_string())?;
+        let (lat, lon) = initial.unwrap_or((FALLBACK_LAT, FALLBACK_LON));
+        map.jump_to(&camera_options(lat, lon, zoom));
         let mut host = Self {
-            held: VecDeque::new(),
-            session: Some(session),
-            map,
-            _runtime: runtime,
+            map: RefCell::new(map),
+            frame: None,
             textures,
-            pending_textures: None,
-            resize_cell: None,
             pins_json: Arc::new(Mutex::new(pins_feature_collection(pins))),
+            pins_added: false,
             device: device.clone(),
             rc: rc.clone(),
             handle: rc.alloc_image_handle(),
@@ -234,33 +231,17 @@ impl MapHost {
             pixel_w,
             pixel_h,
             pixel_ratio,
-            token: 0,
             dark,
             error: None,
         };
         host.load_style_and_pins();
-        host.demand();
+        repose_core::request_frame();
         Ok(host)
     }
 
-    fn load_style_and_pins(&self) {
-        let map = self.map.clone();
-        let pins_json = self.pins_json.clone();
-        if let Ok(completion) = map.set_style_url(style_url(self.dark)) {
-            completion.on_complete(move |result| {
-                if result.is_err() {
-                    return;
-                }
-                let commands = map.discarding_results(discard);
-                let _ = commands.add_geojson_source(PIN_SOURCE, Default::default());
-                let _ = commands.add_style_layer_json(pin_layer_json(), None);
-                let data = pins_json
-                    .lock()
-                    .map(|guard| guard.clone())
-                    .unwrap_or_default();
-                let _ = commands.set_geojson_source_data(PIN_SOURCE, data);
-            });
-        }
+    fn load_style_and_pins(&mut self) {
+        self.pins_added = false;
+        self.map.borrow_mut().set_style_url(style_url(self.dark));
     }
 
     pub fn set_pins(&self, pins: &[(f64, f64, String)]) {
@@ -268,55 +249,50 @@ impl MapHost {
         if let Ok(mut guard) = self.pins_json.lock() {
             *guard = json.clone();
         }
-        let _ = self
-            .map
-            .discarding_results(discard)
-            .set_geojson_source_data(PIN_SOURCE, json);
-    }
-
-    fn demand(&mut self) {
-        if let Some(session) = &self.session {
-            self.token += 1;
-            if let Err(error) =
-                session.demand_frame(FrameDemand::new(DemandMode::IfChanged, self.token))
-                && self.error.is_none()
-            {
-                self.error = Some(error.to_string());
-            }
+        let Ok(data) = mln_rs::parse_geojson(&json) else {
+            return;
+        };
+        let Ok(mut map) = self.map.try_borrow_mut() else {
+            return;
+        };
+        if map.style_document_loaded() {
+            let _ = map.set_geojson_source_data(PIN_SOURCE, data);
         }
     }
 
     pub fn pump(&mut self) {
-        let Some(session) = self.session.clone() else {
-            return;
-        };
-        let resize_result = self
-            .resize_cell
-            .as_ref()
-            .and_then(|cell| cell.lock().ok().and_then(|mut guard| guard.take()));
-        if let Some(applied) = resize_result {
-            if applied {
-                if let Some(textures) = self.pending_textures.take() {
-                    self.textures = textures;
-                }
-            } else {
-                self.pending_textures = None;
-                if self.error.is_none() {
-                    self.error = Some("map resize failed".to_string());
-                }
+        let mut map = self.map.borrow_mut();
+        if !self.pins_added && map.style_document_loaded() {
+            let json = self
+                .pins_json
+                .lock()
+                .map(|guard| guard.clone())
+                .unwrap_or_default();
+            if let Ok(data) = mln_rs::parse_geojson(&json)
+                && map
+                    .add_geojson_source(PIN_SOURCE, data.clone(), &Default::default())
+                    .is_ok()
+            {
+                let _ = map.add_style_layer_json(&pin_layer_json(), None);
+                let _ = map.set_geojson_source_data(PIN_SOURCE, data);
+                self.pins_added = true;
             }
-            self.resize_cell = None;
         }
         let mut repaint = false;
-        match session.drain_frame_results() {
-            Ok(results) => repaint = results.iter().any(|result| result.needs_repaint),
+        match map.render(DemandMode::IfChanged) {
+            Ok(result) => {
+                repaint = result.needs_repaint;
+                if result.disposition == FrameDisposition::Failed && self.error.is_none() {
+                    self.error = Some("map render failed".to_string());
+                }
+            }
             Err(error) => {
                 if self.error.is_none() {
                     self.error = Some(error.to_string());
                 }
             }
         }
-        let acquired = match session.acquire_frame() {
+        let acquired = match map.acquire_frame() {
             Ok(frame) => frame,
             Err(error) => {
                 if self.error.is_none() {
@@ -341,12 +317,15 @@ impl MapHost {
                     self.pixel_h,
                 );
             }
-            self.held.push_back(frame);
-            while self.held.len() > 1 {
-                release_frame(self.held.pop_front().expect("held frame"));
+            let previous = self.frame.replace(frame);
+            if let Some(previous) = previous {
+                let _ = map.release_frame(
+                    previous,
+                    ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder)),
+                );
             }
         }
-        self.demand();
+        drop(map);
         if repaint {
             repose_core::request_frame();
         }
@@ -358,36 +337,28 @@ impl MapHost {
         self.logical_h = logical_h;
         self.pixel_w = ((logical_w as f32 * pixel_ratio).round() as u32).max(1);
         self.pixel_h = ((logical_h as f32 * pixel_ratio).round() as u32).max(1);
-        while let Some(frame) = self.held.pop_front() {
-            release_frame(frame);
-        }
-        let Some(session) = self.session.clone() else {
-            return;
-        };
         let textures = ring_textures(&self.device, self.pixel_w, self.pixel_h);
         let ring = borrowed_ring(&textures, self.pixel_w, self.pixel_h);
-        match session.set_ring(
-            mln_rs::mln_style::size::Size::new(logical_w, logical_h),
+        let mut map = self.map.borrow_mut();
+        if let Some(frame) = self.frame.take() {
+            let _ = map.release_frame(frame, ConsumerSync::of(GpuSync::of(SyncKind::QueueOrder)));
+        }
+        match map.set_ring(
+            LogicalExtent::new(
+                mln_rs::mln_style::size::Size::new(logical_w, logical_h),
+                pixel_ratio as f64,
+            ),
             ring,
         ) {
-            Ok(completion) => {
-                let cell = Arc::new(Mutex::new(None));
-                let callback_cell = cell.clone();
-                completion.on_complete(move |result| {
-                    if let Ok(mut guard) = callback_cell.lock() {
-                        *guard = Some(result.is_ok());
-                    }
-                });
-                self.pending_textures = Some(textures);
-                self.resize_cell = Some(cell);
-            }
+            Ok(_) => self.textures = textures,
             Err(error) => {
                 if self.error.is_none() {
                     self.error = Some(error.to_string());
                 }
             }
         }
-        self.demand();
+        drop(map);
+        repose_core::request_frame();
     }
 
     pub fn set_dark(&mut self, dark: bool) {
@@ -396,22 +367,19 @@ impl MapHost {
     }
 
     pub fn jump_to(&self, lat: f64, lon: f64, zoom: f64, ease: bool) {
-        jump(&self.map.discarding_results(discard), lat, lon, zoom, ease);
+        jump(&mut self.map.borrow_mut(), lat, lon, zoom, ease);
+        repose_core::request_frame();
     }
 
     pub fn center(&self) -> (f64, f64) {
-        match self.map.snapshot() {
-            Ok(snapshot) => {
-                let center = snapshot.view.camera.center.wrapped();
-                (center.latitude(), center.longitude())
-            }
-            Err(_) => (FALLBACK_LAT, FALLBACK_LON),
-        }
+        let snapshot = self.map.borrow().snapshot();
+        let center = snapshot.view.camera.center.wrapped();
+        (center.latitude(), center.longitude())
     }
 
     pub fn project(&self, lat: f64, lon: f64) -> Option<(f64, f64)> {
         let lat_lng = LatLng::new(lat, lon).ok()?;
-        let snapshot = self.map.snapshot().ok()?;
+        let snapshot = self.map.borrow().snapshot();
         let state = snapshot.view.to_state().ok()?;
         let screen = state.view().lat_lng_to_screen_coordinate(&lat_lng);
         if !screen.x.is_finite() || !screen.y.is_finite() {
@@ -421,24 +389,20 @@ impl MapHost {
     }
 
     pub fn zoom(&self) -> f64 {
-        self.map
-            .snapshot()
-            .map(|snapshot| snapshot.view.camera.zoom)
-            .unwrap_or(14.0)
+        self.map.borrow().snapshot().view.camera.zoom
     }
 
     pub fn apply_pan(&self, dx: f64, dy: f64, phase: GesturePhase) {
         if dx == 0.0 && dy == 0.0 {
             return;
         }
-        let _ = self
-            .map
-            .discarding_results(discard)
-            .apply_camera_delta(CameraDelta {
-                offset: Some(point(dx, dy)),
-                phase,
-                ..Default::default()
-            });
+        let mut map = self.map.borrow_mut();
+        let _ = map.apply_camera_delta(&CameraDelta {
+            offset: Some(point(dx, dy)),
+            phase,
+            ..Default::default()
+        });
+        drop(map);
         repose_core::request_frame();
     }
 
@@ -446,36 +410,28 @@ impl MapHost {
         if !scale.is_finite() || scale <= 0.0 || scale == 1.0 && dx == 0.0 && dy == 0.0 {
             return;
         }
-        let _ = self
-            .map
-            .discarding_results(discard)
-            .apply_camera_delta(CameraDelta {
-                offset: (dx != 0.0 || dy != 0.0).then(|| point(dx, dy)),
-                scale: (scale != 1.0).then_some(scale),
-                anchor: Some(point(cx, cy)),
-                phase: GesturePhase::Update,
-                ..Default::default()
-            });
+        let mut map = self.map.borrow_mut();
+        let _ = map.apply_camera_delta(&CameraDelta {
+            offset: (dx != 0.0 || dy != 0.0).then(|| point(dx, dy)),
+            scale: (scale != 1.0).then_some(scale),
+            anchor: Some(point(cx, cy)),
+            phase: GesturePhase::Update,
+            ..Default::default()
+        });
+        drop(map);
         repose_core::request_frame();
     }
 }
 
 #[cfg(feature = "map")]
-pub fn jump(map: &Map, lat: f64, lon: f64, zoom: f64, ease: bool) {
-    let _ = map.update_camera(CameraUpdate {
+pub fn jump(map: &mut Map, lat: f64, lon: f64, zoom: f64, ease: bool) {
+    let _ = map.update_camera(&CameraUpdate {
         mode: if ease {
             CameraUpdateMode::Ease
         } else {
             CameraUpdateMode::Jump
         },
-        camera: CameraOptions {
-            center: LatLng::new(lat, lon).ok(),
-            zoom: Some(zoom),
-            bearing: Some(0.0),
-            pitch: Some(0.0),
-            padding: Some(EdgeInsets::new(0.0, 0.0, 0.0, 0.0)),
-            ..Default::default()
-        },
+        camera: camera_options(lat, lon, zoom),
         animation: if ease {
             AnimationOptions::new(Duration::from_millis(300))
         } else {

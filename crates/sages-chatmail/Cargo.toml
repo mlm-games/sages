@@ -13,7 +13,7 @@ description = "Chatmail backend for the protocol-agnostic Sages API"
 
 [dependencies]
 sages-protocol = { path = "../sages-protocol" }
-deltachat = { git = "https://github.com/chatmail/core.git", rev = "eb05e0c20442af2bcc0f49462e6bc1a2ddc341fb" }
+deltachat = { git = "https://github.com/chatmail/core.git", rev = "22ce153ea2d64e8415922e4b1787c72e92751ead" }
 async-stream = "0.3"
 async-trait = "0.1"
 futures-core = "0.3"
