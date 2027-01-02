@@ -13,21 +13,21 @@ pub mod filehost;
 pub mod history;
 pub mod isupport;
 pub mod metadata;
-pub mod sasl;
+pub use chat_transport::sasl;
 pub(crate) mod store;
 pub mod sts;
 pub mod whox;
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_stream::stream;
 use async_trait::async_trait;
-use base64::Engine as Base64Engine;
 use caps::NegotiatedCaps;
+use chat_transport::Reconnect;
 use config::{IrcNetwork, SaslConfig, SaslMechanism, WebPushSubscription};
 use futures_util::StreamExt;
 use irc::client::prelude::{Client, Command, Config as IrcConfig, Message as IrcMessage};
@@ -41,7 +41,6 @@ use sages_protocol::{
     ProtocolError, ProtocolKind, Reaction as NeutralReaction, Recipients, SearchChats, SendMessage,
     Session, Status, TimelineDiff, TrustState, impl_backend_any,
 };
-use sasl::ScramClient;
 use tokio::sync::broadcast;
 
 #[derive(Clone, Debug, Default)]
@@ -89,7 +88,7 @@ pub struct IrcBackend {
     state: Arc<RwLock<IrcState>>,
     events: broadcast::Sender<BackendEvent>,
     sequence: Arc<AtomicU64>,
-    stopped: Arc<AtomicBool>,
+    reconnect: Reconnect,
     store: Option<Arc<store::IrcStore>>,
     sts_store: Option<Arc<sts::StsStore>>,
     sts_force: Arc<RwLock<Option<u16>>>,
@@ -139,6 +138,10 @@ impl IrcBackend {
         if let Some(store) = &store {
             store.spawn_writer(state.clone());
         }
+        let reconnect = Reconnect::new(
+            Duration::from_millis(config.reconnect_delay_ms.max(100)),
+            Duration::from_secs(180),
+        );
         Ok(Self {
             account,
             config,
@@ -150,7 +153,7 @@ impl IrcBackend {
             state,
             events,
             sequence: Arc::new(AtomicU64::new(0)),
-            stopped: Arc::new(AtomicBool::new(false)),
+            reconnect,
             sts_store: store_dir.map(|dir| Arc::new(sts::StsStore::new(dir))),
             sts_force: Arc::new(RwLock::new(None)),
             store,
@@ -317,17 +320,15 @@ impl IrcBackend {
 
     /// Reconnect after a connection that ended while the app was running.
     async fn supervise(self: Arc<Self>) {
-        let delay = self.config.reconnect_delay_ms.max(100);
-        let mut backoff = delay;
         let mut pump = None;
         loop {
-            if self.stopped.load(Ordering::SeqCst) || !self.config.auto_reconnect {
+            if self.reconnect.stopped() || !self.config.auto_reconnect {
                 return;
             }
             let pump = match pump.take() {
                 Some(pump) => pump,
                 None => {
-                    if self.wait_backoff(backoff).await {
+                    if self.reconnect.wait().await {
                         return;
                     }
                     match self.connect_once().await {
@@ -336,33 +337,14 @@ impl IrcBackend {
                             self.emit(BackendEvent::Disconnected {
                                 reason: Some(error.to_string()),
                             });
-                            backoff = (backoff.saturating_mul(2)).min(180_000);
                             continue;
                         }
                     }
                 }
             };
             let _ = pump.await;
-            backoff = delay;
+            self.reconnect.reset();
         }
-    }
-
-    /// Sleep before a retry, waking early when the connection is stopped.
-    /// Returns true when it was stopped.
-    async fn wait_backoff(&self, millis: u64) -> bool {
-        let mut random = [0u8; 8];
-        let _ = getrandom::fill(&mut random);
-        let jitter = u64::from_le_bytes(random) % (millis / 4 + 1);
-        let mut remaining = millis.saturating_add(jitter);
-        while remaining > 0 {
-            if self.stopped.load(Ordering::SeqCst) {
-                return true;
-            }
-            let step = remaining.min(100);
-            tokio::time::sleep(Duration::from_millis(step)).await;
-            remaining -= step;
-        }
-        self.stopped.load(Ordering::SeqCst)
     }
 
     fn disconnect_client(&self) {
@@ -695,7 +677,8 @@ impl ChatBackend for IrcBackend {
     }
 
     async fn connect(&self) -> Result<(), ProtocolError> {
-        self.stopped.store(false, Ordering::SeqCst);
+        self.reconnect.start();
+        self.reconnect.reset();
         let mut events = self.events.subscribe();
         let pump = match self.connect_once().await {
             Ok(pump) => pump,
@@ -763,7 +746,7 @@ impl ChatBackend for IrcBackend {
     }
 
     async fn disconnect(&self) -> Result<(), ProtocolError> {
-        self.stopped.store(true, Ordering::SeqCst);
+        self.reconnect.stop();
         self.disconnect_client();
         let locked = self.state.read().expect("state");
         if let Some(store) = &self.store {
@@ -1757,8 +1740,7 @@ async fn pump(
     }
     let mut offered: Vec<String> = Vec::new();
     let mut sasl_step = 0u8;
-    let mut scram: Option<ScramClient> = None;
-    let mut scram_signature: Option<String> = None;
+    let mut scram: Option<sasl::ScramClient> = None;
     let mut requested_caps: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut isupport_requested = false;
     let mut monitor_pages: Vec<String> = Vec::new();
@@ -1780,7 +1762,7 @@ async fn pump(
                     .trim();
                 offered.extend(raw.split_whitespace().map(str::to_owned));
                 if let Some(value) = sts_cap_value(&offered)
-                    && observe_sts(value, &config, sts_store.as_deref(), &sts_force)
+                    && observe_sts(Some(value), &config, sts_store.as_deref(), &sts_force)
                 {
                     let _ = events.send(BackendEvent::Disconnected {
                         reason: Some("STS: reconnecting over TLS".to_owned()),
@@ -1817,7 +1799,7 @@ async fn pump(
                 caps.set(list.split_whitespace().map(str::to_owned));
                 let available: Vec<String> = list.split_whitespace().map(str::to_owned).collect();
                 if let Some(value) = sts_cap_value(&available)
-                    && observe_sts(value, &config, sts_store.as_deref(), &sts_force)
+                    && observe_sts(Some(value), &config, sts_store.as_deref(), &sts_force)
                 {
                     let _ = events.send(BackendEvent::Disconnected {
                         reason: Some("STS: reconnecting over TLS".to_owned()),
@@ -1890,18 +1872,10 @@ async fn pump(
                                 sasl_step = 2;
                             }
                             SaslMechanism::ScramSha256 => {
-                                let mut random = [0u8; 18];
-                                let nonce = match getrandom::fill(&mut random) {
-                                    Ok(()) => base64::engine::general_purpose::STANDARD_NO_PAD
-                                        .encode(random),
-                                    Err(_) => format!("mages{}", now_ms()),
-                                };
-                                let client_state = ScramClient::new(
-                                    config.username.clone(),
+                                let (client_state, first) = sasl::ScramClient::new(
+                                    &config.username,
                                     config.password.as_deref().unwrap_or(""),
-                                    nonce,
                                 );
-                                let first = client_state.client_first();
                                 scram = Some(client_state);
                                 let _ = send_sasl_payload(&client, &first);
                                 sasl_step = 2;
@@ -1909,40 +1883,27 @@ async fn pump(
                         }
                     }
                 } else if sasl_step == 2 && value != "+" {
-                    let decoded = base64::engine::general_purpose::STANDARD
-                        .decode(value)
-                        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-                        .unwrap_or_else(|_| value.clone());
-                    if let Some(expected) = scram_signature.clone() {
-                        if let Err(error) = sasl::verify_server_signature(&decoded, &expected) {
-                            let _ = events.send(BackendEvent::Error(error.clone()));
-                            let _ = client.send_sasl("*");
-                            scram = None;
-                            scram_signature = None;
-                            break;
-                        }
-                        scram_signature = None;
-                        let _ = send_sasl_payload(&client, "+");
-                        sasl_step = 3;
-                    } else if let Some(client_state) = scram.clone() {
-                        match client_state.parse_server_first(&decoded) {
-                            Ok(server_first) => {
-                                match client_state
-                                    .client_final_with_server_first(&server_first, &decoded)
-                                {
-                                    Ok((final_message, expected)) => {
-                                        scram_signature = Some(expected);
-                                        let _ = send_sasl_payload(&client, &final_message);
-                                    }
-                                    Err(error) => {
-                                        let _ = events.send(BackendEvent::Error(error));
-                                    }
-                                }
+                    if let Some(client_state) = scram.as_mut() {
+                        match client_state.server_first(value) {
+                            Ok(final_message) => {
+                                let _ = send_sasl_payload(&client, &final_message);
+                                sasl_step = 3;
                             }
                             Err(error) => {
                                 let _ = events.send(BackendEvent::Error(error));
                             }
                         }
+                    }
+                } else if sasl_step == 3 && value != "+" {
+                    if let Some(client_state) = scram.as_ref() {
+                        if let Err(error) = client_state.verify_server_final(value) {
+                            let _ = events.send(BackendEvent::Error(error));
+                            let _ = client.send_sasl("*");
+                            scram = None;
+                            break;
+                        }
+                        let _ = send_sasl_payload(&client, "+");
+                        sasl_step = 4;
                     }
                 }
             }
@@ -1960,6 +1921,15 @@ async fn pump(
                 if response == &irc::proto::Response::RPL_SASLSUCCESS
                     || response == &irc::proto::Response::ERR_SASLALREADY
                 {
+                    if response == &irc::proto::Response::RPL_SASLSUCCESS
+                        && let Some(client_state) = scram.as_ref()
+                        && let Some(signature) = args.iter().find_map(|arg| arg.strip_prefix("v="))
+                        && let Err(error) = client_state.verify_server_final(signature)
+                    {
+                        let _ = events.send(BackendEvent::Error(error));
+                        let _ = client.send_sasl("*");
+                        break;
+                    }
                     let _ = client.send(Command::CAP(None, CapSubCommand::END, None, None));
                 } else {
                     let _ = events.send(BackendEvent::Error(format!(
