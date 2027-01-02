@@ -310,15 +310,7 @@ pub fn external_surface_root(
             if let Some(account) = link.account.as_deref()
                 && store.active_account.get().as_deref() != Some(account)
             {
-                store.focus_account(
-                    account,
-                    link.protocol
-                        .clone()
-                        .unwrap_or_else(|| crate::notification_key::protocol_for(account)),
-                    None,
-                    None,
-                    false,
-                );
+                store.focus_account(account, None, None, false);
                 let _ = store.commands.send(crate::store::Command::SwitchAccount {
                     account_id: account.to_owned(),
                     persist_default: false,
