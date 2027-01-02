@@ -64,8 +64,8 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 pub fn save_json<T: Serialize>(path: &Path, value: &T) -> Result<(), Error> {
-    let bytes = serde_json::to_vec_pretty(value)
-        .map_err(|error| Error::Invalid(error.to_string()))?;
+    let bytes =
+        serde_json::to_vec_pretty(value).map_err(|error| Error::Invalid(error.to_string()))?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|error| Error::Transport(error.to_string()))?;
     }

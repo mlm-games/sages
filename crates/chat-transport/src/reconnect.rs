@@ -1,6 +1,6 @@
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
     time::Duration,
@@ -10,16 +10,17 @@ use std::{
 pub struct Reconnect {
     delay: Duration,
     max: Duration,
-    backoff: Duration,
+    backoff: Arc<Mutex<Duration>>,
     stopped: Arc<AtomicBool>,
 }
 
 impl Reconnect {
     pub fn new(delay: Duration, max: Duration) -> Self {
+        let delay = delay.max(Duration::from_millis(100));
         Self {
-            delay: delay.max(Duration::from_millis(100)),
+            delay,
             max: max.max(delay),
-            backoff: delay.max(Duration::from_millis(100)),
+            backoff: Arc::new(Mutex::new(delay)),
             stopped: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -40,17 +41,24 @@ impl Reconnect {
         self.stopped.load(Ordering::SeqCst)
     }
 
-    pub fn reset(&mut self) {
-        self.backoff = self.delay;
+    pub fn reset(&self) {
+        *self
+            .backoff
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = self.delay;
     }
 
-    pub async fn wait(&mut self) -> bool {
+    pub async fn wait(&self) -> bool {
         if self.stopped() {
             return true;
         }
+        let current = *self
+            .backoff
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut random = [0u8; 8];
         let _ = getrandom::fill(&mut random);
-        let millis = self.backoff.as_millis().min(u128::from(u64::MAX)) as u64;
+        let millis = current.as_millis().min(u128::from(u64::MAX)) as u64;
         let jitter = u64::from_le_bytes(random) % (millis / 4 + 1);
         let mut remaining = Duration::from_millis(millis.saturating_add(jitter));
         #[cfg(not(target_family = "wasm"))]
@@ -64,7 +72,11 @@ impl Reconnect {
         }
         #[cfg(target_family = "wasm")]
         let _ = remaining;
-        self.backoff = self.backoff.saturating_mul(2).min(self.max);
+        let mut backoff = self
+            .backoff
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *backoff = backoff.saturating_mul(2).min(self.max);
         self.stopped()
     }
 }
