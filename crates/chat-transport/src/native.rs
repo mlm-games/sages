@@ -7,7 +7,10 @@ use tokio::{
 
 use crate::{Error, FramedTransport, frame};
 
-type BoxStream = Box<dyn AsyncRead + AsyncWrite + Unpin + Send>;
+trait AsyncStream: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncStream for T {}
+
+type BoxStream = Box<dyn AsyncStream>;
 
 pub struct TcpTransport {
     stream: BoxStream,
