@@ -10,15 +10,15 @@ description = "HexDroid-style IRCv3 backend for Sages"
 [dependencies]
 sages-protocol.workspace = true
 chat-transport.workspace = true
-irc = { version = "1.1", default-features = false, features = ["tls-rust", "ctcp", "encoding"] }
+irc.workspace = true
 async-stream.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
-futures-util = "0.3"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-base64 = "0.22"
-chrono = "0.4"
-reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
-tracing = "0.1"
-web-time = "1"
+futures-util.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+chrono.workspace = true
+reqwest.workspace = true
+tracing.workspace = true
+web-time.workspace = true

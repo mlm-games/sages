@@ -11,14 +11,14 @@ keywords = ["xmpp", "chat", "wasm", "websocket", "messaging"]
 categories = ["network-programming", "wasm"]
 
 [dependencies]
-chat-transport = { path = "../chat-transport", version = "0.1" }
-async-trait = "0.1"
-tokio = { version = "1", features = ["sync", "macros", "rt", "time"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-base64 = "0.22"
-roxmltree = "0.21"
-web-time = "1"
+chat-transport.workspace = true
+async-trait.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+roxmltree.workspace = true
+web-time.workspace = true
 
 [target.'cfg(target_family = "wasm")'.dependencies]
-wasm-bindgen-futures = "0.4"
+wasm-bindgen-futures.workspace = true

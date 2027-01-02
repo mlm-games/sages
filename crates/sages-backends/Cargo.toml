@@ -23,5 +23,5 @@ sages-xmpp = { workspace = true, optional = true }
 
 [dev-dependencies]
 async-trait.workspace = true
-futures-util = "0.3"
+futures-util.workspace = true
 tokio.workspace = true

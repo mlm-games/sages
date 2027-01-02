@@ -9,11 +9,11 @@ description = "Nostr backend for Sages"
 
 [dependencies]
 sages-protocol.workspace = true
-nostr = { version = "0.45", features = ["all-nips", "os-rng"] }
-nostr-sdk = "0.45"
+nostr.workspace = true
+nostr-sdk.workspace = true
 async-stream.workspace = true
 async-trait.workspace = true
 tokio.workspace = true
-serde_json = "1"
-sha2 = "0.10"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart"] }
+serde_json.workspace = true
+sha2.workspace = true
+reqwest = { workspace = true, features = ["json", "multipart"] }

@@ -286,14 +286,14 @@ calls = ["dep:miniter-audio", "dep:sages-call", "dep:sages-call-repose", "dep:li
 map = ["dep:mln-rs", "dep:wgpu"]
 
 [dependencies]
-game-utils = "0.4"
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+game-utils.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "gif", "webp"] }
 sages-core.workspace = true
 sages-protocol.workspace = true
 sages-sdk.workspace = true
 futures-core.workspace = true
 sretch = { workspace = true, features = ["repose"] }
-matrix-sdk = { version = "0.20.0", default-features = false }
+matrix-sdk.workspace = true
 sages-call = { workspace = true, optional = true }
 sages-call-repose = { workspace = true, optional = true }
 repose-core.workspace = true
@@ -305,140 +305,89 @@ repose-render-wgpu.workspace = true
 repose-text.workspace = true
 repose-canvas.workspace = true
 repame-l10n.workspace = true
-mln-rs = { version = "0.0.28", default-features = false, features = ["webgpu", "memory-cache"], optional = true }
-wgpu = { version = "31", features = ["webgl"], optional = true }
-chrono = { version = "0.4", default-features = false, features = [
-    "clock",
-    "std",
-    "wasmbind",
-] }
-clipawl = "0.4"
-rlobkit-location = "0.8.20"
-log = "0.4"
-uuid = { version = "1.26", features = ["v4"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-ruma-common = "0.21"
-url = "2"
-web-time = "1"
-crossbeam-channel = "0.5"
-scraper = "0.29.0"
-ego-tree = "0.11.1"
-pulldown-cmark = "0.13.6"
-regex = "1.13.1"
-rodio = "0.23"
-cpal = "0.18"
-miniter-audio = { git = "https://github.com/mlm-games/Miniter", rev = "571e4824313cebad01bd468b44deefd510c5a5ce", optional = true, default-features = false, features = ["output", "resample"] }
-zip = { version = "8.6.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+mln-rs = { workspace = true, optional = true }
+wgpu = { workspace = true, optional = true }
+chrono = { workspace = true, features = ["wasmbind"] }
+clipawl.workspace = true
+rlobkit-location.workspace = true
+log.workspace = true
+uuid.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+ruma-common.workspace = true
+url.workspace = true
+web-time.workspace = true
+crossbeam-channel.workspace = true
+scraper.workspace = true
+ego-tree.workspace = true
+pulldown-cmark.workspace = true
+regex.workspace = true
+rodio.workspace = true
+cpal.workspace = true
+miniter-audio = { workspace = true, optional = true }
+zip.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
-futures-lite = "2"
-zbus = "5"
-tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+libc.workspace = true
+futures-lite.workspace = true
+zbus.workspace = true
+tray-icon = { workspace = true, features = ["ksni"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
-tray-icon = { version = "0.28", default-features = false }
+tray-icon.workspace = true
 
 [target.'cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))'.dependencies]
-cxx = { version = "1", optional = true }
-webrtc-sys = { version = "=0.3.55", optional = true }
+cxx = { workspace = true, optional = true }
+webrtc-sys = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Globalization"] }
+windows-sys.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString"] }
+objc2-foundation.workspace = true
 
 [target.'cfg(not(any(target_os = "android", target_family = "wasm")))'.dependencies]
-dirs = "6"
-nokhwa = { version = "0.10", features = ["input-native"] }
-open = "5"
+dirs.workspace = true
+nokhwa = { workspace = true, features = ["input-native", "decoding"] }
+open.workspace = true
 rfd.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.22"
+jni.workspace = true
 jni-webrtc = { package = "jni", version = "0.21" }
-jni-min-helper = "0.4"
-mime_guess = "2"
-ndk-context = "0.1"
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
-nokhwa = { version = "0.10", default-features = false }
-pollster = "1"
-rlobkit-app-events = { version = "0.8.61", features = ["jni-bridge"] }
-rlobkit-dialogs = "0.8.21"
-ruma-common = "0.21"
-rustls-platform-verifier = "0.7"
-url = "2"
-winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+jni-min-helper.workspace = true
+mime_guess.workspace = true
+ndk-context.workspace = true
+futures-util = { workspace = true, features = ["std"] }
+nokhwa.workspace = true
+pollster.workspace = true
+rlobkit-app-events.workspace = true
+rlobkit-dialogs.workspace = true
+ruma-common.workspace = true
+rustls-platform-verifier.workspace = true
+url.workspace = true
+winit.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
-web-sys = { version = "0.3", features = [
-  "Document",
-  "Window",
-  "Navigator",
-  "Element",
-  "HtmlElement",
-  "HtmlInputElement",
-  "HtmlCanvasElement",
-  "HtmlTextAreaElement",
-  "InputEvent",
-  "CompositionEvent",
-  "KeyboardEvent",
-  "FocusOptions",
-  "CssStyleDeclaration",
-  "Request",
-  "RequestInit",
-  "RequestMode",
-  "RequestCache",
-  "Response",
-  "Headers",
-  "DragEvent",
-  "DataTransfer",
-  "FileList",
-  "File",
-  "Location",
-  "Storage",
-  "History",
-  "EventTarget",
-  "Gamepad",
-  "GamepadButton",
-  "Blob",
-  "BlobPropertyBag",
-  "Url",
-  "HtmlAnchorElement",
-  "Notification",
-  "NotificationOptions",
-  "NotificationPermission",
-  "ServiceWorker",
-  "ServiceWorkerContainer",
-  "ServiceWorkerRegistration",
-  "PushManager",
-  "PushSubscription",
-  "PushSubscriptionOptions",
-  "PushSubscriptionOptionsInit",
-  "PushEncryptionKeyName",
-  "MessageEvent",
-] }
-console_error_panic_hook = "0.1"
-console_log = "1"
-getrandom = { version = "0.3", features = ["wasm_js"] }
-getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"] }
-uuid = { version = "1.26", features = ["v4", "js"] }
-js-sys = "0.3"
-tokio = { version = "1", features = ["rt", "macros", "sync"] }
+wasm-bindgen.workspace = true
+wasm-bindgen-futures.workspace = true
+web-sys = { workspace = true, features = ["Document", "Window", "Navigator", "Element", "HtmlElement", "HtmlInputElement", "HtmlCanvasElement", "HtmlTextAreaElement", "InputEvent", "CompositionEvent", "KeyboardEvent", "FocusOptions", "CssStyleDeclaration", "Request", "RequestInit", "RequestMode", "RequestCache", "Response", "Headers", "DragEvent", "DataTransfer", "FileList", "File", "Location", "Storage", "History", "EventTarget", "Gamepad", "GamepadButton", "Blob", "BlobPropertyBag", "Url", "HtmlAnchorElement", "Notification", "NotificationOptions", "NotificationPermission", "ServiceWorker", "ServiceWorkerContainer", "ServiceWorkerRegistration", "PushManager", "PushSubscription", "PushSubscriptionOptions", "PushSubscriptionOptionsInit", "PushEncryptionKeyName", "MessageEvent"] }
+console_error_panic_hook.workspace = true
+console_log.workspace = true
+getrandom = { workspace = true, features = ["wasm_js"] }
+uuid = { workspace = true, features = ["js"] }
+js-sys.workspace = true
+tokio.workspace = true
 sages-sdk = { workspace = true, features = ["xmpp"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
-libwebrtc = { version = "=0.3.55", optional = true, features = ["glib-main-loop"] }
+libwebrtc = { workspace = true, optional = true, features = ["glib-main-loop"] }
 sages-sdk = { workspace = true, features = ["matrix", "irc", "xmpp"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread"] }
 
 [target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
-notify-rust = { version = "4.19", features = ["images_no_default_features"] }
+notify-rust.workspace = true
 
 [build-dependencies]
-webrtc-sys-build = "=0.3.21"
+webrtc-sys-build.workspace = true
 
