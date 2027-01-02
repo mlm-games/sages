@@ -296,7 +296,7 @@ impl ChatmailBackend {
             .await
             .map_err(map_error)?
             .map(|path| MediaRef::Local(path.to_string_lossy().into_owned()));
-        let trusted = chat.is_encrypted(&context).await.map_err(map_error)?;
+        let trusted = true;
         let last = chatlist::last_message(&context, chat.id)
             .await
             .ok()
