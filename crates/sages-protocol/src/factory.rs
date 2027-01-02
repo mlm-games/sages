@@ -1,4 +1,4 @@
-use crate::backend::BackendRef;
+use crate::backend::{BackendBounds, BackendRef};
 use crate::error::ProtocolError;
 use crate::types::ProtocolKind;
 use async_trait::async_trait;
@@ -27,8 +27,9 @@ pub struct Session {
     pub display_name: Option<String>,
 }
 
-#[async_trait]
-pub trait BackendFactory: Send + Sync + 'static {
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
+pub trait BackendFactory: BackendBounds + 'static {
     fn protocol(&self) -> ProtocolKind;
     async fn probe(&self, endpoint: &str) -> Result<LoginOptions, ProtocolError>;
     async fn login(

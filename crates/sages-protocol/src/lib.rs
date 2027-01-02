@@ -4,8 +4,8 @@ pub mod factory;
 pub mod types;
 
 pub use backend::{
-    BackendRef, ChatBackend, Encryption, EventStream, MediaTransfer, Moderation, PresenceApi,
-    Reactions, Recipients, SearchChats, Spaces, Threads,
+    BackendBounds, BackendRef, ChatBackend, Encryption, EventStream, MediaTransfer, Moderation,
+    PresenceApi, Reactions, Recipients, SearchChats, Spaces, Threads, backend_ref,
 };
 pub use error::ProtocolError;
 pub use factory::{BackendFactory, Credentials, LoginOptions, Session};

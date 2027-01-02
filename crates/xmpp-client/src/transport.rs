@@ -24,9 +24,9 @@ pub async fn connect(config: &XmppConfig) -> Result<Box<dyn XmppTransport>, Erro
 
 #[cfg(not(target_family = "wasm"))]
 mod native {
-    use chat_transport::{FramedTransport as _, native::TcpTransport, connect_tcp};
+    use chat_transport::{FramedTransport as _, connect_tcp, native::TcpTransport};
 
-    use super::{NS_TLS, Error, XmppConfig, XmppTransport, xml};
+    use super::{Error, NS_TLS, XmppConfig, XmppTransport, xml};
 
     struct NativeXmpp {
         inner: TcpTransport,
@@ -91,9 +91,11 @@ mod native {
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use chat_transport::{FramedTransport as _, WsTransport, connect_ws, fetch_text};
+    use chat_transport::wasm::{WsTransport, fetch_text};
+    use chat_transport::{FramedTransport as _, connect_ws};
 
-    use super::{Error, XmppConfig, XmppTransport, xml};
+    use super::{Error, XmppConfig, XmppTransport};
+    use crate::xml;
 
     struct WasmXmpp {
         inner: WsTransport,

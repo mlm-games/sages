@@ -698,8 +698,10 @@ mod irc_login {
                 self.switcher.remove_account(&account.id).await;
             }
             self.sessions.remove(&account.id);
-            let backend: BackendRef =
-                Arc::new(IrcBackend::with_store(network, Some(&account.store_dir))?);
+            let backend: BackendRef = sages_protocol::backend_ref(IrcBackend::with_store(
+                network,
+                Some(&account.store_dir),
+            )?);
             let generation = self.switcher.generation_handle();
             let outcome = self
                 .switcher

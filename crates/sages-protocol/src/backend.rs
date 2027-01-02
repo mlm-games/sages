@@ -7,13 +7,40 @@ use async_trait::async_trait;
 use futures_core::Stream;
 use std::any::Any;
 use std::pin::Pin;
+#[cfg(not(target_family = "wasm"))]
 use std::sync::Arc;
 
+#[cfg(not(target_family = "wasm"))]
 pub type EventStream = Pin<Box<dyn Stream<Item = BackendEvent> + Send>>;
-pub type BackendRef = Arc<dyn ChatBackend>;
+#[cfg(target_family = "wasm")]
+pub type EventStream = Pin<Box<dyn Stream<Item = BackendEvent>>>;
 
-#[async_trait]
-pub trait ChatBackend: Any + Send + Sync {
+#[cfg(not(target_family = "wasm"))]
+pub type BackendRef = Arc<dyn ChatBackend>;
+#[cfg(target_family = "wasm")]
+pub type BackendRef = std::rc::Rc<dyn ChatBackend>;
+
+#[cfg(not(target_family = "wasm"))]
+pub trait BackendBounds: Any + Send + Sync {}
+#[cfg(not(target_family = "wasm"))]
+impl<T: Any + Send + Sync> BackendBounds for T {}
+#[cfg(target_family = "wasm")]
+pub trait BackendBounds: Any {}
+#[cfg(target_family = "wasm")]
+impl<T: Any> BackendBounds for T {}
+
+#[cfg(not(target_family = "wasm"))]
+pub fn backend_ref<T: ChatBackend + 'static>(backend: T) -> BackendRef {
+    Arc::new(backend)
+}
+#[cfg(target_family = "wasm")]
+pub fn backend_ref<T: ChatBackend + 'static>(backend: T) -> BackendRef {
+    std::rc::Rc::new(backend)
+}
+
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
+pub trait ChatBackend: BackendBounds {
     fn as_any(&self) -> &dyn Any;
     fn protocol(&self) -> ProtocolKind;
     fn account(&self) -> &Account;
@@ -102,7 +129,8 @@ macro_rules! impl_backend_any {
     };
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait Reactions: ChatBackend {
     async fn react(&self, chat_id: &str, message_id: &str, key: &str) -> Result<(), ProtocolError>;
     async fn remove_reaction(
@@ -113,7 +141,8 @@ pub trait Reactions: ChatBackend {
     ) -> Result<(), ProtocolError>;
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait Threads: ChatBackend {
     async fn thread_messages(
         &self,
@@ -125,20 +154,23 @@ pub trait Threads: ChatBackend {
     async fn send_thread(&self, message: SendMessage) -> Result<(), ProtocolError>;
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait MediaTransfer: ChatBackend {
     async fn upload(&self, path: &str, mime: Option<&str>) -> Result<MediaRef, ProtocolError>;
     async fn download(&self, media: &MediaRef, path: &str) -> Result<(), ProtocolError>;
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait Moderation: ChatBackend {
     async fn kick(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError>;
     async fn ban(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError>;
     async fn unban(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError>;
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait SearchChats: ChatBackend {
     async fn search_users(&self, query: &str) -> Result<Vec<Profile>, ProtocolError>;
     async fn search_messages(
@@ -149,26 +181,30 @@ pub trait SearchChats: ChatBackend {
     ) -> Result<Vec<Message>, ProtocolError>;
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait Spaces: ChatBackend {
     async fn spaces(&self) -> Result<Vec<Chat>, ProtocolError>;
     async fn add_to_space(&self, space_id: &str, chat_id: &str) -> Result<(), ProtocolError>;
     async fn remove_from_space(&self, space_id: &str, chat_id: &str) -> Result<(), ProtocolError>;
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait Encryption: ChatBackend {
     async fn trust(&self, user_id: &str) -> Result<TrustState, ProtocolError>;
     async fn devices(&self) -> Result<Vec<Device>, ProtocolError>;
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait PresenceApi: ChatBackend {
     async fn set_presence(&self, presence: Presence) -> Result<(), ProtocolError>;
     async fn set_status(&self, status: Option<Status>) -> Result<(), ProtocolError>;
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 pub trait Recipients: ChatBackend {
     async fn create_chat(
         &self,

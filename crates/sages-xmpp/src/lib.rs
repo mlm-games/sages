@@ -19,8 +19,7 @@ use sages_protocol::{
 };
 use tokio::sync::{broadcast, mpsc};
 use xmpp_client::{
-    Client, Event as XmppEvent, PresenceKind as XmppPresenceKind, RosterItem, XmppConfig,
-    xml,
+    Client, Event as XmppEvent, PresenceKind as XmppPresenceKind, RosterItem, XmppConfig, xml,
 };
 
 const NS_MUC: &str = "http://jabber.org/protocol/muc";
@@ -62,10 +61,7 @@ impl XmppBackend {
         Self::with_store(config, None)
     }
 
-    pub fn with_store(
-        config: XmppConfig,
-        store_dir: Option<&Path>,
-    ) -> Result<Self, ProtocolError> {
+    pub fn with_store(config: XmppConfig, store_dir: Option<&Path>) -> Result<Self, ProtocolError> {
         if config.jid.trim().is_empty() || !config.jid.contains('@') {
             return Err(ProtocolError::Invalid(
                 "XMPP login needs a JID in the form user@domain".to_owned(),
@@ -221,7 +217,9 @@ impl XmppBackend {
             .unwrap_or_else(|error| error.into_inner()) = Some(client.sender());
         self.state.write().expect("state").connected = true;
         self.connected.store(true, Ordering::SeqCst);
-        let _ = self.events.send(BackendEvent::Connected(self.account.clone()));
+        let _ = self
+            .events
+            .send(BackendEvent::Connected(self.account.clone()));
         let state = self.state.clone();
         let events = self.events.clone();
         let outgoing_slot = self.outgoing.clone();
@@ -230,7 +228,9 @@ impl XmppBackend {
             while let Some(event) = client.next_event().await {
                 handle_client_event(event, &state, &events, &client);
             }
-            *outgoing_slot.lock().unwrap_or_else(|error| error.into_inner()) = None;
+            *outgoing_slot
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = None;
             connected.store(false, Ordering::SeqCst);
             state.write().expect("state").connected = false;
             let _ = events.send(BackendEvent::Disconnected {
@@ -369,9 +369,7 @@ fn push_state_message(
         if history.len() > 5000 {
             history.pop_front();
         }
-        if !historical
-            && let Some(chat) = locked.chats.get_mut(&chat_id)
-        {
+        if !historical && let Some(chat) = locked.chats.get_mut(&chat_id) {
             chat.last_activity_ms = Some(message.timestamp_ms);
             chat.preview = Some(sages_protocol::MessagePreview {
                 sender: message
@@ -451,17 +449,26 @@ fn handle_roster(
             if !locked.roster.contains(&jid) {
                 locked.roster.push(jid.clone());
             }
-            locked.profiles.entry(jid.clone()).or_insert_with(|| Profile {
-                user_id: jid,
-                display_name: item.name,
-                avatar: None,
-                status: None,
-            });
+            locked
+                .profiles
+                .entry(jid.clone())
+                .or_insert_with(|| Profile {
+                    user_id: jid,
+                    display_name: item.name,
+                    avatar: None,
+                    status: None,
+                });
         }
     }
     if changed {
         let _ = events.send(BackendEvent::ChatsChanged(
-            state.read().expect("state").chats.values().cloned().collect(),
+            state
+                .read()
+                .expect("state")
+                .chats
+                .values()
+                .cloned()
+                .collect(),
         ));
     }
 }
@@ -501,7 +508,13 @@ fn handle_presence(
                 }
             }
             let _ = events.send(BackendEvent::ChatsChanged(
-                state.read().expect("state").chats.values().cloned().collect(),
+                state
+                    .read()
+                    .expect("state")
+                    .chats
+                    .values()
+                    .cloned()
+                    .collect(),
             ));
         }
         return;
@@ -528,16 +541,16 @@ fn handle_presence(
     };
     {
         let mut locked = state.write().expect("state");
-        let entry = locked.profiles.entry(user.clone()).or_insert_with(|| Profile {
-            user_id: user.clone(),
-            display_name: Some(user.clone()),
-            avatar: None,
-            status: None,
-        });
-        entry.status = presence.status.map(|text| Status {
-            emoji: None,
-            text,
-        });
+        let entry = locked
+            .profiles
+            .entry(user.clone())
+            .or_insert_with(|| Profile {
+                user_id: user.clone(),
+                display_name: Some(user.clone()),
+                avatar: None,
+                status: None,
+            });
+        entry.status = presence.status.map(|text| Status { emoji: None, text });
     }
     let _ = events.send(BackendEvent::Presence {
         user_id: user,
@@ -660,14 +673,11 @@ fn handle_message(
 }
 
 fn root_tag(room: bool) -> &'static str {
-    if room {
-        "groupchat"
-    } else {
-        "chat"
-    }
+    if room { "groupchat" } else { "chat" }
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 impl ChatBackend for XmppBackend {
     impl_backend_any!(XmppBackend);
 
@@ -777,7 +787,12 @@ impl ChatBackend for XmppBackend {
             None => history.len(),
         };
         let start = end.saturating_sub(limit as usize);
-        Ok(history.iter().skip(start).take(end - start).cloned().collect())
+        Ok(history
+            .iter()
+            .skip(start)
+            .take(end - start)
+            .cloned()
+            .collect())
     }
 
     async fn send(&self, message: SendMessage) -> Result<(), ProtocolError> {
@@ -790,7 +805,11 @@ impl ChatBackend for XmppBackend {
         }
         let id = self.next_id("xmpp");
         let kind = root_tag(
-            self.state.read().expect("state").rooms.contains(&message.chat_id),
+            self.state
+                .read()
+                .expect("state")
+                .rooms
+                .contains(&message.chat_id),
         );
         let mut wire = format!(
             "<message to='{}' type='{kind}' id='{}'><body>{}</body>",
@@ -936,7 +955,9 @@ impl XmppBackend {
                 self.send(SendMessage::text(target, &body, self.next_id("tx")))
                     .await
             }
-            _ => Err(ProtocolError::Invalid(format!("unknown command /{command}"))),
+            _ => Err(ProtocolError::Invalid(format!(
+                "unknown command /{command}"
+            ))),
         }
     }
 
@@ -981,7 +1002,8 @@ impl XmppBackend {
     }
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 impl Reactions for XmppBackend {
     async fn react(&self, chat_id: &str, message_id: &str, key: &str) -> Result<(), ProtocolError> {
         let target = message_id.strip_prefix("xmpp:").unwrap_or(message_id);
@@ -994,7 +1016,12 @@ impl Reactions for XmppBackend {
             .get(chat_id)
             .and_then(|history| history.iter().find(|m| m.id == message_id))
         {
-            keys.extend(existing.reactions.iter().map(|reaction| reaction.key.clone()));
+            keys.extend(
+                existing
+                    .reactions
+                    .iter()
+                    .map(|reaction| reaction.key.clone()),
+            );
         }
         if !keys.contains(&key.to_owned()) {
             keys.push(key.to_owned());
@@ -1049,7 +1076,8 @@ fn send_reactions(
     backend.send_wire(wire)
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 impl Moderation for XmppBackend {
     async fn kick(&self, chat_id: &str, user_id: &str) -> Result<(), ProtocolError> {
         let _ = chat_id;
@@ -1080,7 +1108,8 @@ impl Moderation for XmppBackend {
     }
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 impl PresenceApi for XmppBackend {
     async fn set_presence(&self, presence: Presence) -> Result<(), ProtocolError> {
         match presence {
@@ -1102,7 +1131,8 @@ impl PresenceApi for XmppBackend {
     }
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 impl Recipients for XmppBackend {
     async fn create_chat(
         &self,
@@ -1135,7 +1165,8 @@ impl Recipients for XmppBackend {
     }
 }
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 impl SearchChats for XmppBackend {
     async fn search_users(&self, query: &str) -> Result<Vec<Profile>, ProtocolError> {
         let needle = query.to_ascii_lowercase();
@@ -1184,7 +1215,8 @@ impl SearchChats for XmppBackend {
 
 pub struct XmppFactory;
 
-#[async_trait]
+#[cfg_attr(not(target_family = "wasm"), async_trait)]
+#[cfg_attr(target_family = "wasm", async_trait(?Send))]
 impl BackendFactory for XmppFactory {
     fn protocol(&self) -> ProtocolKind {
         ProtocolKind::Xmpp
@@ -1217,13 +1249,19 @@ impl BackendFactory for XmppFactory {
         config
             .save(store_dir)
             .map_err(|error| ProtocolError::Transport(error.to_string()))?;
-        Ok(Arc::new(XmppBackend::with_store(config, Some(store_dir))?))
+        Ok(sages_protocol::backend_ref(XmppBackend::with_store(
+            config,
+            Some(store_dir),
+        )?))
     }
 
     async fn restore(&self, store_dir: &Path) -> Result<BackendRef, ProtocolError> {
-        let config = XmppConfig::load(store_dir)
-            .map_err(|error| ProtocolError::Auth(error.to_string()))?;
-        Ok(Arc::new(XmppBackend::with_store(config, Some(store_dir))?))
+        let config =
+            XmppConfig::load(store_dir).map_err(|error| ProtocolError::Auth(error.to_string()))?;
+        Ok(sages_protocol::backend_ref(XmppBackend::with_store(
+            config,
+            Some(store_dir),
+        )?))
     }
 
     fn stored_session(&self, store_dir: &Path) -> Option<Session> {
