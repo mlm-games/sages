@@ -9,6 +9,7 @@ description = "HexDroid-style IRCv3 backend for Sages"
 
 [dependencies]
 sages-protocol.workspace = true
+chat-transport.workspace = true
 irc = { version = "1.1", default-features = false, features = ["tls-rust", "ctcp", "encoding"] }
 async-stream.workspace = true
 async-trait.workspace = true
@@ -17,10 +18,6 @@ futures-util = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
-getrandom = "0.4"
-sha2 = "0.10"
-hmac = "0.12"
-pbkdf2 = { version = "0.12", features = ["hmac"] }
 chrono = "0.4"
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tracing = "0.1"
