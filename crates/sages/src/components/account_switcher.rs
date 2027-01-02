@@ -3,20 +3,25 @@ use std::rc::Rc;
 use repose_core::PaddingValues;
 use repose_core::prelude::*;
 use repose_material::Icon;
+#[cfg(not(target_family = "wasm"))]
+use repose_material::material3::Switch;
 use repose_material::material3::{
     Button, ButtonConfig, DialogState, IconButton, IconButtonConfig, ListItem, ListItemConfig,
     ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig, SheetState, Surface,
-    SurfaceConfig, Switch,
+    SurfaceConfig,
 };
 use repose_ui::*;
 use sages_protocol::ProtocolKind;
 #[cfg(not(target_family = "wasm"))]
 use sages_sdk::{IrcLoginOptions, IrcSasl, load_irc_options};
 
+#[cfg(not(target_family = "wasm"))]
 use crate::accounts;
 use crate::components::sheets::confirmation_dialog;
 use crate::l10n;
-use crate::store::{Command, Route, Store, base_store_dir};
+#[cfg(not(target_family = "wasm"))]
+use crate::store::base_store_dir;
+use crate::store::{Command, Route, Store};
 use crate::symbols::Symbols;
 use crate::theme;
 

@@ -5161,6 +5161,7 @@ fn spawn_background(
     tx: EventSender,
     probe_generation: Arc<AtomicU64>,
     cmd_tx_holder: Sender<Command>,
+    sdk_generation: Arc<AtomicU64>,
 ) {
     wasm_bindgen_futures::spawn_local(background(
         notifications,
@@ -6042,7 +6043,6 @@ async fn open_room_call(
             sages_call::StartRequest::start_call(),
         )
     };
-    request.element_call_compat = sages_call::ElementCallCompat::StateEvents;
     request.progress = progress;
     let runtime = tokio::runtime::Handle::current();
     let output = Arc::new(crate::call_capture::CpalAudioSink::new());
