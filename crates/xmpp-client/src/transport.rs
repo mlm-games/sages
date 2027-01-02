@@ -26,7 +26,8 @@ pub async fn connect(config: &XmppConfig) -> Result<Box<dyn XmppTransport>, Erro
 mod native {
     use chat_transport::{FramedTransport as _, connect_tcp, native::TcpTransport};
 
-    use super::{Error, NS_TLS, XmppConfig, XmppTransport, xml};
+    use super::{Error, NS_TLS, XmppConfig, XmppTransport};
+    use crate::xml;
 
     struct NativeXmpp {
         inner: TcpTransport,
