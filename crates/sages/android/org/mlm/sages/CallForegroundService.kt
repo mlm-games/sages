@@ -1,11 +1,14 @@
 package org.mlm.sages
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
@@ -31,20 +34,37 @@ class CallForegroundService : Service() {
                 NotificationChannel(CHANNEL_ID, "Calls", NotificationManager.IMPORTANCE_LOW)
             )
         }
-        val notification = Notification.Builder(this, CHANNEL_ID)
+        val launch = packageManager.getLaunchIntentForPackage(packageName)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pending = launch?.let { PendingIntent.getActivity(this, 0, it, flags) }
+        val builder = Notification.Builder(this, CHANNEL_ID)
             .setContentTitle("Call in progress")
             .setSmallIcon(android.R.drawable.ic_menu_call)
+            .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
-            .build()
-        if (Build.VERSION.SDK_INT >= 29) {
-            var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            if (camera) {
-                type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+        if (pending != null) {
+            builder.setContentIntent(pending)
+        }
+        val notification = builder.build()
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                var type = 0
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                }
+                if (camera && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                }
+                startForeground(NOTIFICATION_ID, notification, type)
+            } else {
+                @Suppress("DEPRECATION")
+                startForeground(NOTIFICATION_ID, notification)
             }
-            startForeground(NOTIFICATION_ID, notification, type)
-        } else {
-            @Suppress("DEPRECATION")
-            startForeground(NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            android.util.Log.w("SagesCall", "could not start the call foreground service", e)
+            running = false
+            camera = false
+            stopSelf()
         }
     }
 
@@ -81,6 +101,13 @@ class CallForegroundService : Service() {
         }
 
         private fun post(context: Context, cameraEnabled: Boolean) {
+            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                running = false
+                camera = false
+                return
+            }
             try {
                 val intent = Intent(context, CallForegroundService::class.java)
                 intent.putExtra(EXTRA_CAMERA, cameraEnabled)

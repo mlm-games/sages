@@ -15,8 +15,11 @@ use repose_material::material3::{
     CircularWavyProgressIndicatorConfig, DialogState, DividerConfig, HorizontalDivider, IconButton,
     IconButtonConfig, OutlinedButton, OutlinedSecureTextField, OutlinedTextField,
     OutlinedTextFieldConfig, SegmentConfig, SegmentedButton, SegmentedButtonConfig, Surface,
-    SurfaceConfig, TextButton, TextFieldColors, TextFieldDefaults,
+    SurfaceConfig, Switch, SwitchConfig, TextButton, TextFieldColors, TextFieldDefaults,
 };
+use sages_protocol::ProtocolKind;
+#[cfg(not(target_family = "wasm"))]
+use sages_sdk::{IrcLoginOptions, IrcSasl};
 use repose_ui::anim_ext::{
     AnimatedContent, AnimatedContentConfig, AnimatedVisibility, AnimatedVisibilityConfig,
     expandVertically, fadeIn, fadeOut, shrinkVertically,
@@ -164,6 +167,8 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     let show_password = store.show_password_login.get();
     let phone_country = store.phone_country.get();
     let adding_account = store.adding_account.get();
+    let protocol = remember_with_key("connect_protocol", || signal(0u8));
+    let protocol_index = protocol.get();
 
     let oauth_available = details.as_ref().is_some_and(|d| d.supports_oauth);
     let sso_available = details.as_ref().is_some_and(|d| d.supports_sso);
@@ -213,7 +218,11 @@ pub fn connect_screen(store: Rc<Store>) -> View {
     } else {
         None
     };
-    let title_block = login_title(busy, waiting, adding_account);
+    let title_block = match protocol_index {
+        1 => protocol_title("Add IRC account", "Connect to your IRC server"),
+        2 => protocol_title("Add XMPP account", "Connect to your XMPP account"),
+        _ => login_title(busy, waiting, adding_account),
+    };
 
     let homeserver_field = OutlinedTextField(
         Modifier::new().fill_max_width(),
@@ -740,24 +749,27 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             ..Default::default()
         },
     ));
-    let card_content = Column(
-        Modifier::new()
-            .fill_max_width()
-            .padding(Dp(20.0))
-            .animate_content_size(login_spring())
-            .gap(Dp(12.0)),
-    )
-    .with_children(card_children);
-
-    let card = Card(
-        CardConfig {
-            modifier: Modifier::new().fill_max_width(),
-            container_color: th.surface,
-            tonal_elevation: Dp(2.0),
-            ..Default::default()
-        },
-        || card_content,
-    );
+    let card = if protocol_index == 0 {
+        let card_content = Column(
+            Modifier::new()
+                .fill_max_width()
+                .padding(Dp(20.0))
+                .animate_content_size(login_spring())
+                .gap(Dp(12.0)),
+        )
+        .with_children(card_children);
+        Card(
+            CardConfig {
+                modifier: Modifier::new().fill_max_width(),
+                container_color: th.surface,
+                tonal_elevation: Dp(2.0),
+                ..Default::default()
+            },
+            || card_content,
+        )
+    } else {
+        protocol_card(store.clone(), protocol.clone())
+    };
 
     let insets = repose_core::locals::window_insets();
     let top_dp = Px(insets.top).to_dp();
@@ -791,7 +803,9 @@ pub fn connect_screen(store: Rc<Store>) -> View {
             logo,
             spacer(32.0),
             title_block,
-            spacer(40.0),
+            spacer(24.0),
+            protocol_picker(store.clone(), protocol.clone()),
+            spacer(16.0),
             card,
             spacer(24.0),
         )),
@@ -894,4 +908,397 @@ fn homeserver_trailing_icon(
     } else {
         None
     }
+}
+
+fn protocol_title(headline: &str, subtitle: &str) -> View {
+    let th = theme();
+    Column(
+        Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER),
+    )
+    .child((
+        Text(headline.to_owned())
+            .type_style(th.typography.headline_medium)
+            .font_weight(FontWeight::BOLD)
+            .color(th.on_surface),
+        spacer(8.0),
+        Text(subtitle.to_owned())
+            .type_style(th.typography.body_large)
+            .color(th.on_surface_variant)
+            .text_align(TextAlign::Center),
+    ))
+}
+
+fn protocol_picker(store: Rc<Store>, protocol: Rc<Signal<u8>>) -> View {
+    let mut values: Vec<(u8, &'static str)> = vec![(0, "Matrix")];
+    #[cfg(not(target_family = "wasm"))]
+    values.push((1, "IRC"));
+    values.push((2, "XMPP"));
+    let selected = values
+        .iter()
+        .position(|(value, _)| *value == protocol.get())
+        .unwrap_or(0);
+    let segments = values
+        .into_iter()
+        .map(|(value, label)| {
+            let picker = protocol.clone();
+            let picker_store = store.clone();
+            SegmentConfig {
+                label: label.to_owned(),
+                on_click: Rc::new(move || {
+                    picker.set(value);
+                    picker_store.sdk_login_error.set(None);
+                    picker_store.status.set(None);
+                }),
+                enabled: true,
+                ..Default::default()
+            }
+        })
+        .collect();
+    SegmentedButton(
+        &[selected],
+        segments,
+        SegmentedButtonConfig {
+            modifier: Modifier::new().fill_max_width(),
+            ..Default::default()
+        },
+    )
+}
+
+fn protocol_card(store: Rc<Store>, protocol: Rc<Signal<u8>>) -> View {
+    let content = match protocol.get() {
+        2 => xmpp_protocol_form(store.clone()),
+        #[cfg(not(target_family = "wasm"))]
+        1 => irc_protocol_form(store.clone()),
+        _ => Text("Unsupported protocol".to_owned()),
+    };
+    Card(
+        CardConfig {
+            modifier: Modifier::new().fill_max_width(),
+            container_color: theme().surface,
+            tonal_elevation: Dp(2.0),
+            ..Default::default()
+        },
+        || content,
+    )
+}
+
+#[cfg(not(target_family = "wasm"))]
+fn irc_protocol_form(store: Rc<Store>) -> View {
+    let edit_target = remember_with_key("irc_edit_target", || signal(None::<String>));
+    let nick = remember_with_key("irc_add_nick", || signal(String::new()));
+    let server = remember_with_key("irc_add_server", || signal("irc.libera.chat".to_owned()));
+    let port = remember_with_key("irc_add_port", || signal("6697".to_owned()));
+    let tls = remember_with_key("irc_add_tls", || signal(true));
+    let sasl = remember_with_key("irc_add_sasl", || signal(0u8));
+    let password = remember_with_key("irc_add_password", || signal(String::new()));
+    let server_password =
+        remember_with_key("irc_add_server_password", || signal(String::new()));
+    let bouncer = remember_with_key("irc_add_bouncer", || signal(String::new()));
+    let channels = remember_with_key("irc_add_channels", || signal(String::new()));
+
+    let pending = store.sdk_login_pending.get();
+    let error = store.sdk_login_error.get();
+    let editing = edit_target.get().is_some();
+    let port_valid = port.get().trim().parse::<u16>().is_ok();
+    let ready = !nick.get().trim().is_empty()
+        && !server.get().trim().is_empty()
+        && port_valid;
+    let sasl_text = match sasl.get() {
+        0 => "SASL: PLAIN",
+        1 => "SASL: SCRAM-SHA-256",
+        2 => "SASL: EXTERNAL",
+        _ => "SASL: NONE",
+    };
+    let button_text = if pending {
+        "Connecting…"
+    } else if editing {
+        "Save IRC account"
+    } else {
+        "Connect IRC"
+    };
+
+    let mut form: Vec<View> = Vec::new();
+    if editing {
+        form.push(Text("Edit IRC account".to_owned()));
+    }
+    form.push(OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        nick.get(),
+        {
+            let field = nick.clone();
+            move |value| field.set(value)
+        },
+        OutlinedTextFieldConfig {
+            label: Some("Nick".to_owned()),
+            single_line: true,
+            ..Default::default()
+        },
+    ));
+    form.push(OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        server.get(),
+        {
+            let field = server.clone();
+            move |value| field.set(value)
+        },
+        OutlinedTextFieldConfig {
+            label: Some("Server".to_owned()),
+            single_line: true,
+            ..Default::default()
+        },
+    ));
+    form.push(OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        port.get(),
+        {
+            let field = port.clone();
+            move |value| field.set(value)
+        },
+        OutlinedTextFieldConfig {
+            label: Some("Port".to_owned()),
+            single_line: true,
+            ..Default::default()
+        },
+    ));
+    form.push(
+        Row(Modifier::new()
+            .fill_max_width()
+            .align_items(AlignItems::CENTER)
+            .gap(Dp(8.0)))
+        .child((
+            Text("TLS".to_owned()),
+            Switch(
+                tls.get(),
+                {
+                    let field = tls.clone();
+                    move |checked| field.set(checked)
+                },
+                SwitchConfig::default(),
+            ),
+        )),
+    );
+    form.push(Button(
+        Modifier::new(),
+        {
+            let field = sasl.clone();
+            move || field.set((field.get() + 1) % 4)
+        },
+        ButtonConfig::default(),
+        move || Text(sasl_text),
+    ));
+    form.push(OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        password.get(),
+        {
+            let field = password.clone();
+            move |value| field.set(value)
+        },
+        OutlinedTextFieldConfig {
+            label: Some("SASL password".to_owned()),
+            single_line: true,
+            ..Default::default()
+        },
+    ));
+    form.push(OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        channels.get(),
+        {
+            let field = channels.clone();
+            move |value| field.set(value)
+        },
+        OutlinedTextFieldConfig {
+            label: Some("Channels (comma separated)".to_owned()),
+            single_line: true,
+            ..Default::default()
+        },
+    ));
+    form.push(OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        server_password.get(),
+        {
+            let field = server_password.clone();
+            move |value| field.set(value)
+        },
+        OutlinedTextFieldConfig {
+            label: Some("Server password (optional)".to_owned()),
+            single_line: true,
+            ..Default::default()
+        },
+    ));
+    form.push(OutlinedTextField(
+        Modifier::new().fill_max_width(),
+        bouncer.get(),
+        {
+            let field = bouncer.clone();
+            move |value| field.set(value)
+        },
+        OutlinedTextFieldConfig {
+            label: Some("Bouncer user/network (optional)".to_owned()),
+            single_line: true,
+            ..Default::default()
+        },
+    ));
+    if let Some(message) = error {
+        form.push(Text(message).color(theme().error));
+    }
+    form.push(Button(
+        Modifier::new().fill_max_width().height(Dp(52.0)),
+        {
+            let submit_store = store.clone();
+            let submit_edit = edit_target.clone();
+            let submit_nick = nick.clone();
+            let submit_server = server.clone();
+            let submit_port = port.clone();
+            let submit_tls = tls.clone();
+            let submit_sasl = sasl.clone();
+            let submit_password = password.clone();
+            let submit_server_password = server_password.clone();
+            let submit_bouncer = bouncer.clone();
+            let submit_channels = channels.clone();
+            move || {
+                let nick_text = submit_nick.get().trim().to_owned();
+                let server_text = submit_server.get().trim().to_owned();
+                let Ok(port_value) = submit_port.get().trim().parse::<u16>() else {
+                    submit_store
+                        .sdk_login_error
+                        .set(Some("Invalid port".to_owned()));
+                    return;
+                };
+                if nick_text.is_empty() || server_text.is_empty() {
+                    submit_store
+                        .sdk_login_error
+                        .set(Some("Nick and server are required".to_owned()));
+                    return;
+                }
+                let sasl = match submit_sasl.get() {
+                    0 => IrcSasl::Plain,
+                    1 => IrcSasl::ScramSha256,
+                    2 => IrcSasl::External,
+                    _ => IrcSasl::None,
+                };
+                let optional = |value: String| {
+                    let trimmed = value.trim().to_owned();
+                    (!trimmed.is_empty()).then_some(trimmed)
+                };
+                let channels = submit_channels
+                    .get()
+                    .split([',', ' '])
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_owned)
+                    .collect();
+                let options = IrcLoginOptions {
+                    nickname: nick_text,
+                    server: server_text,
+                    port: port_value,
+                    tls: submit_tls.get(),
+                    password: optional(submit_server_password.get()),
+                    sasl,
+                    sasl_password: optional(submit_password.get()),
+                    channels,
+                    bouncer: optional(submit_bouncer.get()),
+                };
+                submit_store.sdk_login_error.set(None);
+                submit_store.sdk_login_pending.set(true);
+                let _ = submit_store.commands.send(Command::IrcLogin {
+                    account_id: submit_edit.get(),
+                    options,
+                });
+            }
+        },
+        ButtonConfig {
+            enabled: ready && !pending,
+            ..Default::default()
+        },
+        move || {
+            Text(button_text.to_owned())
+                .size(Sp(16.0))
+                .font_weight(FontWeight::MEDIUM)
+        },
+    ));
+    Column(
+        Modifier::new()
+            .fill_max_width()
+            .gap(Dp(12.0)),
+    )
+    .with_children(form)
+}
+
+fn xmpp_protocol_form(store: Rc<Store>) -> View {
+    let jid = remember_with_key("xmpp_add_jid", || signal(String::new()));
+    let password = remember_with_key("xmpp_add_password", || signal(String::new()));
+    let error = store.sdk_login_error.get();
+    let jid_ready = jid.get().contains('@');
+    Column(
+        Modifier::new()
+            .fill_max_width()
+            .gap(Dp(12.0)),
+    )
+    .with_children(vec![
+        OutlinedTextField(
+            Modifier::new().fill_max_width(),
+            jid.get(),
+            {
+                let field = jid.clone();
+                move |value| field.set(value)
+            },
+            OutlinedTextFieldConfig {
+                label: Some("JID (user@domain)".to_owned()),
+                single_line: true,
+                ..Default::default()
+            },
+        ),
+        OutlinedTextField(
+            Modifier::new().fill_max_width(),
+            password.get(),
+            {
+                let field = password.clone();
+                move |value| field.set(value)
+            },
+            OutlinedTextFieldConfig {
+                label: Some("Password".to_owned()),
+                single_line: true,
+                ..Default::default()
+            },
+        ),
+        if let Some(message) = error {
+            Text(message).color(theme().error)
+        } else {
+            Box(Modifier::new())
+        },
+        Button(
+            Modifier::new().fill_max_width().height(Dp(52.0)),
+            {
+                let submit_store = store.clone();
+                let submit_jid = jid.clone();
+                let submit_password = password.clone();
+                move || {
+                    let user = submit_jid.get().trim().to_owned();
+                    if !user.contains('@') {
+                        return;
+                    }
+                    submit_store.sdk_login_error.set(None);
+                    let _ = submit_store.commands.send(Command::SdkLogin {
+                        protocol: ProtocolKind::Xmpp,
+                        user,
+                        secret: submit_password.get(),
+                    });
+                }
+            },
+            ButtonConfig {
+                enabled: jid_ready,
+                ..Default::default()
+            },
+            || {
+                Row(Modifier::new().gap(Dp(8.0)).align_items(AlignItems::CENTER)).child((
+                    Icon(Symbols::login).size(Sp(20.0)),
+                    Text("Connect XMPP".to_owned())
+                        .size(Sp(16.0))
+                        .font_weight(FontWeight::MEDIUM),
+                ))
+            },
+        ),
+    ])
 }

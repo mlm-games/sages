@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex, atomic::AtomicBool};
+use std::sync::Mutex;
 use web_time::Instant;
 
 use jni::{
@@ -6,7 +6,9 @@ use jni::{
     objects::{JByteBuffer, JClass, JObject, JValue},
     sys::{jboolean, jint, jlong},
 };
-use sages_call::{CallHandle, FrameSlot, PixelFormat, Plane, Rotation, VideoFrame};
+use sages_call::{
+    CallHandle, CaptureError, FrameSlot, PcmFrame, PixelFormat, Plane, Rotation, VideoFrame,
+};
 use sages_call_repose::CallMedia;
 use tokio::runtime::Handle;
 
@@ -15,7 +17,6 @@ struct Capture {
     call: CallHandle,
     runtime: Handle,
     preview: FrameSlot,
-    microphone: Option<cpal::Stream>,
 }
 
 static CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
@@ -43,7 +44,6 @@ impl CaptureLease {
             call,
             runtime,
             preview: preview.clone(),
-            microphone: None,
         });
         Self { id, preview }
     }
@@ -61,6 +61,7 @@ impl Drop for CaptureLease {
             drop(active);
             drop(stopped);
         }
+        stop_audio(self.id);
         if let Err(error) = with_capture_class(|env, context, class| {
             env.call_static_method(
                 &class,
@@ -73,6 +74,73 @@ impl Drop for CaptureLease {
             log::warn!("could not stop Android call capture: {error}");
         }
     }
+}
+
+pub fn start_audio(id: i64) -> Result<(), String> {
+    let started = with_class("org.mlm.sages.CallAudioEngine", |env, context, class| {
+        env.call_static_method(
+            &class,
+            jni_str!("start"),
+            jni_sig!("(Landroid/content/Context;J)Z"),
+            &[(&context).into(), JValue::Long(id)],
+        )?
+        .z()
+    })
+    .map_err(|error| format!("Could not start Android call audio: {error}"))?;
+    if started {
+        Ok(())
+    } else {
+        Err("Android VOICE_COMMUNICATION audio unavailable".into())
+    }
+}
+
+pub fn stop_audio(id: i64) {
+    let _ = with_class("org.mlm.sages.CallAudioEngine", |env, _context, class| {
+        env.call_static_method(
+            &class,
+            jni_str!("stop"),
+            jni_sig!("(J)V"),
+            &[JValue::Long(id)],
+        )?;
+        Ok(())
+    });
+}
+
+pub fn audio_write(samples: &[i16]) -> Result<(), CaptureError> {
+    let bytes: Vec<u8> = samples
+        .iter()
+        .flat_map(|sample| sample.to_le_bytes())
+        .collect();
+    let ok = with_class("org.mlm.sages.CallAudioEngine", |env, _context, class| {
+        let array = env.byte_array_from_slice(&bytes)?;
+        env.call_static_method(
+            &class,
+            jni_str!("write"),
+            jni_sig!("([B)Z"),
+            &[(&array).into()],
+        )?
+        .z()
+    })
+    .map_err(|error| CaptureError::DeviceUnavailable(format!("Android call audio: {error}")))?;
+    if ok {
+        Ok(())
+    } else {
+        Err(CaptureError::DeviceUnavailable(
+            "Android call audio write failed".into(),
+        ))
+    }
+}
+
+pub fn set_speaker(enabled: bool) {
+    let _ = with_class("org.mlm.sages.CallAudioEngine", |env, _context, class| {
+        env.call_static_method(
+            &class,
+            jni_str!("setSpeaker"),
+            jni_sig!("(Z)V"),
+            &[enabled.into()],
+        )?;
+        Ok(())
+    });
 }
 
 pub fn initialize() -> Result<(), String> {
@@ -125,6 +193,17 @@ fn with_capture_class<T>(
         JClass<'local>,
     ) -> jni::errors::Result<T>,
 ) -> jni::errors::Result<T> {
+    with_class("org.mlm.sages.CallCaptureActivity", task)
+}
+
+fn with_class<T>(
+    class_name: &str,
+    task: impl for<'local> FnOnce(
+        &mut jni::Env<'local>,
+        JObject<'local>,
+        JClass<'local>,
+    ) -> jni::errors::Result<T>,
+) -> jni::errors::Result<T> {
     super::with_context(|env, context| {
         let loader = env
             .call_method(
@@ -134,7 +213,7 @@ fn with_capture_class<T>(
                 &[],
             )?
             .l()?;
-        let name = env.new_string("org.mlm.sages.CallCaptureActivity")?;
+        let name = env.new_string(class_name)?;
         let class = env
             .call_method(
                 &loader,
@@ -197,18 +276,12 @@ extern "system" fn Java_org_mlm_sages_CallCaptureActivity_nativeMedia(
     };
     if matches!(source, CallMedia::Microphone) {
         if enabled {
-            match crate::call_capture::start_microphone(
-                capture.call.clone(),
-                Arc::new(AtomicBool::new(false)),
-            ) {
-                Ok(stream) => capture.microphone = Some(stream),
-                Err(error) => {
-                    log::warn!("call microphone: {error}");
-                    return;
-                }
+            if let Err(error) = start_audio(id) {
+                log::warn!("call microphone: {error}");
+                return;
             }
         } else {
-            capture.microphone.take();
+            stop_audio(id);
         }
     }
     if matches!(source, CallMedia::Camera) && !enabled {
@@ -312,5 +385,45 @@ extern "system" fn Java_org_mlm_sages_CallCaptureActivity_nativeVideo(
         } else {
             call.push_screen_frame(frame);
         }
+    }
+}
+
+#[unsafe(no_mangle)]
+extern "system" fn Java_org_mlm_sages_CallAudioEngine_nativeMicrophone(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    id: jlong,
+    pcm: JByteBuffer<'_>,
+    frames: jint,
+) {
+    let Some(call) = CAPTURE
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|capture| capture.id == id)
+        .map(|capture| capture.call.clone())
+    else {
+        return;
+    };
+    if frames <= 0 {
+        return;
+    }
+    let samples = env
+        .with_env(|env| -> jni::errors::Result<Option<Vec<i16>>> {
+            let needed = (frames as usize) * 2;
+            if env.get_direct_buffer_capacity(&pcm)? < needed {
+                return Ok(None);
+            }
+            let data =
+                unsafe { std::slice::from_raw_parts(env.get_direct_buffer_address(&pcm)?, needed) };
+            Ok(Some(
+                data.chunks_exact(2)
+                    .map(|sample| i16::from_le_bytes([sample[0], sample[1]]))
+                    .collect(),
+            ))
+        })
+        .resolve::<jni::errors::LogErrorAndDefault>();
+    if let Some(samples) = samples {
+        let _ = call.push_microphone_frame(PcmFrame::new(samples, 48_000, 1));
     }
 }

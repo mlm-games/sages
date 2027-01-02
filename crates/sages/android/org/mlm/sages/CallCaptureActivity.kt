@@ -220,7 +220,6 @@ private object CallCaptureEngine {
         activeId = CallCaptureActivity.NO_ID
         stopCamera()
         CallForegroundService.stop(context)
-        synchronized(lock) { screenOn = false }
         context.stopService(Intent(context, CallProjectionService::class.java))
     }
 
@@ -249,7 +248,6 @@ private object CallCaptureEngine {
         when (source) {
             CallCaptureActivity.SOURCE_CAMERA -> stopCamera()
             CallCaptureActivity.SOURCE_SCREEN_SHARE -> {
-                synchronized(lock) { screenOn = false }
                 context.stopService(Intent(context, CallProjectionService::class.java))
             }
         }
@@ -514,6 +512,7 @@ class CallProjectionService : Service() {
     private var uBuffer: ByteBuffer? = null
     private var vBuffer: ByteBuffer? = null
     private var screenThread: android.os.HandlerThread? = null
+    private var lastFrameNs: Long = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -556,9 +555,14 @@ class CallProjectionService : Service() {
             }
         }, null)
         val metrics = resources.displayMetrics
-        val scale = minOf(1280.0 / metrics.widthPixels, 720.0 / metrics.heightPixels, 1.0)
+        val scale = minOf(
+            1280.0 / maxOf(metrics.widthPixels, 1),
+            1280.0 / maxOf(metrics.heightPixels, 1),
+            1.0,
+        )
         val width = ((metrics.widthPixels * scale).toInt() and -2).coerceAtLeast(2)
         val height = ((metrics.heightPixels * scale).toInt() and -2).coerceAtLeast(2)
+        val density = (metrics.densityDpi * scale).toInt().coerceAtLeast(72)
         screenThread?.quitSafely()
         val thread = android.os.HandlerThread("sages-call-screen").apply { start() }
         screenThread = thread
@@ -577,7 +581,11 @@ class CallProjectionService : Service() {
                     stopSelf()
                     return@setOnImageAvailableListener
                 }
-                convertToI420(image, width, height)
+                val now = System.nanoTime()
+                if (now - lastFrameNs >= 66_000_000L) {
+                    lastFrameNs = now
+                    convertToI420(image, width, height)
+                }
             } finally {
                 image.close()
             }
@@ -587,7 +595,7 @@ class CallProjectionService : Service() {
                 "sages-screen",
                 width,
                 height,
-                metrics.densityDpi,
+                density,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
                 newReader.surface,
                 null,

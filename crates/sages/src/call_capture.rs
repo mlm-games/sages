@@ -365,6 +365,7 @@ impl CpalAudioSink {
             output: Mutex::new(None),
             stopped: std::sync::atomic::AtomicBool::new(false),
         };
+        #[cfg(not(target_os = "android"))]
         if let Err(error) = sink.select_output(String::new()) {
             log::warn!("could not open default call audio output: {error}");
         }
@@ -404,6 +405,12 @@ impl CpalAudioSink {
     /// (and its resampler built) before the old one is paused, so a failing
     /// device leaves the current output playing.
     pub(crate) fn select_output(&self, id: String) -> Result<(), String> {
+        #[cfg(target_os = "android")]
+        {
+            let _ = id;
+            return Ok(());
+        }
+        #[cfg(not(target_os = "android"))]
         if self
             .output
             .lock()
@@ -474,26 +481,36 @@ impl AudioSink for CpalAudioSink {
     }
 
     fn write(&self, samples: &[i16]) -> Result<(), CaptureError> {
-        let mut output = self.output.lock().expect("call audio output");
-        let out = output
-            .as_mut()
-            .filter(|out| out.stream.is_healthy())
-            .ok_or_else(|| CaptureError::DeviceUnavailable("no call audio output".into()))?;
-        let mono: Vec<_> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
-        let pcm = out
-            .converter
-            .process(&mono, 1)
-            .map_err(|e| CaptureError::Rejected(e.to_string()))?;
-        let channels = out.converter.channels();
-        let frames = pcm.len() / channels;
-        let pushed = out.tx.push_frames(&pcm, channels);
-        if pushed < frames {
-            log::warn!(
-                "call audio queue full: dropped {} of {frames} frames",
-                frames - pushed
-            );
+        #[cfg(target_os = "android")]
+        {
+            if self.stopped.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            return crate::platform::call_media::audio_write(samples);
         }
-        Ok(())
+        #[cfg(not(target_os = "android"))]
+        {
+            let mut output = self.output.lock().expect("call audio output");
+            let out = output
+                .as_mut()
+                .filter(|out| out.stream.is_healthy())
+                .ok_or_else(|| CaptureError::DeviceUnavailable("no call audio output".into()))?;
+            let mono: Vec<_> = samples.iter().map(|&s| f32::from(s) / 32768.0).collect();
+            let pcm = out
+                .converter
+                .process(&mono, 1)
+                .map_err(|e| CaptureError::Rejected(e.to_string()))?;
+            let channels = out.converter.channels();
+            let frames = pcm.len() / channels;
+            let pushed = out.tx.push_frames(&pcm, channels);
+            if pushed < frames {
+                log::warn!(
+                    "call audio queue full: dropped {} of {frames} frames",
+                    frames - pushed
+                );
+            }
+            Ok(())
+        }
     }
 
     fn stop(&self) {

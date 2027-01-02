@@ -43,6 +43,9 @@ target_sdk_version = 37
 name = "android.permission.POST_NOTIFICATIONS"
 
 [[package.metadata.android.uses_permission]]
+name = "android.permission.USE_FULL_SCREEN_INTENT"
+
+[[package.metadata.android.uses_permission]]
 name = "android.permission.VIBRATE"
 
 [[package.metadata.android.uses_permission]]

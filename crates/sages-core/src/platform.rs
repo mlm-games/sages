@@ -128,6 +128,8 @@ impl Default for TracingConfiguration {
             trace_log_packs: Vec::new(),
             extra_targets: vec![
                 "sages".to_owned(),
+                "sages-call".to_owned(),
+                "matrix_rtc_call_sdk".to_owned(),
                 "rlobkit_app_events".to_owned(),
                 "rlobkit_dialogs".to_owned(),
             ],
