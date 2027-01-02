@@ -3,24 +3,15 @@ use std::rc::Rc;
 use repose_core::PaddingValues;
 use repose_core::prelude::*;
 use repose_material::Icon;
-#[cfg(not(target_family = "wasm"))]
-use repose_material::material3::Switch;
 use repose_material::material3::{
-    Button, ButtonConfig, DialogState, IconButton, IconButtonConfig, ListItem, ListItemConfig,
-    ModalBottomSheet, OutlinedTextField, OutlinedTextFieldConfig, SheetState, Surface,
-    SurfaceConfig,
+    DialogState, IconButton, IconButtonConfig, ListItem, ListItemConfig, ModalBottomSheet,
+    SheetState, Surface, SurfaceConfig,
 };
 use repose_ui::*;
 use sages_protocol::ProtocolKind;
-#[cfg(not(target_family = "wasm"))]
-use sages_sdk::{IrcLoginOptions, IrcSasl, load_irc_options};
 
-#[cfg(not(target_family = "wasm"))]
-use crate::accounts;
 use crate::components::sheets::confirmation_dialog;
 use crate::l10n;
-#[cfg(not(target_family = "wasm"))]
-use crate::store::base_store_dir;
 use crate::store::{Command, Route, Store};
 use crate::symbols::Symbols;
 use crate::theme;
@@ -258,7 +249,6 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
             let nick_field = irc_nick.clone();
             let server_field = irc_server.clone();
             let port_field = irc_port.clone();
-            let tls_switch = irc_tls.clone();
             let tls_cb = irc_tls.clone();
             let sasl_next = irc_sasl.clone();
             let sasl_label = irc_sasl.get();
@@ -335,7 +325,11 @@ pub fn account_switcher_sheet(store: Rc<Store>, state: Rc<SheetState>) -> View {
                     .gap(theme::spacing::SM))
                 .child((
                     Text("TLS".to_owned()),
-                    Switch(tls_switch.clone(), move |checked| tls_cb.set(checked)),
+                    Switch(
+                        irc_tls.get(),
+                        move |checked| tls_cb.set(checked),
+                        SwitchConfig::default(),
+                    ),
                 )),
             );
             form.push(Button(
