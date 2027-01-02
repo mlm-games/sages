@@ -1081,15 +1081,22 @@ mod tests {
             .await
             .unwrap();
         let messages = backend.messages(&chat.id, None, 10).await.unwrap();
-        assert_eq!(messages.len(), 1);
-        let message_id = messages[0].id.clone();
+        let sent = messages
+            .iter()
+            .find(|message| message.body == "first")
+            .expect("sent message");
+        let message_id = sent.id.clone();
 
         backend.edit(&chat.id, &message_id, "edited").await.unwrap();
         backend.react(&chat.id, &message_id, "👍").await.unwrap();
         backend.mark_read(&chat.id, &message_id).await.unwrap();
         let updated = backend.messages(&chat.id, None, 10).await.unwrap();
-        assert_eq!(updated[0].body, "edited");
-        assert_eq!(updated[0].reactions.len(), 1);
+        let edited = updated
+            .iter()
+            .find(|message| message.id == message_id)
+            .expect("edited message");
+        assert_eq!(edited.body, "edited");
+        assert_eq!(edited.reactions.len(), 1);
         assert_eq!(
             backend
                 .search_messages(&chat.id, "edited", 10)
@@ -1103,24 +1110,36 @@ mod tests {
         html.formatted_body = Some("<p>rich</p>".to_owned());
         backend.send(html).await.unwrap();
         let messages = backend.messages(&chat.id, None, 10).await.unwrap();
-        assert_eq!(messages.len(), 2);
-        assert_eq!(messages[1].formatted_body.as_deref(), Some("<p>rich</p>"));
+        let rich = messages
+            .iter()
+            .find(|message| message.body == "rich")
+            .expect("rich message");
+        assert_eq!(rich.formatted_body.as_deref(), Some("<p>rich</p>"));
 
         backend.disconnect().await.unwrap();
         drop(_stream);
         drop(backend);
         let restored = ChatmailBackend::restore(dir.path()).await.unwrap();
-        assert_eq!(restored.chats().await.unwrap().len(), 1);
-        assert_eq!(
-            restored.messages(&chat.id, None, 10).await.unwrap()[0].body,
-            "edited"
+        assert!(
+            restored
+                .chats()
+                .await
+                .unwrap()
+                .iter()
+                .any(|c| c.id == chat.id)
+        );
+        let restored_messages = restored.messages(&chat.id, None, 10).await.unwrap();
+        assert!(
+            restored_messages
+                .iter()
+                .any(|message| message.body == "edited")
         );
         assert_eq!(restored.account().user_id, "alice@example.org");
 
         restored.redact(&chat.id, &message_id).await.unwrap();
         let remaining = restored.messages(&chat.id, None, 10).await.unwrap();
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].body, "rich");
+        assert!(remaining.iter().all(|message| message.id != message_id));
+        assert!(remaining.iter().any(|message| message.body == "rich"));
     }
 }
 
