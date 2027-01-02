@@ -42,7 +42,7 @@ jobs:
     with:
       run-fmt: false
       include-android: ${{ github.event_name != 'workflow_dispatch' || inputs.android }}
-      features: "calls"
+      features: "calls,map"
       desktop-platforms: ${{ (inputs.platforms == 'macos' && '["ubuntu-latest","macos-latest"]') || (inputs.platforms == 'windows' && '["ubuntu-latest","windows-latest"]') || (inputs.platforms == 'arm' && '["ubuntu-latest","ubuntu-26.04-arm"]') || (inputs.platforms == 'all' && '["ubuntu-latest","ubuntu-26.04-arm","macos-latest","windows-latest"]') || (inputs.platforms == 'linux' && '["ubuntu-latest"]') || vars.DESKTOP_CI_PLATFORMS || '["ubuntu-latest"]' }}
       android-check-rapk: true
       cargo-rapk-version: "0.26.6"
